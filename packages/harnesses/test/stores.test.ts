@@ -639,6 +639,10 @@ describe("T3 Code's database", () => {
     Object.fromEntries(
       Object.entries(sessionRows(result)).filter(([key]) => key.startsWith("claude-code")),
     );
+  const claudeHours = (result: Scan) =>
+    Object.fromEntries(
+      Object.entries(hourRows(result)).filter(([key]) => key.startsWith("claude-code ")),
+    );
   const listTranscript = async (id: string) => {
     const transcript = `${home}/.claude/projects/-code-app/${id}.jsonl`;
     await write(transcript, '{"type":"summary"}\n');
@@ -815,11 +819,7 @@ describe("T3 Code's database", () => {
     expect(turnRows(result)["claude-code t3-code 2026-11-21 ~/code/app main"]).toEqual([
       2, 2, 2, 18_000_000,
     ]);
-    expect(
-      Object.fromEntries(
-        Object.entries(hourRows(result)).filter(([key]) => key.startsWith("claude-code ")),
-      ),
-    ).toEqual({
+    expect(claudeHours(result)).toEqual({
       "claude-code 2026-11-21 8 main": [0, 2],
       "claude-code 2026-11-21 9 main": [1, 0],
       "claude-code 2026-11-21 10 main": [1, 0],
@@ -886,6 +886,80 @@ describe("T3 Code's database", () => {
     expect(await read(19)).toEqual([[], ["statev2.sqlite"]]);
     expect(await read(16)).toEqual([[], ["statev2.sqlite"]]);
   });
+
+  it.each([false, true])(
+    "keeps the main conversation with a cached child (main cached: %s)",
+    async (mainCached) => {
+      const { db, add } = await makeT3();
+      add(
+        "id-canary-c1",
+        "claudeAgent",
+        "2026-11-20T08:00:00.000Z",
+        { modelSelection: { model: "claude-x" } },
+        "id-canary-p1",
+        [["2026-11-21T10:30:00.000Z", usage(90, 0, 9, 0), "2026-11-21T10:29:00.000Z"]],
+        claudeRef("id-canary-s"),
+      );
+      db.close();
+      const main = `${home}/.claude/projects/-code-app/id-canary-s`;
+      await scanCache({
+        ...(mainCached && {
+          [`${main}.jsonl`]: {
+            r: [request("2026-11-21T08:00:00.000Z", [5, 0, 0, 2], "id-canary-k1")],
+          },
+        }),
+        [`${main}/subagents/agent-id-canary-a.jsonl`]: {
+          r: [request("2026-11-21T09:00:00.000Z", [7, 0, 0, 3], "id-canary-k2")],
+        },
+      });
+
+      const result = await scan([claudeCode], sessionStores);
+
+      expect(claudeRows(result)).toEqual([
+        {
+          key: "claude-code t3-code 2026-11-21 ~/code/app main claude-x",
+          counts: mainCached ? [1, 5, 2, 0, 0, 0] : [1, 90, 9, 0, 0, 0],
+        },
+        {
+          key: "claude-code t3-code 2026-11-21 ~/code/app subagent claude-x",
+          counts: [1, 7, 3, 0, 0, 0],
+        },
+      ]);
+      expect(claudeSessions(result)).toEqual({
+        [`claude-code t3-code 2026-11-${mainCached ? "21" : "20"} ~/code/app main`]: [1, 0, 0],
+        "claude-code t3-code 2026-11-21 ~/code/app subagent": [1, 0, 0],
+      });
+      expect(claudeHours(result)).toEqual({
+        "claude-code 2026-11-21 9 subagent": [1, 0],
+        "claude-code 2026-11-21 10 main": mainCached ? [0, 1] : [1, 1],
+        ...(mainCached && { "claude-code 2026-11-21 8 main": [1, 0] }),
+      });
+    },
+  );
+
+  it.each([false, true])(
+    "counts cached zero-token requests (SQLite available: %s)",
+    async (withDb) => {
+      if (withDb) (await makeT3()).db.close();
+      const app = `${home}/.claude/projects/-elsewhere`;
+      await scanCache({
+        [`${app}/id-canary-s.jsonl`]: {
+          r: [
+            request("2026-11-21T08:00:00.000Z", [0, 0, 0, 0], "id-canary-k1"),
+            request("2026-11-21T09:00:00.000Z", [0, 0, 0, 0], "id-canary-k2", { model: 1 }),
+            request("2026-11-22T10:00:00.000Z", [0, 0, 0, 0], "id-canary-k3", { calls: 0 }),
+          ],
+        },
+      });
+
+      const result = await scan([claudeCode], sessionStores);
+
+      expect(claudeHours(result)).toEqual({ "claude-code 2026-11-21 8 main": [1, 0] });
+      expect(claudeRows(result)).toEqual([
+        { key: "claude-code unknown 2026-11-21 unknown main claude-x", counts: [1, 0, 0, 0, 0, 0] },
+      ]);
+    },
+  );
 
   it("counts a gone main transcript from the cache and its listed subagent from its file", async () => {
     const { db } = await makeT3();

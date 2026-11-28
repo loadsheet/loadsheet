@@ -95,7 +95,7 @@ const FOLDER = (path: string) =>
 const CLAUDE_CTES = `cached AS MATERIALIZED (SELECT ${["s", "sub", "dir", "day", "start", "model", "u", "c", "w", "w1h", "rw", "o", "r", "n", "hour"].map(CACHED).join(", ")}
 FROM json_each($scanCache)),
 claude AS MATERIALIZED (SELECT ${NATIVE_ID} AS id, pth.provider_thread_id, pth.thread_id, pth.provider,
-  ${NATIVE_ID} IN (SELECT s FROM cached) AS has_cache,
+  ${NATIVE_ID} IN (SELECT s FROM cached WHERE sub = 0) AS has_main_cache,
   coalesce(json_extract(pth.payload_json, '$.createdAt'), t.created_at) AS created,
   CASE WHEN t.default_provider = pth.provider
     THEN json_extract(t.payload_json, '$.modelSelection.model') END AS model,
@@ -111,12 +111,12 @@ gone_sessions AS (SELECT g.*,
   sum((SELECT count(*) FROM orchestration_v2_projection_turn_items ti
     WHERE ti.thread_id = g.thread_id AND ti.type = 'compaction'
       AND ti.provider_thread_id = g.provider_thread_id)) OVER (PARTITION BY id) AS compactions
-FROM claude g WHERE NOT g.has_cache),
+FROM claude g WHERE NOT g.has_main_cache),
 known AS MATERIALIZED (SELECT c.id, min(c.cwd) AS cwd, max(c.subagent) AS subagent,
   sum((SELECT count(*) FROM orchestration_v2_projection_turn_items ti
     WHERE ti.thread_id = c.thread_id AND ti.type = 'compaction'
       AND ti.provider_thread_id = c.provider_thread_id)) AS compactions
-FROM claude c WHERE c.has_cache GROUP BY c.id),
+FROM claude c WHERE c.id IN (SELECT s FROM cached) GROUP BY c.id),
 resumed AS MATERIALIZED (SELECT json_extract(resume_cursor_json, '$.resume') AS id,
   min(json_extract(runtime_payload_json, '$.cwd')) AS cwd
 FROM provider_session_runtime
@@ -158,9 +158,9 @@ FROM orchestration_v2_projection_threads t
 LEFT JOIN projection_projects p ON p.project_id = t.project_id
 WHERE t.default_provider NOT IN (${NATIVE_LIST}) AND t.created_at >= $since
 UNION ALL
-SELECT CASE WHEN g.has_cache THEN 'activity' ELSE 'turn' END,
+SELECT CASE WHEN g.has_main_cache THEN 'activity' ELSE 'turn' END,
   g.provider, coalesce(pt.completed_at, pt.started_at), g.model, g.cwd, g.subagent,
-  ${["inputTokens", "cachedInputTokens", "cacheCreationTokens", "outputTokens", "reasoningTokens"].map((field) => `CASE WHEN NOT g.has_cache THEN ${USAGE(field)} END`).join(", ")},
+  ${["inputTokens", "cachedInputTokens", "cacheCreationTokens", "outputTokens", "reasoningTokens"].map((field) => `CASE WHEN NOT g.has_main_cache THEN ${USAGE(field)} END`).join(", ")},
   NULL, NULL, NULL, NULL, 1, pt.started_at, pt.completed_at, pt.status, NULL
 FROM claude g
 CROSS JOIN orchestration_v2_projection_provider_turns pt ON pt.provider_thread_id = g.provider_thread_id
@@ -237,8 +237,8 @@ const rowFacts = (row: StoreRow, place: Place): StoreFact[] => {
       cacheWrite1h,
       cacheRewrite: Math.min(count(row.cacheRewrite), cacheWrite - cacheWrite1h),
     };
-    if (noTokens(tokens)) return [];
     const requests = count(row.requests);
+    if (!requests && noTokens(tokens)) return [];
     return [{ type: "usage-tokens", ...base, model: modelName(row.model), requests, ...tokens }];
   }
   const facts = turnFacts(row, base);
