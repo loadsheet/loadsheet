@@ -10,7 +10,7 @@ import { join } from "node:path";
 import type { Cell, Day, Thread } from "@loadsheet/schema";
 import type { Tally, TranscriptFormat } from "../index.ts";
 import { Accumulator } from "../sum.ts";
-import type { ReadPosition } from "./reader.ts";
+import type { ParentContext, ReadPosition } from "./reader.ts";
 
 /** The layout of a cache file; a change here starts every cache cold. */
 const CACHE_LAYOUT = 9;
@@ -34,6 +34,7 @@ export interface HarnessCache {
   /** Hashes a transcript's absolute path into its key. */
   key(path: string): string;
   get(key: string): CachedFile | undefined;
+  getParent(key: string): ParentContext | undefined;
   /**
    * The sum of `files`' tallies, as `sumTallies(tallies, window, usageWindow)` gives it. Those
    * `get` returned are summed as the cache file holds them, without building their Tally.
@@ -45,9 +46,12 @@ export interface HarnessCache {
   ): Tally;
   /**
    * Writes `files` as the whole cache, atomically; files it leaves out are forgotten. Writes
-   * nothing when `files` holds exactly the entries `get` returned from the file on disk.
+   * nothing when the file tallies and parent contexts are unchanged.
    */
-  save(files: ReadonlyMap<string, CachedFile>): Promise<void>;
+  save(
+    files: ReadonlyMap<string, CachedFile>,
+    parents?: ReadonlyMap<string, ParentContext>,
+  ): Promise<void>;
 }
 
 /** Where the cache lives by default: `$XDG_CACHE_HOME/loadsheet`, else `~/.cache/loadsheet`. */
@@ -830,6 +834,7 @@ interface Document {
   readonly salt: string;
   readonly strings: string[];
   readonly files: Record<string, unknown>;
+  readonly parents?: Record<string, unknown>;
 }
 
 const readDocument = async (
@@ -846,7 +851,8 @@ const readDocument = async (
       typeof stored.salt === "string" &&
       Array.isArray(stored.strings) &&
       stored.strings.every((text) => typeof text === "string") &&
-      isRecord(stored.files)
+      isRecord(stored.files) &&
+      (stored.parents === undefined || isRecord(stored.parents))
     ) {
       return stored as unknown as Document;
     }
@@ -871,6 +877,19 @@ export const openCache = async (
   const fingerprint = formatFingerprint(format);
   const stored = await readDocument(file, tool, fingerprint);
   const entries = new Map(Object.entries(stored?.files ?? {}));
+  const parents = new Map<string, ParentContext>();
+  for (const [key, entry] of Object.entries(stored?.parents ?? {})) {
+    if (!Array.isArray(entry) || entry.length !== 3) continue;
+    const [stamp, hash, names] = entry as unknown[];
+    if (
+      typeof stamp === "string" &&
+      typeof hash === "string" &&
+      /^[\da-f]{64}$/u.test(hash) &&
+      Array.isArray(names) &&
+      names.every((name): name is string => typeof name === "string")
+    )
+      parents.set(key, { stamp, hash, names: new Set(names) });
+  }
   const decoder = new Decoder(stored?.strings ?? []);
   const salt = stored?.salt;
   // A fresh salt per cold cache, so keys cannot be matched against a guessed path's hash.
@@ -889,6 +908,7 @@ export const openCache = async (
 
   return {
     key: (path) => sha256(`${keySalt}\u0000${path}`),
+    getParent: (key) => parents.get(key),
     get(key) {
       let entry = opened.get(key);
       if (entry === undefined && entries.has(key)) {
@@ -913,8 +933,13 @@ export const openCache = async (
       }
       return sum.result();
     },
-    async save(next) {
-      if (unchanged(next)) return;
+    async save(next, nextParents = new Map<string, ParentContext>()) {
+      if (
+        unchanged(next) &&
+        nextParents.size === parents.size &&
+        [...nextParents].every(([key, context]) => parents.get(key) === context)
+      )
+        return;
       const temporary = `${file}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
       try {
         const table = new StringTable();
@@ -939,6 +964,16 @@ export const openCache = async (
           salt: keySalt,
           strings: table.strings,
           files,
+          ...(nextParents.size === 0
+            ? {}
+            : {
+                parents: Object.fromEntries(
+                  [...nextParents].map(([key, context]) => [
+                    key,
+                    [context.stamp, context.hash, [...context.names]],
+                  ]),
+                ),
+              }),
         });
         await mkdir(dir, { recursive: true, mode: 0o700 });
         // A directory that was already there keeps its mode, so the names in it could be listed.

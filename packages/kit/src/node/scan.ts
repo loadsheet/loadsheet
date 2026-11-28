@@ -224,6 +224,7 @@ interface TranscriptPlan {
   readonly format: TranscriptFormat<unknown>;
   readonly cache: HarnessCache | undefined;
   readonly kept: Map<string, CachedFile>;
+  readonly keptParents: Map<string, ParentContext>;
   /** Files the cache holds unchanged that changed in the window, and those that did not. */
   readonly fromCache: CachedFile[];
   readonly fromCacheOld: CachedFile[];
@@ -259,6 +260,7 @@ const planTranscripts = async (
       : await openCache(options.cacheDir, harness, options.tool, format);
   const files = await transcriptFiles(machine.roots(place), since.listMs);
   const kept = new Map<string, CachedFile>();
+  const keptParents = new Map<string, ParentContext>();
   const fromCache: CachedFile[] = [];
   const fromCacheOld: CachedFile[] = [];
   const toRead: ToRead[] = [];
@@ -272,8 +274,13 @@ const planTranscripts = async (
     const source = format.parent?.path(file.path);
     let parentContext = source ? parents.get(source) : undefined;
     if (source && !parentContext && format.parent) {
-      parentContext = await readParentContext(source, format.parent);
+      const parentKey = cache?.key(source);
+      const prior = parentKey === undefined ? undefined : cache?.getParent(parentKey);
+      parentContext = await readParentContext(source, format.parent, undefined, prior);
       parents.set(source, parentContext);
+      if (parentKey !== undefined && parentContext.stamp !== undefined) {
+        keptParents.set(parentKey, parentContext);
+      }
     }
     const previous = key === undefined ? undefined : cache?.get(key);
     const cached =
@@ -308,6 +315,7 @@ const planTranscripts = async (
     format,
     cache,
     kept,
+    keptParents,
     fromCache,
     fromCacheOld,
     toRead,
@@ -489,7 +497,7 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
         tallies.push(plan.cache.sum(plan.fromCacheOld, false, usage.window));
       // Files no longer listed, deleted or older than the usage window, leave the cache with their
       // counters.
-      await plan?.cache?.save(plan.kept);
+      await plan?.cache?.save(plan.kept, plan.keptParents);
       parts.push({
         harness: harness.id,
         installed,

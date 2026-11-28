@@ -100,6 +100,7 @@ export interface ReadOptions {
 export interface ParentContext {
   readonly names: ReadonlySet<string>;
   readonly hash: string;
+  readonly stamp?: string;
 }
 
 export const GUARD_LENGTH = 64;
@@ -570,7 +571,13 @@ export const readParentContext = async (
   source: string,
   parent: TranscriptParent,
   options?: ReadOptions,
+  previous?: ParentContext,
 ): Promise<ParentContext> => {
+  const metadata = await parentTranscript(source);
+  const stamp =
+    metadata &&
+    JSON.stringify([metadata.path !== source, metadata.size, metadata.mtimeMs, metadata.ctimeMs]);
+  if (stamp !== undefined && stamp === previous?.stamp) return previous;
   const names = new Set<string>();
   const collector: LineFormat<null, never> = {
     markers: parent.markers,
@@ -580,14 +587,12 @@ export const readParentContext = async (
       return [];
     },
   };
-  const metadata = await parentTranscript(source);
-  if (metadata && !(await readTranscript(metadata.path, collector, undefined, options))) {
-    names.clear();
-  }
+  const read = metadata && (await readTranscript(metadata.path, collector, undefined, options));
+  if (!read) names.clear();
   const hash = createHash("sha256")
     .update(JSON.stringify([...names].sort()))
     .digest("hex");
-  return { names, hash };
+  return { names, hash, ...(read && stamp !== undefined ? { stamp } : {}) };
 };
 
 const placed = <State, Entry>(

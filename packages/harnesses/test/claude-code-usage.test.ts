@@ -286,9 +286,27 @@ describe("Claude Code usage", () => {
         "mcp:listed__server",
       ]);
       expect(findCanary(read, ["private", "agent-test", "session.jsonl"])).toEqual([]);
+      let parentReads = 0;
+      const parentFormat = claudeTranscripts.parent!;
+      const instrumented = {
+        ...claudeCode,
+        machine: {
+          ...machine,
+          transcripts: {
+            ...claudeTranscripts,
+            parent: {
+              ...parentFormat,
+              collect(source: string, names: Set<string>) {
+                parentReads += 1;
+                parentFormat.collect(source, names);
+              },
+            },
+          },
+        },
+      };
       const scan = (onProgress?: (progress: { done: number }) => void) =>
         scanMachine({
-          harnesses: [claudeCode],
+          harnesses: [instrumented],
           place: { home: dir, env: {} },
           now: new Date("2026-03-02T12:00:00Z"),
           days: 2,
@@ -302,11 +320,16 @@ describe("Claude Code usage", () => {
         sessions: 1,
         byModel: 2,
       });
+      expect(parentReads).toBe(1);
       expect(await scan()).toEqual(cold);
+      expect(parentReads).toBe(1);
       await NodeFSP.appendFile(parent, `${line({ type: "progress" })}\n`);
       const done: number[] = [];
       expect(await scan((progress) => done.push(progress.done))).toEqual(cold);
       expect(done).toEqual([2, 3]);
+      expect(parentReads).toBe(2);
+      expect(await scan()).toEqual(cold);
+      expect(parentReads).toBe(2);
       await NodeFSP.rm(parent);
       const after = await scan();
       expect(

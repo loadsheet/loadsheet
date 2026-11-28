@@ -26,7 +26,7 @@ import type { Day } from "@loadsheet/schema";
 import { claudeSessionId } from "./claude-code-machine.ts";
 import { codexSessionId } from "./codex-transcripts.ts";
 
-/** One file's sums for a day and model, or (with `start`) that the file is a conversation. */
+/** Daily token totals, hourly request counts, or a conversation start. */
 export interface ScanCacheRow {
   /** The session id: the main transcript's name, which `$native` holds when it is listed. */
   readonly s: string;
@@ -35,6 +35,8 @@ export interface ScanCacheRow {
   /** The project folder the harness filed the transcript under, such as Claude's `-home-me-app`. */
   readonly dir: string;
   readonly day: Day;
+  /** Only on a row holding requests by UTC hour, separate from the daily token totals. */
+  readonly hour?: number;
   /** Only on the row that says a file is a conversation: its first request's day is `day`. */
   readonly start?: 1;
   readonly model?: string;
@@ -60,8 +62,9 @@ export const standaloneCacheRows = (value: unknown, sinceMs: number): StoreRow[]
   return (value as ScanCacheRow[])
     .filter(({ day }) => day >= since)
     .map((row) => ({
-      kind: row.start ? "thread" : "cached",
+      kind: row.start ? "thread" : row.hour === undefined ? "cached" : "hour",
       at: row.day,
+      hour: row.hour ?? null,
       subagent: row.sub,
       model: row.model ?? null,
       input: row.u ?? null,
@@ -96,6 +99,7 @@ export interface ScanCacheOptions {
    * minutes after the file's previous request on the same model, as Claude Code's reader does.
    */
   readonly rewrites?: boolean;
+  readonly hours?: boolean;
 }
 
 interface Usage {
@@ -261,6 +265,7 @@ export const reduceScanCache = (document: unknown, options: ScanCacheOptions): S
   }
 
   const sums = new Map<string, Sum>();
+  const hours = new Map<string, Omit<ScanCacheRow, "n"> & { n: number }>();
   for (const record of [...kept, ...held.values()]) {
     const { session, subagent, dir } = record.file;
     const day = utcDay(record.at);
@@ -271,8 +276,15 @@ export const reduceScanCache = (document: unknown, options: ScanCacheOptions): S
       sums.set(id, sum);
     }
     for (const counter of COUNTERS) sum[counter] += record[counter];
+    if (options.hours && record.n > 0) {
+      const hour = new Date(record.at).getUTCHours();
+      const hourKey = JSON.stringify([session, subagent, dir, day, hour]);
+      const existing = hours.get(hourKey);
+      if (existing) existing.n += record.n;
+      else hours.set(hourKey, { s: session, sub: subagent ? 1 : 0, dir, day, hour, n: record.n });
+    }
   }
-  const rows: ScanCacheRow[] = [...sums.values()];
+  const rows: ScanCacheRow[] = [...sums.values(), ...hours.values()];
   for (const { file, at } of starts.values()) {
     rows.push({
       s: file.session,

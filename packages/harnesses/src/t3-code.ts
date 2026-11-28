@@ -6,9 +6,10 @@
 // Claude Code deletes old transcripts, and T3 keeps two copies of what they held. Its usage cache
 // (`t3-scan-cache.ts`, bound as `$scanCache`) keeps every request of each transcript file it read,
 // subagents' included; its database keeps each turn's sum for the sessions it drove, main
-// conversations only. Each transcript file counts from the first of these that has it: itself,
-// when its id is in `$native`, the ids of the transcript files this scan listed (a main
-// conversation's is its session's id); else the cache; else, for a main conversation, T3's turns.
+// conversations only. For tokens and requests, each file counts from the first source that has
+// it: itself when its id is in `$native`, else the cache, else T3's turns
+// for a main conversation. When the transcript is gone, turn activity comes from SQLite even
+// when the cache supplies the requests and tokens.
 // So a session whose main transcript is gone and whose subagents' remain counts each file once.
 // A session the cache fills in takes its project, subagent flag and
 // compactions from T3's database when T3 drove it, its project from T3's runtime record of the
@@ -17,7 +18,7 @@
 // `unknown`.
 //
 // From T3's turns, a `claudeAgent` provider thread counts when its `nativeThreadRef.nativeId`, the
-// Claude session id that names a transcript file, is in neither; one with no id is skipped. Each
+// Claude session id that names a transcript file, is not listed; one with no id is skipped. Each
 // such provider thread is one session: a T3 thread holds several provider threads after a
 // provider switch, and only its Claude ones count.
 //
@@ -89,11 +90,12 @@ const FOLDER = (path: string) =>
 
 // The scan cache's rows for the Claude sessions no listed transcript counts (`t3-scan-cache.ts`).
 // The Claude provider threads whose transcript this scan did not list, with their T3 thread's
-// project and lineage; `known` holds those the cache fills in, by session, and `gone` the rest,
-// which T3's turns fill in. The model is the T3 thread's only while Claude is its provider.
-const CLAUDE_CTES = `cached AS MATERIALIZED (SELECT ${["s", "sub", "dir", "day", "start", "model", "u", "c", "w", "w1h", "rw", "o", "r", "n"].map(CACHED).join(", ")}
+// project and lineage. `known` supplies metadata for cache-backed sessions, and `gone_sessions`
+// supplies the sessions SQLite alone fills in. Use the T3 thread's model only for its current provider.
+const CLAUDE_CTES = `cached AS MATERIALIZED (SELECT ${["s", "sub", "dir", "day", "start", "model", "u", "c", "w", "w1h", "rw", "o", "r", "n", "hour"].map(CACHED).join(", ")}
 FROM json_each($scanCache)),
 claude AS MATERIALIZED (SELECT ${NATIVE_ID} AS id, pth.provider_thread_id, pth.thread_id, pth.provider,
+  ${NATIVE_ID} IN (SELECT s FROM cached) AS has_cache,
   coalesce(json_extract(pth.payload_json, '$.createdAt'), t.created_at) AS created,
   CASE WHEN t.default_provider = pth.provider
     THEN json_extract(t.payload_json, '$.modelSelection.model') END AS model,
@@ -104,18 +106,17 @@ JOIN orchestration_v2_projection_threads t ON t.thread_id = pth.thread_id
 LEFT JOIN projection_projects p ON p.project_id = t.project_id
 WHERE pth.provider = '${CLAUDE}' AND ${NATIVE_ID} IS NOT NULL
   AND ${NATIVE_ID} NOT IN (SELECT value FROM json_each($native))),
-gone AS MATERIALIZED (SELECT * FROM claude WHERE id NOT IN (SELECT s FROM cached)),
 gone_sessions AS (SELECT g.*,
   row_number() OVER (PARTITION BY id ORDER BY created, provider_thread_id) AS first_row,
   sum((SELECT count(*) FROM orchestration_v2_projection_turn_items ti
     WHERE ti.thread_id = g.thread_id AND ti.type = 'compaction'
       AND ti.provider_thread_id = g.provider_thread_id)) OVER (PARTITION BY id) AS compactions
-FROM gone g),
+FROM claude g WHERE NOT g.has_cache),
 known AS MATERIALIZED (SELECT c.id, min(c.cwd) AS cwd, max(c.subagent) AS subagent,
   sum((SELECT count(*) FROM orchestration_v2_projection_turn_items ti
     WHERE ti.thread_id = c.thread_id AND ti.type = 'compaction'
       AND ti.provider_thread_id = c.provider_thread_id)) AS compactions
-FROM claude c WHERE c.id IN (SELECT s FROM cached) GROUP BY c.id),
+FROM claude c WHERE c.has_cache GROUP BY c.id),
 resumed AS MATERIALIZED (SELECT json_extract(resume_cursor_json, '$.resume') AS id,
   min(json_extract(runtime_payload_json, '$.cwd')) AS cwd
 FROM provider_session_runtime
@@ -141,7 +142,7 @@ SELECT 'turn' AS kind, pth.provider AS provider,
   ${USAGE("cacheCreationTokens")} AS cacheWrite, ${USAGE("outputTokens")} AS output,
   ${USAGE("reasoningTokens")} AS reasoning, NULL AS compactions, NULL AS cacheWrite1h,
   NULL AS cacheRewrite, NULL AS requests, 1 AS t3,
-  pt.started_at AS startedAt, pt.completed_at AS completedAt, pt.status AS status
+  pt.started_at AS startedAt, pt.completed_at AS completedAt, pt.status AS status, NULL AS hour
 FROM orchestration_v2_projection_threads t
 CROSS JOIN orchestration_v2_projection_provider_turns pt ON pt.thread_id = t.thread_id
 JOIN orchestration_v2_projection_provider_threads pth ON pth.provider_thread_id = pt.provider_thread_id
@@ -152,26 +153,27 @@ UNION ALL
 SELECT 'thread', t.default_provider, t.created_at, ${THREAD},
   NULL, NULL, NULL, NULL, NULL,
   (SELECT count(*) FROM orchestration_v2_projection_turn_items ti
-    WHERE ti.thread_id = t.thread_id AND ti.type = 'compaction'), NULL, NULL, NULL, 1, NULL, NULL, NULL
+    WHERE ti.thread_id = t.thread_id AND ti.type = 'compaction'), NULL, NULL, NULL, 1, NULL, NULL, NULL, NULL
 FROM orchestration_v2_projection_threads t
 LEFT JOIN projection_projects p ON p.project_id = t.project_id
 WHERE t.default_provider NOT IN (${NATIVE_LIST}) AND t.created_at >= $since
 UNION ALL
-SELECT 'turn', g.provider, coalesce(pt.completed_at, pt.started_at), g.model, g.cwd, g.subagent,
-  ${USAGE("inputTokens")}, ${USAGE("cachedInputTokens")}, ${USAGE("cacheCreationTokens")},
-  ${USAGE("outputTokens")}, ${USAGE("reasoningTokens")}, NULL, NULL, NULL, NULL, 1,
-  pt.started_at, pt.completed_at, pt.status
-FROM gone g
+SELECT CASE WHEN g.has_cache THEN 'activity' ELSE 'turn' END,
+  g.provider, coalesce(pt.completed_at, pt.started_at), g.model, g.cwd, g.subagent,
+  ${["inputTokens", "cachedInputTokens", "cacheCreationTokens", "outputTokens", "reasoningTokens"].map((field) => `CASE WHEN NOT g.has_cache THEN ${USAGE(field)} END`).join(", ")},
+  NULL, NULL, NULL, NULL, 1, pt.started_at, pt.completed_at, pt.status, NULL
+FROM claude g
 CROSS JOIN orchestration_v2_projection_provider_turns pt ON pt.provider_thread_id = g.provider_thread_id
 WHERE coalesce(pt.completed_at, pt.started_at) >= $since
 UNION ALL
 SELECT 'thread', g.provider, g.created, g.model, g.cwd, g.subagent, NULL, NULL, NULL, NULL, NULL,
-  g.compactions, NULL, NULL, NULL, 1, NULL, NULL, NULL
+  g.compactions, NULL, NULL, NULL, 1, NULL, NULL, NULL, NULL
 FROM gone_sessions g
 WHERE g.first_row = 1 AND g.created >= $since
 UNION ALL
-SELECT CASE WHEN start THEN 'thread' ELSE 'cached' END, '${CLAUDE}', day, model, cwd, subagent,
-  u, c, w, o, r, CASE WHEN start AND NOT sub THEN compactions END, w1h, rw, n, t3, NULL, NULL, NULL
+SELECT CASE WHEN start THEN 'thread' WHEN hour IS NOT NULL THEN 'hour' ELSE 'cached' END,
+  '${CLAUDE}', day, model, cwd, subagent,
+  u, c, w, o, r, CASE WHEN start AND NOT sub THEN compactions END, w1h, rw, n, t3, NULL, NULL, NULL, hour
 FROM filled`;
 
 /** A provider as a harness id: loadsheet's name for it, else its own, lowercased and hyphenated. */
@@ -206,6 +208,20 @@ const rowFacts = (row: StoreRow, place: Place): StoreFact[] => {
     }
     return facts;
   }
+  if (row.kind === "hour") {
+    const hour = row.hour;
+    if (typeof hour !== "number" || !Number.isInteger(hour) || hour < 0 || hour > 23) return [];
+    return [
+      {
+        type: "usage-hour",
+        harness,
+        day,
+        hour,
+        thread: base.thread,
+        requests: count(row.requests),
+      },
+    ];
+  }
   if (row.kind === "cached") {
     // The cache's own split: input without the cache, the write's hour part and rewrites apart.
     const cacheWrite = count(row.cacheWrite);
@@ -227,7 +243,7 @@ const rowFacts = (row: StoreRow, place: Place): StoreFact[] => {
   }
   const facts = turnFacts(row, base);
   // A turn T3 has no usage for, such as one that failed before the provider answered.
-  if (row.input === null && row.output === null) return facts;
+  if (row.kind === "activity" || (row.input === null && row.output === null)) return facts;
   const tokens = tokensOf({
     input: count(row.input),
     cacheRead: count(row.cacheRead),
@@ -310,6 +326,7 @@ export const t3Code: SqliteStore & { readonly harness: string } = {
           file: claudeCacheFile,
           native,
           rewrites: true,
+          hours: true,
         }),
       fallback: (value, place, sinceMs) =>
         standaloneCacheRows(value, sinceMs).flatMap((row) =>

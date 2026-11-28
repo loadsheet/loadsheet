@@ -764,7 +764,14 @@ describe("T3 Code's database", () => {
   it("prefers the transcript, then the scan cache, then T3's turns", async () => {
     const { db, add } = await makeT3();
     const claude = { modelSelection: { model: "claude-x" } };
-    const turns: [string, string][] = [["2026-11-21T09:30:00.000Z", usage(9000, 0, 900, 0)]];
+    const turns: [string, string, string, string][] = [
+      [
+        "2026-11-21T10:30:00.000Z",
+        usage(9000, 0, 900, 0),
+        "2026-11-21T08:00:00.000Z",
+        "interrupted",
+      ],
+    ];
     for (const [id, session] of [
       ["id-canary-a", "id-canary-listed"],
       ["id-canary-b", "id-canary-cached"],
@@ -804,6 +811,18 @@ describe("T3 Code's database", () => {
     expect(claudeSessions(result)).toEqual({
       "claude-code t3-code 2026-11-20 ~/code/app main": [1, 0, 0],
       "claude-code t3-code 2026-11-21 ~/code/app main": [1, 0, 0],
+    });
+    expect(turnRows(result)["claude-code t3-code 2026-11-21 ~/code/app main"]).toEqual([
+      2, 2, 2, 18_000_000,
+    ]);
+    expect(
+      Object.fromEntries(
+        Object.entries(hourRows(result)).filter(([key]) => key.startsWith("claude-code ")),
+      ),
+    ).toEqual({
+      "claude-code 2026-11-21 8 main": [0, 2],
+      "claude-code 2026-11-21 9 main": [1, 0],
+      "claude-code 2026-11-21 10 main": [1, 0],
     });
     expect(findCanary(result, [tmp, SECRET, "id-canary", "999999"])).toEqual([]);
   });

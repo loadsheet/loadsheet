@@ -227,7 +227,7 @@ export interface LineBytes {
   slice(start: number, end?: number): string;
 }
 
-/** How a child transcript finds and reads verified names from its parent. */
+/** How a child transcript reads verified names from its parent. Collected names may be cached. */
 export interface TranscriptParent {
   path(child: string): string | undefined;
   readonly markers: readonly [string, ...string[]];
