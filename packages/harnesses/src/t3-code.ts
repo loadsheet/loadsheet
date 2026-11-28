@@ -50,7 +50,9 @@ import {
 } from "./store-facts.ts";
 import {
   claudeCacheFile,
+  openScanCache,
   reduceScanCache,
+  type OpenedScanCache,
   standaloneCacheRows,
   t3ScanCachePath,
 } from "./t3-scan-cache.ts";
@@ -320,8 +322,9 @@ export const t3Code: SqliteStore & { readonly harness: string } = {
     {
       param: "$scanCache",
       path: (place) => t3ScanCachePath(trimSlash(place.home)),
+      open: openScanCache,
       read: (document, native) =>
-        reduceScanCache(document, {
+        reduceScanCache(document as OpenedScanCache, {
           provider: "claude",
           file: claudeCacheFile,
           native,

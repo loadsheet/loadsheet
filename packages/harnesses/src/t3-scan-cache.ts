@@ -25,6 +25,14 @@ import type { StoreRow } from "@loadsheet/kit";
 import type { Day } from "@loadsheet/schema";
 import { claudeSessionId } from "./claude-code-machine.ts";
 import { codexSessionId } from "./codex-transcripts.ts";
+import {
+  eachKey,
+  indexScanCache,
+  keyHash,
+  parseRecords,
+  type CacheIndex,
+  type Records,
+} from "./t3-scan-cache-bytes.ts";
 
 /** Daily token totals, hourly request counts, or a conversation start. */
 export interface ScanCacheRow {
@@ -129,9 +137,6 @@ const MINUTE_MS = 60_000;
 /** Claude Code's model for local placeholders that never reached the API; T3 drops them. */
 const SYNTHETIC = "<synthetic>";
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
 const tokens = (value: unknown): number =>
   typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
 
@@ -174,39 +179,59 @@ const merge = (held: Usage, copy: Usage) => {
   held.n = Math.max(held.n, copy.n);
 };
 
-const utcDay = (ms: number): Day => new Date(ms).toISOString().slice(0, 10);
+const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
+
+/** T3 Code's usage cache as `openScanCache` opened it: its bytes and where its parts sit. */
+export interface OpenedScanCache {
+  readonly bytes: Uint8Array;
+  readonly index: CacheIndex;
+}
+
+/**
+ * Opens the cache from its bytes, for kit to run once per scan however many stores read it; throws
+ * where the bytes are not one JSON object.
+ */
+export const openScanCache = (bytes: Uint8Array): OpenedScanCache => ({
+  bytes,
+  index: indexScanCache(bytes),
+});
 
 /** The cache versions whose records this reads. */
 const VERSIONS: readonly unknown[] = [17, 18];
 
 /**
  * The provider's files in T3 Code's usage cache that this scan did not list, as rows per session,
- * file kind, day and model, plus one `start` row per Codex thread or Claude file. A record it cannot read gives no rows;
- * a document of another version or shape throws.
+ * file kind, day and model, plus one `start` row per Codex thread or Claude file. It parses only the
+ * records of the files it counts, one file at a time; of a listed file it reads only the keys the
+ * index holds. A record it cannot read gives no rows; a document of another version or shape throws.
  */
-export const reduceScanCache = (document: unknown, options: ScanCacheOptions): ScanCacheRow[] => {
-  if (!isRecord(document) || !VERSIONS.includes(document.version)) {
-    throw new Error("not a T3 Code usage cache of a known version");
-  }
-  if (!isRecord(document.files) || !Array.isArray(document.models)) {
-    throw new Error("not a T3 Code usage cache");
-  }
-  const { models } = document;
+export const reduceScanCache = (
+  { bytes, index }: OpenedScanCache,
+  options: ScanCacheOptions,
+): ScanCacheRow[] => {
+  const { version, models, entries } = index;
+  if (!VERSIONS.includes(version)) throw new Error("not a T3 Code usage cache of a known version");
+  if (!entries || !Array.isArray(models)) throw new Error("not a T3 Code usage cache");
   const gone: Usage[][] = [];
-  const listed: unknown[][] = [];
-  for (const [path, entry] of Object.entries(document.files)) {
-    if (!isRecord(entry) || entry.p !== options.provider) continue;
-    const file = options.file(path);
+  const listed: Records[] = [];
+  for (const entry of entries) {
+    if (entry.provider !== options.provider) continue;
+    const file = options.file(entry.path);
     if (!file) continue;
-    const rows = [
-      ...(Array.isArray(entry.r) ? entry.r : []),
-      ...(Array.isArray(entry.t) ? entry.t : []),
-    ];
     if (options.native.has(file.id)) {
-      listed.push(rows);
+      if (entry.r) listed.push(entry.r);
+      if (entry.t) listed.push(entry.t);
       continue;
     }
-    const records = rows.flatMap((row) => decode(row, models, file, options.provider) ?? []);
+    const records: Usage[] = [];
+    for (const span of [entry.r, entry.t]) {
+      if (!span) continue;
+      for (const row of parseRecords(bytes, span)) {
+        const record = decode(row, models, file, options.provider);
+        if (record) records.push(record);
+      }
+    }
     if (records.length === 0) continue;
     records.sort((a, b) => a.at - b.at);
     if (options.rewrites) {
@@ -257,40 +282,89 @@ export const reduceScanCache = (document: unknown, options: ScanCacheOptions): S
       else held.set(record.key, record);
     }
   }
-  for (const rows of listed) {
-    for (const row of rows) {
-      const key = Array.isArray(row) ? row[8] : undefined;
-      if (typeof key === "string") held.delete(key);
-    }
+  if (held.size > 0) {
+    const wanted = new Set<number>();
+    for (const key of held.keys()) wanted.add(keyHash(key));
+    const drop = (key: string) => held.delete(key);
+    for (const records of listed) eachKey(bytes, index, records, wanted, drop);
   }
 
-  const sums = new Map<string, Sum>();
-  const hours = new Map<string, Omit<ScanCacheRow, "n"> & { n: number }>();
-  for (const record of [...kept, ...held.values()]) {
-    const { session, subagent, dir } = record.file;
-    const day = utcDay(record.at);
-    const id = JSON.stringify([session, subagent, dir, day, record.model]);
-    let sum = sums.get(id);
+  // Records are summed per file place (session, kind and folder), then UTC day and model; each
+  // part is looked up as a number or a string already hashed, and each day string made once.
+  const days = new Map<number, Day>();
+  const utcDay = (dayNumber: number, ms: number): Day => {
+    let day = days.get(dayNumber);
+    if (day === undefined) {
+      day = new Date(ms).toISOString().slice(0, 10);
+      days.set(dayNumber, day);
+    }
+    return day;
+  };
+  interface FilePlace {
+    readonly sums: Map<number, Map<string, Sum>>;
+    readonly hours: Map<number, Omit<ScanCacheRow, "n"> & { n: number }>;
+  }
+  const byFile = new Map<CacheFile, FilePlace>();
+  const byPlace = new Map<string, FilePlace>();
+  const sums: Sum[] = [];
+  const hours: (Omit<ScanCacheRow, "n"> & { n: number })[] = [];
+  const add = (record: Usage) => {
+    const { file } = record;
+    const { session, subagent, dir } = file;
+    let place = byFile.get(file);
+    if (!place) {
+      const id = JSON.stringify([session, subagent, dir]);
+      place = byPlace.get(id);
+      if (!place) {
+        place = { sums: new Map(), hours: new Map() };
+        byPlace.set(id, place);
+      }
+      byFile.set(file, place);
+    }
+    // Date truncates a fractional time toward zero.
+    const time = Math.trunc(record.at);
+    const dayNumber = Math.floor(time / DAY_MS);
+    const day = utcDay(dayNumber, time);
+    let models = place.sums.get(dayNumber);
+    if (!models) {
+      models = new Map();
+      place.sums.set(dayNumber, models);
+    }
+    let sum = models.get(record.model);
     if (!sum) {
       sum = { s: session, sub: subagent ? 1 : 0, dir, day, model: record.model, ...zero() };
-      sums.set(id, sum);
+      models.set(record.model, sum);
+      sums.push(sum);
     }
-    for (const counter of COUNTERS) sum[counter] += record[counter];
+    sum.u += record.u;
+    sum.c += record.c;
+    sum.w += record.w;
+    sum.w1h += record.w1h;
+    sum.rw += record.rw;
+    sum.o += record.o;
+    sum.r += record.r;
+    sum.n += record.n;
     if (options.hours && record.n > 0) {
-      const hour = new Date(record.at).getUTCHours();
-      const hourKey = JSON.stringify([session, subagent, dir, day, hour]);
-      const existing = hours.get(hourKey);
+      const hour = Math.floor((time - dayNumber * DAY_MS) / HOUR_MS);
+      const existing = place.hours.get(dayNumber * 24 + hour);
       if (existing) existing.n += record.n;
-      else hours.set(hourKey, { s: session, sub: subagent ? 1 : 0, dir, day, hour, n: record.n });
+      else {
+        const row = { s: session, sub: subagent ? 1 : 0, dir, day, hour, n: record.n } as const;
+        place.hours.set(dayNumber * 24 + hour, row);
+        hours.push(row);
+      }
     }
-  }
-  const rows: ScanCacheRow[] = [...sums.values(), ...hours.values()];
+  };
+  for (const record of kept) add(record);
+  for (const record of held.values()) add(record);
+  const rows: ScanCacheRow[] = [...sums, ...hours];
   for (const { file, at } of starts.values()) {
+    const time = Math.trunc(at);
     rows.push({
       s: file.session,
       sub: file.subagent ? 1 : 0,
       dir: file.dir,
-      day: utcDay(at),
+      day: utcDay(Math.floor(time / DAY_MS), time),
       start: 1,
     });
   }

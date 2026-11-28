@@ -887,6 +887,27 @@ describe("T3 Code's database", () => {
     expect(await read(16)).toEqual([[], ["statev2.sqlite"]]);
   });
 
+  it("lists both stores that read a truncated scan cache as unread", async () => {
+    const { db } = await makeT3();
+    db.close();
+    (await makeCodexState()).db.close();
+    await scanCache({
+      [`${home}/.claude/projects/-code-app/id-canary-gone.jsonl`]: {
+        r: [request("2026-11-21T09:00:00.000Z", [5, 0, 0, 5], "id-canary-k1")],
+      },
+    });
+    const path = `${home}/.t3/userdata/usage-scan-cache-v17.json`;
+    const text = await NodeFSP.readFile(path, "utf8");
+    await NodeFSP.writeFile(path, text.slice(0, text.indexOf("id-canary-k1")));
+
+    const result = await scan([claudeCode, codex], sessionStores);
+    expect(claudeRows(result)).toEqual([]);
+    expect(result.coverage.find((row) => row.harness === "claude-code")?.unread).toEqual([
+      "statev2.sqlite",
+    ]);
+    expect(result.coverage.find((row) => row.harness === "codex")?.unread).toEqual(["codex-state"]);
+  });
+
   it.each([false, true])(
     "keeps the main conversation with a cached child (main cached: %s)",
     async (mainCached) => {
