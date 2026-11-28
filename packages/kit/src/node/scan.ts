@@ -470,6 +470,7 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
   const parts: HarnessScan[] = [];
   const hints: ProjectHint[] = [];
   let stored: StoresRead = { unread: new Map(), backfill: new Map() };
+  let reaches = new Map<string, string[] | undefined>();
   try {
     // What is installed for every harness is read at once, beside the listing and the reads: it
     // waits on the disk, and once the stores are being read this thread is seldom free.
@@ -528,8 +529,23 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
     });
     storesRead.catch(() => {});
 
+    // The cache is saved while the stores are read.
+    const saved = reading.then(() =>
+      Promise.all(
+        [...plans.values()].flatMap(({ cache, kept, keptParents }) =>
+          cache ? [cache.save(kept, keptParents)] : [],
+        ),
+      ),
+    );
+    saved.catch(() => {});
     const inventories = await inventoried;
     for (const { projects } of inventories) hints.push(...(projects ?? []));
+    // What removing each Item reaches, across every harness's Items, since one harness's folder
+    // can hold or lead through another's. It is read while the stores are.
+    reaches = reachesOf(
+      inventories.flatMap(({ items }) => items.map((item) => item.path)),
+      place.home,
+    );
 
     stored = await storesRead;
     for (const { harness, installed, items, contextWindow, settings } of inventories) {
@@ -539,9 +555,6 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
         tallies.push(plan.cache.sum(plan.fromCache, window, usage.window));
       if (plan?.cache && plan.fromCacheOld.length)
         tallies.push(plan.cache.sum(plan.fromCacheOld, false, usage.window));
-      // Files no longer listed, deleted or older than the usage window, leave the cache with their
-      // counters.
-      await plan?.cache?.save(plan.kept, plan.keptParents);
       parts.push({
         harness: harness.id,
         installed,
@@ -554,6 +567,9 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
         ...(stored.backfill.has(harness.id) ? { backfill: stored.backfill.get(harness.id) } : {}),
       });
     }
+    // Files no longer listed, deleted or older than the usage window, leave the cache with their
+    // counters.
+    await saved;
     // A store no harness owns gets a row only to say it could not be read. It is not installed,
     // so no sheet is made for it.
     for (const [harness, unread] of stored.unread) {
@@ -570,13 +586,6 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
   } finally {
     await pool?.close();
   }
-
-  // What removing each Item reaches, across every harness's Items, since one harness's folder can
-  // hold or lead through another's.
-  const reaches = reachesOf(
-    parts.flatMap((part) => part.items.map((item) => item.path)),
-    place.home,
-  );
 
   const built = buildScan({
     tool: options.tool,
