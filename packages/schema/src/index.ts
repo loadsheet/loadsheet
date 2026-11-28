@@ -151,13 +151,13 @@ const isCustomSettingsPath = (path: string) =>
 
 /**
  * The Report as it may leave the user's machines in a link through loadsheet.dev: a copy without
- * any line's description, usage project names, or custom settings paths and their exact edits.
+ * line descriptions, usage and backfill metadata, or custom settings paths and their exact edits.
  */
 export const shareableReport = (report: Report): Report => {
   const { usage: _usage, ...rest } = report;
   return {
     ...rest,
-    coverage: report.coverage.map((row) => {
+    coverage: report.coverage.map(({ backfill: _backfill, ...row }) => {
       if (!row.settings || row.settings.settingsPath === DEFAULT_CLAUDE_SETTINGS_PATH) return row;
       const { settingsPath: _settingsPath, ...settings } = row.settings;
       return { ...row, settings };
