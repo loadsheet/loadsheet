@@ -170,10 +170,9 @@ const exists = (path: string) =>
 
 /** Every transcript file under `roots` changed since `sinceMs`, each once. */
 const transcriptFiles = async (roots: readonly string[], sinceMs: number) => {
+  const listed = await Promise.all(roots.map((root) => listTranscriptFiles(root, sinceMs)));
   const files = new Map<string, TranscriptFile>();
-  for (const root of roots) {
-    for (const file of (await listTranscriptFiles(root, sinceMs)).files) files.set(file.path, file);
-  }
+  for (const { files: found } of listed) for (const file of found) files.set(file.path, file);
   return [...files.values()];
 };
 
@@ -249,39 +248,54 @@ const planTranscripts = async (
   harness: string,
   place: Place,
   since: { listMs: number; windowMs: number },
-  options: { tool: string; cacheDir: string | false },
+  options: { tool: string; cacheDir: string | false; concurrency: number },
 ): Promise<TranscriptPlan | undefined> => {
   const format = machine.transcripts;
   // An inventory-only harness: no transcripts to read, and no cache to open for it.
   if (!format || !machine.roots) return undefined;
-  const cache =
+  const [cache, files] = await Promise.all([
     options.cacheDir === false
       ? undefined
-      : await openCache(options.cacheDir, harness, options.tool, format);
-  const files = await transcriptFiles(machine.roots(place), since.listMs);
+      : openCache(options.cacheDir, harness, options.tool, format),
+    transcriptFiles(machine.roots(place), since.listMs),
+  ]);
   const kept = new Map<string, CachedFile>();
   const keptParents = new Map<string, ParentContext>();
+  // Every parent transcript's context, read at once: on a warm run most are a stat that matches
+  // the cache's.
+  const parents = new Map<string, ParentContext>();
+  if (format.parent) {
+    const parent = format.parent;
+    const sources = new Set<string>();
+    for (const file of files) {
+      const source = parent.path(file.path);
+      if (source) sources.add(source);
+    }
+    const contexts = new Map<string, { key?: string; context: ParentContext }>();
+    await eachLimited([...sources], options.concurrency, async (source) => {
+      const key = cache?.key(source);
+      const prior = key === undefined ? undefined : cache?.getParent(key);
+      const context = await readParentContext(source, parent, undefined, prior);
+      contexts.set(source, { ...(key === undefined ? {} : { key }), context });
+    });
+    // In the order the files name them, so the cache is written the same way every run.
+    for (const source of sources) {
+      const { key, context } = contexts.get(source)!;
+      parents.set(source, context);
+      if (key !== undefined && context.stamp !== undefined) keptParents.set(key, context);
+    }
+  }
   const fromCache: CachedFile[] = [];
   const fromCacheOld: CachedFile[] = [];
   const toRead: ToRead[] = [];
   const ids = new Set<string>();
   let cachedBytes = 0;
-  const parents = new Map<string, ParentContext>();
   for (const file of files) {
     const id = machine.sessionId?.(file.path);
     const old = file.mtimeMs < since.windowMs;
     const key = cache?.key(file.path);
     const source = format.parent?.path(file.path);
-    let parentContext = source ? parents.get(source) : undefined;
-    if (source && !parentContext && format.parent) {
-      const parentKey = cache?.key(source);
-      const prior = parentKey === undefined ? undefined : cache?.getParent(parentKey);
-      parentContext = await readParentContext(source, format.parent, undefined, prior);
-      parents.set(source, parentContext);
-      if (parentKey !== undefined && parentContext.stamp !== undefined) {
-        keptParents.set(parentKey, parentContext);
-      }
-    }
+    const parentContext = source ? parents.get(source) : undefined;
     const previous = key === undefined ? undefined : cache?.get(key);
     const cached =
       previous?.position.parentNamesHash === parentContext?.hash ? previous : undefined;
@@ -425,9 +439,9 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
       : scanWindow(now, options.usageDays);
   const since = { listMs: Math.min(sinceMs, usage.sinceMs), windowMs: sinceMs };
 
-  // Started once a listing shows enough to read, and grown by the next, so threads start while
-  // the next harness is listed. Starting them before any listing costs a small first run more
-  // than it saves a large one.
+  // Started once a listing shows enough to read, and grown by each next one, so threads start
+  // while other harnesses are listed. Starting them before any listing costs a small first run
+  // more than it saves a large one.
   let pool: TranscriptPool | undefined;
   let plannedFiles = 0;
   let plannedBytes = 0;
@@ -447,19 +461,29 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
   const hints: ProjectHint[] = [];
   let stored: StoresRead = { unread: new Map(), backfill: new Map() };
   try {
+    const concurrency = options.concurrency ?? 16;
+    // Every harness is listed at once. All settle before any failure is thrown, so no listing
+    // opens the pool after the `finally` below has closed it.
+    const planned = await Promise.allSettled(
+      machines.map(({ harness, machine }) =>
+        planTranscripts(machine, harness.id, place, since, {
+          tool: options.tool,
+          cacheDir,
+          concurrency,
+        }).then((plan) => {
+          if (plan) growPool(plan);
+          return plan;
+        }),
+      ),
+    );
     const plans = new Map<string, TranscriptPlan>();
-    for (const { harness, machine } of machines) {
-      const plan = await planTranscripts(machine, harness.id, place, since, {
-        tool: options.tool,
-        cacheDir,
-      });
-      if (!plan) continue;
-      plans.set(harness.id, plan);
-      growPool(plan);
+    for (const result of planned) {
+      if (result.status === "rejected") throw result.reason;
+      if (result.value) plans.set(result.value.harness, result.value);
     }
     // Every harness's transcripts are read at once, while this thread reads what is installed.
     const reading = readPlans([...plans.values()], {
-      concurrency: options.concurrency ?? 16,
+      concurrency,
       pool,
       place,
       ...(options.onProgress ? { onProgress: options.onProgress } : {}),
