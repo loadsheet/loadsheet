@@ -46,7 +46,6 @@ const TURN_COUNTS = [
   "withSubagents",
 ] as const;
 const HOUR_COUNTS = ["requests", "turns"] as const;
-const TOOL_COUNTS = ["calls"] as const;
 
 const sorted = <T>(cells: Map<string, T>): T[] =>
   [...cells.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, cell]) => cell);
@@ -85,10 +84,30 @@ export const sumUsage = (
   for (const usage of usages) {
     if (!usage) continue;
     sumInto(sessions, usage.sessions, sessionKey, SESSION_COUNTS, keep);
-    sumInto(tokens, usage.tokens, tokenKey, TOKEN_COUNTS, keep);
+    for (const cell of usage.tokens) {
+      if (!keep(cell)) continue;
+      const key = tokenKey(cell);
+      const known = tokens.get(key);
+      if (!known) tokens.set(key, { ...cell });
+      else {
+        for (const count of TOKEN_COUNTS) known[count] += cell[count];
+        if (cell.unsplit) known.unsplit = (known.unsplit ?? 0) + cell.unsplit;
+      }
+    }
     sumInto(turns, usage.turns, turnKey, TURN_COUNTS, keep);
     sumInto(hours, usage.hours, hourKey, HOUR_COUNTS, keep);
-    sumInto(tools, usage.tools, toolKey, TOOL_COUNTS, keep);
+    for (const cell of usage.tools ?? []) {
+      if (!keep(cell)) continue;
+      const key = toolKey(cell);
+      const known = tools.get(key);
+      if (!known) tools.set(key, { ...cell });
+      else {
+        known.calls += cell.calls;
+        if (cell.unattributedMcp) {
+          known.unattributedMcp = (known.unattributedMcp ?? 0) + cell.unattributedMcp;
+        }
+      }
+    }
     for (const cell of usage.limits ?? []) {
       if (!keep(cell)) continue;
       const id = limitKey(cell);

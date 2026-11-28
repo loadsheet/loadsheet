@@ -157,6 +157,14 @@ const cachedFile = (seed: number): CachedFile => ({
       tools: [
         { day: "2026-11-22", harness: "fake", thread: "main", tool: "Bash", calls: seed },
         { day: "2026-11-23", harness: "fake", thread: "main", tool: "mcp:linear", calls: 2 },
+        {
+          day: "2026-11-23",
+          harness: "fake",
+          thread: "main",
+          tool: "other",
+          calls: 3,
+          unattributedMcp: 2,
+        },
       ],
       limits: [
         { day: "2026-11-22", harness: "fake", windowMinutes: 0, reached: seed },
@@ -330,7 +338,7 @@ describe("the scan cache file", () => {
   it("opens empty a file saved in another layout", async () => {
     await (await open()).save(new Map([["one", cachedFile(1)]]));
     const file = await readFile();
-    expect(file.layout).toBe(8);
+    expect(file.layout).toBe(9);
     // Layout 2 kept the document's fields beside its sum.
     await NodeFSP.writeFile(cacheFile(), JSON.stringify({ layout: 2, ...file.doc, sum: file.sum }));
     expect((await open()).get("one")).toBeUndefined();
@@ -338,7 +346,7 @@ describe("the scan cache file", () => {
     await NodeFSP.writeFile(cacheFile(), JSON.stringify(file));
     expect((await open()).get("one")).toEqual(cachedFile(1));
     const text = await NodeFSP.readFile(cacheFile(), "utf8");
-    await NodeFSP.writeFile(cacheFile(), text.replace('"layout":8', '"layout":7'));
+    await NodeFSP.writeFile(cacheFile(), text.replace('"layout":9', '"layout":8'));
     expect((await open()).get("one")).toBeUndefined();
   });
 

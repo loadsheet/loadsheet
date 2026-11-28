@@ -128,10 +128,10 @@ const scan = (machine: string, parts: Partial<Scan> = {}): Scan => ({
   ...parts,
 });
 
-const report = (scans: Scan[], config: Config = {}) => {
+const report = (scans: Scan[], config: Config = {}, usageWindow?: number) => {
   const built = buildReport({
     scans,
-    config: resolveConfig(config),
+    config: { ...resolveConfig(config), ...(usageWindow === undefined ? {} : { usageWindow }) },
     now: NOW,
     tool: "loadsheet@0.0.1",
   });
@@ -930,23 +930,47 @@ describe("heavy-instructions", () => {
 });
 
 describe("idle-mcp", () => {
-  it("does not infer that an MCP server is idle from unattributed Claude Code calls", () => {
-    const result = findingsOf([
-      scan("laptop", {
-        items: [server("docs")],
-        cells: [serverCell("docs", 25)],
-        usage: {
-          sessions: [],
-          tokens: [],
-          tools: [{ day: LAST, harness: "claude-code", thread: "subagent", tool: "other", calls: 1 }],
-        },
-      }),
-    ], "idle-mcp");
-    expect(result.items).toEqual([]);
-    expect(result.skipped).toEqual([
-      { rule: "idle-mcp", harness: "claude-code", reason: "missing-signal", missing: ["mcp"] },
-    ]);
-  });
+  it.each([true, false])(
+    "uses MCP attribution, not the other bucket, to decide coverage (%s)",
+    (unattributed) => {
+      const result = findingsOf(
+        [
+          scan("laptop", {
+            items: [server("docs")],
+            cells: [serverCell("docs", 25)],
+            usage: {
+              sessions: [],
+              tokens: [],
+              tools: [
+                {
+                  day: LAST,
+                  harness: "claude-code",
+                  thread: "subagent",
+                  tool: "other",
+                  calls: 2,
+                  ...(unattributed ? { unattributedMcp: 1 } : {}),
+                },
+              ],
+            },
+          }),
+        ],
+        "idle-mcp",
+      );
+      expect(result.items).toEqual(unattributed ? [] : ["mcp:docs"]);
+      expect(result.skipped).toEqual(
+        unattributed
+          ? [
+              {
+                rule: "idle-mcp",
+                harness: "claude-code",
+                reason: "missing-signal",
+                missing: ["mcp"],
+              },
+            ]
+          : [],
+      );
+    },
+  );
 
   it.each([
     ["fires for a server listed and never called", [serverCell("docs", 25)], ["mcp:docs"]],
@@ -1956,7 +1980,7 @@ describe("buildReport", () => {
     cacheRewrite: n,
   });
 
-  it("sums usage over machines, inside the window, the harnesses and the entrypoints kept", () => {
+  it("sums usage over machines, on every day, in the harnesses and the entrypoints kept", () => {
     const usageOf = (n: number): Scan["usage"] => ({
       sessions: [
         sessionsIn("2026-11-20", "claude-code", "cli", "acme/web", n),
@@ -1976,8 +2000,10 @@ describe("buildReport", () => {
       scan("desk"),
     ];
     const both = report(scans);
+    // A day before the window is usage history too.
     expect(both.usage!.sessions).toEqual(
       [
+        sessionsIn("2026-09-01", "claude-code", "cli", "acme/web", 5),
         sessionsIn("2026-11-20", "claude-code", "cli", "acme/web", 5),
         sessionsIn("2026-11-20", "claude-code", "sdk-ts", "acme/web", 5),
         sessionsIn("2026-11-20", "codex", "cli", "acme/web", 5),
@@ -1990,9 +2016,12 @@ describe("buildReport", () => {
     ]);
 
     const filtered = report(scans, { harnesses: ["claude-code"], via: { exclude: ["sdk-ts"] } });
-    expect(filtered.usage!.sessions).toEqual([
-      { ...sessionsIn("2026-11-20", "claude-code", "cli", "acme/web", 5), compacted: 2 },
-    ]);
+    expect(filtered.usage!.sessions).toEqual(
+      [
+        sessionsIn("2026-09-01", "claude-code", "cli", "acme/web", 5),
+        sessionsIn("2026-11-20", "claude-code", "cli", "acme/web", 5),
+      ].map((cell) => ({ ...cell, compacted: 2 })),
+    );
     expect(filtered.usage!.tokens.map((cell) => [cell.harness, cell.project])).toEqual([
       ["claude-code", "acme/web"],
       ["claude-code", "~/notes"],
@@ -2057,7 +2086,10 @@ describe("buildReport", () => {
       scan("laptop", { usage: usageOf(2, 2000) }),
       scan("server", { usage: usageOf(3, 1000) }),
     ];
-    const both = report(scans).usage!;
+    const history = report(scans).usage!;
+    expect(history.turns?.[0]?.day).toBe("2026-09-01");
+    expect(history.tools?.[0]?.day).toBe("2026-09-01");
+    const both = report(scans, {}, 7).usage!;
     expect(both.sessions).toEqual([]);
     expect(both.turns).toEqual(
       [
@@ -2087,10 +2119,11 @@ describe("buildReport", () => {
       },
     ]);
 
-    const filtered = report(scans, {
-      harnesses: ["claude-code"],
-      via: { exclude: ["sdk-ts"] },
-    }).usage!;
+    const filtered = report(
+      scans,
+      { harnesses: ["claude-code"], via: { include: ["cli"] } },
+      7,
+    ).usage!;
     expect(filtered.turns!.map((cell) => [cell.harness, cell.via])).toEqual([
       ["claude-code", "cli"],
     ]);

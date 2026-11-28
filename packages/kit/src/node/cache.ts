@@ -13,7 +13,7 @@ import { Accumulator } from "../sum.ts";
 import type { ReadPosition } from "./reader.ts";
 
 /** The layout of a cache file; a change here starts every cache cold. */
-const CACHE_LAYOUT = 8;
+const CACHE_LAYOUT = 9;
 
 /** What the cache keeps for one transcript file. */
 export interface CachedFile {
@@ -35,10 +35,14 @@ export interface HarnessCache {
   key(path: string): string;
   get(key: string): CachedFile | undefined;
   /**
-   * The sum of `files`' tallies, keeping only the days inside `window`. Those `get` returned are
-   * summed as the cache file holds them, without building their Tally.
+   * The sum of `files`' tallies, as `sumTallies(tallies, window, usageWindow)` gives it. Those
+   * `get` returned are summed as the cache file holds them, without building their Tally.
    */
-  sum(files: Iterable<CachedFile>, window: readonly [Day, Day]): Tally;
+  sum(
+    files: Iterable<CachedFile>,
+    window: readonly [Day, Day] | false,
+    usageWindow?: readonly [Day, Day],
+  ): Tally;
   /**
    * Writes `files` as the whole cache, atomically; files it leaves out are forgotten. Writes
    * nothing when `files` holds exactly the entries `get` returned from the file on disk.
@@ -54,7 +58,7 @@ export const defaultCacheDir = (place: {
 
 const sha256 = (text: string | Uint8Array) => createHash("sha256").update(text).digest("hex");
 
-// A cache file is `{"layout":8,"sum":"<sha256 of the document's text>","doc":<document>}`, so one
+// A cache file is `{"layout":9,"sum":"<sha256 of the document's text>","doc":<document>}`, so one
 // cut short or changed by anything else opens empty, and checking it hashes the bytes as read.
 const HEAD = `{"layout":${CACHE_LAYOUT},"sum":"`;
 const DOC = '","doc":';
@@ -267,10 +271,11 @@ const retable = (raw: unknown, from: readonly string[], to: StringTable): unknow
 //                  manualCompactions, ...
 //   usageTokens:   day, harness, via, project, thread, model, requests, input, output, reasoning,
 //                  cacheRead, cacheWrite, cacheWrite5m, cacheWrite1h, cacheRewrite, ...
+//                  (no `unsplit`: only session stores count it, and they are never cached)
 //   usageTurns:    day, harness, via, project, thread, turns, interrupted, timed, durationMs,
 //                  toolCalls, withSubagents, ...
 //   usageHours:    day, harness, thread, hour, requests, turns, ...
-//   usageTools:    day, harness, thread, tool, calls, ...
+//   usageTools:    day, harness, thread, tool, calls, unattributedMcp, ...
 //   usageLimits:   day, harness, windowMinutes, reached, usedPercent, at, resetsAt,
 //                  peakUsedPercent, ... with -1 for a reading's value that is absent
 // Within each tuple the strings come first: `refs` is how many.
@@ -297,7 +302,7 @@ const USAGE_TURN_STRIDE = 11;
 const USAGE_TURN_REFS = 5;
 const USAGE_HOUR_STRIDE = 6;
 const USAGE_HOUR_REFS = 3;
-const USAGE_TOOL_STRIDE = 5;
+const USAGE_TOOL_STRIDE = 6;
 const USAGE_TOOL_REFS = 4;
 const USAGE_LIMIT_STRIDE = 8;
 const USAGE_LIMIT_REFS = 2;
@@ -408,6 +413,7 @@ const encodeTally = (tally: Tally, table: StringTable): unknown => {
       table.ref(cell.thread),
       table.ref(cell.tool),
       cell.calls,
+      cell.unattributedMcp ?? 0,
     );
   }
   const usageLimits: number[] = [];
@@ -525,6 +531,7 @@ const checkTally = (raw: unknown, decoder: Decoder): EncodedTally => {
     decoder.thread(flatUsageTools[index + 2]);
     decoder.text(flatUsageTools[index + 3]);
     decoder.count(flatUsageTools[index + 4]);
+    decoder.count(flatUsageTools[index + 5]);
   }
   const flatUsageLimits = decoder.tuples(usageLimits, USAGE_LIMIT_STRIDE);
   for (let index = 0; index < flatUsageLimits.length; index += USAGE_LIMIT_STRIDE) {
@@ -537,7 +544,7 @@ const checkTally = (raw: unknown, decoder: Decoder): EncodedTally => {
   return raw as EncodedTally;
 };
 
-/** Adds an encoded tally's counters inside the sum's window to it, building no Tally. */
+/** Adds an encoded tally's counters inside the sum's windows to it, building no Tally. */
 const addTally = (sum: Accumulator, raw: EncodedTally, strings: readonly string[]): void => {
   const [
     sessions,
@@ -587,7 +594,7 @@ const addTally = (sum: Accumulator, raw: EncodedTally, strings: readonly string[
   }
   for (let index = 0; index < usageSessions.length; index += USAGE_SESSION_STRIDE) {
     const day = strings[usageSessions[index]!]!;
-    if (!sum.keep(day)) continue;
+    if (!sum.keepUsage(day)) continue;
     const at = (offset: number) => usageSessions[index + offset]!;
     const cell = sum.usageSession({
       day,
@@ -603,7 +610,7 @@ const addTally = (sum: Accumulator, raw: EncodedTally, strings: readonly string[
   }
   for (let index = 0; index < usageTokens.length; index += USAGE_TOKEN_STRIDE) {
     const day = strings[usageTokens[index]!]!;
-    if (!sum.keep(day)) continue;
+    if (!sum.keepUsage(day)) continue;
     const at = (offset: number) => usageTokens[index + offset]!;
     const cell = sum.usageTokens({
       day,
@@ -625,7 +632,7 @@ const addTally = (sum: Accumulator, raw: EncodedTally, strings: readonly string[
   }
   for (let index = 0; index < usageTurns.length; index += USAGE_TURN_STRIDE) {
     const day = strings[usageTurns[index]!]!;
-    if (!sum.keep(day)) continue;
+    if (!sum.keepUsage(day)) continue;
     const at = (offset: number) => usageTurns[index + offset]!;
     const cell = sum.usageTurn({
       day,
@@ -643,7 +650,7 @@ const addTally = (sum: Accumulator, raw: EncodedTally, strings: readonly string[
   }
   for (let index = 0; index < usageHours.length; index += USAGE_HOUR_STRIDE) {
     const day = strings[usageHours[index]!]!;
-    if (!sum.keep(day)) continue;
+    if (!sum.keepUsage(day)) continue;
     const at = (offset: number) => usageHours[index + offset]!;
     const cell = sum.usageHour({
       day,
@@ -656,18 +663,22 @@ const addTally = (sum: Accumulator, raw: EncodedTally, strings: readonly string[
   }
   for (let index = 0; index < usageTools.length; index += USAGE_TOOL_STRIDE) {
     const day = strings[usageTools[index]!]!;
-    if (!sum.keep(day)) continue;
+    if (!sum.keepUsage(day)) continue;
     const at = (offset: number) => usageTools[index + offset]!;
-    sum.usageTool({
-      day,
-      harness: strings[at(1)]!,
-      thread: strings[at(2)] as Thread,
-      tool: strings[at(3)]!,
-    }).calls += at(4);
+    sum.addUsageTool(
+      {
+        day,
+        harness: strings[at(1)]!,
+        thread: strings[at(2)] as Thread,
+        tool: strings[at(3)]!,
+      },
+      at(4),
+      at(5),
+    );
   }
   for (let index = 0; index < usageLimits.length; index += USAGE_LIMIT_STRIDE) {
     const day = strings[usageLimits[index]!]!;
-    if (!sum.keep(day)) continue;
+    if (!sum.keepUsage(day)) continue;
     const at = (offset: number) => usageLimits[index + offset]!;
     const usedPercent = ungauge(at(4));
     const readAt = ungauge(at(5));
@@ -766,8 +777,18 @@ interface OpenedFile {
 
 const decodeFile = (raw: unknown, decoder: Decoder): OpenedFile => {
   if (!Array.isArray(raw) || (raw.length !== 9 && raw.length !== 10)) throw new Malformed();
-  const [size, mtimeMs, ctimeMs, hasTail, offset, guardLength, guardHash, state, tally, parentNamesHash] =
-    raw;
+  const [
+    size,
+    mtimeMs,
+    ctimeMs,
+    hasTail,
+    offset,
+    guardLength,
+    guardHash,
+    state,
+    tally,
+    parentNamesHash,
+  ] = raw;
   if (
     parentNamesHash !== undefined &&
     (typeof parentNamesHash !== "string" || !/^[\da-f]{64}$/u.test(parentNamesHash))
@@ -883,8 +904,8 @@ export const openCache = async (
       }
       return entry ?? undefined;
     },
-    sum(files, window) {
-      const sum = new Accumulator(window);
+    sum(files, window, usageWindow) {
+      const sum = new Accumulator(window, usageWindow);
       for (const entry of files) {
         const encoded = held.get(entry)?.tally;
         if (encoded) addTally(sum, encoded, decoder.strings);

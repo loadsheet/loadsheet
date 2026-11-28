@@ -53,7 +53,12 @@ export interface LineFormat<State, Entry> {
    * May mutate `state`. A throw fails the whole read (null), so catch malformed lines inside.
    * `place` is the one the read was given.
    */
-  parse(line: string, state: State, place?: Place, parentNames?: ReadonlySet<string>): readonly Entry[];
+  parse(
+    line: string,
+    state: State,
+    place?: Place,
+    parentNames?: ReadonlySet<string>,
+  ): readonly Entry[];
   readonly parent?: TranscriptParent;
 }
 
@@ -89,6 +94,12 @@ export interface ReadOptions {
   readonly sync?: boolean;
   /** The machine the transcript is on, passed to every `parse`. */
   readonly place?: Place;
+  readonly parentContext?: ParentContext;
+}
+
+export interface ParentContext {
+  readonly names: ReadonlySet<string>;
+  readonly hash: string;
 }
 
 export const GUARD_LENGTH = 64;
@@ -529,27 +540,11 @@ export async function readTranscript<State, Entry>(
   const chunkBytes = options?.chunkBytes ?? CHUNK_BYTES;
   const parent = format.parent;
   const source = parent?.path(path);
-  let names: Set<string> | undefined;
-  let parentNamesHash: string | undefined;
-  if (source && parent) {
-    const collected = new Set<string>();
-    const collector: LineFormat<null, never> = {
-      markers: parent.markers,
-      initial: () => null,
-      parse(line) {
-        parent.collect(line, collected);
-        return [];
-      },
-    };
-    const metadata = await parentTranscript(source);
-    if (metadata && !(await readTranscript(metadata.path, collector, undefined, options))) {
-      collected.clear();
-    }
-    names = collected;
-    parentNamesHash = createHash("sha256")
-      .update(JSON.stringify([...names].sort()))
-      .digest("hex");
-  }
+  const context =
+    options?.parentContext ??
+    (source && parent ? await readParentContext(source, parent, options) : undefined);
+  const names = context?.names;
+  const parentNamesHash = context?.hash;
   const resume = resumeFrom?.parentNamesHash === parentNamesHash ? resumeFrom : undefined;
   const lines = options?.place || names ? placed(format, options?.place, names) : format;
   const result = path.endsWith(".jsonl.zst")
@@ -562,12 +557,37 @@ export async function readTranscript<State, Entry>(
 }
 
 /** The parent's ordinary or compressed transcript, including when it is outside the scan window. */
-export const parentTranscript = async (source: string): Promise<TranscriptFile | undefined> => {
+const parentTranscript = async (source: string): Promise<TranscriptFile | undefined> => {
   for (const path of [source, `${source}.zst`]) {
     const info = await NodeFSP.lstat(path).catch(() => undefined);
-    if (info?.isFile()) return { path, size: info.size, mtimeMs: info.mtimeMs, ctimeMs: info.ctimeMs };
+    if (info?.isFile())
+      return { path, size: info.size, mtimeMs: info.mtimeMs, ctimeMs: info.ctimeMs };
   }
   return undefined;
+};
+
+export const readParentContext = async (
+  source: string,
+  parent: TranscriptParent,
+  options?: ReadOptions,
+): Promise<ParentContext> => {
+  const names = new Set<string>();
+  const collector: LineFormat<null, never> = {
+    markers: parent.markers,
+    initial: () => null,
+    parse(line) {
+      parent.collect(line, names);
+      return [];
+    },
+  };
+  const metadata = await parentTranscript(source);
+  if (metadata && !(await readTranscript(metadata.path, collector, undefined, options))) {
+    names.clear();
+  }
+  const hash = createHash("sha256")
+    .update(JSON.stringify([...names].sort()))
+    .digest("hex");
+  return { names, hash };
 };
 
 const placed = <State, Entry>(

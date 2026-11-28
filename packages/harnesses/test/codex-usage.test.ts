@@ -405,12 +405,20 @@ describe("codex turns, hours, tools and limits", () => {
       call("10:00:03", { name: "search", namespace: "mcp__private" }),
       call("10:00:04", { name: "sleep", namespace: "clock" }),
       call("10:00:05", { name: "sleep", namespace: "private" }),
+      call("10:00:06", { name: "spawn_agent", namespace: "multi_agent_v1" }),
+      call("10:00:07", { name: "spawn_agent", namespace: "collaboration" }),
+      call("10:00:08", { name: "spawn_agent", namespace: "private" }),
+      call("10:00:09", { name: "shell", namespace: "collaboration" }),
     ]);
     expect(ofType(facts, "usage-tool").map((fact) => fact.tool)).toEqual([
       "other",
       "other",
       "other",
       "clock.sleep",
+      "other",
+      "multi_agent_v1.spawn_agent",
+      "collaboration.spawn_agent",
+      "other",
       "other",
     ]);
     expect(findCanary({ facts, state }, ["private"])).toEqual([]);

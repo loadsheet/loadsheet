@@ -275,6 +275,7 @@ describe("Claude Code usage", () => {
       });
       await NodeFSP.writeFile(parent, `${parentLines.join("\n")}\n`);
       await NodeFSP.writeFile(child, `${childLine}\n`);
+      await NodeFSP.writeFile(NodePath.join(subagents, "agent-sibling.jsonl"), `${childLine}\n`);
       const read = await readTranscript(child, claudeTranscripts);
       const facts = read!.records;
       expect(facts.flatMap((fact) => (fact.type === "usage-tool" ? [fact.tool] : []))).toEqual([
@@ -285,7 +286,7 @@ describe("Claude Code usage", () => {
         "mcp:listed__server",
       ]);
       expect(findCanary(read, ["private", "agent-test", "session.jsonl"])).toEqual([]);
-      const scan = () =>
+      const scan = (onProgress?: (progress: { done: number }) => void) =>
         scanMachine({
           harnesses: [claudeCode],
           place: { home: dir, env: {} },
@@ -293,17 +294,28 @@ describe("Claude Code usage", () => {
           days: 2,
           tool: "test",
           cacheDir: NodePath.join(dir, "cache"),
+          ...(onProgress ? { onProgress } : {}),
         });
       const cold = await scan();
       expect(cold.usage?.tools?.map((cell) => cell.tool)).toEqual(["mcp:listed__server", "other"]);
       expect(cold.cells.find((cell) => cell.item === "mcp:listed__server")).toMatchObject({
         sessions: 1,
-        byModel: 1,
+        byModel: 2,
       });
       expect(await scan()).toEqual(cold);
+      await NodeFSP.appendFile(parent, `${line({ type: "progress" })}\n`);
+      const done: number[] = [];
+      expect(await scan((progress) => done.push(progress.done))).toEqual(cold);
+      expect(done).toEqual([2, 3]);
       await NodeFSP.rm(parent);
       const after = await scan();
-      expect(after.usage?.tools?.map(({ tool, calls }) => [tool, calls])).toEqual([["other", 2]]);
+      expect(
+        after.usage?.tools?.map(({ tool, calls, unattributedMcp }) => [
+          tool,
+          calls,
+          unattributedMcp,
+        ]),
+      ).toEqual([["other", 4, 4]]);
       expect(after.cells.some((cell) => cell.item === "mcp:listed__server")).toBe(false);
       const resumed = await readTranscript(child, claudeTranscripts, read!.position);
       expect(resumed!.resumed).toBe(false);
@@ -504,6 +516,14 @@ describe("Claude Code usage", () => {
     expect(project("/home/jo/work/app", null)).toBe("unknown");
     expect(project("/srv/build/app", null)).toBe("/srv/build/app");
     expect(project("C:\\Users\\jo\\app", { home: "C:\\Users\\jo", env: {} })).toBe("~/app");
+    // A folder made by joining the home with its own path is keyed under the home once.
+    expect(project("/home/jo/home/jo/.t3/scratch/a/app")).toBe("~/.t3/scratch/a/app");
+    expect(project("/home/jo/home/jo/home/jo/work")).toBe("~/work");
+    expect(project("/home/jo/home/jo")).toBe("~");
+    expect(project("/home/jo/home/joe/app")).toBe("~/home/joe/app");
+    expect(project("C:\\Users\\jo\\Users\\jo\\app", { home: "C:\\Users\\jo", env: {} })).toBe(
+      "~/app",
+    );
 
     // A later cd does not move the session.
     const moved = parseLines(
@@ -798,17 +818,30 @@ describe("Claude Code turns, hours, tools and limits", () => {
   });
 
   it("buckets identifier-shaped names from unverified tools and MCP servers", () => {
+    const longServer = "s".repeat(62);
     const { facts, state } = parseLines(
       [
         prompt("2026-03-02T10:00:00Z", "Run it"),
+        line({
+          type: "attachment",
+          attachment: { type: "mcp_instructions_delta", addedNames: [longServer] },
+        }),
         reply("a", "2026-03-02T10:00:01Z", [
           use("private.customer-reference"),
           use("mcp__private__read"),
+          use(`mcp__${longServer}__read`),
         ]),
       ],
       jo,
     );
-    expect(ofType(facts, "usage-tool").map((fact) => fact.tool)).toEqual(["other", "other"]);
+    expect(
+      ofType(facts, "usage-tool").map(({ tool, unattributedMcp }) => [tool, unattributedMcp]),
+    ).toEqual([
+      ["other", undefined],
+      ["other", 1],
+      ["other", undefined],
+    ]);
+    expect(ofType(facts, "used").map(({ item }) => item)).toEqual([`mcp:${longServer}`]);
     expect(findCanary({ facts, state }, ["private"])).toEqual([]);
   });
 

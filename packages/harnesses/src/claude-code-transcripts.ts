@@ -969,6 +969,7 @@ export const claudeTranscripts: TranscriptFormat<ClaudeState> = {
           type: "usage-tool",
           day: moment?.day ?? day,
           thread,
+          ...(server === undefined && block.name.startsWith("mcp__") ? { unattributedMcp: 1 } : {}),
           tool: toolName(
             server !== undefined
               ? `mcp:${server}`
