@@ -1,8 +1,8 @@
 // Reads the session stores that are not JSONL transcripts: a SQLite database through node:sqlite,
 // or a folder of per-session JSON files. Nothing is cached: one SELECT bound to the window's start,
 // or a few small files per session changed in the window, costs less than a cache would. A SQLite
-// store's JSON inputs are read whole, once per scan however many stores read one: T3 Code's 100 MB
-// usage cache adds about 470 MB at its peak.
+// store's JSON inputs are read once per scan however many stores read one; an input with `open`,
+// such as T3 Code's 100 MB usage cache, is held as its bytes rather than parsed whole.
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -33,10 +33,10 @@ type Parsed =
   | { readonly failed: true };
 
 /**
- * The JSON inputs one scan's stores read, parsed once per file and shared by every store that
- * reads it, so stores read at once do not each hold a parse.
+ * The JSON inputs one scan's stores read, by file and then by `open` (undefined for `JSON.parse`),
+ * parsed once and shared by every store that reads it, so stores read at once do not each hold one.
  */
-export type InputDocuments = Map<string, Promise<Parsed>>;
+export type InputDocuments = Map<string, Map<StoreInput["open"], Promise<Parsed>>>;
 
 /** A session folder's file larger than this is left out, as a source file past its limit is. */
 const MAX_FOLDER_FILE_BYTES = 8 * 1024 * 1024;
@@ -77,9 +77,11 @@ const newestFile = async ({ dir, pattern }: VersionedFile): Promise<string | und
 const pathOf = async (where: string | VersionedFile): Promise<string | undefined> =>
   typeof where === "string" ? where : newestFile(where);
 
-const parse = async (path: string): Promise<Parsed> => {
+const parse = async (path: string, open: StoreInput["open"]): Promise<Parsed> => {
   try {
-    return { document: JSON.parse(await readFile(path, "utf8")) };
+    return {
+      document: open ? open(await readFile(path)) : JSON.parse(await readFile(path, "utf8")),
+    };
   } catch (error) {
     // Anything else, such as a file past V8's longest string, is a file that is there unread.
     return (error as NodeJS.ErrnoException).code === "ENOENT"
@@ -101,10 +103,15 @@ const inputValue = async (
   try {
     const path = await pathOf(input.path(place));
     if (!path) return [];
-    let parsed = documents.get(path);
+    let opened = documents.get(path);
+    if (!opened) {
+      opened = new Map();
+      documents.set(path, opened);
+    }
+    let parsed = opened.get(input.open);
     if (!parsed) {
-      parsed = parse(path);
-      documents.set(path, parsed);
+      parsed = parse(path, input.open);
+      opened.set(input.open, parsed);
     }
     const result = await parsed;
     if ("missing" in result) return [];
