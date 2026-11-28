@@ -103,7 +103,7 @@ export const usageRange = (usage: Usage | undefined): string | undefined => {
  */
 const BACKFILL_WORDS: Readonly<Record<string, string>> = {
   "statev2.sqlite": "T3 Code, no compactions",
-  "codex-state": "T3 Code or state db, no compactions",
+  "codex-state": "T3 Code or state db, no compactions; state-only sessions have no token counts",
 };
 
 /** Where a harness's older days came from and what they lack, in one clause; empty without any. */
@@ -318,7 +318,10 @@ const settingsBlock = (report: Report, style: Style, used: Set<string>) => {
         const from = backfilled > 0 ? backfilled : value.indexOf(", from ");
         if (HARNESS + LABEL + value.length > WIDTH && from > 0) {
           out.push(`${head}${label.padEnd(LABEL)}${value.slice(0, from)}`);
-          out.push(`${" ".repeat(HARNESS + LABEL)}${style("dim", value.slice(from + 2))}`);
+          const indent = " ".repeat(HARNESS + LABEL);
+          const rest = value.slice(from + 2);
+          const continuations = indent.length + rest.length > WIDTH ? rest.split("; ") : [rest];
+          for (const line of continuations) out.push(`${indent}${style("dim", line)}`);
         } else out.push(`${head}${label.padEnd(LABEL)}${value}`);
       });
     }

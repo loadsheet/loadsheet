@@ -1031,6 +1031,28 @@ it.each([false, true])(
   },
 );
 
+it.each([null, "shared"])("counts copies of a gone Codex rollout once (key: %s)", async (key) => {
+  const at = "2026-11-22T10:00:00.000Z";
+  const rollout = "rollout-2026-11-22T10-00-00-019a0000-0000-7000-8000-00000000bad0.jsonl";
+  const shared = request(at, [60, 30, 0, 9], key, { model: 2 });
+  const repeated = request(at, [6, 3, 0, 1], null, { model: 2 });
+  await scanCache({
+    [`${home}/.codex/archived_sessions/${rollout}.zst`]: { p: "codex", r: [shared, repeated] },
+    [`${home}/.codex/sessions/2026/11/22/${rollout}`]: {
+      p: "codex",
+      r: [shared, repeated, repeated],
+      t: [request("2026-11-23T10:00:00.000Z", [60, 30, 0, 9], null, { model: 2 })],
+    },
+  });
+
+  const result = await scan([codex]);
+  expect(sessionRows(result)).toEqual({ "codex unknown 2026-11-22 unknown main": [1, 0, 0] });
+  expect(unsplitRows(result)).toEqual([
+    "codex unknown 2026-11-22 unknown main gpt-z 3 119 0",
+    "codex unknown 2026-11-23 unknown main gpt-z 1 99 0",
+  ]);
+});
+
 describe("Codex's state database", () => {
   const plain = { source: "vscode", threadSource: null, originator: "T3 Code" };
   const spawned = {

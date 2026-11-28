@@ -115,6 +115,8 @@ interface Usage {
 
 const COUNTERS = ["u", "c", "w", "w1h", "rw", "o", "r", "n"] as const;
 type Counter = (typeof COUNTERS)[number];
+const usageSignature = (record: Usage) =>
+  JSON.stringify([record.at, record.model, ...COUNTERS.map((counter) => record[counter])]);
 const zero = () => ({ u: 0, c: 0, w: 0, w1h: 0, rw: 0, o: 0, r: 0, n: 0 });
 type Sum = Pick<ScanCacheRow, "s" | "sub" | "dir" | "day" | "model"> & Record<Counter, number>;
 
@@ -175,7 +177,7 @@ const VERSIONS: readonly unknown[] = [17, 18];
 
 /**
  * The provider's files in T3 Code's usage cache that this scan did not list, as rows per session,
- * file kind, day and model, plus one `start` row per file. A record it cannot read gives no rows;
+ * file kind, day and model, plus one `start` row per Codex thread or Claude file. A record it cannot read gives no rows;
  * a document of another version or shape throws.
  */
 export const reduceScanCache = (document: unknown, options: ScanCacheOptions): ScanCacheRow[] => {
@@ -223,11 +225,26 @@ export const reduceScanCache = (document: unknown, options: ScanCacheOptions): S
   gone.sort((a, b) => a[0]!.at - b[0]!.at);
   const held = new Map<string, Usage>();
   const kept: Usage[] = [];
-  const starts = new Map<CacheFile, number>();
+  const starts = new Map<CacheFile | string, Usage>();
+  const copiedThreads = new Map<string, Map<string, number>>();
   for (const records of gone) {
-    starts.set(records[0]!.file, records[0]!.at);
+    const first = records[0]!;
+    const id = options.provider === "codex" ? first.file.session : first.file;
+    if (!starts.has(id)) starts.set(id, first);
+    else if (typeof id === "string" && !copiedThreads.has(id)) copiedThreads.set(id, new Map());
+  }
+  for (const records of gone) {
+    const maxOccurrences = copiedThreads.get(records[0]!.file.session);
+    const occurrences = maxOccurrences && new Map<string, number>();
     for (const record of records) {
       if (record.key === undefined) {
+        if (maxOccurrences && occurrences) {
+          const signature = usageSignature(record);
+          const count = (occurrences.get(signature) ?? 0) + 1;
+          occurrences.set(signature, count);
+          if (count <= (maxOccurrences.get(signature) ?? 0)) continue;
+          maxOccurrences.set(signature, count);
+        }
         kept.push(record);
         continue;
       }
@@ -256,7 +273,7 @@ export const reduceScanCache = (document: unknown, options: ScanCacheOptions): S
     for (const counter of COUNTERS) sum[counter] += record[counter];
   }
   const rows: ScanCacheRow[] = [...sums.values()];
-  for (const [file, at] of starts) {
+  for (const { file, at } of starts.values()) {
     rows.push({
       s: file.session,
       sub: file.subagent ? 1 : 0,

@@ -38,7 +38,7 @@ const THREAD = `originator,
   thread_source = 'subagent' AS subagentSource,
   git_origin_url AS remote, cwd`;
 
-// The cache's rows for the threads no listed rollout counts: a `start` row per rollout, which
+// The cache's rows for the threads no listed rollout counts: a `start` row per thread, which
 // counts as a session only for a thread the state database lacks, and token rows per day and
 // model, which take the state database's fields for their thread.
 const QUERY = `WITH cached AS MATERIALIZED (SELECT ${["s", "day", "start", "model", "u", "c", "w", "o", "r", "n"].map(CACHED).join(", ")}

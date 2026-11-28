@@ -231,6 +231,7 @@ describe("renderUsage", () => {
     expect(text).toMatch(
       /auto-compact +Codex's default limit\n {33}older days: T3 Code or state db, no compactions\n/u,
     );
+    expect(text).toContain("state-only sessions have no token counts");
     for (const line of text.split("\n")) expect(line.length).toBeLessThanOrEqual(80);
   });
 
