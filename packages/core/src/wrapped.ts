@@ -1,0 +1,959 @@
+import type {
+  Day,
+  Finding,
+  Report,
+  Sheet,
+  UsageSessionCell,
+  UsageTokenCell,
+} from "@loadsheet/schema";
+import { concerns, fixesFor, harnessName, linesOf, REMOVES, SETTINGS, tally } from "./summary.ts";
+import { NO_REPOSITORY } from "./usage-view.ts";
+
+// The data loadsheet Wrapped tells its story from: the Report's usage, sheets and findings summed
+// into totals, dollars at list prices, days, projects, models, harnesses, skills, the fixes and
+// the hours worked. Counters and names only, never transcript text.
+
+/** A model's list prices in USD per million tokens. */
+export interface ModelPrice {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite5m: number;
+  cacheWrite1h: number;
+  /** The page the prices come from. */
+  source: string;
+  /** What the price leaves out, such as a long-context tier. */
+  note?: string;
+}
+
+/** A price table and when it was read. */
+export interface PriceTable {
+  /** The day the prices were read from their sources. */
+  fetched: Day;
+  unit: "USD per MTok";
+  sources: string[];
+  /** Prices by model id, as the harnesses name the models. */
+  models: Record<string, ModelPrice>;
+}
+
+const ANTHROPIC = "https://platform.claude.com/docs/en/about-claude/pricing";
+const OPENAI = "https://developers.openai.com/api/docs/pricing";
+const anthropic = (
+  input: number,
+  cacheWrite5m: number,
+  cacheWrite1h: number,
+  cacheRead: number,
+  output: number,
+): ModelPrice => ({ input, output, cacheRead, cacheWrite5m, cacheWrite1h, source: ANTHROPIC });
+// OpenAI bills no cache writes, and Codex reports none.
+const openai = (input: number, cacheRead: number, output: number): ModelPrice => ({
+  input,
+  output,
+  cacheRead,
+  cacheWrite5m: input,
+  cacheWrite1h: input,
+  source: OPENAI,
+  note: "short context (<=272K input tokens)",
+});
+
+/** List prices, standard tier, as read on the `fetched` day. Models missing here are left unpriced. */
+export const PRICES: PriceTable = {
+  fetched: "2026-11-28",
+  unit: "USD per MTok",
+  sources: [ANTHROPIC, OPENAI],
+  models: {
+    "claude-fable-5-2": anthropic(8, 10, 16, 0.2, 40),
+    "claude-fable-5-1": anthropic(10, 12.5, 20, 0.25, 50),
+    "claude-opus-5-5": anthropic(4, 5, 8, 0.2, 20),
+    "claude-opus-4-8": anthropic(5, 6.25, 10, 0.5, 25),
+    "claude-sonnet-5-5": anthropic(2, 2.5, 4, 0.1, 10),
+    "claude-haiku-5-5": {
+      ...anthropic(0.1, 0.125, 0.2, 0.01, 0.5),
+      note: "prompts <=100K tokens tier; >100K costs 5x",
+    },
+    "claude-haiku-4-5-20251001": anthropic(1, 1.25, 2, 0.1, 5),
+    "gpt-6.2-astra": openai(8, 0.4, 40),
+    "gpt-6.2-sol": openai(2, 0.1, 10),
+    "gpt-6.1-sol": openai(2, 0.1, 10),
+    "gpt-6.1-terra": openai(1, 0.05, 5),
+    "gpt-6-astra": openai(10, 1, 50),
+    "gpt-6-sol": openai(2, 0.2, 10),
+    "gpt-6-luna": openai(0.1, 0.01, 0.5),
+  },
+};
+
+const CAVEATS = [
+  "List prices, standard tier, global routing, no batch/fast-mode; what the same tokens would cost on the API, not what was paid (subscriptions).",
+  "Long-context tiers (GPT >272K input, Haiku 5.5 >100K) are not applied: cells are aggregates, so $ for those models is a lower bound.",
+  "Models with no Anthropic or OpenAI list price, such as Grok and Gemini, are not priced, and neither are tokens with no input, output or cache split.",
+];
+
+/** Token counters summed over cells. `tokens` is input + output + cache read + cache write + unsplit. */
+export interface WrappedTokens {
+  input: number;
+  output: number;
+  reasoning: number;
+  cacheRead: number;
+  cacheWrite: number;
+  cacheWrite5m: number;
+  cacheWrite1h: number;
+  unsplit: number;
+  requests: number;
+  tokens: number;
+}
+
+export interface WrappedWindow {
+  /** The Report's window. */
+  report: [Day, Day];
+  /** The first and last day each harness has usage on. */
+  perHarness: Record<string, { firstDay: Day; lastDay: Day }>;
+  firstDay: Day;
+  lastDay: Day;
+  /** Days from firstDay to lastDay, both counted. */
+  days: number;
+  /** Days with any usage. */
+  activeDays: number;
+  /** The window the Report was asked for, in days. */
+  requestedDays: number;
+}
+
+export interface WrappedModel {
+  model: string;
+  harnesses: string[];
+  tokens: number;
+  share: number;
+  requests: number;
+  split: Pick<
+    WrappedTokens,
+    "input" | "output" | "cacheRead" | "cacheWrite" | "cacheWrite5m" | "cacheWrite1h"
+  >;
+  priced: boolean;
+  /** Absent when the model has no price. */
+  usd?: number;
+}
+
+export interface WrappedHarness {
+  harness: string;
+  tokens: number;
+  share: number;
+  /** Main conversations. */
+  sessions: number;
+  subagentSessions: number;
+  compactions: number;
+  /** Its priced models' tokens at list prices. */
+  usd: number;
+}
+
+export interface WrappedDay {
+  day: Day;
+  tokens: number;
+  /** Main conversations started that day. */
+  sessions: number;
+  subagentSessions: number;
+  requests: number;
+}
+
+export interface WrappedProject {
+  /** `owner/repo`, or `no repository` for every folder that is none. */
+  project: string;
+  /** Whether the repository is public, when `WrappedOptions.isPublic` says. */
+  public?: boolean;
+  tokens: number;
+  share: number;
+  /** Main conversations. */
+  sessions: number;
+  compactions: number;
+}
+
+export interface WrappedSkill {
+  name: string;
+  harness: string;
+  pack?: string;
+  installed: boolean;
+  managedBy?: string;
+  tokens: number;
+  tokensBasis: "measured" | "estimated";
+  uses: number;
+  byModel: number;
+  byUser: number;
+  lastUsed?: Day;
+  sessionsExposed: number;
+  exposureShare: number;
+}
+
+/** Items and the tokens a chat would save, with that as a share of 200k tokens. */
+export interface WrappedSaving {
+  items: number;
+  tokensPerChat: number;
+  pct200k: number;
+}
+
+export interface WrappedDoctorHarness {
+  harness: string;
+  /** Tokens a chat starts with now; absent when no session reported it. */
+  startsWith?: number;
+  contextWindow: number;
+  startsWithPct200k?: number;
+  /** One row per rule with a fix, the most tokens first. A skill can be in two rows. */
+  breakdown: { rule: string; items: number; tokens: number }[];
+  /** Findings with a fix, each item counted once. */
+  applyFixes: WrappedSaving & { pctOwnWindow: number };
+  /** Findings with no fix: the person's call. */
+  needsYourOk: WrappedSaving;
+  all: WrappedSaving;
+  mainSessions: number;
+  mainRequests: number;
+  /** Its cache-read price, weighted by cache-read tokens over its priced models. */
+  cacheReadUsdPerMTok: number;
+  /** The savings at that price: once per main session, or once per main request. */
+  usd: { applyFixes: number; all: number; applyFixesPerRequest: number; allPerRequest: number };
+}
+
+/** A finding about a harness's settings, with the values its fixes set. */
+export interface WrappedSettingsFix {
+  rule: string;
+  harness: string;
+  evidence: Record<string, number>;
+  set: ({ key: string; value: string | number | boolean } | undefined)[];
+}
+
+export interface WrappedDoctor {
+  perHarness: WrappedDoctorHarness[];
+  total: WrappedDoctorHarness["usd"];
+  settingsFixes: WrappedSettingsFix[];
+}
+
+/** The context a harness's chats would get back from its fixes. */
+export interface WrappedContextBack {
+  tokensPerChat: number;
+  pct200k: number;
+  items: number;
+  removeUnused: { items: number; tokens: number };
+  trimDescriptions: { tokens: number };
+  withYourOk: { tokensPerChat: number; pct200k: number };
+  contextWindow: number;
+  startsWith?: number;
+  mainRequests: number;
+  perRequestTokens: number;
+  perRequestUsd: number;
+  withYourOkPerRequestTokens: number;
+  withYourOkPerRequestUsd: number;
+}
+
+/** A harness's skill figures; never summed across harnesses. */
+export interface WrappedDerivedHarness {
+  /** Skills installed in the harness. */
+  installed: number;
+  /** Of those, the ones never used in it. */
+  neverUsed: { count: number; tokensPerChat: number };
+  /** The median tokens per chat among its installed skills; heavy is strictly above. */
+  heavyThreshold: number;
+  heavyUnused: {
+    count: number;
+    tokensPerChat: number;
+    top: { name: string; tokens: number }[];
+  };
+  topUsedSkills: { name: string; uses: number; tokens: number }[];
+  contextBack: WrappedContextBack;
+}
+
+export interface WrappedDerived {
+  /** The harness with the most tokens among those with a sheet. */
+  headlineHarness?: string;
+  perHarness: Record<string, WrappedDerivedHarness>;
+}
+
+export interface WrappedRhythm {
+  /** Requests per local weekday, Monday first, and local hour. */
+  requests: number[][];
+  /** Local hours with any request, per local day. */
+  activeHoursPerDay: Record<Day, number>;
+}
+
+/** Time at work: gaps of at most 300 seconds between a conversation's requests, added up. */
+export interface WrappedAgentTime {
+  hours: number;
+  mainHours: number;
+  subHours: number;
+  /** `hours` in days of 24 hours. */
+  days: number;
+}
+
+/** A day's top two harnesses and models by tokens, as `[id, tokens]`. */
+export interface WrappedDayMix {
+  h: [string, number][];
+  m: [string, number][];
+}
+
+export interface WrappedData {
+  schema: "loadsheet-wrapped/1";
+  generatedAt: string;
+  tool: string;
+  window: WrappedWindow;
+  totals: WrappedTokens & {
+    sessions: { main: number; subagent: number; all: number };
+    compactions: number;
+    manualCompactions: number;
+    /** Main conversations that compacted at least once. */
+    sessionsCompacted: number;
+  };
+  dollars: {
+    usd: number;
+    pricedTokens: number;
+    unpricedTokens: number;
+    /** Models with no price, left out of `usd`. */
+    unpricedModels: string[];
+    prices: PriceTable;
+    caveats: string[];
+  };
+  perDay: WrappedDay[];
+  busiestDay: { byTokens: WrappedDay; bySessions: WrappedDay };
+  dayMix: Record<Day, WrappedDayMix>;
+  /** The 12 projects with the most tokens. */
+  projects: WrappedProject[];
+  /** Projects with any tokens, every folder that is no repository counted as one. */
+  projectCount: number;
+  models: WrappedModel[];
+  harnesses: WrappedHarness[];
+  skills: WrappedSkill[];
+  doctor: WrappedDoctor;
+  derived: WrappedDerived;
+  /** Absent when no request has a known time. */
+  rhythm?: WrappedRhythm;
+  /** Absent when no request has a known gap. */
+  agentTime?: WrappedAgentTime;
+  /** SVG logos by provider or harness key, painted in currentColor; the page fills them in. */
+  icons?: Record<string, string>;
+  /** Favicons by project, as data URIs; the page fills them in. */
+  favicons?: Record<string, string>;
+}
+
+export interface WrappedOptions {
+  /** The time zone the rhythm is in, as an IANA name; the runtime's own by default. */
+  timeZone?: string;
+  /** Prices to use instead of `PRICES`. */
+  prices?: PriceTable;
+  /** Whether a repository is public; projects get no `public` flag without it. */
+  isPublic?: (project: string) => boolean | undefined;
+  icons?: Record<string, string>;
+  favicons?: Record<string, string>;
+}
+
+const PROJECTS = 12;
+const TOP = 5;
+const BASE = 200_000;
+
+const round = (n: number, digits: number) => {
+  const scale = 10 ** digits;
+  return Math.round(n * scale) / scale;
+};
+const share = (part: number, whole: number) => (whole ? round(part / whole, 4) : 0);
+const pct = (part: number, whole: number) => round((part / whole) * 100, 2);
+
+const totalOf = (cell: UsageTokenCell) =>
+  cell.input + cell.output + cell.cacheRead + cell.cacheWrite + (cell.unsplit ?? 0);
+
+const sumTokens = (cells: UsageTokenCell[]): WrappedTokens => {
+  const out: WrappedTokens = {
+    input: 0,
+    output: 0,
+    reasoning: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+    cacheWrite5m: 0,
+    cacheWrite1h: 0,
+    unsplit: 0,
+    requests: 0,
+    tokens: 0,
+  };
+  for (const cell of cells) {
+    out.input += cell.input;
+    out.output += cell.output;
+    out.reasoning += cell.reasoning;
+    out.cacheRead += cell.cacheRead;
+    out.cacheWrite += cell.cacheWrite;
+    out.cacheWrite5m += cell.cacheWrite5m;
+    out.cacheWrite1h += cell.cacheWrite1h;
+    out.unsplit += cell.unsplit ?? 0;
+    out.requests += cell.requests;
+    out.tokens += totalOf(cell);
+  }
+  return out;
+};
+
+/** A cell's tokens at list prices, unsplit cache writes at the 5-minute rate; undefined with no price. */
+export const cellUsd = (cell: UsageTokenCell, prices: PriceTable = PRICES): number | undefined => {
+  const price = prices.models[cell.model];
+  if (!price) return undefined;
+  const rest = cell.cacheWrite - cell.cacheWrite5m - cell.cacheWrite1h;
+  return (
+    (cell.input * price.input +
+      cell.output * price.output +
+      cell.cacheRead * price.cacheRead +
+      (cell.cacheWrite5m + rest) * price.cacheWrite5m +
+      cell.cacheWrite1h * price.cacheWrite1h) /
+    1e6
+  );
+};
+
+const groupBy = <T>(items: T[], key: (item: T) => string) => {
+  const groups = new Map<string, T[]>();
+  for (const item of items) {
+    const id = key(item);
+    const group = groups.get(id);
+    if (group) group.push(item);
+    else groups.set(id, [item]);
+  }
+  return groups;
+};
+
+const add = (map: Map<string, number>, key: string, n: number) =>
+  map.set(key, (map.get(key) ?? 0) + n);
+
+/** A usage project as Wrapped names it: the repository, else `no repository`. */
+const projectOf = (project: string) =>
+  project.split("/").length === 2 &&
+  project !== "unknown" &&
+  !project.startsWith("~") &&
+  !project.startsWith("/")
+    ? project
+    : NO_REPOSITORY;
+
+const dayCount = (first: Day, last: Day) =>
+  Math.round((Date.parse(`${last}T00:00:00Z`) - Date.parse(`${first}T00:00:00Z`)) / 86_400_000) + 1;
+
+const median = (values: number[]) => {
+  if (!values.length) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[middle]! : (sorted[middle - 1]! + sorted[middle]!) / 2;
+};
+
+/** Items a set of findings would save from a harness's chats, each once at the most any saves. */
+const union = (findings: Finding[], sheet: Sheet) => {
+  const items = new Map<string, number>();
+  for (const finding of findings) {
+    const lines = linesOf(finding, sheet);
+    if (REMOVES.has(finding.rule) && lines.length) {
+      for (const line of lines)
+        items.set(line.item, Math.max(items.get(line.item) ?? 0, line.tokens.value));
+    } else if (finding.item !== undefined) {
+      const saves = finding.savesTokens?.value ?? 0;
+      items.set(finding.item, Math.max(items.get(finding.item) ?? 0, saves));
+    }
+  }
+  return { items: items.size, tokensPerChat: [...items.values()].reduce((a, b) => a + b, 0) };
+};
+
+const saving = (found: { items: number; tokensPerChat: number }): WrappedSaving => ({
+  ...found,
+  pct200k: pct(found.tokensPerChat, BASE),
+});
+
+const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+/** Requests per local weekday and hour, and local hours at work per local day. */
+const rhythmOf = (report: Report, timeZone?: string): WrappedRhythm | undefined => {
+  const hours = report.usage?.hours ?? [];
+  if (!hours.length) return undefined;
+  const format = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    weekday: "short",
+    hour: "2-digit",
+    hourCycle: "h23",
+  });
+  const requests = WEEKDAYS.map(() => Array.from({ length: 24 }, () => 0));
+  const worked = new Map<Day, Set<number>>();
+  for (const cell of hours) {
+    if (cell.requests <= 0) continue;
+    const parts = Object.fromEntries(
+      format
+        .formatToParts(Date.parse(`${cell.day}T${String(cell.hour).padStart(2, "0")}:00:00Z`))
+        .map((part) => [part.type, part.value]),
+    );
+    const weekday = WEEKDAYS.indexOf(parts.weekday!);
+    const hour = Number(parts.hour) % 24;
+    requests[weekday]![hour]! += cell.requests;
+    const day = `${parts.year}-${parts.month}-${parts.day}`;
+    const set = worked.get(day) ?? new Set<number>();
+    set.add(hour);
+    worked.set(day, set);
+  }
+  const activeHoursPerDay: Record<Day, number> = {};
+  for (const day of [...worked.keys()].sort()) activeHoursPerDay[day] = worked.get(day)!.size;
+  return { requests, activeHoursPerDay };
+};
+
+const agentTimeOf = (cells: UsageTokenCell[]): WrappedAgentTime | undefined => {
+  let main = 0;
+  let sub = 0;
+  for (const cell of cells) {
+    if (cell.thread === "main") main += cell.activeSeconds ?? 0;
+    else sub += cell.activeSeconds ?? 0;
+  }
+  if (!main && !sub) return undefined;
+  const hours = Math.round((main + sub) / 3600);
+  return {
+    hours,
+    mainHours: Math.round(main / 3600),
+    subHours: Math.round(sub / 3600),
+    days: round((main + sub) / 86_400, 1),
+  };
+};
+
+/**
+ * The data loadsheet Wrapped reads, from a Report's usage, sheets and findings. Undefined when the
+ * Report has no token usage, as a pack or a shared Report has none.
+ */
+export const wrappedData = (
+  report: Report,
+  options: WrappedOptions = {},
+): WrappedData | undefined => {
+  const tokenCells = report.usage?.tokens ?? [];
+  if (!tokenCells.length) return undefined;
+  const sessionCells: UsageSessionCell[] = report.usage?.sessions ?? [];
+  const prices = options.prices ?? PRICES;
+  const harnessIds = [...new Set([...tokenCells, ...sessionCells].map((c) => c.harness))].sort();
+
+  // Window
+  const allDays = [...tokenCells, ...sessionCells].map((c) => c.day).sort();
+  const perHarness: WrappedWindow["perHarness"] = {};
+  for (const harness of harnessIds) {
+    const days = [...tokenCells, ...sessionCells]
+      .filter((c) => c.harness === harness)
+      .map((c) => c.day)
+      .sort();
+    perHarness[harness] = { firstDay: days[0]!, lastDay: days.at(-1)! };
+  }
+  const window: WrappedWindow = {
+    report: report.window,
+    perHarness,
+    firstDay: allDays[0]!,
+    lastDay: allDays.at(-1)!,
+    days: dayCount(allDays[0]!, allDays.at(-1)!),
+    activeDays: new Set(allDays).size,
+    requestedDays: report.config.window,
+  };
+
+  // Totals
+  const sum = sumTokens(tokenCells);
+  const sessionsOf = (cells: UsageSessionCell[], thread: "main" | "subagent") =>
+    cells.filter((c) => c.thread === thread).reduce((a, c) => a + c.sessions, 0);
+  const main = sessionsOf(sessionCells, "main");
+  const subagent = sessionsOf(sessionCells, "subagent");
+  const totals: WrappedData["totals"] = {
+    ...sum,
+    sessions: { main, subagent, all: main + subagent },
+    compactions: sessionCells.reduce((a, c) => a + c.compactions, 0),
+    manualCompactions: sessionCells.reduce((a, c) => a + c.manualCompactions, 0),
+    sessionsCompacted: sessionCells
+      .filter((c) => c.thread === "main")
+      .reduce((a, c) => a + c.compacted, 0),
+  };
+
+  // Models and dollars
+  const models: WrappedModel[] = [];
+  const unpricedModels: string[] = [];
+  let usd = 0;
+  let unpricedTokens = 0;
+  for (const [model, cells] of groupBy(tokenCells, (c) => c.model)) {
+    const own = sumTokens(cells);
+    const priced = prices.models[model] !== undefined;
+    const modelUsd = priced
+      ? round(
+          cells.reduce((a, c) => a + cellUsd(c, prices)!, 0),
+          2,
+        )
+      : undefined;
+    if (modelUsd === undefined) {
+      unpricedTokens += own.tokens;
+      unpricedModels.push(model);
+    } else {
+      usd += modelUsd;
+      unpricedTokens += own.unsplit;
+    }
+    models.push({
+      model,
+      harnesses: [...new Set(cells.map((c) => c.harness))].sort(),
+      tokens: own.tokens,
+      share: share(own.tokens, sum.tokens),
+      requests: own.requests,
+      split: {
+        input: own.input,
+        output: own.output,
+        cacheRead: own.cacheRead,
+        cacheWrite: own.cacheWrite,
+        cacheWrite5m: own.cacheWrite5m,
+        cacheWrite1h: own.cacheWrite1h,
+      },
+      priced,
+      ...(modelUsd === undefined ? {} : { usd: modelUsd }),
+    });
+  }
+  models.sort((a, b) => b.tokens - a.tokens);
+
+  // Harnesses
+  const harnesses: WrappedHarness[] = harnessIds
+    .map((harness) => {
+      const cells = tokenCells.filter((c) => c.harness === harness);
+      const sessions = sessionCells.filter((c) => c.harness === harness);
+      const tokens = cells.reduce((a, c) => a + totalOf(c), 0);
+      return {
+        harness,
+        tokens,
+        share: share(tokens, sum.tokens),
+        sessions: sessionsOf(sessions, "main"),
+        subagentSessions: sessionsOf(sessions, "subagent"),
+        compactions: sessions.reduce((a, c) => a + c.compactions, 0),
+        usd: round(
+          cells.reduce((a, c) => a + (cellUsd(c, prices) ?? 0), 0),
+          2,
+        ),
+      };
+    })
+    .sort((a, b) => b.tokens - a.tokens);
+
+  // Days
+  const days = new Map<Day, WrappedDay>();
+  const dayOf = (day: Day) => {
+    let entry = days.get(day);
+    if (!entry) {
+      entry = { day, tokens: 0, sessions: 0, subagentSessions: 0, requests: 0 };
+      days.set(day, entry);
+    }
+    return entry;
+  };
+  const mix = new Map<Day, { h: Map<string, number>; m: Map<string, number> }>();
+  for (const cell of tokenCells) {
+    const entry = dayOf(cell.day);
+    const tokens = totalOf(cell);
+    entry.tokens += tokens;
+    entry.requests += cell.requests;
+    let split = mix.get(cell.day);
+    if (!split) {
+      split = { h: new Map(), m: new Map() };
+      mix.set(cell.day, split);
+    }
+    add(split.h, cell.harness, tokens);
+    add(split.m, cell.model, tokens);
+  }
+  for (const cell of sessionCells) {
+    const entry = dayOf(cell.day);
+    if (cell.thread === "main") entry.sessions += cell.sessions;
+    else entry.subagentSessions += cell.sessions;
+  }
+  const perDay = [...days.values()].sort((a, b) => a.day.localeCompare(b.day));
+  const most = (key: "tokens" | "sessions") =>
+    perDay.reduce((best, day) => (day[key] > best[key] ? day : best));
+  const top2 = (map: Map<string, number>) =>
+    [...map].sort((a, b) => b[1] - a[1]).slice(0, 2) as [string, number][];
+  const dayMix: Record<Day, WrappedDayMix> = {};
+  for (const day of perDay) {
+    const split = mix.get(day.day);
+    if (split) dayMix[day.day] = { h: top2(split.h), m: top2(split.m) };
+  }
+
+  // Projects
+  const projectTokens = new Map<string, number>();
+  const projectSessions = new Map<string, number>();
+  const projectCompactions = new Map<string, number>();
+  for (const cell of tokenCells) add(projectTokens, projectOf(cell.project), totalOf(cell));
+  for (const cell of sessionCells) {
+    const project = projectOf(cell.project);
+    if (cell.thread === "main") add(projectSessions, project, cell.sessions);
+    add(projectCompactions, project, cell.compactions);
+  }
+  const projects: WrappedProject[] = [...projectTokens]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, PROJECTS)
+    .map(([project, tokens]) => {
+      const known = project === NO_REPOSITORY ? false : options.isPublic?.(project);
+      return {
+        project,
+        ...(known === undefined ? {} : { public: known }),
+        tokens,
+        share: share(tokens, sum.tokens),
+        sessions: projectSessions.get(project) ?? 0,
+        compactions: projectCompactions.get(project) ?? 0,
+      };
+    });
+
+  // Skills
+  const live = report.sheet.filter((sheet) => sheet.sessions > 0);
+  const skills: WrappedSkill[] = live
+    .flatMap((sheet) =>
+      sheet.lines
+        .filter((line) => line.ref.kind === "skill")
+        .map((line) => ({
+          name: line.ref.name,
+          harness: sheet.harness,
+          ...(line.pack === undefined ? {} : { pack: line.pack }),
+          installed: line.scope !== undefined,
+          ...(line.managedBy === undefined ? {} : { managedBy: line.managedBy }),
+          tokens: line.tokens.value,
+          tokensBasis: line.tokens.basis,
+          uses: line.use.byModel + line.use.byUser,
+          byModel: line.use.byModel,
+          byUser: line.use.byUser,
+          ...(line.use.lastUsed === undefined ? {} : { lastUsed: line.use.lastUsed }),
+          sessionsExposed: line.exposure.sessions,
+          exposureShare: line.exposure.share,
+        })),
+    )
+    .sort((a, b) => b.uses - a.uses || b.tokens - a.tokens);
+
+  // Doctor: the fixes summary.ts lists, each item counted once, priced at the cache-read rate.
+  const mainRequests = new Map<string, number>();
+  const readUsd = new Map<string, number>();
+  const readTokens = new Map<string, number>();
+  for (const cell of tokenCells) {
+    if (cell.thread === "main") add(mainRequests, cell.harness, cell.requests);
+    const price = prices.models[cell.model];
+    if (price) {
+      add(readUsd, cell.harness, cell.cacheRead * price.cacheRead);
+      add(readTokens, cell.harness, cell.cacheRead);
+    }
+  }
+  const perHarnessDoctor: WrappedDoctorHarness[] = live.map((sheet) => {
+    const harness = sheet.harness;
+    const found = report.findings.filter((finding) => concerns(finding, sheet));
+    const fix = found.filter((finding) => fixesFor(finding, harness).length);
+    const ask = found.filter((finding) => !fixesFor(finding, harness).length);
+    const rows = groupBy(fix, (finding) =>
+      finding.rule === "dead-pack" ? "dead-skill" : finding.rule,
+    );
+    const breakdown = [...rows]
+      .map(([rule, findings]) => {
+        const { count, saves } = tally(findings, sheet);
+        return { rule, items: count, tokens: saves };
+      })
+      .filter((row) => row.tokens > 0)
+      .sort((a, b) => b.tokens - a.tokens);
+    const applied = union(fix, sheet);
+    const all = union(found, sheet);
+    const contextWindow = sheet.contextWindow ?? BASE;
+    const read = readTokens.get(harness) ?? 0;
+    const price = read ? readUsd.get(harness)! / read : 0;
+    const sessions = harnesses.find((h) => h.harness === harness)?.sessions ?? 0;
+    const requests = mainRequests.get(harness) ?? 0;
+    const startsWith = sheet.fixedTokens?.value;
+    const dollars = (tokens: number, times: number) => round((tokens * times * price) / 1e6, 2);
+    return {
+      harness,
+      ...(startsWith === undefined
+        ? {}
+        : { startsWith, startsWithPct200k: round((startsWith / BASE) * 100, 1) }),
+      contextWindow,
+      breakdown,
+      applyFixes: { ...saving(applied), pctOwnWindow: pct(applied.tokensPerChat, contextWindow) },
+      needsYourOk: saving(union(ask, sheet)),
+      all: saving(all),
+      mainSessions: sessions,
+      mainRequests: requests,
+      cacheReadUsdPerMTok: round(price, 4),
+      usd: {
+        applyFixes: dollars(applied.tokensPerChat, sessions),
+        all: dollars(all.tokensPerChat, sessions),
+        applyFixesPerRequest: dollars(applied.tokensPerChat, requests),
+        allPerRequest: dollars(all.tokensPerChat, requests),
+      },
+    };
+  });
+  const totalUsd = (key: keyof WrappedDoctorHarness["usd"]) =>
+    round(
+      perHarnessDoctor.reduce((a, h) => a + h.usd[key], 0),
+      2,
+    );
+  const doctor: WrappedDoctor = {
+    perHarness: perHarnessDoctor,
+    total: {
+      applyFixes: totalUsd("applyFixes"),
+      all: totalUsd("all"),
+      applyFixesPerRequest: totalUsd("applyFixesPerRequest"),
+      allPerRequest: totalUsd("allPerRequest"),
+    },
+    settingsFixes: report.findings
+      .filter((finding) => SETTINGS.has(finding.rule) || finding.rule === "invisible-skill")
+      .map((finding) => ({
+        rule: finding.rule,
+        harness: finding.where[0]?.harness ?? "",
+        evidence: finding.evidence,
+        set: finding.fixes.map((fix) => fix.set),
+      })),
+  };
+
+  // Derived: per harness, never summed across harnesses.
+  const derivedHarness: Record<string, WrappedDerivedHarness> = {};
+  for (const doc of perHarnessDoctor) {
+    const own = skills.filter((skill) => skill.harness === doc.harness && skill.installed);
+    const never = own.filter((skill) => skill.uses === 0);
+    const threshold = median(own.map((skill) => skill.tokens));
+    const heavy = never
+      .filter((skill) => skill.tokens > threshold)
+      .sort((a, b) => b.tokens - a.tokens || a.name.localeCompare(b.name));
+    const dead = doc.breakdown.find((row) => row.rule === "dead-skill") ?? { items: 0, tokens: 0 };
+    const tokensOf = (list: WrappedSkill[]) => list.reduce((a, skill) => a + skill.tokens, 0);
+    derivedHarness[doc.harness] = {
+      installed: own.length,
+      neverUsed: { count: never.length, tokensPerChat: tokensOf(never) },
+      heavyThreshold: threshold,
+      heavyUnused: {
+        count: heavy.length,
+        tokensPerChat: tokensOf(heavy),
+        top: heavy.slice(0, TOP).map(({ name, tokens }) => ({ name, tokens })),
+      },
+      topUsedSkills: [...own]
+        .sort((a, b) => b.uses - a.uses || a.name.localeCompare(b.name))
+        .slice(0, TOP)
+        .map(({ name, uses, tokens }) => ({ name, uses, tokens })),
+      contextBack: {
+        tokensPerChat: doc.applyFixes.tokensPerChat,
+        pct200k: doc.applyFixes.pct200k,
+        items: doc.applyFixes.items,
+        removeUnused: { items: dead.items, tokens: dead.tokens },
+        trimDescriptions: { tokens: doc.applyFixes.tokensPerChat - dead.tokens },
+        withYourOk: { tokensPerChat: doc.all.tokensPerChat, pct200k: doc.all.pct200k },
+        contextWindow: doc.contextWindow,
+        ...(doc.startsWith === undefined ? {} : { startsWith: doc.startsWith }),
+        mainRequests: doc.mainRequests,
+        perRequestTokens: doc.applyFixes.tokensPerChat * doc.mainRequests,
+        perRequestUsd: doc.usd.applyFixesPerRequest,
+        withYourOkPerRequestTokens: doc.all.tokensPerChat * doc.mainRequests,
+        withYourOkPerRequestUsd: doc.usd.allPerRequest,
+      },
+    };
+  }
+  const tokensByHarness = (harness: string) =>
+    harnesses.find((h) => h.harness === harness)?.tokens ?? 0;
+  const headlineHarness = Object.keys(derivedHarness).reduce<string | undefined>(
+    (best, harness) =>
+      best === undefined || tokensByHarness(harness) > tokensByHarness(best) ? harness : best,
+    undefined,
+  );
+
+  const rhythm = rhythmOf(report, options.timeZone);
+  const agentTime = agentTimeOf(tokenCells);
+  return {
+    schema: "loadsheet-wrapped/1",
+    generatedAt: report.generatedAt,
+    tool: report.tool,
+    window,
+    totals,
+    dollars: {
+      usd: round(usd, 2),
+      pricedTokens: sum.tokens - unpricedTokens,
+      unpricedTokens,
+      unpricedModels: unpricedModels.sort(),
+      prices,
+      caveats: CAVEATS,
+    },
+    perDay,
+    busiestDay: { byTokens: most("tokens"), bySessions: most("sessions") },
+    dayMix,
+    projects,
+    projectCount: projectTokens.size,
+    models,
+    harnesses,
+    skills,
+    doctor,
+    derived: {
+      ...(headlineHarness === undefined ? {} : { headlineHarness }),
+      perHarness: derivedHarness,
+    },
+    ...(rhythm ? { rhythm } : {}),
+    ...(agentTime ? { agentTime } : {}),
+    ...(options.icons ? { icons: options.icons } : {}),
+    ...(options.favicons ? { favicons: options.favicons } : {}),
+  };
+};
+
+/** What a shared card calls a project that is not known to be public. */
+export const PRIVATE_PROJECT = "private project";
+
+/**
+ * Wrapped data to share outside the machine: every project not known to be public renamed
+ * `private project`, wherever its name appears, and only public projects' favicons kept.
+ */
+export const shareableWrapped = (data: WrappedData): WrappedData => {
+  const hidden = data.projects
+    .filter((project) => project.public !== true && project.project !== NO_REPOSITORY)
+    .map((project) => project.project)
+    .sort((a, b) => b.length - a.length);
+  const shown = new Set(data.projects.filter((p) => p.public === true).map((p) => p.project));
+  const copy: WrappedData = {
+    ...data,
+    projects: data.projects.map((project) =>
+      project.public === true || project.project === NO_REPOSITORY
+        ? project
+        : { ...project, project: PRIVATE_PROJECT },
+    ),
+    ...(data.favicons
+      ? {
+          favicons: Object.fromEntries(
+            Object.entries(data.favicons).filter(([project]) => shown.has(project)),
+          ),
+        }
+      : {}),
+  };
+  let json = JSON.stringify(copy);
+  for (const name of hidden) json = json.split(name).join(PRIVATE_PROJECT);
+  return JSON.parse(json) as WrappedData;
+};
+
+/** One fix the Wrapped doctor lists, with the tokens per chat it saves when it saves any. */
+export interface WrappedFix {
+  kind: "hide-unused" | "shorten-descriptions" | "fit-list" | "keep-year";
+  count?: number;
+  saves?: number;
+}
+
+/** The headline harness's fixes, the biggest saving first, then its settings. */
+export const wrappedFixes = (
+  data: WrappedData,
+  harness = data.derived.headlineHarness,
+): WrappedFix[] => {
+  const back = harness ? data.derived.perHarness[harness]?.contextBack : undefined;
+  if (!harness || !back) return [];
+  const rows: WrappedFix[] = [];
+  const remove = back.removeUnused;
+  const trim = Math.max(0, back.items - remove.items);
+  if (remove.items) rows.push({ kind: "hide-unused", count: remove.items, saves: remove.tokens });
+  if (back.trimDescriptions.tokens && trim)
+    rows.push({ kind: "shorten-descriptions", count: trim, saves: back.trimDescriptions.tokens });
+  rows.sort((a, b) => (b.saves ?? 0) - (a.saves ?? 0));
+  const settings = data.doctor.settingsFixes.filter((fix) => fix.harness === harness);
+  const invisible = settings.filter((fix) => fix.rule === "invisible-skill").length;
+  if (invisible) rows.push({ kind: "fit-list", count: invisible });
+  if (settings.some((fix) => fix.rule === "short-history")) rows.push({ kind: "keep-year" });
+  return rows;
+};
+
+/** Tokens as the Wrapped page writes them: `6.7k`, `1.2M`, `120B`. */
+const short = (n: number) =>
+  n >= 1e9
+    ? `${(n / 1e9).toFixed(n >= 1e11 ? 0 : 1).replace(/\.0$/u, "")}B`
+    : n >= 1e6
+      ? `${(n / 1e6).toFixed(1).replace(/\.0$/u, "")}M`
+      : n >= 1000
+        ? `${(n / 1000).toFixed(n >= 1e5 ? 0 : 1).replace(/\.0$/u, "")}k`
+        : String(Math.round(n));
+
+const FIX_TITLE: Record<WrappedFix["kind"], (count: number) => string> = {
+  "hide-unused": (n) => `Hide ${n} unused skills`,
+  "shorten-descriptions": (n) => `Shorten ${n} long descriptions`,
+  "fit-list": (n) => `Fit ${n} skills cut from the list`,
+  "keep-year": () => "Keep chats for a year",
+};
+
+/** The prompt the doctor's button copies: one line per fix, for the person's agent to apply. */
+export const fixPrompt = (data: WrappedData, harness = data.derived.headlineHarness): string =>
+  [
+    `Apply these loadsheet fixes to my ${harnessName(harness ?? "")} setup. Run \`npx loadsheet --json\` to get the exact edits.`,
+    ...wrappedFixes(data, harness).map(
+      (fix) =>
+        `- ${FIX_TITLE[fix.kind](fix.count ?? 0)}${fix.saves ? ` (saves ${short(fix.saves)} tokens per chat)` : ""}`,
+    ),
+  ].join("\n");
