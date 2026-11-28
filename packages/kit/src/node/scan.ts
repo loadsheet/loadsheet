@@ -129,23 +129,33 @@ const MAX_SOURCE_FILE_BYTES = 64 * 1024 * 1024;
 
 /** A harness's sources as one Files; a source that is missing or unreadable is left out. */
 const sourceFiles = async (sources: readonly string[], home: string): Promise<Files> => {
-  const readers = new Map<string, () => Promise<string | undefined>>();
-  for (const source of sources) {
-    const info = await stat(source).catch(() => undefined);
-    const key = homeKey(source, home);
-    if (info?.isDirectory()) {
-      const files = await dirFiles(source).catch(() => undefined);
-      for (const path of files?.paths ?? []) {
-        readers.set(`${key}/${path}`, () => files!.text(path).catch(() => undefined));
+  // Every source is looked at once, and their files are keyed in the sources' order.
+  const found = await Promise.all(
+    sources.map(async (source): Promise<[string, () => Promise<string | undefined>][]> => {
+      const info = await stat(source).catch(() => undefined);
+      const key = homeKey(source, home);
+      if (info?.isDirectory()) {
+        const files = await dirFiles(source).catch(() => undefined);
+        return (files?.paths ?? []).map((path) => [
+          `${key}/${path}`,
+          () => files!.text(path).catch(() => undefined),
+        ]);
       }
-    } else if (info?.isFile()) {
-      readers.set(key, async () =>
-        info.size > MAX_SOURCE_FILE_BYTES
-          ? undefined
-          : readFile(source, "utf8").catch(() => undefined),
-      );
-    }
-  }
+      if (info?.isFile()) {
+        return [
+          [
+            key,
+            async () =>
+              info.size > MAX_SOURCE_FILE_BYTES
+                ? undefined
+                : readFile(source, "utf8").catch(() => undefined),
+          ],
+        ];
+      }
+      return [];
+    }),
+  );
+  const readers = new Map(found.flat());
   return { paths: [...readers.keys()].sort(), text: async (path) => readers.get(path)?.() };
 };
 
@@ -461,6 +471,29 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
   const hints: ProjectHint[] = [];
   let stored: StoresRead = { unread: new Map(), backfill: new Map() };
   try {
+    // What is installed for every harness is read at once, beside the listing and the reads: it
+    // waits on the disk, and once the stores are being read this thread is seldom free.
+    const inventoried = Promise.all(
+      machines.map(async ({ harness, machine }) => {
+        const installed = await exists(machine.home(place));
+        // An inventory-only harness that is not installed claims nothing, though it would find
+        // skills in a folder it shares with others, such as `~/.agents/skills`.
+        const files =
+          installed || machine.transcripts
+            ? await sourceFiles(machine.sources(place), place.home)
+            : undefined;
+        const [items, contextWindow, settings, projects] = files
+          ? await Promise.all([
+              machine.inventory(files, place),
+              machine.contextWindow?.(files),
+              machine.settings?.(files, place),
+              machine.projects?.(files, place),
+            ])
+          : [[], undefined, undefined, undefined];
+        return { harness, installed, items, contextWindow, settings, projects };
+      }),
+    );
+    inventoried.catch(() => {});
     const concurrency = options.concurrency ?? 16;
     // Every harness is listed at once. All settle before any failure is thrown, so no listing
     // opens the pool after the `finally` below has closed it.
@@ -495,21 +528,8 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
     });
     storesRead.catch(() => {});
 
-    const inventories = [];
-    for (const { harness, machine } of machines) {
-      const installed = await exists(machine.home(place));
-      // An inventory-only harness that is not installed claims nothing, though it would find
-      // skills in a folder it shares with others, such as `~/.agents/skills`.
-      const files =
-        installed || machine.transcripts
-          ? await sourceFiles(machine.sources(place), place.home)
-          : undefined;
-      const items = files ? await machine.inventory(files, place) : [];
-      const contextWindow = files ? await machine.contextWindow?.(files) : undefined;
-      const settings = files ? await machine.settings?.(files, place) : undefined;
-      if (files) hints.push(...((await machine.projects?.(files, place)) ?? []));
-      inventories.push({ harness, installed, items, contextWindow, settings });
-    }
+    const inventories = await inventoried;
+    for (const { projects } of inventories) hints.push(...(projects ?? []));
 
     stored = await storesRead;
     for (const { harness, installed, items, contextWindow, settings } of inventories) {
