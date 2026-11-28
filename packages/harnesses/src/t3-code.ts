@@ -36,7 +36,12 @@
 import type { Place, SqliteStore, StoreFact, StoreRow } from "@loadsheet/kit";
 import { trimSlash } from "./inventory.ts";
 import { count, modelName, noTokens, projectOfCwd, tokensOf, utcDay } from "./store-facts.ts";
-import { claudeCacheFile, reduceScanCache, t3ScanCachePath } from "./t3-scan-cache.ts";
+import {
+  claudeCacheFile,
+  reduceScanCache,
+  standaloneCacheRows,
+  t3ScanCachePath,
+} from "./t3-scan-cache.ts";
 
 /** The id under which T3 Code's database is listed in a Coverage when it cannot be read. */
 export const T3_CODE = "t3-code";
@@ -89,6 +94,12 @@ LEFT JOIN projection_projects p ON p.project_id = t.project_id
 WHERE pth.provider = '${CLAUDE}' AND ${NATIVE_ID} IS NOT NULL
   AND ${NATIVE_ID} NOT IN (SELECT value FROM json_each($native))),
 gone AS MATERIALIZED (SELECT * FROM claude WHERE id NOT IN (SELECT s FROM cached)),
+gone_sessions AS (SELECT g.*,
+  row_number() OVER (PARTITION BY id ORDER BY created, provider_thread_id) AS first_row,
+  sum((SELECT count(*) FROM orchestration_v2_projection_turn_items ti
+    WHERE ti.thread_id = g.thread_id AND ti.type = 'compaction'
+      AND ti.provider_thread_id = g.provider_thread_id)) OVER (PARTITION BY id) AS compactions
+FROM gone g),
 known AS MATERIALIZED (SELECT c.id, min(c.cwd) AS cwd, max(c.subagent) AS subagent,
   sum((SELECT count(*) FROM orchestration_v2_projection_turn_items ti
     WHERE ti.thread_id = c.thread_id AND ti.type = 'compaction'
@@ -142,11 +153,9 @@ CROSS JOIN orchestration_v2_projection_provider_turns pt ON pt.provider_thread_i
 WHERE coalesce(pt.completed_at, pt.started_at) >= $since
 UNION ALL
 SELECT 'thread', g.provider, g.created, g.model, g.cwd, g.subagent, NULL, NULL, NULL, NULL, NULL,
-  (SELECT count(*) FROM orchestration_v2_projection_turn_items ti
-    WHERE ti.thread_id = g.thread_id AND ti.type = 'compaction'
-      AND ti.provider_thread_id = g.provider_thread_id), NULL, NULL, NULL, 1
-FROM gone g
-WHERE g.created >= $since
+  g.compactions, NULL, NULL, NULL, 1
+FROM gone_sessions g
+WHERE g.first_row = 1 AND g.created >= $since
 UNION ALL
 SELECT CASE WHEN start THEN 'thread' ELSE 'cached' END, '${CLAUDE}', day, model, cwd, subagent,
   u, c, w, o, r, CASE WHEN start AND NOT sub THEN compactions END, w1h, rw, n, t3
@@ -238,6 +247,10 @@ export const t3Code: SqliteStore & { readonly harness: string } = {
           native,
           rewrites: true,
         }),
+      fallback: (value, place, sinceMs) =>
+        standaloneCacheRows(value, sinceMs).flatMap((row) =>
+          rowFacts({ ...row, provider: CLAUDE }, place),
+        ),
     },
   ],
   query: QUERY,

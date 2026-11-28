@@ -21,6 +21,7 @@
 // it: copies keep each counter's maximum, in the first copy's file. A key a listed transcript
 // also holds counts there, so its copies here are dropped. The rows hold session ids and the
 // project folder's name, so they are bound into a store's query and never reach a Fact.
+import type { StoreRow } from "@loadsheet/kit";
 import type { Day } from "@loadsheet/schema";
 import { claudeSessionId } from "./claude-code-machine.ts";
 import { codexSessionId } from "./codex-transcripts.ts";
@@ -51,6 +52,28 @@ export interface ScanCacheRow {
   /** Requests. */
   readonly n?: number;
 }
+
+/** The cache rows without any enrichment from a companion database. */
+export const standaloneCacheRows = (value: unknown, sinceMs: number): StoreRow[] => {
+  if (!Array.isArray(value)) return [];
+  const since = new Date(sinceMs).toISOString().slice(0, 10);
+  return (value as ScanCacheRow[])
+    .filter(({ day }) => day >= since)
+    .map((row) => ({
+      kind: row.start ? "thread" : "cached",
+      at: row.day,
+      subagent: row.sub,
+      model: row.model ?? null,
+      input: row.u ?? null,
+      cacheRead: row.c ?? null,
+      cacheWrite: row.w ?? null,
+      cacheWrite1h: row.w1h ?? null,
+      cacheRewrite: row.rw ?? null,
+      output: row.o ?? null,
+      reasoning: row.r ?? null,
+      requests: row.n ?? null,
+    }));
+};
 
 /** Where a file's records go: its session, whether it is a subagent's, and its project folder. */
 export interface CacheFile {

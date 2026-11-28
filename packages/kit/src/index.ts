@@ -232,6 +232,8 @@ export interface StoreInput {
    * `[]` and lists the store as unread.
    */
   read(document: unknown, native: ReadonlySet<string>): unknown;
+  /** Facts available from the reduced input alone when the database cannot supply rows. */
+  fallback?(value: unknown, place: Place, sinceMs: number): StoreFact[];
 }
 
 /** One row of a store's SELECT, by column name. */
@@ -258,7 +260,7 @@ export interface SqliteStore {
   readonly since: "ms" | "iso";
   /**
    * The harness whose sessions the store also holds copies of. kit binds `$native` to the ids
-   * (`MachineReader.sessionId`) of that harness's transcript files this scan listed, so the query
+   * (`MachineReader.sessionId`) of that harness's transcripts this scan read, so the query
    * can skip the sessions those files count. The ids stay in memory and in the query.
    */
   readonly native?: string;

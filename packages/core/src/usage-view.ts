@@ -98,8 +98,8 @@ export const usageRange = (usage: Usage | undefined): string | undefined => {
 
 /**
  * Where a store that backfills a harness's gone sessions read them, and what they lack, by store
- * name: neither T3 Code's usage cache nor Codex's state database records compactions, and the state
- * database keeps one token total per thread the cache doesn't have.
+ * name: neither T3 Code's usage cache nor Codex's state database records compactions, and
+ * Codex's state database gives session metadata but no attributable token usage.
  */
 const BACKFILL_WORDS: Readonly<Record<string, string>> = {
   "statev2.sqlite": "T3 Code, no compactions",

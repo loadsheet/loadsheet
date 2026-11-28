@@ -507,6 +507,16 @@ describe("T3 Code's database", () => {
       ref("id-canary-gone-1", "2026-11-21T09:00:00.000Z"),
     );
     item("id-canary-i4", "id-canary-c1", "compaction", "{}");
+    add(
+      "id-canary-compatible",
+      "claudeAgent",
+      "2026-11-22T08:00:00.000Z",
+      claude,
+      "id-canary-p1",
+      [["2026-11-22T09:45:00.000Z", usage(100, 0, 10, 0)]],
+      ref("id-canary-gone-1", "2026-11-22T08:00:00.000Z"),
+    );
+    item("id-canary-i5-compatible", "id-canary-compatible", "compaction", "{}");
     // Its transcript is listed below: the transcript counts it, not T3.
     add(
       "id-canary-c2",
@@ -559,7 +569,7 @@ describe("T3 Code's database", () => {
       },
       {
         key: "claude-code t3-code 2026-11-22 ~/code/app main claude-x",
-        counts: [1, 100, 20, 0, 300, 0],
+        counts: [2, 200, 30, 0, 300, 0],
       },
       {
         key: "claude-code t3-code 2026-11-22 ~/code/app main unknown",
@@ -574,7 +584,7 @@ describe("T3 Code's database", () => {
     expect(
       Object.fromEntries(Object.entries(sessions).filter(([key]) => key.startsWith("claude-code"))),
     ).toEqual({
-      "claude-code t3-code 2026-11-21 ~/code/app main": [1, 1, 1],
+      "claude-code t3-code 2026-11-21 ~/code/app main": [1, 2, 1],
       "claude-code t3-code 2026-11-22 ~/code/app main": [1, 0, 0],
       "claude-code t3-code 2026-11-22 ~/code/app subagent": [1, 0, 0],
     });
@@ -974,6 +984,53 @@ const unsplitRows = (result: Scan) =>
       `${cell.harness} ${cell.via} ${cell.day} ${cell.project} ${cell.thread} ${cell.model} ${cell.requests} ${cell.input + cell.output + cell.cacheRead + cell.cacheWrite} ${cell.unsplit ?? 0}`,
   );
 
+it.each([false, true])(
+  "recovers T3 cache usage with companion databases unread: %s",
+  async (corrupt) => {
+    const at = "2026-11-22T10:00:00.000Z";
+    const native = "019a0000-0000-7000-8000-00000000c0de";
+    const damaged = "019a0000-0000-7000-8000-00000000bad0";
+    const rollout = (id: string) => `rollout-2026-11-22T10-00-00-${id}.jsonl`;
+    await codexRollout(native, at);
+    await write(`${home}/.codex/archived_sessions/${rollout(damaged)}.zst`, "bad archive");
+    await scanCache({
+      [`${home}/.claude/projects/-code-app/id-canary-gone.jsonl`]: {
+        r: [request(at, [60, 30, 0, 9], null)],
+      },
+      [`${home}/.codex/archived_sessions/${rollout(damaged)}`]: {
+        p: "codex",
+        r: [request(at, [60, 30, 0, 9], null, { model: 2 })],
+      },
+      [`${home}/.codex/sessions/2026/11/22/${rollout(native)}`]: {
+        p: "codex",
+        r: [request(at, [90, 90, 0, 9], null, { model: 2 })],
+      },
+    });
+    if (corrupt) {
+      await write(`${home}/.t3/userdata/statev2.sqlite`, "bad database");
+      await write(`${home}/.codex/state_5.sqlite`, "bad database");
+    }
+
+    const result = await scan([claudeCode, codex], sessionStores);
+    expect(unsplitRows(result)).toEqual([
+      "claude-code unknown 2026-11-22 unknown main claude-x 1 99 0",
+      "codex codex_cli_rs 2026-11-22 ~/code/app main unknown 1 110 0",
+      "codex unknown 2026-11-22 unknown main gpt-z 1 99 0",
+    ]);
+    expect(sessionRows(result)).toEqual({
+      "claude-code unknown 2026-11-22 unknown main": [1, 0, 0],
+      "codex codex_cli_rs 2026-11-22 ~/code/app main": [1, 0, 0],
+      "codex unknown 2026-11-22 unknown main": [1, 0, 0],
+    });
+    expect(result.coverage.find((row) => row.harness === "claude-code")?.unread).toEqual(
+      corrupt ? ["statev2.sqlite"] : undefined,
+    );
+    expect(result.coverage.find((row) => row.harness === "codex")?.unread).toEqual(
+      corrupt ? ["codex-state"] : undefined,
+    );
+  },
+);
+
 describe("Codex's state database", () => {
   const plain = { source: "vscode", threadSource: null, originator: "T3 Code" };
   const spawned = {
@@ -984,7 +1041,7 @@ describe("Codex's state database", () => {
     originator: "codex_exec",
   };
 
-  it("counts a thread whose rollout is gone as unsplit on its created day, with originator as via", async () => {
+  it("counts state-only sessions without attributing their token snapshots as spend", async () => {
     const { db, row } = await makeCodexState();
     row("id-canary-gone-1", IN, plain, 5000, "git@github.com:acme/app.git");
     row("id-canary-gone-2", new Date("2026-11-21T23:59:00.000Z"), spawned, 700, null);
@@ -1002,10 +1059,7 @@ describe("Codex's state database", () => {
 
     expect(parseScan(result)).toEqual(result);
     expect(result.sessions).toEqual([]);
-    expect(unsplitRows(result)).toEqual([
-      "codex codex_exec 2026-11-21 ~/code/app subagent gpt-z 0 0 700",
-      "codex T3 Code 2026-11-22 acme/app main gpt-z 0 0 5000",
-    ]);
+    expect(unsplitRows(result)).toEqual([]);
     expect(sessionRows(result)).toEqual({
       "codex codex_exec 2026-11-21 ~/code/app subagent": [1, 0, 0],
       "codex vscode 2026-11-21 ~/code/app main": [1, 0, 0],
@@ -1026,7 +1080,6 @@ describe("Codex's state database", () => {
 
     expect(parseScan(result)).toEqual(result);
     expect(unsplitRows(result)).toEqual([
-      "codex T3 Code 2026-11-22 ~/code/app main gpt-z 0 0 5000",
       "codex codex_cli_rs 2026-11-22 ~/code/app main unknown 1 110 0",
     ]);
     expect(sessionRows(result)).toEqual({
@@ -1036,7 +1089,7 @@ describe("Codex's state database", () => {
     expect(findCanary(result, [tmp, SECRET, "id-canary", id])).toEqual([]);
   });
 
-  it("splits a gone thread's tokens from T3's scan cache, and takes the rest from the state", async () => {
+  it("takes tokens from T3's scan cache and session metadata from state", async () => {
     const listed = "019a0000-0000-7000-8000-00000000c0de";
     await codexRollout(listed, "2026-11-22T10:00:00.000Z");
     const { db, row } = await makeCodexState();
@@ -1073,7 +1126,6 @@ describe("Codex's state database", () => {
     expect(parseScan(result)).toEqual(result);
     expect(unsplitRows(result)).toEqual([
       "codex unknown 2026-11-21 unknown main gpt-z 1 8 0",
-      "codex T3 Code 2026-11-22 ~/code/app main gpt-z 0 0 700",
       "codex codex_cli_rs 2026-11-22 ~/code/app main unknown 1 110 0",
       "codex codex_exec 2026-11-22 acme/app subagent gpt-z 1 99 0",
       "codex codex_exec 2026-11-23 acme/app subagent gpt-z 2 10 0",
@@ -1089,7 +1141,7 @@ describe("Codex's state database", () => {
 
   it("reads the newest Codex state database", async () => {
     const old = await makeCodexState("state_4.sqlite");
-    old.row("id-canary-stale", IN, plain, 4444, null);
+    old.row("id-canary-stale", new Date("2026-11-21T09:00:00Z"), plain, 4444, null);
     old.db.close();
     const newest = await makeCodexState("state_5.sqlite");
     newest.row("id-canary-gone", IN, plain, 5000, null);
@@ -1099,9 +1151,7 @@ describe("Codex's state database", () => {
 
     const result = await scan([codex]);
 
-    expect(unsplitRows(result)).toEqual([
-      "codex T3 Code 2026-11-22 ~/code/app main gpt-z 0 0 5000",
-    ]);
+    expect(sessionRows(result)).toEqual({ "codex T3 Code 2026-11-22 ~/code/app main": [1, 0, 0] });
     expect(result.coverage.find((row) => row.harness === "codex")?.unread).toBeUndefined();
   });
 

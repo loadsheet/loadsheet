@@ -528,9 +528,10 @@ const sessionsBy = (scan: Awaited<ReturnType<typeof scanMachine>>) =>
   );
 
 describe("stores beside native transcripts", () => {
-  it("a store skips sessions whose transcript is listed", async () => {
+  it("a store skips sessions whose transcript was read or is unchanged in the cache", async () => {
     await makeCopies([LISTED_ID]);
-    const scan = await scanCopies([transcribed]);
+    const cacheDir = `${tmp}/cache`;
+    const scan = await scanCopies([transcribed], cacheDir);
     expect(parseScan(scan)).toEqual(scan);
     expect(sessionsBy(scan)).toEqual({
       "elsewhere driver": 1,
@@ -538,6 +539,7 @@ describe("stores beside native transcripts", () => {
       // The gone session alone: the listed one is its transcript's.
       "transcribed driver": 1,
     });
+    expect(sessionsBy(await scanCopies([transcribed], cacheDir))).toEqual(sessionsBy(scan));
   });
 
   it("a store reads every row when no transcript names it", async () => {

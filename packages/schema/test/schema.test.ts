@@ -283,9 +283,15 @@ describe("parsing", () => {
 
   it("shares a Report without usage, so no project name leaves the user's machines", () => {
     const report = fleet();
+    const backfill = [
+      { store: "codex-state", firstDay: "2026-11-20", lastDay: "2026-11-21", sessions: 2 },
+    ] as const;
+    report.coverage[0]!.backfill = [...backfill];
     expect(report.usage).toBeDefined();
     const shared = shareableReport(report);
     expect("usage" in shared).toBe(false);
+    expect(shared.coverage.some((row) => "backfill" in row)).toBe(false);
+    expect(report.coverage[0]!.backfill).toEqual(backfill);
     expect(JSON.stringify(shared)).not.toContain("acme/web");
     expect(report.usage).toBeDefined();
     expect(validators.get("report.v1.json")!(shared)).toBe(true);

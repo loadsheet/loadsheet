@@ -43,9 +43,9 @@ Usage has no window of its own. The window (`config.window`, `--days`) bounds th
 A harness's transcripts get deleted (Claude Code deletes them after `cleanupPeriodDays`), while other local stores keep a record of the same sessions. A `SqliteStore` that `supplies` a harness fills in that harness's sessions whose transcripts are gone:
 
 - Claude Code: T3 Code's usage cache (`~/.t3/userdata/usage-scan-cache-v<N>.json`, read by `t3-scan-cache.ts` as a store `input`), else T3 Code's turns in `statev2.sqlite`. Store name `statev2.sqlite`. Via `t3-code` when T3 knows the session, else `unknown`.
-- Codex: T3 Code's usage cache when it has the thread, else Codex's state database (`$CODEX_HOME/state_N.sqlite`, the highest `N`, `codex-state.ts`), whose one total per thread counts as `unsplit` on the day the thread was created. Via is the thread's originator; a spawned thread or one with `thread_source` `subagent` is a subagent's.
+- Codex: T3 Code's usage cache supplies tokens. Codex's state database (`$CODEX_HOME/state_N.sqlite`, the highest `N`, `codex-state.ts`) supplies the session count and metadata, not tokens: its snapshot can include inherited history or a context limit. Via is the thread's originator; a spawned thread or one with `thread_source` `subagent` is a subagent's.
 
-A session counts once. The precedence is the harness's own transcript, then T3's usage cache, then T3's turns or Codex's state database. kit binds `$native` to the session ids (`MachineReader.sessionId`) of the native transcript files this scan listed, and the store's query skips them; T3's cache drops a request a listed transcript already counts. The ids stay in memory and in the query, never in a Scan or the cache. A store backfills a harness only when this scan listed that harness's transcripts, since only then does `$native` name every session they count.
+A session counts once. The precedence is a successfully read native transcript (including a valid scan-cache hit), then T3's usage cache, then T3's turns or Codex's state database. T3's usage cache works even without either database, with unknown metadata where needed. kit binds `$native` to the session ids (`MachineReader.sessionId`) of the native transcripts successfully read; the store and T3's cache skip usage those transcripts already count. The ids stay in memory and in the query, never in a Scan or the cache. A store backfills a harness only when this scan attempted to scan its transcripts.
 
 What a store added goes to the harness's `Coverage.backfill`: the store's name, the first and last day it added usage on, and the conversations it added. A supplying store that exists and can't be read goes to `unread` on the harness it supplies too, since that harness's usage is then incomplete. `short-history` ignores days only a store filled in.
 
@@ -101,7 +101,7 @@ graph TD
 
 - Owns the public types and their validation. `parseScan`, `parseReport` and `parseConfig` throw a `SchemaError` that lists each issue with its JSON path.
 - `RULES` and `SIGNALS` list every rule id and every signal. The default rule thresholds live in `DEFAULT_RULES` in `src/index.ts`.
-- `shareableReport` drops descriptions, `usage`, and custom settings paths and their exact edits before a Report goes into a share link.
+- `shareableReport` drops descriptions, `usage`, coverage `backfill`, and custom settings paths and their exact edits before a Report goes into a share link.
 - `orgOf` names the organisation of a usage project, for core and the web alike.
 
 ### `@loadsheet/kit` (`packages/kit`)

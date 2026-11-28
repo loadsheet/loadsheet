@@ -58,9 +58,12 @@ const isFile = (path: string) =>
     () => false,
   );
 
-/** The file with the highest version in the folder; undefined when none matches or it cannot be listed. */
+/** The file with the highest version in the folder; undefined when none matches. */
 const newestFile = async ({ dir, pattern }: VersionedFile): Promise<string | undefined> => {
-  const names = await readdir(dir).catch(() => []);
+  const names = await readdir(dir).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  });
   let newest: { name: string; version: number } | undefined;
   for (const name of names) {
     const version = Number(pattern.exec(name)?.[1]);
@@ -86,27 +89,27 @@ const parse = async (path: string): Promise<Parsed> => {
 };
 
 /**
- * An input's value as bound: its `read` of the parsed file, or `[]` when the file is not there.
- * Undefined when the file cannot be read or parsed, or `read` throws.
+ * An input's reduced value, or `[]` when the file is not there. Undefined when the file
+ * cannot be read or parsed, or `read` throws.
  */
 const inputValue = async (
   input: StoreInput,
   place: Place,
   native: ReadonlySet<string>,
   documents: InputDocuments,
-): Promise<string | undefined> => {
-  const path = await pathOf(input.path(place));
-  if (!path) return "[]";
-  let parsed = documents.get(path);
-  if (!parsed) {
-    parsed = parse(path);
-    documents.set(path, parsed);
-  }
-  const result = await parsed;
-  if ("missing" in result) return "[]";
-  if ("failed" in result) return undefined;
+): Promise<unknown> => {
   try {
-    return JSON.stringify(input.read(result.document, native) ?? []);
+    const path = await pathOf(input.path(place));
+    if (!path) return [];
+    let parsed = documents.get(path);
+    if (!parsed) {
+      parsed = parse(path);
+      documents.set(path, parsed);
+    }
+    const result = await parsed;
+    if ("missing" in result) return [];
+    if ("failed" in result) return undefined;
+    return input.read(result.document, native) ?? [];
   } catch {
     return undefined;
   }
@@ -118,32 +121,22 @@ const inputValue = async (
  * those files. With no WAL, an immutable read avoids creating sidecars. With a WAL but no
  * shared-memory index, neither approach is safe: one omits data and the other can create files.
  */
-const readSqlite = async (
+const querySqlite = async (
+  path: string | undefined,
   store: SqliteStore,
-  place: Place,
-  sinceMs: number,
-  native: readonly string[],
-  documents: InputDocuments,
-): Promise<StoreRead> => {
-  const path = await pathOf(store.path(place));
-  if (!path || !(await isFile(path))) return undefined;
-  const module = await loadSqlite();
-  if (!module) return { unread: true };
-  const live = await isFile(`${path}-wal`);
-  if (live && !(await isFile(`${path}-shm`))) return { unread: true };
-  const uri = `${pathToFileURL(path).href}?${live ? "mode=ro" : "immutable=1"}`;
-  const since = store.since === "ms" ? sinceMs : new Date(sinceMs).toISOString();
-  // node:sqlite refuses a parameter the query does not name, so `$native` is bound only when asked.
-  const params: Record<string, string | number> = { $since: since };
-  if (store.native !== undefined) params.$native = JSON.stringify(native);
-  const ids = new Set(native);
-  // An input that cannot be read binds `[]`, and the store is unread though its query counts.
-  let unread = false;
-  for (const input of store.inputs ?? []) {
-    const value = await inputValue(input, place, ids, documents);
-    if (value === undefined) unread = true;
-    params[input.param] = value ?? "[]";
+  params: Record<string, string | number>,
+): Promise<StoreRow[] | "missing" | "unread"> => {
+  if (!path) return "missing";
+  try {
+    if (!(await stat(path)).isFile()) return "unread";
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? "missing" : "unread";
   }
+  const module = await loadSqlite();
+  if (!module) return "unread";
+  const live = await isFile(`${path}-wal`);
+  if (live && !(await isFile(`${path}-shm`))) return "unread";
+  const uri = `${pathToFileURL(path).href}?${live ? "mode=ro" : "immutable=1"}`;
   let rows: StoreRow[];
   let db: InstanceType<Sqlite["DatabaseSync"]> | undefined;
   try {
@@ -152,14 +145,53 @@ const readSqlite = async (
     rows = db.prepare(store.query).all(params) as StoreRow[];
   } catch {
     // Locked, corrupt, not a database, or a schema the query does not fit.
-    return { unread: true };
+    return "unread";
   } finally {
     try {
       db?.close();
     } catch {}
   }
-  if (!live && (await isFile(`${path}-wal`))) return { unread: true };
-  const facts = store.facts(rows, place);
+  if (!live && (await isFile(`${path}-wal`))) return "unread";
+  return rows;
+};
+
+const readSqlite = async (
+  store: SqliteStore,
+  place: Place,
+  sinceMs: number,
+  native: readonly string[],
+  documents: InputDocuments,
+): Promise<StoreRead> => {
+  const since = store.since === "ms" ? sinceMs : new Date(sinceMs).toISOString();
+  const params: Record<string, string | number> = { $since: since };
+  if (store.native !== undefined) params.$native = JSON.stringify(native);
+  const inputs = store.inputs ?? [];
+  const ids = new Set(native);
+  const values = await Promise.all(inputs.map((input) => inputValue(input, place, ids, documents)));
+  let unread = false;
+  for (const [index, input] of inputs.entries()) {
+    try {
+      const value = JSON.stringify(values[index]);
+      if (value === undefined) unread = true;
+      params[input.param] = value ?? "[]";
+    } catch {
+      unread = true;
+      params[input.param] = "[]";
+    }
+  }
+  const rows = await pathOf(store.path(place)).then(
+    (path) => querySqlite(path, store, params),
+    () => "unread" as const,
+  );
+  if (typeof rows !== "string") {
+    const facts = store.facts(rows, place);
+    return unread ? { facts, unread } : { facts };
+  }
+  unread ||= rows === "unread";
+  const facts = inputs.flatMap(
+    (input, index) => input.fallback?.(values[index], place, sinceMs) ?? [],
+  );
+  if (!facts.length) return unread ? { unread } : undefined;
   return unread ? { facts, unread } : { facts };
 };
 

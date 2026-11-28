@@ -196,6 +196,7 @@ export const workersFor = (
 /** A transcript file the cache does not hold as it is, and the bytes of it to read. */
 interface ToRead {
   readonly file: TranscriptFile;
+  readonly id?: string;
   readonly key?: string;
   readonly resume?: CachedFile;
   readonly bytes: number;
@@ -222,7 +223,7 @@ interface TranscriptPlan {
   readonly fromCacheOld: CachedFile[];
   readonly toRead: ToRead[];
   /**
-   * The native session ids of the files listed, for the stores that skip them. They stay in
+   * The native session ids of successfully read files, for the stores that skip them. They stay in
    * memory: never in a Scan or the cache.
    */
   readonly ids: Set<string>;
@@ -259,7 +260,6 @@ const planTranscripts = async (
   let cachedBytes = 0;
   for (const file of files) {
     const id = machine.sessionId?.(file.path);
-    if (id !== undefined) ids.add(id);
     const old = file.mtimeMs < since.windowMs;
     const key = cache?.key(file.path);
     const cached = key === undefined ? undefined : cache?.get(key);
@@ -268,6 +268,7 @@ const planTranscripts = async (
       cached.mtimeMs === file.mtimeMs &&
       cached.ctimeMs === file.ctimeMs;
     if (cached && unchanged && !cached.hasTail) {
+      if (id !== undefined) ids.add(id);
       kept.set(key!, cached);
       (old ? fromCacheOld : fromCache).push(cached);
       cachedBytes += file.size;
@@ -279,6 +280,7 @@ const planTranscripts = async (
     cachedBytes += from;
     toRead.push({
       file,
+      ...(id === undefined ? {} : { id }),
       bytes: file.size - from,
       old,
       ...(key === undefined ? {} : { key }),
@@ -328,7 +330,7 @@ const readPlans = async (
   options.onProgress?.({ ...progress });
 
   const { pool } = options;
-  const readOne = async ({ plan, file, key, resume, bytes, old }: (typeof reads)[number]) => {
+  const readOne = async ({ plan, file, id, key, resume, bytes, old }: (typeof reads)[number]) => {
     try {
       const job: TranscriptJob = {
         harness: plan.harness,
@@ -338,6 +340,7 @@ const readPlans = async (
       };
       const result = await (pool ? pool.read(job, bytes) : readTranscriptTally(plan.format, job));
       if (result === null) return;
+      if (id !== undefined) plan.ids.add(id);
       const committed =
         result.resumed && resume ? sumTallies([resume.tally, result.fresh]) : result.fresh;
       if (old) plan.tallies.push(usageOnly(committed), usageOnly(result.tail));
@@ -427,11 +430,12 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
       place,
       ...(options.onProgress ? { onProgress: options.onProgress } : {}),
     });
-    reading.catch(() => {});
-    // Read beside the transcripts: a SELECT bound to the usage window's start, or a few small
-    // files per session.
-    const listed = new Map([...plans].map(([harness, plan]) => [harness, plan.ids]));
-    const storesRead = readStores(machines, options.stores ?? [], place, usage, listed);
+    const storesRead = reading.then(async () => {
+      await pool?.close();
+      const native = new Map([...plans].map(([harness, plan]) => [harness, plan.ids]));
+      return readStores(machines, options.stores ?? [], place, usage, native);
+    });
+    storesRead.catch(() => {});
 
     const inventories = [];
     for (const { harness, machine } of machines) {
@@ -449,10 +453,7 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
       inventories.push({ harness, installed, items, contextWindow, settings });
     }
 
-    await reading;
     stored = await storesRead;
-    // Nothing is left to read, so the threads go before the caches are written.
-    await pool?.close();
     for (const { harness, installed, items, contextWindow, settings } of inventories) {
       const plan = plans.get(harness.id);
       const tallies = plan ? plan.tallies : [];
