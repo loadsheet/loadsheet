@@ -1,6 +1,11 @@
 import { isMainThread, parentPort, Worker } from "node:worker_threads";
 import { foldFacts, type Fact, type Place, type Tally, type TranscriptFormat } from "../index.ts";
-import { readTranscript, type ReadOptions, type ReadPosition } from "./reader.ts";
+import {
+  readTranscript,
+  type ParentContext,
+  type ReadOptions,
+  type ReadPosition,
+} from "./reader.ts";
 
 /** One transcript file to read, from `position` when its guard still matches. */
 export interface TranscriptJob {
@@ -9,6 +14,7 @@ export interface TranscriptJob {
   readonly position?: ReadPosition;
   /** The machine the file is on, passed to every `parse`. */
   readonly place?: Place;
+  readonly parentContext?: ParentContext;
 }
 
 /** The counters of one transcript file read from disk. */
@@ -32,7 +38,11 @@ export const readTranscriptTally = async (
   job: TranscriptJob,
   options?: ReadOptions,
 ): Promise<TranscriptRead | null> => {
-  const placed = job.place && !options?.place ? { ...options, place: job.place } : options;
+  const placed = {
+    ...options,
+    ...(job.place && !options?.place ? { place: job.place } : {}),
+    ...(job.parentContext ? { parentContext: job.parentContext } : {}),
+  };
   let read = await readTranscript<unknown, Fact>(job.path, format, job.position, placed);
   if (read === null && job.position) {
     read = await readTranscript<unknown, Fact>(job.path, format, undefined, placed);

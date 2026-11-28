@@ -27,7 +27,12 @@ import { defaultCacheDir, openCache, type CachedFile, type HarnessCache } from "
 import { dirFiles } from "./files.ts";
 import { createProjectResolver } from "./projects.ts";
 import { reachesOf, withReach } from "./reach.ts";
-import { listTranscriptFiles, type TranscriptFile } from "./reader.ts";
+import {
+  listTranscriptFiles,
+  readParentContext,
+  type ParentContext,
+  type TranscriptFile,
+} from "./reader.ts";
 import { readStore, type InputDocuments } from "./stores.ts";
 import {
   openTranscriptPool,
@@ -196,6 +201,7 @@ export const workersFor = (
 /** A transcript file the cache does not hold as it is, and the bytes of it to read. */
 interface ToRead {
   readonly file: TranscriptFile;
+  readonly parentContext?: ParentContext;
   readonly id?: string;
   readonly key?: string;
   readonly resume?: CachedFile;
@@ -218,6 +224,7 @@ interface TranscriptPlan {
   readonly format: TranscriptFormat<unknown>;
   readonly cache: HarnessCache | undefined;
   readonly kept: Map<string, CachedFile>;
+  readonly keptParents: Map<string, ParentContext>;
   /** Files the cache holds unchanged that changed in the window, and those that did not. */
   readonly fromCache: CachedFile[];
   readonly fromCacheOld: CachedFile[];
@@ -253,16 +260,31 @@ const planTranscripts = async (
       : await openCache(options.cacheDir, harness, options.tool, format);
   const files = await transcriptFiles(machine.roots(place), since.listMs);
   const kept = new Map<string, CachedFile>();
+  const keptParents = new Map<string, ParentContext>();
   const fromCache: CachedFile[] = [];
   const fromCacheOld: CachedFile[] = [];
   const toRead: ToRead[] = [];
   const ids = new Set<string>();
   let cachedBytes = 0;
+  const parents = new Map<string, ParentContext>();
   for (const file of files) {
     const id = machine.sessionId?.(file.path);
     const old = file.mtimeMs < since.windowMs;
     const key = cache?.key(file.path);
-    const cached = key === undefined ? undefined : cache?.get(key);
+    const source = format.parent?.path(file.path);
+    let parentContext = source ? parents.get(source) : undefined;
+    if (source && !parentContext && format.parent) {
+      const parentKey = cache?.key(source);
+      const prior = parentKey === undefined ? undefined : cache?.getParent(parentKey);
+      parentContext = await readParentContext(source, format.parent, undefined, prior);
+      parents.set(source, parentContext);
+      if (parentKey !== undefined && parentContext.stamp !== undefined) {
+        keptParents.set(parentKey, parentContext);
+      }
+    }
+    const previous = key === undefined ? undefined : cache?.get(key);
+    const cached =
+      previous?.position.parentNamesHash === parentContext?.hash ? previous : undefined;
     const unchanged =
       cached?.size === file.size &&
       cached.mtimeMs === file.mtimeMs &&
@@ -280,6 +302,7 @@ const planTranscripts = async (
     cachedBytes += from;
     toRead.push({
       file,
+      ...(parentContext ? { parentContext } : {}),
       ...(id === undefined ? {} : { id }),
       bytes: file.size - from,
       old,
@@ -292,6 +315,7 @@ const planTranscripts = async (
     format,
     cache,
     kept,
+    keptParents,
     fromCache,
     fromCacheOld,
     toRead,
@@ -330,12 +354,22 @@ const readPlans = async (
   options.onProgress?.({ ...progress });
 
   const { pool } = options;
-  const readOne = async ({ plan, file, id, key, resume, bytes, old }: (typeof reads)[number]) => {
+  const readOne = async ({
+    plan,
+    file,
+    id,
+    key,
+    resume,
+    bytes,
+    old,
+    parentContext,
+  }: (typeof reads)[number]) => {
     try {
       const job: TranscriptJob = {
         harness: plan.harness,
         path: file.path,
         ...(resume ? { position: resume.position } : {}),
+        ...(parentContext ? { parentContext } : {}),
         place: options.place,
       };
       const result = await (pool ? pool.read(job, bytes) : readTranscriptTally(plan.format, job));
@@ -463,7 +497,7 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
         tallies.push(plan.cache.sum(plan.fromCacheOld, false, usage.window));
       // Files no longer listed, deleted or older than the usage window, leave the cache with their
       // counters.
-      await plan?.cache?.save(plan.kept);
+      await plan?.cache?.save(plan.kept, plan.keptParents);
       parts.push({
         harness: harness.id,
         installed,
@@ -622,9 +656,12 @@ export const resolveProjects = (scan: Scan, hints: readonly ProjectHint[], place
   if (!scan.usage) return scan;
   const resolve = createProjectResolver({ home: place.home, hints });
   const counters = new Accumulator();
+  const { sessions, tokens, turns, ...rest } = scan.usage;
   counters.usage({
-    sessions: scan.usage.sessions.map((cell) => ({ ...cell, project: resolve(cell.project) })),
-    tokens: scan.usage.tokens.map((cell) => ({ ...cell, project: resolve(cell.project) })),
+    ...rest,
+    sessions: sessions.map((cell) => ({ ...cell, project: resolve(cell.project) })),
+    tokens: tokens.map((cell) => ({ ...cell, project: resolve(cell.project) })),
+    ...(turns ? { turns: turns.map((cell) => ({ ...cell, project: resolve(cell.project) })) } : {}),
   });
   const usage = counters.usageResult();
   return usage ? { ...scan, usage } : scan;

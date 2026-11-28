@@ -4,10 +4,19 @@ import { byWaste, defineRule, hitsByItem, sum, tokensOf, whereOf } from "./rule.
 /**
  * An MCP server listed in at least minSessions sessions of a harness and never called there. Its
  * server may be wanted for the rare day it is, so it is for the user to know, with no fix.
+ * Unattributed MCP calls mean we cannot prove that a listed server was never called.
  */
 export const idleMcp = defineRule({
   id: "idle-mcp",
   needs: ["mcp"],
+  blind: (sheet) =>
+    sheet.harness === "claude-code" &&
+    sheet.signals.mcp !== "none" &&
+    sheet.machines.some((machine) =>
+      sheet.usageOn(machine)?.tools?.some((cell) => (cell.unattributedMcp ?? 0) > 0),
+    )
+      ? ["mcp"]
+      : [],
   enough: (sheet, options) => sheet.sessions >= options.minSessions,
   run: ({ sheets, options }) => {
     const hits = hitsByItem(

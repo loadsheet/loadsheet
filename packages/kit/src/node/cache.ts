@@ -10,10 +10,10 @@ import { join } from "node:path";
 import type { Cell, Day, Thread } from "@loadsheet/schema";
 import type { Tally, TranscriptFormat } from "../index.ts";
 import { Accumulator } from "../sum.ts";
-import type { ReadPosition } from "./reader.ts";
+import type { ParentContext, ReadPosition } from "./reader.ts";
 
 /** The layout of a cache file; a change here starts every cache cold. */
-const CACHE_LAYOUT = 5;
+const CACHE_LAYOUT = 9;
 
 /** What the cache keeps for one transcript file. */
 export interface CachedFile {
@@ -34,6 +34,7 @@ export interface HarnessCache {
   /** Hashes a transcript's absolute path into its key. */
   key(path: string): string;
   get(key: string): CachedFile | undefined;
+  getParent(key: string): ParentContext | undefined;
   /**
    * The sum of `files`' tallies, as `sumTallies(tallies, window, usageWindow)` gives it. Those
    * `get` returned are summed as the cache file holds them, without building their Tally.
@@ -45,9 +46,12 @@ export interface HarnessCache {
   ): Tally;
   /**
    * Writes `files` as the whole cache, atomically; files it leaves out are forgotten. Writes
-   * nothing when `files` holds exactly the entries `get` returned from the file on disk.
+   * nothing when the file tallies and parent contexts are unchanged.
    */
-  save(files: ReadonlyMap<string, CachedFile>): Promise<void>;
+  save(
+    files: ReadonlyMap<string, CachedFile>,
+    parents?: ReadonlyMap<string, ParentContext>,
+  ): Promise<void>;
 }
 
 /** Where the cache lives by default: `$XDG_CACHE_HOME/loadsheet`, else `~/.cache/loadsheet`. */
@@ -58,7 +62,7 @@ export const defaultCacheDir = (place: {
 
 const sha256 = (text: string | Uint8Array) => createHash("sha256").update(text).digest("hex");
 
-// A cache file is `{"layout":5,"sum":"<sha256 of the document's text>","doc":<document>}`, so one
+// A cache file is `{"layout":9,"sum":"<sha256 of the document's text>","doc":<document>}`, so one
 // cut short or changed by anything else opens empty, and checking it hashes the bytes as read.
 const HEAD = `{"layout":${CACHE_LAYOUT},"sum":"`;
 const DOC = '","doc":';
@@ -95,6 +99,9 @@ const formatFingerprint = (format: TranscriptFormat<unknown>) => {
       format.initial(),
       format.parse.toString(),
       typeof skip === "function" ? skip.toString() : null,
+      format.parent?.markers,
+      format.parent?.path.toString(),
+      format.parent?.collect.toString(),
     ]),
   );
 };
@@ -174,6 +181,14 @@ class Decoder {
     return value;
   }
 
+  /** A limit reading's value: a finite number of at least 0, or -1 for none. */
+  gauge(value: unknown): number {
+    if (value !== -1 && !(typeof value === "number" && Number.isFinite(value) && value >= 0)) {
+      throw new Malformed();
+    }
+    return value;
+  }
+
   /** `value` as an array whose length is a multiple of `stride`. */
   tuples(value: unknown, stride: number): unknown[] {
     if (!Array.isArray(value) || value.length % stride !== 0) throw new Malformed();
@@ -250,7 +265,8 @@ const retable = (raw: unknown, from: readonly string[], to: StringTable): unknow
   return raw;
 };
 
-// A Tally encodes as [sessions, cells, versions, windows, usageSessions, usageTokens]:
+// A Tally encodes as [sessions, cells, versions, windows, usageSessions, usageTokens, usageTurns,
+// usageHours, usageTools, usageLimits]:
 //   sessions:      day, harness, via, sessions, fixedTokens, measured, ...
 //   cells:         day, harness, via, [item, sessions, bare, chars, byModel, byUser, ...], ...
 //   versions:      harness, day, version, ...
@@ -260,15 +276,44 @@ const retable = (raw: unknown, from: readonly string[], to: StringTable): unknow
 //   usageTokens:   day, harness, via, project, thread, model, requests, input, output, reasoning,
 //                  cacheRead, cacheWrite, cacheWrite5m, cacheWrite1h, cacheRewrite, ...
 //                  (no `unsplit`: only session stores count it, and they are never cached)
+//   usageTurns:    day, harness, via, project, thread, turns, interrupted, timed, durationMs,
+//                  toolCalls, withSubagents, ...
+//   usageHours:    day, harness, thread, hour, requests, turns, ...
+//   usageTools:    day, harness, thread, tool, calls, unattributedMcp, ...
+//   usageLimits:   day, harness, windowMinutes, reached, usedPercent, at, resetsAt,
+//                  peakUsedPercent, ... with -1 for a reading's value that is absent
 // Within each tuple the strings come first: `refs` is how many.
 
 /** An encoded tally, as `checkTally` accepted it. */
-type EncodedTally = [number[], (number | number[])[], number[], number[], number[], number[]];
+type EncodedTally = [
+  number[],
+  (number | number[])[],
+  number[],
+  number[],
+  number[],
+  number[],
+  number[],
+  number[],
+  number[],
+  number[],
+];
 
 const USAGE_SESSION_STRIDE = 9;
 const USAGE_SESSION_REFS = 5;
 const USAGE_TOKEN_STRIDE = 15;
 const USAGE_TOKEN_REFS = 6;
+const USAGE_TURN_STRIDE = 11;
+const USAGE_TURN_REFS = 5;
+const USAGE_HOUR_STRIDE = 6;
+const USAGE_HOUR_REFS = 3;
+const USAGE_TOOL_STRIDE = 6;
+const USAGE_TOOL_REFS = 4;
+const USAGE_LIMIT_STRIDE = 8;
+const USAGE_LIMIT_REFS = 2;
+
+/** A limit reading's optional value as a tuple holds it. */
+const gauge = (value: number | undefined) => value ?? -1;
+const ungauge = (value: number) => (value === -1 ? undefined : value);
 
 const encodeTally = (tally: Tally, table: StringTable): unknown => {
   const sessions: number[] = [];
@@ -336,13 +381,87 @@ const encodeTally = (tally: Tally, table: StringTable): unknown => {
       cell.cacheRewrite,
     );
   }
-  return [sessions, cells, versions, windows, usageSessions, usageTokens];
+  const usage = tally.usage;
+  const usageTurns: number[] = [];
+  for (const cell of usage?.turns ?? []) {
+    usageTurns.push(
+      table.ref(cell.day),
+      table.ref(cell.harness),
+      table.ref(cell.via),
+      table.ref(cell.project),
+      table.ref(cell.thread),
+      cell.turns,
+      cell.interrupted,
+      cell.timed,
+      cell.durationMs,
+      cell.toolCalls,
+      cell.withSubagents,
+    );
+  }
+  const usageHours: number[] = [];
+  for (const cell of usage?.hours ?? []) {
+    usageHours.push(
+      table.ref(cell.day),
+      table.ref(cell.harness),
+      table.ref(cell.thread),
+      cell.hour,
+      cell.requests,
+      cell.turns,
+    );
+  }
+  const usageTools: number[] = [];
+  for (const cell of usage?.tools ?? []) {
+    usageTools.push(
+      table.ref(cell.day),
+      table.ref(cell.harness),
+      table.ref(cell.thread),
+      table.ref(cell.tool),
+      cell.calls,
+      cell.unattributedMcp ?? 0,
+    );
+  }
+  const usageLimits: number[] = [];
+  for (const cell of usage?.limits ?? []) {
+    usageLimits.push(
+      table.ref(cell.day),
+      table.ref(cell.harness),
+      cell.windowMinutes,
+      cell.reached,
+      gauge(cell.usedPercent),
+      gauge(cell.at),
+      gauge(cell.resetsAt),
+      gauge(cell.peakUsedPercent),
+    );
+  }
+  return [
+    sessions,
+    cells,
+    versions,
+    windows,
+    usageSessions,
+    usageTokens,
+    usageTurns,
+    usageHours,
+    usageTools,
+    usageLimits,
+  ];
 };
 
 /** Throws Malformed unless `raw` is an encoded tally. */
 const checkTally = (raw: unknown, decoder: Decoder): EncodedTally => {
-  if (!Array.isArray(raw) || raw.length !== 6) throw new Malformed();
-  const [sessions, groups, versions, windows, usageSessions, usageTokens] = raw as unknown[];
+  if (!Array.isArray(raw) || raw.length !== 10) throw new Malformed();
+  const [
+    sessions,
+    groups,
+    versions,
+    windows,
+    usageSessions,
+    usageTokens,
+    usageTurns,
+    usageHours,
+    usageTools,
+    usageLimits,
+  ] = raw as unknown[];
   const flatSessions = decoder.tuples(sessions, 6);
   for (let index = 0; index < flatSessions.length; index += 6) {
     decoder.day(flatSessions[index]);
@@ -392,12 +511,57 @@ const checkTally = (raw: unknown, decoder: Decoder): EncodedTally => {
     for (let at = USAGE_TOKEN_REFS; at < USAGE_TOKEN_STRIDE; at += 1)
       decoder.count(flatUsageTokens[index + at]);
   }
+  const flatUsageTurns = decoder.tuples(usageTurns, USAGE_TURN_STRIDE);
+  for (let index = 0; index < flatUsageTurns.length; index += USAGE_TURN_STRIDE) {
+    decoder.day(flatUsageTurns[index]);
+    for (let at = 1; at < USAGE_TURN_REFS - 1; at += 1) decoder.text(flatUsageTurns[index + at]);
+    decoder.thread(flatUsageTurns[index + USAGE_TURN_REFS - 1]);
+    for (let at = USAGE_TURN_REFS; at < USAGE_TURN_STRIDE; at += 1)
+      decoder.count(flatUsageTurns[index + at]);
+  }
+  const flatUsageHours = decoder.tuples(usageHours, USAGE_HOUR_STRIDE);
+  for (let index = 0; index < flatUsageHours.length; index += USAGE_HOUR_STRIDE) {
+    decoder.day(flatUsageHours[index]);
+    decoder.text(flatUsageHours[index + 1]);
+    decoder.thread(flatUsageHours[index + 2]);
+    if (decoder.count(flatUsageHours[index + 3]) > 23) throw new Malformed();
+    decoder.count(flatUsageHours[index + 4]);
+    decoder.count(flatUsageHours[index + 5]);
+  }
+  const flatUsageTools = decoder.tuples(usageTools, USAGE_TOOL_STRIDE);
+  for (let index = 0; index < flatUsageTools.length; index += USAGE_TOOL_STRIDE) {
+    decoder.day(flatUsageTools[index]);
+    decoder.text(flatUsageTools[index + 1]);
+    decoder.thread(flatUsageTools[index + 2]);
+    decoder.text(flatUsageTools[index + 3]);
+    decoder.count(flatUsageTools[index + 4]);
+    decoder.count(flatUsageTools[index + 5]);
+  }
+  const flatUsageLimits = decoder.tuples(usageLimits, USAGE_LIMIT_STRIDE);
+  for (let index = 0; index < flatUsageLimits.length; index += USAGE_LIMIT_STRIDE) {
+    decoder.day(flatUsageLimits[index]);
+    decoder.text(flatUsageLimits[index + 1]);
+    decoder.count(flatUsageLimits[index + 2]);
+    decoder.count(flatUsageLimits[index + 3]);
+    for (let at = 4; at < USAGE_LIMIT_STRIDE; at += 1) decoder.gauge(flatUsageLimits[index + at]);
+  }
   return raw as EncodedTally;
 };
 
 /** Adds an encoded tally's counters inside the sum's windows to it, building no Tally. */
 const addTally = (sum: Accumulator, raw: EncodedTally, strings: readonly string[]): void => {
-  const [sessions, groups, versions, windows, usageSessions, usageTokens] = raw;
+  const [
+    sessions,
+    groups,
+    versions,
+    windows,
+    usageSessions,
+    usageTokens,
+    usageTurns,
+    usageHours,
+    usageTools,
+    usageLimits,
+  ] = raw;
   for (let index = 0; index < sessions.length; index += 6) {
     const day = strings[sessions[index]!]!;
     if (!sum.keep(day)) continue;
@@ -470,6 +634,71 @@ const addTally = (sum: Accumulator, raw: EncodedTally, strings: readonly string[
     cell.cacheWrite1h += at(13);
     cell.cacheRewrite += at(14);
   }
+  for (let index = 0; index < usageTurns.length; index += USAGE_TURN_STRIDE) {
+    const day = strings[usageTurns[index]!]!;
+    if (!sum.keepUsage(day)) continue;
+    const at = (offset: number) => usageTurns[index + offset]!;
+    const cell = sum.usageTurn({
+      day,
+      harness: strings[at(1)]!,
+      via: strings[at(2)]!,
+      project: strings[at(3)]!,
+      thread: strings[at(4)] as Thread,
+    });
+    cell.turns += at(5);
+    cell.interrupted += at(6);
+    cell.timed += at(7);
+    cell.durationMs += at(8);
+    cell.toolCalls += at(9);
+    cell.withSubagents += at(10);
+  }
+  for (let index = 0; index < usageHours.length; index += USAGE_HOUR_STRIDE) {
+    const day = strings[usageHours[index]!]!;
+    if (!sum.keepUsage(day)) continue;
+    const at = (offset: number) => usageHours[index + offset]!;
+    const cell = sum.usageHour({
+      day,
+      harness: strings[at(1)]!,
+      thread: strings[at(2)] as Thread,
+      hour: at(3),
+    });
+    cell.requests += at(4);
+    cell.turns += at(5);
+  }
+  for (let index = 0; index < usageTools.length; index += USAGE_TOOL_STRIDE) {
+    const day = strings[usageTools[index]!]!;
+    if (!sum.keepUsage(day)) continue;
+    const at = (offset: number) => usageTools[index + offset]!;
+    sum.addUsageTool(
+      {
+        day,
+        harness: strings[at(1)]!,
+        thread: strings[at(2)] as Thread,
+        tool: strings[at(3)]!,
+      },
+      at(4),
+      at(5),
+    );
+  }
+  for (let index = 0; index < usageLimits.length; index += USAGE_LIMIT_STRIDE) {
+    const day = strings[usageLimits[index]!]!;
+    if (!sum.keepUsage(day)) continue;
+    const at = (offset: number) => usageLimits[index + offset]!;
+    const usedPercent = ungauge(at(4));
+    const readAt = ungauge(at(5));
+    const resetsAt = ungauge(at(6));
+    const peakUsedPercent = ungauge(at(7));
+    sum.usageLimit({
+      day,
+      harness: strings[at(1)]!,
+      windowMinutes: at(2),
+      reached: at(3),
+      ...(usedPercent === undefined ? {} : { usedPercent }),
+      ...(readAt === undefined ? {} : { at: readAt }),
+      ...(resetsAt === undefined ? {} : { resetsAt }),
+      ...(peakUsedPercent === undefined ? {} : { peakUsedPercent }),
+    });
+  }
 };
 
 /** The Tally of an encoded tally. */
@@ -494,7 +723,18 @@ const retableTally = (
   from: readonly string[],
   to: StringTable,
 ): EncodedTally => {
-  const [sessions, groups, versions, windows, usageSessions, usageTokens] = raw;
+  const [
+    sessions,
+    groups,
+    versions,
+    windows,
+    usageSessions,
+    usageTokens,
+    usageTurns,
+    usageHours,
+    usageTools,
+    usageLimits,
+  ] = raw;
   return [
     retableTuples(sessions, 6, 3, from, to),
     groups.map((value, index) =>
@@ -506,11 +746,15 @@ const retableTally = (
     retableTuples(windows, 3, 2, from, to),
     retableTuples(usageSessions, USAGE_SESSION_STRIDE, USAGE_SESSION_REFS, from, to),
     retableTuples(usageTokens, USAGE_TOKEN_STRIDE, USAGE_TOKEN_REFS, from, to),
+    retableTuples(usageTurns, USAGE_TURN_STRIDE, USAGE_TURN_REFS, from, to),
+    retableTuples(usageHours, USAGE_HOUR_STRIDE, USAGE_HOUR_REFS, from, to),
+    retableTuples(usageTools, USAGE_TOOL_STRIDE, USAGE_TOOL_REFS, from, to),
+    retableTuples(usageLimits, USAGE_LIMIT_STRIDE, USAGE_LIMIT_REFS, from, to),
   ];
 };
 
 // A CachedFile encodes as
-// [size, mtimeMs, ctimeMs, hasTail (0 or 1), offset, guardLength, guardHash, state, tally].
+// [size, mtimeMs, ctimeMs, hasTail (0 or 1), offset, guardLength, guardHash, state, tally, parent hash?].
 
 const encodeFile = (file: CachedFile, state: unknown, tally: unknown): unknown[] => {
   const { position } = file;
@@ -524,6 +768,7 @@ const encodeFile = (file: CachedFile, state: unknown, tally: unknown): unknown[]
     position.guardHash,
     state,
     tally,
+    ...(position.parentNamesHash === undefined ? [] : [position.parentNamesHash]),
   ];
 };
 
@@ -535,8 +780,25 @@ interface OpenedFile {
 }
 
 const decodeFile = (raw: unknown, decoder: Decoder): OpenedFile => {
-  if (!Array.isArray(raw) || raw.length !== 9) throw new Malformed();
-  const [size, mtimeMs, ctimeMs, hasTail, offset, guardLength, guardHash, state, tally] = raw;
+  if (!Array.isArray(raw) || (raw.length !== 9 && raw.length !== 10)) throw new Malformed();
+  const [
+    size,
+    mtimeMs,
+    ctimeMs,
+    hasTail,
+    offset,
+    guardLength,
+    guardHash,
+    state,
+    tally,
+    parentNamesHash,
+  ] = raw;
+  if (
+    parentNamesHash !== undefined &&
+    (typeof parentNamesHash !== "string" || !/^[\da-f]{64}$/u.test(parentNamesHash))
+  ) {
+    throw new Malformed();
+  }
   if (typeof mtimeMs !== "number" || typeof ctimeMs !== "number") throw new Malformed();
   if (hasTail !== 0 && hasTail !== 1) throw new Malformed();
   checkValue(state, decoder);
@@ -553,6 +815,7 @@ const decodeFile = (raw: unknown, decoder: Decoder): OpenedFile => {
       offset: decoder.count(offset),
       guardLength: decoder.count(guardLength),
       guardHash: decoder.count(guardHash),
+      ...(parentNamesHash === undefined ? {} : { parentNamesHash }),
       get state() {
         decoded ??= { value: decodeValue(state, strings) };
         return decoded.value;
@@ -571,6 +834,7 @@ interface Document {
   readonly salt: string;
   readonly strings: string[];
   readonly files: Record<string, unknown>;
+  readonly parents?: Record<string, unknown>;
 }
 
 const readDocument = async (
@@ -587,7 +851,8 @@ const readDocument = async (
       typeof stored.salt === "string" &&
       Array.isArray(stored.strings) &&
       stored.strings.every((text) => typeof text === "string") &&
-      isRecord(stored.files)
+      isRecord(stored.files) &&
+      (stored.parents === undefined || isRecord(stored.parents))
     ) {
       return stored as unknown as Document;
     }
@@ -612,6 +877,19 @@ export const openCache = async (
   const fingerprint = formatFingerprint(format);
   const stored = await readDocument(file, tool, fingerprint);
   const entries = new Map(Object.entries(stored?.files ?? {}));
+  const parents = new Map<string, ParentContext>();
+  for (const [key, entry] of Object.entries(stored?.parents ?? {})) {
+    if (!Array.isArray(entry) || entry.length !== 3) continue;
+    const [stamp, hash, names] = entry as unknown[];
+    if (
+      typeof stamp === "string" &&
+      typeof hash === "string" &&
+      /^[\da-f]{64}$/u.test(hash) &&
+      Array.isArray(names) &&
+      names.every((name): name is string => typeof name === "string")
+    )
+      parents.set(key, { stamp, hash, names: new Set(names) });
+  }
   const decoder = new Decoder(stored?.strings ?? []);
   const salt = stored?.salt;
   // A fresh salt per cold cache, so keys cannot be matched against a guessed path's hash.
@@ -630,6 +908,7 @@ export const openCache = async (
 
   return {
     key: (path) => sha256(`${keySalt}\u0000${path}`),
+    getParent: (key) => parents.get(key),
     get(key) {
       let entry = opened.get(key);
       if (entry === undefined && entries.has(key)) {
@@ -654,8 +933,13 @@ export const openCache = async (
       }
       return sum.result();
     },
-    async save(next) {
-      if (unchanged(next)) return;
+    async save(next, nextParents = new Map<string, ParentContext>()) {
+      if (
+        unchanged(next) &&
+        nextParents.size === parents.size &&
+        [...nextParents].every(([key, context]) => parents.get(key) === context)
+      )
+        return;
       const temporary = `${file}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
       try {
         const table = new StringTable();
@@ -680,6 +964,16 @@ export const openCache = async (
           salt: keySalt,
           strings: table.strings,
           files,
+          ...(nextParents.size === 0
+            ? {}
+            : {
+                parents: Object.fromEntries(
+                  [...nextParents].map(([key, context]) => [
+                    key,
+                    [context.stamp, context.hash, [...context.names]],
+                  ]),
+                ),
+              }),
         });
         await mkdir(dir, { recursive: true, mode: 0o700 });
         // A directory that was already there keeps its mode, so the names in it could be listed.
