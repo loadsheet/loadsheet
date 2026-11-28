@@ -119,57 +119,68 @@ function fnv1a(buffer: Buffer): number {
   return hash >>> 0;
 }
 
-/** Walks `root` for `.jsonl` and `.jsonl.zst` files modified at or after `sinceMs`, in readdir order. */
+/** Runs tasks given to it at most `limit` at a time, in the order they are given. */
+const limiter = (limit: number) => {
+  let active = 0;
+  const waiting: Array<() => void> = [];
+  return async <T>(task: () => Promise<T>): Promise<T> => {
+    if (active < limit) active += 1;
+    else await new Promise<void>((resolve) => waiting.push(resolve));
+    try {
+      return await task();
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else active -= 1;
+    }
+  };
+};
+
+/**
+ * Walks `root` for `.jsonl` and `.jsonl.zst` files modified at or after `sinceMs`, in readdir
+ * order. Folders are listed and files stat'd while others are, at most STAT_CONCURRENCY at once.
+ */
 export async function listTranscriptFiles(
   root: string,
   sinceMs: number,
 ): Promise<{ files: TranscriptFile[]; failedPaths: number }> {
-  const candidates: string[] = [];
   let failedPaths = 0;
-  const walk = async (dir: string): Promise<void> => {
+  const limited = limiter(STAT_CONCURRENCY);
+  const statFile = async (path: string): Promise<TranscriptFile[]> => {
+    try {
+      const stats = await limited(() => NodeFSP.stat(path));
+      if (stats.mtimeMs < sinceMs) return [];
+      return [{ path, size: stats.size, mtimeMs: stats.mtimeMs, ctimeMs: stats.ctimeMs }];
+    } catch (error) {
+      // A file deleted between readdir and stat is gone, not failed.
+      if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) {
+        failedPaths += 1;
+      }
+      return [];
+    }
+  };
+  const walk = async (dir: string): Promise<TranscriptFile[]> => {
     let entries;
     try {
-      entries = await NodeFSP.readdir(dir, { withFileTypes: true });
+      entries = await limited(() => NodeFSP.readdir(dir, { withFileTypes: true }));
     } catch {
       failedPaths += 1;
-      return;
+      return [];
     }
-    for (const entry of entries) {
-      const child = NodePath.join(dir, entry.name);
-      if (entry.isDirectory()) await walk(child);
-      else if (entry.name.endsWith(".jsonl") || entry.name.endsWith(".jsonl.zst")) {
-        candidates.push(child);
-      }
-    }
-  };
-  await walk(root);
-
-  const found: Array<TranscriptFile | undefined> = Array.from({ length: candidates.length });
-  const queue = candidates.entries();
-  const statQueued = async (): Promise<void> => {
-    for (const [index, path] of queue) {
-      try {
-        const stats = await NodeFSP.stat(path);
-        if (stats.mtimeMs >= sinceMs) {
-          found[index] = {
-            path,
-            size: stats.size,
-            mtimeMs: stats.mtimeMs,
-            ctimeMs: stats.ctimeMs,
-          };
+    const found = await Promise.all(
+      entries.map(async (entry) => {
+        const child = NodePath.join(dir, entry.name);
+        if (entry.isDirectory()) return walk(child);
+        if (entry.name.endsWith(".jsonl") || entry.name.endsWith(".jsonl.zst")) {
+          return statFile(child);
         }
-      } catch (error) {
-        // A file deleted between readdir and stat is gone, not failed.
-        if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) {
-          failedPaths += 1;
-        }
-      }
-    }
+        return [];
+      }),
+    );
+    return found.flat();
   };
-  await Promise.all(
-    Array.from({ length: Math.min(STAT_CONCURRENCY, candidates.length) }, statQueued),
-  );
-  return { files: found.filter((file) => file !== undefined), failedPaths };
+  const files = await walk(root);
+  return { files, failedPaths };
 }
 
 /** A zeroed buffer for the guard window before `position.offset`; undefined when it cannot be resumed from. */
