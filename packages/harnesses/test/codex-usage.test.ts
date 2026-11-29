@@ -265,6 +265,25 @@ describe("codex turns, hours, tools and limits", () => {
     });
   });
 
+  it("reads a role brief as an agent's only in a session T3 Code started", () => {
+    const said = (time: string, text: string) => ({
+      timestamp: at(time),
+      type: "response_item",
+      payload: { type: "message", role: "user", content: [{ type: "input_text", text }] },
+    });
+    const brief = "Act as the reviewer for this task. Please review the diff.";
+    const spoke = (originator: string) =>
+      summed(
+        ofType(
+          parseAll([meta({ originator }), started(at("10:00:00")), said("10:00:01", brief)]).facts,
+          "usage-turn",
+        ),
+        () => "all",
+      ).all?.spoke ?? 0;
+    expect(spoke("codex_cli_rs")).toBe(1);
+    expect(spoke("T3 Code")).toBe(0);
+  });
+
   it("reads the tone of each task's first prompt past injected context, and the first yell once", () => {
     const said = (time: string, text: string) => ({
       timestamp: at(time),
@@ -315,6 +334,33 @@ describe("codex turns, hours, tools and limits", () => {
         thread: "main",
       },
     ]);
+  });
+
+  it("reads the request after the IDE's state, and a prompt that starts with markup", () => {
+    const said = (time: string, text: string) => ({
+      timestamp: at(time),
+      type: "response_item",
+      payload: { type: "message", role: "user", content: [{ type: "input_text", text }] },
+    });
+    const { facts } = parseAll([
+      meta(),
+      started(at("10:00:00")),
+      said("10:00:01", "<skill>\nname: lint\n</skill>"),
+      said(
+        "10:00:01",
+        "# Context from my IDE setup:\n\n## Active file: a.ts\n\n## My request for Codex:\nbro, it's red",
+      ),
+      ended(at("10:00:05"), "task_complete", { duration_ms: 4_000 }),
+      started(at("10:01:00")),
+      said("10:01:01", "<b>Ship it</b>, thanks"),
+      ended(at("10:01:05"), "task_complete", { duration_ms: 4_000 }),
+    ]);
+    expect(summed(ofType(facts, "usage-turn"), () => "all").all).toMatchObject({
+      turns: 2,
+      spoke: 2,
+      yelled: 1,
+      thanked: 1,
+    });
   });
 
   it("counts requests and turns by the UTC hour they happened in", () => {

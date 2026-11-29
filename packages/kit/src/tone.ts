@@ -83,21 +83,23 @@ const shouts = (text: string): boolean => {
   return false;
 };
 
-// How the messages an agent or a tool writes into a conversation in the user's place begin: T3 Code's
-// briefs to the agents it delegates to, its messages between threads and its delegates' results, and
-// the requests it sends for a branch name or a title.
-const BY_AGENT = [
-  /^Act as the [\w -]{1,40} for this task\b/u,
-  /^\[T3 Code: the agent in /u,
-  /^Delegated task \(/u,
-  /^You generate concise /u,
-];
+// How T3 Code's own messages between threads and its delegates' results begin, in any session.
+const WRAPPERS = [/^\[T3 Code: the agent in /u, /^Delegated task \(/u];
+// How the briefs an agent writes to the agents it delegates to begin, and T3 Code's requests for a
+// branch name or a title. A person can type these too, so they count only in a session T3 Code drove.
+const BRIEFS = [/^Act as the [\w -]{1,40} for this task\b/u, /^You generate concise /u];
 
-/** Whether a prompt an agent or a tool wrote in the user's place: it has no tone of the user's. */
-export const byAgent = (text: string): boolean => {
+/**
+ * Whether an agent or a tool wrote a prompt in the user's place, so it has no tone of the user's.
+ * `driven`: T3 Code started the session, so a brief may sit where the user's prompt would.
+ */
+export const byAgent = (text: string, driven: boolean): boolean => {
   const start = text.trimStart();
-  return BY_AGENT.some((pattern) => pattern.test(start));
+  return [...WRAPPERS, ...(driven ? BRIEFS : [])].some((pattern) => pattern.test(start));
 };
+
+/** Whether a session's `via` (Claude Code's entrypoint, Codex's originator) is T3 Code. */
+export const viaT3 = (via: string | undefined): boolean => /^t3[- ]code$/iu.test(via ?? "");
 
 /** How a prompt the user wrote reads: whether they yelled, shouted in capitals, swore, or said please or thanks. */
 export const promptTone = (text: string): PromptTone => {

@@ -6,6 +6,7 @@ import {
   coverageOf,
   foldFacts,
   mergeScans,
+  requestHours,
   sumTallies,
   type Fact,
   type HarnessScan,
@@ -394,6 +395,37 @@ describe("foldFacts", () => {
     expect(activeGap(0, 300_000)).toBe(300);
     expect(activeGap(0, 300_001)).toBe(0);
     expect(activeGap(5_000, 1_000)).toBe(0);
+  });
+
+  it("gives each hour a gap of work spans its own part, the request staying in its hour", () => {
+    expect(requestHours(Date.parse("2026-11-10T11:00:30Z"), "main", 300)).toEqual([
+      {
+        type: "usage-hour",
+        day: "2026-11-10",
+        hour: 11,
+        thread: "main",
+        requests: 1,
+        activeSeconds: 30,
+      },
+      { type: "usage-hour", day: "2026-11-10", hour: 10, thread: "main", activeSeconds: 270 },
+    ]);
+    expect(requestHours(Date.parse("2026-11-11T00:01:00Z"), "subagent", 120)).toEqual([
+      {
+        type: "usage-hour",
+        day: "2026-11-11",
+        hour: 0,
+        thread: "subagent",
+        requests: 1,
+        activeSeconds: 60,
+      },
+      { type: "usage-hour", day: "2026-11-10", hour: 23, thread: "subagent", activeSeconds: 60 },
+    ]);
+    // a request on the hour worked only in the hour before it
+    expect(requestHours(Date.parse("2026-11-10T11:00:00Z"), "main", 60)).toEqual([
+      { type: "usage-hour", day: "2026-11-10", hour: 11, thread: "main", requests: 1 },
+      { type: "usage-hour", day: "2026-11-10", hour: 10, thread: "main", activeSeconds: 60 },
+    ]);
+    expect(requestHours(Date.parse("2026-11-10T11:30:00Z"), "main")).toHaveLength(1);
   });
 
   it("sums unsplit tokens on their own, and leaves cells without any as they were", () => {

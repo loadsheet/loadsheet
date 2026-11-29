@@ -1,9 +1,11 @@
 import {
   activeGap,
+  requestHours,
   lengthsPassed,
   byAgent,
   promptTone,
   repoOfRemote,
+  viaT3,
   threadHash,
   toolName,
   type Fact,
@@ -443,8 +445,19 @@ const readHead = (text: string): Head => {
 const awaitsPrompt = (state: CodexState): boolean =>
   !state.copying && state.thread === "main" && state.task !== undefined && !state.task.prompted;
 
-/** Context Codex sends as a user message: the environment, instructions, a skill, the IDE's state. */
-const INJECTED = ["<", "# AGENTS.md", "# Context from my IDE"];
+/** Context Codex sends as a user message of its own: the environment, instructions, a skill. */
+const CONTEXT =
+  /^(?:<(?:environment_context|user_instructions|user_shell_command|skill|turn_aborted|subagent_notification)\b|# AGENTS\.md|# Context from my IDE)/u;
+/** Where the user's request starts in a message that opens with the IDE's state, as Codex marks it. */
+const REQUEST = "## My request for Codex:";
+
+/** The request the user wrote in a user message, or undefined for context Codex sent. */
+const requestOf = (text: string): string | undefined => {
+  const at = text.indexOf(REQUEST);
+  const request = at === -1 ? text : text.slice(at + REQUEST.length);
+  if (at === -1 && CONTEXT.test(text)) return undefined;
+  return request.trim() ? request.trim() : undefined;
+};
 
 /** A message does something only through these fragments, each until its part of State is set. */
 const quietMessage = (line: LineBytes, state: CodexState, role: string | undefined) => {
@@ -701,7 +714,7 @@ const taskEnd = (payload: Record<string, unknown>, state: CodexState): Fact[] =>
 const promptFacts = (text: string, state: CodexState): Fact[] => {
   const task = state.task!;
   task.prompted = true;
-  if (byAgent(text)) return [];
+  if (byAgent(text, viaT3(state.via))) return [];
   const tone = promptTone(text);
   const where = {
     via: state.via!,
@@ -981,14 +994,20 @@ export const codexTranscripts: TranscriptFormat<CodexState> = {
             ...active,
             ...(state.threadId ? { threadId: state.threadId } : {}),
           });
-          facts.push({
-            type: "usage-hour",
-            day: moment.day,
-            hour: moment.hour,
-            thread: state.thread ?? "main",
-            requests: 1,
-            ...(activeSeconds ? { activeSeconds } : {}),
-          });
+          const thread = state.thread ?? "main";
+          facts.push(
+            ...(Number.isNaN(time)
+              ? [
+                  {
+                    type: "usage-hour" as const,
+                    day: moment.day,
+                    hour: moment.hour,
+                    thread,
+                    requests: 1,
+                  },
+                ]
+              : requestHours(time, thread, activeSeconds)),
+          );
         }
       }
       if (state.tokens || state.copying) return facts;
@@ -1023,9 +1042,8 @@ export const codexTranscripts: TranscriptFormat<CodexState> = {
         } else if (payload.role === "user" && text.startsWith("# AGENTS.md instructions")) {
           readInstructions(instructionsFromFragment(text));
         } else if (payload.role === "user" && !state.copying) {
-          if (awaitsPrompt(state) && text.trim() && !INJECTED.some((tag) => text.startsWith(tag))) {
-            facts.push(...promptFacts(text, state));
-          }
+          const request = awaitsPrompt(state) ? requestOf(text) : undefined;
+          if (request !== undefined) facts.push(...promptFacts(request, state));
           const name = USER_SKILL.exec(text)?.[1];
           if (name !== undefined && SKILL_NAME.test(name) && !state.turn.includes(name)) {
             state.turn.push(name);

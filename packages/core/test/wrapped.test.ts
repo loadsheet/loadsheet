@@ -258,6 +258,70 @@ describe("wrappedData", () => {
     expect(data.tone).toBeUndefined();
   });
 
+  describe("from Codex's weekly limit readings", () => {
+    // Window A resets at noon on 10 November, when window B starts; B resets a week later.
+    const resetA = Date.parse("2026-11-10T12:00:00Z") / 1000;
+    const resetB = resetA + 7 * 86_400;
+    const limit = (
+      day: string,
+      resetsAt: number,
+      usedPercent: number,
+      peakUsedPercent = usedPercent,
+    ) => ({
+      day,
+      harness: "codex",
+      windowMinutes: 10_080,
+      usedPercent,
+      at: resetsAt - 86_400,
+      resetsAt,
+      peakUsedPercent,
+      reached: 0,
+    });
+    const spend = (day: string) =>
+      tokens({ day, harness: "codex", model: "gpt-6-sol", requests: 1, input: 1_000_000 });
+    const codexHour = (hour: number, requests: number): UsageHourCell => ({
+      day: "2026-11-10",
+      hour,
+      harness: "codex",
+      thread: "main",
+      requests,
+      turns: 0,
+    });
+    const limitsWith = (cells: ReturnType<typeof limit>[], hours: UsageHourCell[]) =>
+      wrappedData({
+        ...report,
+        usage: {
+          ...report.usage!,
+          tokens: ["2026-11-05", "2026-11-10", "2026-11-12"].map(spend),
+          limits: cells,
+          hours,
+        },
+      })!.limits;
+    const straddle = [
+      limit("2026-11-05", resetA, 40),
+      // the day's last reading is B's first; its 100% peak came before the reset, in A
+      limit("2026-11-10", resetB, 1, 100),
+      limit("2026-11-12", resetB, 30),
+    ];
+
+    it("gives a day that holds a reset its peak to the old window and splits its spend by requests", () => {
+      // three of the day's four Codex requests came before noon
+      const limits = limitsWith(straddle, [codexHour(9, 3), codexHour(15, 1)])!;
+      expect(limits.perWeek.map((week) => week.peakPct)).toEqual([100, 30]);
+      expect(limits.maxedWeeks).toBe(1);
+      const [a, b] = limits.perWeek;
+      expect(a!.usd / b!.usd).toBeCloseTo(1.75 / 1.25, 2);
+      expect(limits.usdPer1Pct).toBeCloseTo((a!.usd + b!.usd) / 130, 2);
+    });
+
+    it("leaves the price out when it can't split a reset day or no window is used enough", () => {
+      expect(limitsWith(straddle, [])).toBeUndefined();
+      expect(
+        limitsWith([limit("2026-11-05", resetA, 5), limit("2026-11-12", resetB, 7)], []),
+      ).toBeUndefined();
+    });
+  });
+
   describe("from the turn, hour and session counters", () => {
     const turn = (cell: Partial<UsageTurnCell>): UsageTurnCell => ({
       day: "2026-11-20",

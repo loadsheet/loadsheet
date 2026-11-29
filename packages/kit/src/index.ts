@@ -2,7 +2,7 @@
 import type { Day, Grade, Id, Item, Settings, Signal, Thread } from "@loadsheet/schema";
 import { TURN_LENGTH_SECONDS } from "@loadsheet/schema";
 
-export { byAgent, promptTone, type PromptTone } from "./tone.ts";
+export { byAgent, promptTone, viaT3, type PromptTone } from "./tone.ts";
 
 /** A read-only set of text files, keyed by POSIX path relative to their root. */
 export interface Files {
@@ -253,6 +253,33 @@ export interface UsageHourFact {
   /** Seconds of work in the hour, as `activeGap` counts them for its requests. */
   readonly activeSeconds?: number;
 }
+
+const HOUR_MS = 3_600_000;
+
+/**
+ * A request's hour Facts: the request in the UTC hour it was made, and its `activeGap` seconds
+ * in the hours the gap before it spans, so a gap across an hour or midnight gives each hour its part.
+ */
+export const requestHours = (time: number, thread: Thread, activeSeconds = 0): UsageHourFact[] => {
+  const hourOf = (ms: number) => {
+    const date = new Date(ms);
+    return { day: date.toISOString().slice(0, 10) as Day, hour: date.getUTCHours() };
+  };
+  const facts: UsageHourFact[] = [{ type: "usage-hour", ...hourOf(time), thread, requests: 1 }];
+  let end = time;
+  let left = activeSeconds;
+  while (left > 0) {
+    const start = Math.floor((end - 1) / HOUR_MS) * HOUR_MS;
+    const seconds = Math.min(left, Math.max(1, Math.round((end - start) / 1000)));
+    const at = hourOf(start);
+    const own = facts[0]!;
+    if (own.day === at.day && own.hour === at.hour) facts[0] = { ...own, activeSeconds: seconds };
+    else facts.push({ type: "usage-hour", ...at, thread, activeSeconds: seconds });
+    left -= seconds;
+    end = start;
+  }
+  return facts;
+};
 
 /** Calls of one tool (`calls`, default 1), on the UTC day they were made. `tool` is a `toolName`. */
 export interface UsageToolFact {

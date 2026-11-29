@@ -5,6 +5,7 @@ import {
   type Fix,
   type Report,
   type Sheet,
+  type UsageHourCell,
   type UsageLimitCell,
   type UsageSessionCell,
   type UsageTokenCell,
@@ -791,45 +792,81 @@ const WEEK_MINUTES = 10_080;
 const LIMIT_WEEKS = 2;
 
 // Codex reads how full its weekly window is; a day keeps its latest reading and that day's peak.
-// Days that name the same reset belong to one window, and the window holds those days' Codex tokens.
+// Days that name the same reset belong to one window, and the window holds those days' Codex spend.
+// A day the window started on also holds the end of the window before: its latest reading is the
+// new window's, a higher peak the old one's, and its spend splits by the Codex requests made on
+// each side of the reset. Without hour counters for that day, neither window's spend is exact.
 const limitsOf = (
   limits: UsageLimitCell[],
   cells: UsageTokenCell[],
+  hours: UsageHourCell[],
   prices: PriceTable,
 ): WrappedLimits | undefined => {
   const claudeReached = limits
     .filter((c) => c.harness === "claude-code")
     .reduce((a, c) => a + c.reached, 0);
-  const weeks = new Map<number, { peakPct: number; days: Set<Day> }>();
-  for (const cell of limits) {
-    if (cell.harness !== "codex" || cell.windowMinutes !== WEEK_MINUTES) continue;
-    if (cell.resetsAt === undefined) continue;
-    // Readings of one window can name its reset a second apart.
-    const resetsAt = Math.round(cell.resetsAt / 3600) * 3600;
-    const peak = cell.peakUsedPercent ?? cell.usedPercent ?? 0;
-    const week = weeks.get(resetsAt) ?? { peakPct: 0, days: new Set<Day>() };
-    week.peakPct = Math.max(week.peakPct, peak);
-    week.days.add(cell.day);
-    weeks.set(resetsAt, week);
-  }
-  if ([...weeks.values()].filter((week) => week.peakPct > 0).length < LIMIT_WEEKS) return undefined;
+  const readings = limits.filter(
+    (cell) =>
+      cell.harness === "codex" &&
+      cell.windowMinutes === WEEK_MINUTES &&
+      cell.resetsAt !== undefined,
+  );
+  // Readings of one window can name its reset a second apart.
+  const resetOf = (cell: UsageLimitCell) => Math.round(cell.resetsAt! / 3600) * 3600;
+  const weeks = new Map<number, { peakPct: number; usd: number; exact: boolean }>();
+  for (const cell of readings) weeks.set(resetOf(cell), { peakPct: 0, usd: 0, exact: true });
   const usdOn = new Map<Day, number>();
   for (const cell of cells)
     if (cell.harness === "codex") add(usdOn, cell.day, cellUsd(cell, prices) ?? 0);
+  const requestsAt = new Map<string, number>();
+  for (const cell of hours)
+    if (cell.harness === "codex") add(requestsAt, `${cell.day} ${cell.hour}`, cell.requests);
+  for (const cell of readings) {
+    const resetsAt = resetOf(cell);
+    const week = weeks.get(resetsAt)!;
+    const usd = usdOn.get(cell.day) ?? 0;
+    const latest = cell.usedPercent ?? 0;
+    const peak = cell.peakUsedPercent ?? latest;
+    const dayStart = Date.parse(`${cell.day}T00:00:00Z`) / 1000;
+    const started = resetsAt - WEEK_MINUTES * 60;
+    if (started <= dayStart || started >= dayStart + 86_400) {
+      week.peakPct = Math.max(week.peakPct, peak);
+      week.usd += usd;
+      continue;
+    }
+    week.peakPct = Math.max(week.peakPct, latest);
+    const before = weeks.get(started);
+    if (before && peak > latest) before.peakPct = Math.max(before.peakPct, peak);
+    let all = 0;
+    let after = 0;
+    for (let hour = 0; hour < 24; hour += 1) {
+      const requests = requestsAt.get(`${cell.day} ${hour}`) ?? 0;
+      all += requests;
+      if (dayStart + hour * 3600 >= started) after += requests;
+    }
+    if (!all) {
+      week.exact = false;
+      if (before) before.exact = false;
+      continue;
+    }
+    week.usd += (usd * after) / all;
+    if (before) before.usd += (usd * (all - after)) / all;
+  }
+  if ([...weeks.values()].filter((week) => week.peakPct > 0).length < LIMIT_WEEKS) return undefined;
   const perWeek = [...weeks]
     .sort(([a], [b]) => a - b)
     .map(([resetsAt, week]) => ({
       resetsAt,
       peakPct: Math.min(100, week.peakPct),
-      usd: round(
-        [...week.days].reduce((a, d) => a + (usdOn.get(d) ?? 0), 0),
-        2,
-      ),
+      usd: round(week.usd, 2),
+      exact: week.exact,
     }));
   // A window used under 10% says little about what 1% holds.
-  const counted = perWeek.filter((w) => w.peakPct >= 10);
+  const counted = perWeek.filter((w) => w.peakPct >= 10 && w.exact);
   const pctSum = counted.reduce((a, w) => a + w.peakPct, 0);
   const usdPer1Pct = pctSum ? counted.reduce((a, w) => a + w.usd, 0) / pctSum : 0;
+  // No priced spend in a well-used window: there is no price per 1% to show.
+  if (!usdPer1Pct) return undefined;
   return {
     harness: "codex",
     weeks: perWeek.length,
@@ -837,7 +874,7 @@ const limitsOf = (
     usdPer1Pct: round(usdPer1Pct, 2),
     usdFullWeek: Math.round(usdPer1Pct * 100),
     claudeReached,
-    perWeek,
+    perWeek: perWeek.map(({ resetsAt, peakPct, usd }) => ({ resetsAt, peakPct, usd })),
   };
 };
 
@@ -1201,7 +1238,12 @@ export const wrappedData = (
 
   const rhythm = rhythmOf(report, options.timeZone);
   const agentTime = agentTimeOf(tokenCells);
-  const limits = limitsOf(report.usage?.limits ?? [], tokenCells, prices);
+  const limits = limitsOf(
+    report.usage?.limits ?? [],
+    tokenCells,
+    report.usage?.hours ?? [],
+    prices,
+  );
   const together = togetherOf(report, options.timeZone);
   const turnLengths = turnLengthsOf(report.usage?.turns ?? []);
   const tone = toneOf(report.usage?.turns ?? [], sessionCells);

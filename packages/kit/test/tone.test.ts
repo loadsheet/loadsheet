@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { byAgent, lengthsPassed, promptTone } from "../src/index.ts";
+import { byAgent, lengthsPassed, promptTone, viaT3 } from "../src/index.ts";
 
 const yelled = (text: string) => promptTone(text).yelled;
 
@@ -91,10 +91,22 @@ describe("byAgent", () => {
       "Delegated task (from the parent thread): fix the build",
       "You generate concise thread titles",
     ]) {
-      expect(byAgent(text), text).toBe(true);
+      expect(byAgent(text, true), text).toBe(true);
     }
     for (const text of ["fix the build", "act as the reviewer and read the diff"]) {
-      expect(byAgent(text), text).toBe(false);
+      expect(byAgent(text, true), text).toBe(false);
     }
+  });
+
+  it("reads a role or a title request as the user's own outside a session T3 Code drove", () => {
+    expect(byAgent("Act as the reviewer for this task. Please review the diff.", false)).toBe(
+      false,
+    );
+    expect(byAgent("You generate concise commit messages from now on", false)).toBe(false);
+    expect(byAgent("Delegated task (from the parent thread): fix the build", false)).toBe(true);
+    expect(viaT3("t3-code")).toBe(true);
+    expect(viaT3("T3 Code")).toBe(true);
+    expect(viaT3("cli")).toBe(false);
+    expect(viaT3(undefined)).toBe(false);
   });
 });

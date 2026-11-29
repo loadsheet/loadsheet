@@ -3,7 +3,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { findCanary } from "@loadsheet/fixtures";
 import type { Fact, Place, UsageTokensFact } from "@loadsheet/kit";
-import { memoryFiles } from "@loadsheet/kit";
+import { foldFacts, memoryFiles } from "@loadsheet/kit";
 import { readTranscript, scanMachine, type ReadPosition } from "@loadsheet/kit/node";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { CLAUDE_CODE_RETENTION_DAYS, claudeCode, claudeTranscripts } from "../src/index.ts";
@@ -727,8 +727,10 @@ describe("Claude Code turns, hours, tools and limits", () => {
   it("reads the tone of each prompt the user wrote and counts the session's first yell once", () => {
     const { facts } = parseLines(
       [
-        // a brief an agent wrote is a turn with no tone
-        prompt("2026-03-02T09:59:00Z", "Act as the reviewer for this task. STOP AND FIX IT"),
+        // in a session T3 Code drove, a brief an agent wrote is a turn with no tone
+        prompt("2026-03-02T09:59:00Z", "Act as the reviewer for this task. STOP AND FIX IT", {
+          entrypoint: "t3-code",
+        }),
         prompt("2026-03-02T10:00:00Z", "WHY IS THIS STILL BROKEN"),
         reply("a", "2026-03-02T10:00:40Z"),
         prompt("2026-03-02T10:01:00Z", "Thanks, now run `git commit -m 'damn'`"),
@@ -755,17 +757,42 @@ describe("Claude Code turns, hours, tools and limits", () => {
     const longer = Array.from({ length: 10 }, () => 0);
     for (const turn of turns) for (const index of turn.longer ?? []) longer[index]! += 1;
     expect(longer).toEqual([3, 2, 1, 1, 0, 0, 0, 0, 0, 0]);
-    const where = { day: "2026-03-02", via: "cli", project: "~/work/app", thread: "main" };
+    const where = { day: "2026-03-02", via: "t3-code", project: "~/work/app", thread: "main" };
     expect(ofType(facts, "usage-spoke")).toEqual([{ type: "usage-spoke", ...where }]);
-    expect(ofType(facts, "usage-yelled")).toEqual([
-      {
-        type: "usage-yelled",
-        day: "2026-03-02",
-        via: "cli",
-        project: "~/work/app",
-        thread: "main",
-      },
-    ]);
+    expect(ofType(facts, "usage-yelled")).toEqual([{ type: "usage-yelled", ...where }]);
+  });
+
+  it("reads a role the user gave in a session they started themselves as their prompt", () => {
+    const { facts } = parseLines(
+      [
+        prompt(
+          "2026-03-02T10:00:00Z",
+          "Act as the reviewer for this task. Please review the diff.",
+        ),
+      ],
+      jo,
+    );
+    expect(summed(ofType(facts, "usage-turn"), () => "all")).toEqual({
+      all: { turns: 1, spoke: 1, thanked: 1 },
+    });
+    expect(ofType(facts, "usage-spoke")).toHaveLength(1);
+  });
+
+  it("counts a session's tone only for the thread the file counted as a session", () => {
+    const { facts } = parseLines(
+      [
+        prompt("2026-03-02T10:00:00Z", "Check the build", { isSidechain: true }),
+        prompt("2026-03-02T10:01:00Z", "bro, it's still red"),
+      ],
+      jo,
+    );
+    expect(ofType(facts, "usage-session").map((fact) => fact.thread)).toEqual(["subagent"]);
+    expect(ofType(facts, "usage-spoke")).toEqual([]);
+    expect(ofType(facts, "usage-yelled")).toEqual([]);
+    for (const cell of foldFacts("claude-code", facts).usage!.sessions) {
+      expect(cell.spoke ?? 0).toBeLessThanOrEqual(cell.sessions);
+      expect(cell.yelled ?? 0).toBeLessThanOrEqual(cell.spoke ?? 0);
+    }
   });
 
   it("counts a tool stopped by the user as the turn's interruption", () => {

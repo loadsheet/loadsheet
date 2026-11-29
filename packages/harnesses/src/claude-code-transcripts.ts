@@ -4,12 +4,14 @@
 // and `ai-title` lines the conversation's title.
 import {
   activeGap,
+  requestHours,
   lengthsPassed,
   byAgent,
   promptTone,
   threadHash,
   threadTitle,
   toolName,
+  viaT3,
   type Fact,
   type LineBytes,
   type TranscriptFormat,
@@ -67,6 +69,8 @@ export interface ClaudeState {
   limited?: boolean;
   /** The user named the conversation, so the title Claude Code wrote for it no longer counts. */
   named?: boolean;
+  /** The thread of the file's first readable line, the one its `usage-session` counted. */
+  session?: Thread;
   /** The threads with a prompt the user wrote, counted once each. */
   spoke?: Partial<Record<Thread, true>>;
   /** The threads with a prompt where the user yelled, counted once each. */
@@ -772,6 +776,7 @@ export const claudeTranscripts: TranscriptFormat<ClaudeState> = {
       if (typeof record.version === "string" && NAME.test(record.version))
         state.version = record.version;
       state.folder = projectOfCwd(record.cwd, place);
+      state.session = thread;
       // Each file is one conversation: a session's main one, or one subagent's in a file of its own.
       facts.push({
         type: "usage-session",
@@ -947,7 +952,11 @@ export const claudeTranscripts: TranscriptFormat<ClaudeState> = {
         // Only a prompt the user wrote has a tone; a subagent's comes from its parent, a skill's
         // from its file, and a delegated task's brief from the agent that sent it.
         const spoke =
-          !expansion && thread === "main" && text !== undefined && text !== "" && !byAgent(text);
+          !expansion &&
+          thread === "main" &&
+          text !== undefined &&
+          text !== "" &&
+          !byAgent(text, viaT3(via));
         const tone = spoke ? promptTone(text) : undefined;
         turnFact(turn, {
           turns: 1,
@@ -957,11 +966,13 @@ export const claudeTranscripts: TranscriptFormat<ClaudeState> = {
           ...(tone?.swore ? { swore: 1 } : {}),
           ...(tone?.thanked ? { thanked: 1 } : {}),
         });
-        if (spoke && !state.spoke?.[thread]) {
+        // A session's tone counts only for the thread the file was counted as a session of.
+        const counted = state.session === thread;
+        if (spoke && counted && !state.spoke?.[thread]) {
           state.spoke = { ...state.spoke, [thread]: true };
           facts.push({ type: "usage-spoke", day, via, project, thread });
         }
-        if (tone?.yelled && !state.yelled?.[thread]) {
+        if (tone?.yelled && counted && !state.yelled?.[thread]) {
           state.yelled = { ...state.yelled, [thread]: true };
           facts.push({ type: "usage-yelled", day, via, project, thread });
         }
@@ -1033,16 +1044,7 @@ export const claudeTranscripts: TranscriptFormat<ClaudeState> = {
           delete state.limited;
           const tokens = usageTokens(message.usage, message.model, time, state, thread, threadId);
           facts.push(tokens);
-          const { activeSeconds } = tokens;
-          if (moment) {
-            facts.push({
-              type: "usage-hour",
-              ...moment,
-              thread,
-              requests: 1,
-              ...(activeSeconds ? { activeSeconds } : {}),
-            });
-          }
+          if (moment) facts.push(...requestHours(time, thread, tokens.activeSeconds));
         }
       }
       for (const block of Array.isArray(message.content) ? message.content : []) {
