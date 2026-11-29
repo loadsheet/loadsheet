@@ -1,6 +1,7 @@
 import {
   activeGap,
   lengthsPassed,
+  byAgent,
   promptTone,
   repoOfRemote,
   threadHash,
@@ -63,6 +64,8 @@ export interface CodexState {
    * UTC day it started on, whether it started a subagent yet, and whether its prompt was read.
    */
   task?: { day: string; subagents: boolean; prompted?: boolean };
+  /** A prompt of the session's was one the user wrote. */
+  spoke?: boolean;
   /** A prompt of the session's was one where the user yelled. */
   yelled?: boolean;
   /** The latest `token_count` said a rate limit was reached. */
@@ -691,12 +694,15 @@ const taskEnd = (payload: Record<string, unknown>, state: CodexState): Fact[] =>
   ];
 };
 
-/** A task's prompt: its tone, on the task's turn, and the session's first yell. */
+/**
+ * A task's prompt, when the user wrote it: its tone on the task's turn, and the session's first
+ * such prompt and first yell. A delegated task's brief came from the agent that sent it.
+ */
 const promptFacts = (text: string, state: CodexState): Fact[] => {
   const task = state.task!;
   task.prompted = true;
+  if (byAgent(text)) return [];
   const tone = promptTone(text);
-  if (!tone.yelled && !tone.thanked) return [];
   const where = {
     via: state.via!,
     project: state.project ?? "unknown",
@@ -707,12 +713,17 @@ const promptFacts = (text: string, state: CodexState): Fact[] => {
       type: "usage-turn",
       day: task.day,
       ...where,
+      spoke: 1,
       ...(tone.yelled ? { yelled: 1 } : {}),
       ...(tone.shouted ? { shouted: 1 } : {}),
       ...(tone.swore ? { swore: 1 } : {}),
       ...(tone.thanked ? { thanked: 1 } : {}),
     },
   ];
+  if (!state.spoke) {
+    state.spoke = true;
+    facts.push({ type: "usage-spoke", day: state.day!, ...where });
+  }
   if (tone.yelled && !state.yelled) {
     state.yelled = true;
     facts.push({ type: "usage-yelled", day: state.day!, ...where });

@@ -1040,6 +1040,11 @@
                 "minimum": 0,
                 "description": "Of those compactions, how many the user asked for."
               },
+              "spoke": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Of those sessions, how many had at least one prompt the user wrote themselves, not one an agent wrote in their place, such as a brief to a delegated agent. Absent means 0."
+              },
               "yelled": {
                 "type": "integer",
                 "minimum": 0,
@@ -1243,6 +1248,11 @@
                 "minItems": 10,
                 "maxItems": 10,
                 "description": "Timed turns by length: entry i counts the turns that ran at least `TURN_LENGTH_SECONDS[i]` seconds (0, 30 s, 1, 2, 5, 10, 20, 30 and 60 minutes, 2 hours), so the first is every timed turn whose length was followed and the entries never rise. Absent when no turn's length was followed."
+              },
+              "spoke": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Of those turns, how many began with a prompt the user wrote themselves, not one an agent wrote in their place. Only these prompts have a tone. Absent means 0."
               },
               "yelled": {
                 "type": "integer",

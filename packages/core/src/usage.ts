@@ -56,7 +56,7 @@ const TURN_COUNTS = [
 const HOUR_COUNTS = ["requests", "turns"] as const;
 const SKILL_COUNTS = ["calls"] as const;
 const THREAD_COUNTS = ["requests", "tokens"] as const;
-const TURN_TONE = ["yelled", "shouted", "swore", "thanked"] as const;
+const TURN_TONE = ["spoke", "yelled", "shouted", "swore", "thanked"] as const;
 
 const sorted = <T>(cells: Map<string, T>): T[] =>
   [...cells.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, cell]) => cell);
@@ -116,7 +116,7 @@ export const sumUsage = (
   const titles = new Map<string, UsageTitle>();
   for (const usage of usages) {
     if (!usage) continue;
-    sumInto(sessions, usage.sessions, sessionKey, SESSION_COUNTS, keep, ["yelled"]);
+    sumInto(sessions, usage.sessions, sessionKey, SESSION_COUNTS, keep, ["spoke", "yelled"]);
     for (const cell of usage.tokens) {
       if (!keep(cell)) continue;
       const key = tokenKey(cell);

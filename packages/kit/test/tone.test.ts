@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { lengthsPassed, promptTone } from "../src/index.ts";
+import { byAgent, lengthsPassed, promptTone } from "../src/index.ts";
 
 const yelled = (text: string) => promptTone(text).yelled;
 
@@ -41,6 +41,11 @@ describe("promptTone", () => {
       "the garbage collection is slow",
       "make the dumb component smaller",
       "Is the API ready? Ship it",
+      "store the project id as a FK",
+      "las búsquedas dan resultados inútiles",
+      "he hablado con el tío de soporte",
+      "I don't care about the scope seriously, run more agents",
+      'the reviewer said "this looks stupid" about the marks',
     ]) {
       expect(yelled(text), text).toBe(false);
     }
@@ -75,5 +80,21 @@ describe("lengthsPassed", () => {
     expect(lengthsPassed(45_000, 125_000)).toEqual([2, 3]);
     expect(lengthsPassed(125_000, 130_000)).toEqual([]);
     expect(lengthsPassed(undefined, 3 * 3600_000)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  });
+});
+
+describe("byAgent", () => {
+  it("tells a brief an agent wrote to a delegated one from a prompt the user wrote", () => {
+    for (const text of [
+      "Act as the reviewer for this task. Read the diff",
+      "[T3 Code: the agent in another thread sent this]",
+      "Delegated task (from the parent thread): fix the build",
+      "You generate concise thread titles",
+    ]) {
+      expect(byAgent(text), text).toBe(true);
+    }
+    for (const text of ["fix the build", "act as the reviewer and read the diff"]) {
+      expect(byAgent(text), text).toBe(false);
+    }
   });
 });

@@ -2,7 +2,7 @@
 import type { Day, Grade, Id, Item, Settings, Signal, Thread } from "@loadsheet/schema";
 import { TURN_LENGTH_SECONDS } from "@loadsheet/schema";
 
-export { promptTone, type PromptTone } from "./tone.ts";
+export { byAgent, promptTone, type PromptTone } from "./tone.ts";
 
 /** A read-only set of text files, keyed by POSIX path relative to their root. */
 export interface Files {
@@ -207,7 +207,9 @@ export interface UsageTurnFact extends FactOfThread {
   readonly withSubagents?: number;
   /** The indexes into `TURN_LENGTH_SECONDS` of the lengths the turn ran past with this Fact, as `lengthsPassed` gives them. */
   readonly longer?: readonly number[];
-  /** Set on the Fact that starts a turn, from `promptTone` of its prompt: 1 when it is true. */
+  /** Set on the Fact that starts a turn: 1 when the user wrote its prompt, not an agent (`byAgent`). */
+  readonly spoke?: number;
+  /** Set on the Fact that starts a turn the user spoke, from `promptTone` of its prompt: 1 when it is true. */
   readonly yelled?: number;
   readonly shouted?: number;
   readonly swore?: number;
@@ -227,6 +229,11 @@ export const lengthsPassed = (fromMs: number | undefined, toMs: number): number[
   });
   return passed;
 };
+
+/** A conversation's first prompt the user wrote, not an agent. At most once per conversation, keyed by the day its session started. */
+export interface UsageSpokeFact extends FactOfThread {
+  readonly type: "usage-spoke";
+}
 
 /** A conversation's first prompt where the user yelled. At most once per conversation, keyed by the day its session started. */
 export interface UsageYelledFact extends FactOfThread {
@@ -308,6 +315,7 @@ export type Fact =
   | UsedFact
   | UsageSessionFact
   | CompactionFact
+  | UsageSpokeFact
   | UsageYelledFact
   | UsageTokensFact
   | UsageTurnFact

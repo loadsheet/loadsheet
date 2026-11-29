@@ -504,6 +504,11 @@ const UsageSessionCellSchema = v.pipe(
     compacted: count("Of those sessions, how many compacted their context at least once."),
     compactions: count("Compactions in those sessions, automatic and manual."),
     manualCompactions: count("Of those compactions, how many the user asked for."),
+    spoke: v.optional(
+      count(
+        "Of those sessions, how many had at least one prompt the user wrote themselves, not one an agent wrote in their place, such as a brief to a delegated agent. Absent means 0.",
+      ),
+    ),
     yelled: v.optional(
       count(
         "Of those sessions, how many had at least one prompt where the user yelled, as `yelled` on turn cells counts it. Absent means 0.",
@@ -511,7 +516,8 @@ const UsageSessionCellSchema = v.pipe(
     ),
   }),
   v.check((cell) => cell.compacted <= cell.compactions, "compacted must not exceed compactions"),
-  v.check((cell) => (cell.yelled ?? 0) <= cell.sessions, "yelled must not exceed sessions"),
+  v.check((cell) => (cell.spoke ?? 0) <= cell.sessions, "spoke must not exceed sessions"),
+  v.check((cell) => (cell.yelled ?? 0) <= (cell.spoke ?? 0), "yelled must not exceed spoke"),
   v.check(
     (cell) => cell.manualCompactions <= cell.compactions,
     "manualCompactions must not exceed compactions",
@@ -605,6 +611,11 @@ const UsageTurnCellSchema = v.pipe(
         ),
       ),
     ),
+    spoke: v.optional(
+      count(
+        "Of those turns, how many began with a prompt the user wrote themselves, not one an agent wrote in their place. Only these prompts have a tone. Absent means 0.",
+      ),
+    ),
     yelled: v.optional(
       count(
         'Of those turns, how many began with a prompt where the user yelled: in capitals, with a swear word or insult, or with a word that says they are fed up, such as "wtf" or "bro". Absent means 0.',
@@ -623,7 +634,8 @@ const UsageTurnCellSchema = v.pipe(
     ),
   }),
   v.check((cell) => (cell.longer?.[0] ?? 0) <= cell.timed, "longer[0] must not exceed timed"),
-  v.check((cell) => (cell.yelled ?? 0) <= cell.turns, "yelled must not exceed turns"),
+  v.check((cell) => (cell.spoke ?? 0) <= cell.turns, "spoke must not exceed turns"),
+  v.check((cell) => (cell.yelled ?? 0) <= (cell.spoke ?? 0), "yelled must not exceed spoke"),
   v.check(
     (cell) => Math.max(cell.shouted ?? 0, cell.swore ?? 0) <= (cell.yelled ?? 0),
     "shouted and swore must not exceed yelled",

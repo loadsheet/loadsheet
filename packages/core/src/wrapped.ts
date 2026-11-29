@@ -324,11 +324,15 @@ export interface WrappedLimits {
   perWeek: { resetsAt: number; peakPct: number; usd: number }[];
 }
 
-/** Prompts and sessions in one harness, and how many of them had a yell. */
+/**
+ * Prompts and sessions in one harness, and how many of them had a yell. Only prompts you wrote
+ * count: a brief an agent wrote to a delegated one is not yours.
+ */
 export interface WrappedToneCount {
+  /** Prompts you wrote on a main conversation. */
   prompts: number;
   yelled: number;
-  /** Main conversations. */
+  /** Main conversations with at least one prompt you wrote. */
   sessions: number;
   /** Main conversations with at least one prompt where you yelled. */
   sessionsYelled: number;
@@ -738,7 +742,7 @@ const toneOf = (turns: UsageTurnCell[], sessions: UsageSessionCell[]): WrappedTo
   for (const cell of turns) {
     if (cell.thread !== "main" || !TONE_HARNESSES.includes(cell.harness)) continue;
     const count = countOf(cell.harness);
-    count.prompts += cell.turns;
+    count.prompts += cell.spoke ?? 0;
     count.yelled += cell.yelled ?? 0;
     shouted += cell.shouted ?? 0;
     swore += cell.swore ?? 0;
@@ -747,7 +751,7 @@ const toneOf = (turns: UsageTurnCell[], sessions: UsageSessionCell[]): WrappedTo
   for (const cell of sessions) {
     if (cell.thread !== "main" || !TONE_HARNESSES.includes(cell.harness)) continue;
     const count = countOf(cell.harness);
-    count.sessions += cell.sessions;
+    count.sessions += cell.spoke ?? 0;
     count.sessionsYelled += cell.yelled ?? 0;
   }
   const total: WrappedToneCount = { prompts: 0, yelled: 0, sessions: 0, sessionsYelled: 0 };

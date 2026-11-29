@@ -285,6 +285,7 @@ export class Accumulator {
       cell.compacted += from.compacted;
       cell.compactions += from.compactions;
       cell.manualCompactions += from.manualCompactions;
+      if (from.spoke) cell.spoke = (cell.spoke ?? 0) + from.spoke;
       if (from.yelled) cell.yelled = (cell.yelled ?? 0) + from.yelled;
     }
     for (const from of usage.tokens) {
@@ -386,6 +387,11 @@ export class Accumulator {
         cell.compactions += 1;
         if (fact.first) cell.compacted += 1;
         if (fact.manual) cell.manualCompactions += 1;
+        return;
+      }
+      case "usage-spoke": {
+        const cell = this.usageSession({ ...fact, harness });
+        cell.spoke = (cell.spoke ?? 0) + 1;
         return;
       }
       case "usage-yelled": {
@@ -560,7 +566,7 @@ export class Accumulator {
   }
 }
 
-const TONE = ["yelled", "shouted", "swore", "thanked"] as const;
+const TONE = ["spoke", "yelled", "shouted", "swore", "thanked"] as const;
 
 type Tone = { readonly [K in (typeof TONE)[number]]?: number };
 

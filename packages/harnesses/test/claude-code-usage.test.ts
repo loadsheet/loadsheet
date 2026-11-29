@@ -714,6 +714,7 @@ describe("Claude Code turns, hours, tools and limits", () => {
     expect(summed(turns, () => "all")).toEqual({
       all: {
         turns: 2,
+        spoke: 2,
         timed: 2,
         durationMs: 10_000 + 40_000,
         interrupted: 1,
@@ -726,6 +727,8 @@ describe("Claude Code turns, hours, tools and limits", () => {
   it("reads the tone of each prompt the user wrote and counts the session's first yell once", () => {
     const { facts } = parseLines(
       [
+        // a brief an agent wrote is a turn with no tone
+        prompt("2026-03-02T09:59:00Z", "Act as the reviewer for this task. STOP AND FIX IT"),
         prompt("2026-03-02T10:00:00Z", "WHY IS THIS STILL BROKEN"),
         reply("a", "2026-03-02T10:00:40Z"),
         prompt("2026-03-02T10:01:00Z", "Thanks, now run `git commit -m 'damn'`"),
@@ -739,7 +742,8 @@ describe("Claude Code turns, hours, tools and limits", () => {
     const turns = ofType(facts, "usage-turn");
     expect(summed(turns, () => "all")).toEqual({
       all: {
-        turns: 3,
+        turns: 4,
+        spoke: 3,
         timed: 3,
         durationMs: 40_000 + 120_000 + 10_000,
         yelled: 2,
@@ -751,6 +755,8 @@ describe("Claude Code turns, hours, tools and limits", () => {
     const longer = Array.from({ length: 10 }, () => 0);
     for (const turn of turns) for (const index of turn.longer ?? []) longer[index]! += 1;
     expect(longer).toEqual([3, 2, 1, 1, 0, 0, 0, 0, 0, 0]);
+    const where = { day: "2026-03-02", via: "cli", project: "~/work/app", thread: "main" };
+    expect(ofType(facts, "usage-spoke")).toEqual([{ type: "usage-spoke", ...where }]);
     expect(ofType(facts, "usage-yelled")).toEqual([
       {
         type: "usage-yelled",
@@ -775,7 +781,7 @@ describe("Claude Code turns, hours, tools and limits", () => {
     );
     const turns = ofType(facts, "usage-turn");
     expect(summed(turns, () => "all")).toEqual({
-      all: { turns: 1, timed: 1, durationMs: 9_000, interrupted: 1, toolCalls: 1 },
+      all: { turns: 1, spoke: 1, timed: 1, durationMs: 9_000, interrupted: 1, toolCalls: 1 },
     });
     expect(ofType(facts, "usage-tool").map((fact) => fact.tool)).toEqual(["Bash", "Read"]);
     expect(ofType(facts, "usage-hour").filter((fact) => fact.requests)).toHaveLength(2);
@@ -792,7 +798,7 @@ describe("Claude Code turns, hours, tools and limits", () => {
       jo,
     );
     expect(summed(ofType(facts, "usage-turn"), () => "all")).toEqual({
-      all: { turns: 2, timed: 2, durationMs: 5_000 },
+      all: { turns: 2, spoke: 2, timed: 2, durationMs: 5_000 },
     });
     expect(
       ofType(facts, "usage-hour")

@@ -294,8 +294,9 @@ describe("wrappedData", () => {
           ...report.usage!,
           sessions: [
             ...report.usage!.sessions,
-            sessions({ sessions: 10, yelled: 1 }),
-            sessions({ harness: "codex", sessions: 8, yelled: 4 }),
+            // 4 of these 14 sessions only ever had a brief an agent wrote, so they have no tone
+            sessions({ sessions: 14, spoke: 10, yelled: 1 }),
+            sessions({ harness: "codex", sessions: 8, spoke: 8, yelled: 4 }),
             sessions({ harness: "codex", thread: "subagent", sessions: 40, yelled: 0 }),
             sessions({ harness: "grok", sessions: 50 }),
           ],
@@ -303,6 +304,7 @@ describe("wrappedData", () => {
             // 100 timed turns: 40 under 30 s, 30 of 30 s to 1 min, 20 of 1 to 2 min, 10 of 2 to 5 min
             turn({
               turns: 60,
+              spoke: 60,
               timed: 60,
               longer: [60, 40, 20, 10, 0, 0, 0, 0, 0, 0],
               yelled: 2,
@@ -311,10 +313,11 @@ describe("wrappedData", () => {
             turn({
               harness: "codex",
               turns: 40,
+              spoke: 30,
               timed: 40,
               longer: [40, 20, 10, 0, 0, 0, 0, 0, 0, 0],
             }),
-            turn({ harness: "codex", yelled: 6, swore: 3, thanked: 5 }),
+            turn({ harness: "codex", spoke: 10, yelled: 6, swore: 3, thanked: 5 }),
             // a subagent's turns are no turn of yours, nor are another harness's prompts read for tone
             turn({
               thread: "subagent",
@@ -360,17 +363,17 @@ describe("wrappedData", () => {
       expect(counted.turnLengths?.p90Seconds).toBe(120);
     });
 
-    it("rates yelling per harness by prompts and by sessions, in the harnesses that read tone", () => {
+    it("rates yelling per harness by the prompts and sessions you wrote, in the harnesses that read tone", () => {
       expect(counted.tone).toEqual({
         prompts: 100,
         yelled: 8,
         shouted: 1,
         swore: 3,
         thanked: 5,
-        sessions: 3 + 10 + 8,
+        sessions: 10 + 8,
         sessionsYelled: 5,
         perHarness: {
-          "claude-code": { prompts: 60, yelled: 2, sessions: 13, sessionsYelled: 1 },
+          "claude-code": { prompts: 60, yelled: 2, sessions: 10, sessionsYelled: 1 },
           codex: { prompts: 40, yelled: 6, sessions: 8, sessionsYelled: 4 },
         },
       });

@@ -131,6 +131,7 @@ describe("usageTotals", () => {
       toolCalls: 0,
       withSubagents: 0,
       longer: [2, 1, 0, 0, 0, 0, 0, 0, 0, 0],
+      spoke: 2,
       yelled: 1,
     };
     const usage = {
@@ -142,6 +143,7 @@ describe("usageTotals", () => {
           compacted: 0,
           compactions: 0,
           manualCompactions: 0,
+          spoke: 1,
           yelled: 1,
         },
       ],
@@ -163,9 +165,10 @@ describe("usageTotals", () => {
     expect(summed.turns![0]).toMatchObject({
       turns: 4,
       longer: [4, 2, 0, 0, 0, 0, 0, 0, 0, 0],
+      spoke: 4,
       yelled: 2,
     });
-    expect(summed.sessions[0]!.yelled).toBe(2);
+    expect(summed.sessions[0]).toMatchObject({ spoke: 2, yelled: 2 });
     expect(summed.hours![0]!.activeSeconds).toBe(120);
     expect(turn.longer).toEqual([2, 1, 0, 0, 0, 0, 0, 0, 0, 0]);
   });

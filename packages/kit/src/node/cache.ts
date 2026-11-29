@@ -274,13 +274,13 @@ const retable = (raw: unknown, from: readonly string[], to: StringTable): unknow
 //   versions:      harness, day, version, ...
 //   windows:       harness, day, tokens, ...
 //   usageSessions: day, harness, via, project, thread, sessions, compacted, compactions,
-//                  manualCompactions, yelled, ...
+//                  manualCompactions, spoke, yelled, ...
 //   usageTokens:   day, harness, via, project, thread, model, requests, input, output, reasoning,
 //                  cacheRead, cacheWrite, cacheWrite5m, cacheWrite1h, cacheRewrite,
 //                  activeSeconds, ...
 //                  (no `unsplit`: only session stores count it, and they are never cached)
 //   usageTurns:    day, harness, via, project, thread, turns, interrupted, timed, durationMs,
-//                  toolCalls, withSubagents, yelled, shouted, swore, thanked, then `longer`'s
+//                  toolCalls, withSubagents, spoke, yelled, shouted, swore, thanked, then `longer`'s
 //                  entries, all 0 when it is absent, ...
 //   usageHours:    day, harness, thread, hour, requests, turns, activeSeconds, ...
 //   usageTools:    day, harness, thread, tool, calls, unattributedMcp, ...
@@ -310,11 +310,11 @@ type EncodedTally = [
   number[],
 ];
 
-const USAGE_SESSION_STRIDE = 10;
+const USAGE_SESSION_STRIDE = 11;
 const USAGE_SESSION_REFS = 5;
 const USAGE_TOKEN_STRIDE = 16;
 const USAGE_TOKEN_REFS = 6;
-const USAGE_TURN_LONGER = 15;
+const USAGE_TURN_LONGER = 16;
 const USAGE_TURN_STRIDE = USAGE_TURN_LONGER + TURN_LENGTH_SECONDS.length;
 const USAGE_TURN_REFS = 5;
 const USAGE_HOUR_STRIDE = 7;
@@ -377,6 +377,7 @@ const encodeTally = (tally: Tally, table: StringTable): unknown => {
       cell.compacted,
       cell.compactions,
       cell.manualCompactions,
+      cell.spoke ?? 0,
       cell.yelled ?? 0,
     );
   }
@@ -416,6 +417,7 @@ const encodeTally = (tally: Tally, table: StringTable): unknown => {
       cell.durationMs,
       cell.toolCalls,
       cell.withSubagents,
+      cell.spoke ?? 0,
       cell.yelled ?? 0,
       cell.shouted ?? 0,
       cell.swore ?? 0,
@@ -700,7 +702,8 @@ const addTally = (sum: Accumulator, raw: EncodedTally, strings: readonly string[
     cell.compacted += at(6);
     cell.compactions += at(7);
     cell.manualCompactions += at(8);
-    if (at(9)) cell.yelled = (cell.yelled ?? 0) + at(9);
+    if (at(9)) cell.spoke = (cell.spoke ?? 0) + at(9);
+    if (at(10)) cell.yelled = (cell.yelled ?? 0) + at(10);
   }
   for (let index = 0; index < usageTokens.length; index += USAGE_TOKEN_STRIDE) {
     const day = strings[usageTokens[index]!]!;
@@ -742,10 +745,11 @@ const addTally = (sum: Accumulator, raw: EncodedTally, strings: readonly string[
     cell.durationMs += at(8);
     cell.toolCalls += at(9);
     cell.withSubagents += at(10);
-    if (at(11)) cell.yelled = (cell.yelled ?? 0) + at(11);
-    if (at(12)) cell.shouted = (cell.shouted ?? 0) + at(12);
-    if (at(13)) cell.swore = (cell.swore ?? 0) + at(13);
-    if (at(14)) cell.thanked = (cell.thanked ?? 0) + at(14);
+    if (at(11)) cell.spoke = (cell.spoke ?? 0) + at(11);
+    if (at(12)) cell.yelled = (cell.yelled ?? 0) + at(12);
+    if (at(13)) cell.shouted = (cell.shouted ?? 0) + at(13);
+    if (at(14)) cell.swore = (cell.swore ?? 0) + at(14);
+    if (at(15)) cell.thanked = (cell.thanked ?? 0) + at(15);
     // Entries never rise, so a first entry of 0 is a turn cell with no lengths.
     if (at(USAGE_TURN_LONGER)) {
       const longer = (cell.longer ??= TURN_LENGTH_SECONDS.map(() => 0));

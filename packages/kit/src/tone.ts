@@ -13,12 +13,14 @@ export interface PromptTone {
 // only aimed at the agent.
 const SWEAR = new RegExp(
   [
-    String.raw`\b(?:fuck\w*|f+u+c+k+\w*|fck\w*|fk|wtf+|wth|stfu|ffs|omfg|fml)\b`,
+    String.raw`\b(?:fuck\w*|f+u+c+k+\w*|fck\w*|wtf+|wth|stfu|ffs|omfg|fml)\b`,
     String.raw`\b(?:shit\w*|bullshit|crap(?:py)?|damn(?:it)?|goddamn\w*|dammit)\b`,
     String.raw`\b(?:stupid|idiot\w*|moron\w*|dumbass|asshole|bitch\w*|pissed|jesus christ)\b`,
     String.raw`\byou(?:'re| are|r)? (?:so |such an? |fucking |really |completely |totally )?(?:useless|dumb|stupid|an idiot|an? moron|incompetent|garbage|trash|pathetic|worthless|retarded)\b`,
     String.raw`\b(?:this|that|it)(?:'s| is) (?:so |fucking |total |complete |absolute )?(?:garbage|trash|bullshit|pathetic)\b`,
-    String.raw`\b(?:mierda\w*|joder|j[oó]dete|jodid[oa]s?|jodas|coño|put[oa]s?|hostias?|cabr[oó]n\w*|gilipollas|idiotas?|imb[ée]cil\w*|est[úu]pid[oa]s?|in[úu]til\w*|pendej[oa]s?|carajo|cojones|capull[oa]s?|subnormal\w*|pelotud[oa]s?|me cago)\b`,
+    String.raw`\b(?:mierda\w*|joder|j[oó]dete|jodid[oa]s?|jodas|coño|put[oa]s?|hostias?|cabr[oó]n\w*|gilipollas|idiotas?|imb[ée]cil\w*|est[úu]pid[oa]s?|pendej[oa]s?|carajo|cojones|capull[oa]s?|subnormal\w*|pelotud[oa]s?|me cago)\b`,
+    // "inútil" is plain Spanish for "useless", so it counts only aimed at someone.
+    String.raw`\b(?:eres|sois|es|qu[ée]) (?:un[ao]? |tan |muy )?in[úu]til(?:es)?\b`,
   ].join("|"),
   "iu",
 );
@@ -26,10 +28,12 @@ const SWEAR = new RegExp(
 // Words that say the user is fed up, without a swear: "bro", "seriously", "come on", "otra vez?!".
 const FED_UP = new RegExp(
   [
-    String.raw`\b(?:bro|bruh|dude|ugh+|argh+|seriously|smh)\b`,
+    String.raw`\b(?:bro|bruh|dude|ugh+|argh+|smh)\b`,
+    // "seriously" only as an outburst: "seriously?", "seriously!", or opening the prompt.
+    String.raw`^\s*seriously\b|\bseriously\s*[?!]`,
     String.raw`\b(?:come on|are you (?:kidding|serious|joking)|what the (?:hell|heck)|why the (?:hell|heck)|for (?:god'?s|christ'?s|heaven'?s|fuck'?s) sake|how many times (?:do|have|must|should) i|i (?:already )?told you)\b`,
     String.raw`\b(?:again|for real)\s*[?!]{2,}`,
-    String.raw`(?:\bt[íi]o\b|\bboludo\b|¿\s*en serio|\ben serio\s*[?!]|\botra vez\s*[?!]|\bte lo (?:he )?dicho\b|\bte lo dije\b|\bcu[áa]ntas veces\b|\bpor dios\b|\bmadre m[íi]a\b|\bvenga ya\b|\bla concha\b)`,
+    String.raw`(?:\bboludo\b|¿\s*en serio|\ben serio\s*[?!]|\botra vez\s*[?!]|\bte lo (?:he )?dicho\b|\bte lo dije\b|\bcu[áa]ntas veces\b|\bpor dios\b|\bmadre m[íi]a\b|\bvenga ya\b|\bla concha\b)`,
     // Runs of punctuation: "!!!", "???", "?!".
     String.raw`[!?]{3,}|\?!|!\?`,
   ].join("|"),
@@ -41,14 +45,16 @@ const THANKS = /\b(?:thanks|thank you|thx|please|pls|plz|gracias|por favor|porfa
 /** Characters of a prompt read for its tone; what follows them is pasted, not the user's voice. */
 const READ = 4000;
 
-// What is not the user's own voice: code, quotes and pasted or tagged blocks, then any word that
-// is a link, a path or an identifier such as HEAVY_WAIT, v2 or SHA256.
+// What is not the user's own voice: code, quoted words and pasted or tagged blocks, then any word
+// that is a link, a path or an identifier such as HEAVY_WAIT, v2 or SHA256.
 const NOT_VOICE = [
   /```[\s\S]*?(?:```|$)/gu,
   /`[^`\n]*`/gu,
   /<([A-Za-z][\w-]*)[^>]*>[\s\S]*?<\/\1>/gu,
   /<[^>\n]*>/gu,
   /^>.*$/gmu,
+  /"[^"\n]{1,200}"/gu,
+  /“[^”\n]{1,200}”/gu,
 ];
 const NOT_A_WORD = /^(?:https?:\/\/|~?\/|\.{1,2}\/)|[_\d]/u;
 
@@ -75,6 +81,22 @@ const shouts = (text: string): boolean => {
     if ((run.match(/\p{L}/gu) ?? []).length >= 12) return true;
   }
   return false;
+};
+
+// How the messages an agent or a tool writes into a conversation in the user's place begin: T3 Code's
+// briefs to the agents it delegates to, its messages between threads and its delegates' results, and
+// the requests it sends for a branch name or a title.
+const BY_AGENT = [
+  /^Act as the [\w -]{1,40} for this task\b/u,
+  /^\[T3 Code: the agent in /u,
+  /^Delegated task \(/u,
+  /^You generate concise /u,
+];
+
+/** Whether a prompt an agent or a tool wrote in the user's place: it has no tone of the user's. */
+export const byAgent = (text: string): boolean => {
+  const start = text.trimStart();
+  return BY_AGENT.some((pattern) => pattern.test(start));
 };
 
 /** How a prompt the user wrote reads: whether they yelled, shouted in capitals, swore, or said please or thanks. */

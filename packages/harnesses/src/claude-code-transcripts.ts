@@ -5,6 +5,7 @@
 import {
   activeGap,
   lengthsPassed,
+  byAgent,
   promptTone,
   threadHash,
   threadTitle,
@@ -66,6 +67,8 @@ export interface ClaudeState {
   limited?: boolean;
   /** The user named the conversation, so the title Claude Code wrote for it no longer counts. */
   named?: boolean;
+  /** The threads with a prompt the user wrote, counted once each. */
+  spoke?: Partial<Record<Thread, true>>;
   /** The threads with a prompt where the user yelled, counted once each. */
   yelled?: Partial<Record<Thread, true>>;
 }
@@ -942,15 +945,22 @@ export const claudeTranscripts: TranscriptFormat<ClaudeState> = {
         };
         state.open = { ...state.open, [thread]: turn };
         // Only a prompt the user wrote has a tone; a subagent's comes from its parent, a skill's
-        // from its file.
-        const tone = !expansion && thread === "main" && text ? promptTone(text) : undefined;
+        // from its file, and a delegated task's brief from the agent that sent it.
+        const spoke =
+          !expansion && thread === "main" && text !== undefined && text !== "" && !byAgent(text);
+        const tone = spoke ? promptTone(text) : undefined;
         turnFact(turn, {
           turns: 1,
+          ...(spoke ? { spoke: 1 } : {}),
           ...(tone?.yelled ? { yelled: 1 } : {}),
           ...(tone?.shouted ? { shouted: 1 } : {}),
           ...(tone?.swore ? { swore: 1 } : {}),
           ...(tone?.thanked ? { thanked: 1 } : {}),
         });
+        if (spoke && !state.spoke?.[thread]) {
+          state.spoke = { ...state.spoke, [thread]: true };
+          facts.push({ type: "usage-spoke", day, via, project, thread });
+        }
         if (tone?.yelled && !state.yelled?.[thread]) {
           state.yelled = { ...state.yelled, [thread]: true };
           facts.push({ type: "usage-yelled", day, via, project, thread });

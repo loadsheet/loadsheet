@@ -128,7 +128,7 @@ const cachedFile = (seed: number): CachedFile => ({
     windows: [{ harness: "fake", day: "2026-11-23", tokens: 200_000 + seed }],
     usage: {
       sessions: [
-        { ...usageSession("2026-11-22", "acme/web", "main", 1), yelled: 1 },
+        { ...usageSession("2026-11-22", "acme/web", "main", 1), spoke: 1, yelled: 1 },
         usageSession("2026-11-22", "acme/web", "subagent", 2 + seed),
         usageSession("2026-11-23", "~/scratch", "main", seed),
       ],
@@ -151,6 +151,7 @@ const cachedFile = (seed: number): CachedFile => ({
           toolCalls: 9,
           withSubagents: seed % 2,
           longer: [2, 2, 1, 1, 0, 0, 0, 0, 0, 0],
+          spoke: 2,
           yelled: 1,
           shouted: 1,
           thanked: 1 + seed,

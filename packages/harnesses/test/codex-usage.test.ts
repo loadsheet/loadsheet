@@ -285,14 +285,27 @@ describe("codex turns, hours, tools and limits", () => {
       started(at("10:04:00")),
       said("10:04:01", "come on, again"),
       ended(at("10:04:05"), "task_complete", { duration_ms: 5_000 }),
+      // a brief an agent wrote is a turn with no tone
+      started(at("10:05:00")),
+      said("10:05:01", "Delegated task (from the parent thread): STOP AND FIX IT"),
+      ended(at("10:05:02"), "task_complete", { duration_ms: 1_000 }),
     ]);
     const turns = ofType(facts, "usage-turn");
     expect(summed(turns, () => "all")).toEqual({
-      all: { turns: 3, timed: 3, durationMs: 145_000, yelled: 2, thanked: 1 },
+      all: { turns: 4, timed: 4, durationMs: 146_000, spoke: 3, yelled: 2, thanked: 1 },
     });
     const longer = Array.from({ length: 10 }, () => 0);
     for (const turn of turns) for (const index of turn.longer ?? []) longer[index]! += 1;
-    expect(longer).toEqual([3, 1, 1, 1, 0, 0, 0, 0, 0, 0]);
+    expect(longer).toEqual([4, 1, 1, 1, 0, 0, 0, 0, 0, 0]);
+    expect(ofType(facts, "usage-spoke")).toEqual([
+      {
+        type: "usage-spoke",
+        day: "2026-11-10",
+        via: "codex_cli_rs",
+        project: "~/work/app",
+        thread: "main",
+      },
+    ]);
     expect(ofType(facts, "usage-yelled")).toEqual([
       {
         type: "usage-yelled",

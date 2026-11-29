@@ -584,6 +584,7 @@ describe("codex fixture", () => {
     expect(count(records)).toEqual({
       session: 1,
       "usage-session": 1,
+      "usage-spoke": 1,
       listed: 138,
       tokens: 1,
       "usage-tokens": 5,
