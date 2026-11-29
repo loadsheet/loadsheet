@@ -4,6 +4,7 @@ import { cursor } from "./cursor.ts";
 import { gemini } from "./gemini.ts";
 import { grok } from "./grok.ts";
 import { kiro } from "./kiro.ts";
+import { windsurf } from "./windsurf.ts";
 import { opencode } from "./opencode.ts";
 import { pi } from "./pi.ts";
 import { t3Code, t3Titles } from "./t3-code.ts";
@@ -30,6 +31,7 @@ export { gemini } from "./gemini.ts";
 export { grok } from "./grok.ts";
 export { NO_USAGE } from "./inventory.ts";
 export { kiro } from "./kiro.ts";
+export { windsurf } from "./windsurf.ts";
 export { opencode } from "./opencode.ts";
 export { pi } from "./pi.ts";
 export { CODEX_INSTRUCTIONS, codexTranscripts, type CodexState } from "./codex-transcripts.ts";
@@ -40,7 +42,17 @@ export { opencodeDb } from "./opencode-db.ts";
 export { T3_CODE, t3Code, t3Titles } from "./t3-code.ts";
 
 /** Every built-in harness. */
-export const harnesses = [claudeCode, codex, grok, pi, opencode, cursor, gemini, kiro] as const;
+export const harnesses = [
+  claudeCode,
+  codex,
+  grok,
+  pi,
+  opencode,
+  cursor,
+  gemini,
+  kiro,
+  windsurf,
+] as const;
 
 /** Session stores no built-in harness owns: T3 Code's database of the agents it drives. */
 export const sessionStores = [t3Code, t3Titles] as const;

@@ -148,10 +148,17 @@ export const sumBackfill = (backfills: Iterable<Backfill>): Backfill[] => {
   return [...byStore.values()].sort(byKey((each) => each.store));
 };
 
-const itemKey = (item: Item) => [item.id, item.path].join(SEP);
+/** Windsurf skills have their own trigger and listing rules even for a shared file. */
+const itemKey = (item: Item) =>
+  [
+    item.id,
+    item.path,
+    ...(item.ref.kind === "skill" && item.harnesses.includes("windsurf") ? ["windsurf"] : []),
+  ].join(SEP);
 
 /**
- * Items by id and path; the same item from two harnesses or two Scans lists both harnesses. Its
+ * Items by id and path; the same item from two harnesses or two Scans lists both harnesses, except
+ * for Windsurf skill listings. Separate listings retain the same path for removal checks. Its
  * other fields come from the first list that has it, or from the last when `wins` is `last`: they
  * are one list's whole, so what an Item reaches is never joined from two Scans.
  */
