@@ -1,6 +1,6 @@
 // Counters summed by key: what folding Facts, summing tallies and merging Scans share. Kept out of
 // kit's exports; the scan cache sums its encoded tallies into it without building a Tally first.
-import { mergeUsageLimit } from "@loadsheet/schema";
+import { mergeUsageLimit, TURN_LENGTH_SECONDS } from "@loadsheet/schema";
 import type {
   Cell,
   Day,
@@ -285,6 +285,8 @@ export class Accumulator {
       cell.compacted += from.compacted;
       cell.compactions += from.compactions;
       cell.manualCompactions += from.manualCompactions;
+      if (from.spoke) cell.spoke = (cell.spoke ?? 0) + from.spoke;
+      if (from.yelled) cell.yelled = (cell.yelled ?? 0) + from.yelled;
     }
     for (const from of usage.tokens) {
       if (!this.keepUsage(from.day)) continue;
@@ -310,12 +312,14 @@ export class Accumulator {
       cell.durationMs += from.durationMs;
       cell.toolCalls += from.toolCalls;
       cell.withSubagents += from.withSubagents;
+      addTurnExtras(cell, from);
     }
     for (const from of usage.hours ?? []) {
       if (!this.keepUsage(from.day)) continue;
       const cell = this.usageHour(from);
       cell.requests += from.requests;
       cell.turns += from.turns;
+      if (from.activeSeconds) cell.activeSeconds = (cell.activeSeconds ?? 0) + from.activeSeconds;
     }
     for (const from of usage.tools ?? []) {
       if (!this.keepUsage(from.day)) continue;
@@ -385,6 +389,16 @@ export class Accumulator {
         if (fact.manual) cell.manualCompactions += 1;
         return;
       }
+      case "usage-spoke": {
+        const cell = this.usageSession({ ...fact, harness });
+        cell.spoke = (cell.spoke ?? 0) + 1;
+        return;
+      }
+      case "usage-yelled": {
+        const cell = this.usageSession({ ...fact, harness });
+        cell.yelled = (cell.yelled ?? 0) + 1;
+        return;
+      }
       case "usage-tokens": {
         const cell = this.usageTokens({ ...fact, harness });
         // Each part is held to its whole here, so every cell keeps the schema's bounds.
@@ -417,12 +431,18 @@ export class Accumulator {
         cell.durationMs += fact.durationMs ?? 0;
         cell.toolCalls += fact.toolCalls ?? 0;
         cell.withSubagents += fact.withSubagents ?? 0;
+        if (fact.longer?.length) {
+          const longer = (cell.longer ??= TURN_LENGTH_SECONDS.map(() => 0));
+          for (const index of fact.longer) longer[index]! += 1;
+        }
+        addTone(cell, fact);
         return;
       }
       case "usage-hour": {
         const cell = this.usageHour({ ...fact, harness });
         cell.requests += fact.requests ?? 0;
         cell.turns += fact.turns ?? 0;
+        if (fact.activeSeconds) cell.activeSeconds = (cell.activeSeconds ?? 0) + fact.activeSeconds;
         return;
       }
       case "usage-tool":
@@ -545,6 +565,24 @@ export class Accumulator {
     };
   }
 }
+
+const TONE = ["spoke", "yelled", "shouted", "swore", "thanked"] as const;
+
+type Tone = { readonly [K in (typeof TONE)[number]]?: number };
+
+/** Adds tone counters into `cell`, each written only when some are counted, so cells without them keep their shape. */
+const addTone = (cell: UsageTurnCell, from: Tone): void => {
+  for (const key of TONE) if (from[key]) cell[key] = (cell[key] ?? 0) + from[key];
+};
+
+/** Adds a turn cell's optional counters into `cell`: its lengths and its tone. */
+export const addTurnExtras = (cell: UsageTurnCell, from: UsageTurnCell): void => {
+  if (from.longer) {
+    const longer = (cell.longer ??= TURN_LENGTH_SECONDS.map(() => 0));
+    from.longer.forEach((n, index) => (longer[index]! += n));
+  }
+  addTone(cell, from);
+};
 
 /** The cell at `key`, set to `blank` when there is none yet. */
 const cellIn = <T>(cells: Map<string, T>, key: string, blank: T): T => {

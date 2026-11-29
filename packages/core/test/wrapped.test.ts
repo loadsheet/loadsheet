@@ -2,8 +2,10 @@ import { readFileSync } from "node:fs";
 import {
   parseReport,
   type Report,
+  type UsageHourCell,
   type UsageSessionCell,
   type UsageTokenCell,
+  type UsageTurnCell,
 } from "@loadsheet/schema";
 import { describe, expect, it } from "vite-plus/test";
 import { fixPrompt, shareableWrapped, wrappedData, wrappedFixes } from "../src/index.ts";
@@ -92,6 +94,8 @@ const report: Report = {
     ],
   },
 };
+
+const round1 = (n: number) => Math.round(n * 10) / 10;
 
 const data = wrappedData(report, {
   timeZone: "Europe/Madrid",
@@ -245,6 +249,264 @@ describe("wrappedData", () => {
       "Apply these loadsheet fixes to my Claude Code setup. Run `npx loadsheet --json` to get the exact edits.",
     );
     expect(prompt).toHaveLength(1 + wrappedFixes(data).length);
+  });
+
+  it("leaves out agents at once, turn lengths, limits and tone with too little data", () => {
+    expect(data.together).toBeUndefined();
+    expect(data.turnLengths).toBeUndefined();
+    expect(data.limits).toBeUndefined();
+    expect(data.tone).toBeUndefined();
+  });
+
+  describe("from Codex's weekly limit readings", () => {
+    // Window A resets at noon on 10 November, when window B starts; B resets a week later.
+    const resetA = Date.parse("2026-11-10T12:00:00Z") / 1000;
+    const resetB = resetA + 7 * 86_400;
+    const limit = (
+      day: string,
+      resetsAt: number,
+      usedPercent: number,
+      peakUsedPercent = usedPercent,
+    ) => ({
+      day,
+      harness: "codex",
+      windowMinutes: 10_080,
+      usedPercent,
+      at: resetsAt - 86_400,
+      resetsAt,
+      peakUsedPercent,
+      reached: 0,
+    });
+    const spend = (day: string) =>
+      tokens({ day, harness: "codex", model: "gpt-6-sol", requests: 1, input: 1_000_000 });
+    const codexHour = (hour: number, requests: number): UsageHourCell => ({
+      day: "2026-11-10",
+      hour,
+      harness: "codex",
+      thread: "main",
+      requests,
+      turns: 0,
+    });
+    const limitsWith = (cells: ReturnType<typeof limit>[], hours: UsageHourCell[]) =>
+      wrappedData({
+        ...report,
+        usage: {
+          ...report.usage!,
+          tokens: ["2026-11-01", "2026-11-05", "2026-11-10", "2026-11-12"].map(spend),
+          limits: cells,
+          hours,
+        },
+      })!.limits;
+    // Window Z, the week before A, holds 1 November.
+    const resetZ = resetA - 7 * 86_400;
+    // the reset day's last reading, 1%, is B's first; a higher peak could be A's end or B's start
+    const straddle = (peak = 1, after = 30) => [
+      limit("2026-11-05", resetA, 40),
+      limit("2026-11-10", resetB, 1, peak),
+      limit("2026-11-12", resetB, after),
+    ];
+
+    it("gives a reset day's spend to the one window all its requests fell in", () => {
+      const limits = limitsWith(straddle(), [codexHour(9, 3)])!;
+      expect(limits.perWeek.map((week) => week.peakPct)).toEqual([40, 30]);
+      const [a, b] = limits.perWeek;
+      expect(a!.usd).toBeCloseTo(2 * b!.usd, 2);
+      expect(limits.usdPer1Pct).toBeCloseTo((a!.usd + b!.usd) / 70, 2);
+    });
+
+    it("leaves out a window whose peak a reset day's higher reading could have raised", () => {
+      // 100% on the reset day could be A's or B's; B later reads 100% itself, A never above 40%
+      const limits = limitsWith(
+        [limit("2026-11-01", resetZ, 50), ...straddle(100, 100)],
+        [codexHour(9, 3)],
+      )!;
+      expect(limits.perWeek.map((week) => week.resetsAt)).toEqual([resetZ, resetB]);
+      expect(limits.perWeek.map((week) => week.peakPct)).toEqual([50, 100]);
+      expect([limits.weeks, limits.maxedWeeks]).toEqual([2, 1]);
+      // A's $2 over its unsure 40% stays out of the price
+      const [z, b] = limits.perWeek;
+      expect(limits.usdPer1Pct).toBeCloseTo((z!.usd + b!.usd) / 150, 2);
+      // 100% at 13:00 then 99% at 14:00, both B's: neither A nor B is sure of its peak
+      expect(
+        limitsWith(
+          [
+            limit("2026-11-01", resetZ, 50),
+            limit("2026-11-05", resetA, 40),
+            limit("2026-11-10", resetB, 99, 100),
+          ],
+          [codexHour(15, 2)],
+        ),
+      ).toBeUndefined();
+    });
+
+    it("leaves out the old window when a reset day's peak ties the new window's reading", () => {
+      // 100% just before noon in A and 100% just after in B: the day keeps 100 and a peak of 100
+      const limits = limitsWith(
+        [
+          limit("2026-11-01", resetZ, 50),
+          limit("2026-11-05", resetA, 40),
+          limit("2026-11-10", resetB, 100, 100),
+        ],
+        [codexHour(15, 2)],
+      )!;
+      expect(limits.perWeek.map((week) => week.resetsAt)).toEqual([resetZ, resetB]);
+      expect([limits.weeks, limits.maxedWeeks]).toEqual([2, 1]);
+    });
+
+    it("leaves the price out when a reset day's spend can't be placed or no window is used enough", () => {
+      // requests on both sides of the reset: their costs differ, so neither window's spend is
+      // known, and B is under 10% anyway
+      expect(limitsWith(straddle(1, 5), [codexHour(9, 1), codexHour(15, 1)])).toBeUndefined();
+      // a reset at 12:20 splits the 12:00 hour, so its requests could be either window's
+      const late = 20 * 60;
+      expect(
+        limitsWith(
+          [
+            limit("2026-11-05", resetA + late, 40),
+            limit("2026-11-10", resetB + late, 1),
+            limit("2026-11-12", resetB + late, 30),
+          ],
+          [codexHour(12, 3)],
+        ),
+      ).toBeUndefined();
+      // the reset day's last reading is A's, but a request at 15:00 left none and is past A's end
+      expect(
+        limitsWith(
+          [
+            limit("2026-11-05", resetA, 40),
+            limit("2026-11-10", resetA, 45),
+            limit("2026-11-12", resetB, 30),
+          ],
+          [codexHour(15, 3)],
+        ),
+      ).toBeUndefined();
+      expect(limitsWith(straddle(), [])).toBeUndefined();
+      expect(
+        limitsWith([limit("2026-11-05", resetA, 5), limit("2026-11-12", resetB, 7)], []),
+      ).toBeUndefined();
+    });
+  });
+
+  describe("from the turn, hour and session counters", () => {
+    const turn = (cell: Partial<UsageTurnCell>): UsageTurnCell => ({
+      day: "2026-11-20",
+      harness: "claude-code",
+      via: "cli",
+      project: "acme/app",
+      thread: "main",
+      turns: 0,
+      interrupted: 0,
+      timed: 0,
+      durationMs: 0,
+      toolCalls: 0,
+      withSubagents: 0,
+      ...cell,
+    });
+    const hour = (
+      day: string,
+      at: number,
+      activeSeconds: number,
+      harness = "codex",
+    ): UsageHourCell => ({
+      day,
+      hour: at,
+      harness,
+      thread: "main",
+      requests: 1,
+      turns: 0,
+      activeSeconds,
+    });
+    const counted = wrappedData(
+      {
+        ...report,
+        usage: {
+          ...report.usage!,
+          sessions: [
+            ...report.usage!.sessions,
+            // 4 of these 14 sessions only ever had a brief an agent wrote, so they have no tone
+            sessions({ sessions: 14, spoke: 10, yelled: 1 }),
+            sessions({ harness: "codex", sessions: 8, spoke: 8, yelled: 4 }),
+            sessions({ harness: "codex", thread: "subagent", sessions: 40, yelled: 0 }),
+            sessions({ harness: "grok", sessions: 50 }),
+          ],
+          turns: [
+            // 100 timed turns: 40 under 30 s, 30 of 30 s to 1 min, 20 of 1 to 2 min, 10 of 2 to 5 min
+            turn({
+              turns: 60,
+              spoke: 60,
+              timed: 60,
+              longer: [60, 40, 20, 10, 0, 0, 0, 0, 0, 0],
+              yelled: 2,
+              shouted: 1,
+            }),
+            turn({
+              harness: "codex",
+              turns: 40,
+              spoke: 30,
+              timed: 40,
+              longer: [40, 20, 10, 0, 0, 0, 0, 0, 0, 0],
+            }),
+            turn({ harness: "codex", spoke: 10, yelled: 6, swore: 3, thanked: 5 }),
+            // a subagent's turns are no turn of yours, nor are another harness's prompts read for tone
+            turn({
+              thread: "subagent",
+              turns: 500,
+              timed: 500,
+              longer: [500, 500, 0, 0, 0, 0, 0, 0, 0, 0],
+            }),
+            turn({ harness: "grok", turns: 900 }),
+          ],
+          hours: [
+            hour("2026-11-20", 9, 3600 * 2),
+            hour("2026-11-20", 9, 1800, "claude-code"),
+            hour("2026-11-20", 10, 3600),
+            hour("2026-11-21", 22, 3600 * 4),
+            hour("2026-11-22", 8, 900),
+          ],
+        },
+      },
+      { timeZone: "Europe/Madrid" },
+    )!;
+
+    it("averages each day's busiest hour of agents at once, every harness together", () => {
+      expect(counted.together).toEqual({
+        avgPeak: round1((2.5 + 4 + 0.25) / 3),
+        peak: 4,
+        // 22:00 UTC is 23:00 in Madrid
+        peakAt: "2026-11-21T23:00",
+        perDay: { "2026-11-20": 2.5, "2026-11-21": 4, "2026-11-22": 0.3 },
+      });
+    });
+
+    it("buckets main turns by length and reads the median and 90th percentile off the buckets", () => {
+      expect(counted.turnLengths?.count).toBe(100);
+      expect(counted.turnLengths?.buckets.slice(0, 5)).toEqual([
+        { label: "<30s", n: 40 },
+        { label: "30s–1m", n: 30 },
+        { label: "1–2m", n: 20 },
+        { label: "2–5m", n: 10 },
+        { label: "5–10m", n: 0 },
+      ]);
+      // the 50th turn is a third into 30 s to 1 min; the 90th ends the 1 to 2 min bucket
+      expect(counted.turnLengths?.medianSeconds).toBe(40);
+      expect(counted.turnLengths?.p90Seconds).toBe(120);
+    });
+
+    it("rates yelling per harness by the prompts and sessions you wrote, in the harnesses that read tone", () => {
+      expect(counted.tone).toEqual({
+        prompts: 100,
+        yelled: 8,
+        shouted: 1,
+        swore: 3,
+        thanked: 5,
+        sessions: 10 + 8,
+        sessionsYelled: 5,
+        perHarness: {
+          "claude-code": { prompts: 60, yelled: 2, sessions: 10, sessionsYelled: 1 },
+          codex: { prompts: 40, yelled: 6, sessions: 8, sessionsYelled: 4 },
+        },
+      });
+    });
   });
 
   it("is undefined without token usage", () => {

@@ -56,24 +56,44 @@ const TURN_COUNTS = [
 const HOUR_COUNTS = ["requests", "turns"] as const;
 const SKILL_COUNTS = ["calls"] as const;
 const THREAD_COUNTS = ["requests", "tokens"] as const;
+const TURN_TONE = ["spoke", "yelled", "shouted", "swore", "thanked"] as const;
 
 const sorted = <T>(cells: Map<string, T>): T[] =>
   [...cells.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, cell]) => cell);
 
-/** Adds `cells` that `keep` keeps into `into`, summing `counts` of cells with the same key. */
-const sumInto = <T extends object, C extends keyof T>(
+/**
+ * Adds `cells` that `keep` keeps into `into`, summing `counts` of cells with the same key, and
+ * the optional `extras`, which are written only when some are counted.
+ */
+const sumInto = <T extends object, C extends keyof T, E extends keyof T>(
   into: Map<string, T>,
   cells: readonly T[] | undefined,
   key: (cell: T) => string,
   counts: readonly C[],
   keep: (cell: T) => boolean,
+  extras: readonly E[] = [],
 ): void => {
   for (const cell of cells ?? []) {
     if (!keep(cell)) continue;
     const id = key(cell);
     const known = into.get(id);
-    if (!known) into.set(id, { ...cell });
-    else for (const count of counts) (known[count] as number) += cell[count] as number;
+    if (!known) {
+      const copy = { ...cell };
+      // `longer` is the one array a cell holds; the sum must not change the Scan's.
+      if ("longer" in copy && Array.isArray(copy.longer)) copy.longer = [...copy.longer];
+      into.set(id, copy);
+      continue;
+    }
+    for (const count of counts) (known[count] as number) += cell[count] as number;
+    for (const extra of extras) {
+      const n = cell[extra] as number | undefined;
+      if (n) (known[extra] as number) = ((known[extra] as number | undefined) ?? 0) + n;
+    }
+    if ("longer" in cell && Array.isArray(cell.longer)) {
+      const from = cell.longer as number[];
+      const longer = ((known as { longer?: number[] }).longer ??= from.map(() => 0));
+      from.forEach((n, index) => (longer[index]! += n));
+    }
   }
 };
 
@@ -96,7 +116,7 @@ export const sumUsage = (
   const titles = new Map<string, UsageTitle>();
   for (const usage of usages) {
     if (!usage) continue;
-    sumInto(sessions, usage.sessions, sessionKey, SESSION_COUNTS, keep);
+    sumInto(sessions, usage.sessions, sessionKey, SESSION_COUNTS, keep, ["spoke", "yelled"]);
     for (const cell of usage.tokens) {
       if (!keep(cell)) continue;
       const key = tokenKey(cell);
@@ -109,8 +129,8 @@ export const sumUsage = (
           known.activeSeconds = (known.activeSeconds ?? 0) + cell.activeSeconds;
       }
     }
-    sumInto(turns, usage.turns, turnKey, TURN_COUNTS, keep);
-    sumInto(hours, usage.hours, hourKey, HOUR_COUNTS, keep);
+    sumInto(turns, usage.turns, turnKey, TURN_COUNTS, keep, TURN_TONE);
+    sumInto(hours, usage.hours, hourKey, HOUR_COUNTS, keep, ["activeSeconds"]);
     for (const cell of usage.tools ?? []) {
       if (!keep(cell)) continue;
       const key = toolKey(cell);

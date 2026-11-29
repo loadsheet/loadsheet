@@ -119,6 +119,60 @@ describe("usageTotals", () => {
     expect(sumUsage([usage, usage])!.tokens.map((cell) => cell.unsplit)).toEqual([undefined, 1600]);
   });
 
+  it("adds the length, tone and active-time counters across machines, a cell's array its own", () => {
+    const where = { day: "2026-11-20", harness: "codex", via: "cli", project: "acme/app" } as const;
+    const turn = {
+      ...where,
+      thread: "main" as const,
+      turns: 2,
+      interrupted: 0,
+      timed: 2,
+      durationMs: 90_000,
+      toolCalls: 0,
+      withSubagents: 0,
+      longer: [2, 1, 0, 0, 0, 0, 0, 0, 0, 0],
+      spoke: 2,
+      yelled: 1,
+    };
+    const usage = {
+      sessions: [
+        {
+          ...where,
+          thread: "main" as const,
+          sessions: 1,
+          compacted: 0,
+          compactions: 0,
+          manualCompactions: 0,
+          spoke: 1,
+          yelled: 1,
+        },
+      ],
+      tokens: [],
+      turns: [turn],
+      hours: [
+        {
+          day: where.day,
+          hour: 9,
+          harness: "codex",
+          thread: "main" as const,
+          requests: 1,
+          turns: 1,
+          activeSeconds: 60,
+        },
+      ],
+    };
+    const summed = sumUsage([usage, usage])!;
+    expect(summed.turns![0]).toMatchObject({
+      turns: 4,
+      longer: [4, 2, 0, 0, 0, 0, 0, 0, 0, 0],
+      spoke: 4,
+      yelled: 2,
+    });
+    expect(summed.sessions[0]).toMatchObject({ spoke: 2, yelled: 2 });
+    expect(summed.hours![0]!.activeSeconds).toBe(120);
+    expect(turn.longer).toEqual([2, 1, 0, 0, 0, 0, 0, 0, 0, 0]);
+  });
+
   it("counts nothing for a Report without usage", () => {
     expect(usageTotals(undefined).all).toMatchObject({ sessions: 0, tokens: 0 });
   });

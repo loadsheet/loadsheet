@@ -211,6 +211,10 @@ export interface UsageSessionCell {
   compactions: number;
   /** Of those compactions, how many the user asked for. */
   manualCompactions: number;
+  /** Of those sessions, how many had at least one prompt the user wrote themselves, not one an agent wrote in their place, such as a brief to a delegated agent. Absent means 0. */
+  spoke?: number;
+  /** Of those sessions, how many had at least one prompt where the user yelled, as `yelled` on turn cells counts it. Absent means 0. */
+  yelled?: number;
 }
 
 /** Additive token counters for one project, harness, day, entrypoint, thread and model. */
@@ -275,6 +279,18 @@ export interface UsageTurnCell {
   toolCalls: number;
   /** Of those turns, how many started at least one subagent. */
   withSubagents: number;
+  /** Timed turns by length: entry i counts the turns that ran at least `TURN_LENGTH_SECONDS[i]` seconds (0, 30 s, 1, 2, 5, 10, 20, 30 and 60 minutes, 2 hours), so the first is every timed turn whose length was followed and the entries never rise. Absent when no turn's length was followed. */
+  longer?: number[];
+  /** Of those turns, how many began with a prompt the user wrote themselves, not one an agent wrote in their place. Only these prompts have a tone. Absent means 0. */
+  spoke?: number;
+  /** Of those turns, how many began with a prompt where the user yelled: in capitals, with a swear word or insult, or with a word that says they are fed up, such as "wtf" or "bro". Absent means 0. */
+  yelled?: number;
+  /** Of the yelled prompts, how many were written mostly in capitals. Absent means 0. */
+  shouted?: number;
+  /** Of the yelled prompts, how many had a swear word or an insult. Absent means 0. */
+  swore?: number;
+  /** Of those turns, how many began with a prompt that said please or thanks. Absent means 0. */
+  thanked?: number;
 }
 
 /** Additive activity counters for one harness, day, hour and thread. */
@@ -291,6 +307,8 @@ export interface UsageHourCell {
   requests: number;
   /** Turns started in that hour. */
   turns: number;
+  /** Seconds of work in that hour, as token cells count `activeSeconds`; divided by 3,600, how many conversations ran at once on average. Absent means 0. */
+  activeSeconds?: number;
 }
 
 /** Additive tool-call counters for one harness, day, thread and tool. */
