@@ -152,7 +152,9 @@ const size = (n: number) => (n >= 1024 ? `${(n / 1024).toFixed(1)} KB` : `${n} B
         <template v-if="skill">
           <span v-if="skill.long" class="chip sk-warn">long description</span>
           <span class="chip">{{
-            skill.tokens ? `${fmt(skill.tokens)} tokens every session` : "slash-only, 0 tokens"
+            skill.tokens || !source.slashOnly
+              ? `${fmt(skill.tokens)} tokens every session`
+              : "slash-only, 0 tokens"
           }}</span>
         </template>
         <span v-if="file" class="muted num sk-small">{{ size(file.size) }}</span>

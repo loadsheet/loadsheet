@@ -147,6 +147,11 @@ export interface FileSource {
   more?: number;
   /** The skills among the files: each one's folder (`""` at the root), its main file, and its listing cost. */
   skills: { dir: string; main: string; tokens: number; long: boolean }[];
+  /**
+    Whether a skill listed at 0 tokens is one you call with a slash. A pack's manifest says so; on disk a 0 can also be
+    a skill the harness turned off.
+  */
+  slashOnly?: boolean;
   /** The file open first. */
   first?: string;
   /** Fetches a file the source sent without its text; absent when every text came along. */
@@ -170,6 +175,7 @@ export function packSource(p: SkillPack, files: SkillFiles): FileSource {
     label: "Skill files",
     files: files.files,
     skills,
+    slashOnly: true,
     // The heaviest skill's SKILL.md is open when the page loads.
     first: skills[0]?.main,
     load: async (path) => {

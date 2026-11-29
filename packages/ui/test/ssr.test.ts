@@ -171,7 +171,14 @@ describe("the views on a server", () => {
     expect(html).toContain('class="sk-t sk-mine"');
     expect(html).toContain('aria-sort="descending"');
     expect(html).toContain('class="tcell"');
+    expect(html).toContain(">Last used<");
     expect(html).not.toContain("Reading the folder");
+
+    // With no use counted, the use columns leave and it sorts by tokens.
+    const unread = await render("/report/skills", undefined, { ...exampleReport, coverage: [] });
+    expect(unread).not.toContain(">Last used<");
+    expect(unread).not.toContain("Never used");
+    expect(unread).toMatch(/aria-sort="descending"[^]*?Tokens every session/);
   });
 
   it("run where there is no document", () => {

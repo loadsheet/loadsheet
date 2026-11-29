@@ -78,19 +78,29 @@ const days = computed(() => {
 });
 const used = computed(() => rows.value.filter((r) => r.uses).length);
 const never = computed(() => rows.value.filter((r) => r.never).length);
+/** Whether the use columns and chips say anything: the report reads calls and counted some use or some none. */
+const counted = computed(() => measured.value && (used.value > 0 || never.value > 0));
 
 const mainOf = (r: Row) =>
   mains.value.state === "ok" && r.line.path ? mains.value.mains[r.line.path] : undefined;
 const bodyOf = (r: Row) => mainOf(r)?.replace(FRONT_MATTER, "") ?? "";
 
 type Col = "uses" | "last" | "tokens" | "runs";
-const { sort, by } = useSort<Col>("uses");
+const { sort, by } = useSort<Col>(counted.value ? "uses" : "tokens");
 const st = reactive({
   q: "",
   src: "all",
   use: "all" as "all" | "used" | "never",
   open: "",
   show: 40,
+});
+
+// A harness with no counted use has no use columns to sort by and no use chips to filter with.
+watch(counted, (on) => {
+  if (on) return;
+  st.use = "all";
+  if (sort.key === "uses" || sort.key === "last")
+    Object.assign(sort, { key: "tokens", dir: "desc" });
 });
 
 /** The open row's folder, asked for each time a row opens; none when no server sends files. */
@@ -233,12 +243,7 @@ onBeforeUnmount(() => removeEventListener("keydown", slash));
             {{ groupName(s.id) }} <b>{{ fmt(s.count) }}</b>
           </button>
         </div>
-        <div
-          v-if="measured && (used || never)"
-          class="fchips"
-          role="group"
-          :aria-label="`Use in ${days} days`"
-        >
+        <div v-if="counted" class="fchips" role="group" :aria-label="`Use in ${days} days`">
           <button
             class="fchip"
             type="button"
@@ -280,10 +285,12 @@ onBeforeUnmount(() => removeEventListener("keydown", slash));
             <tr>
               <th>Skill</th>
               <th class="sk-wide">Source</th>
-              <SortHeader col="uses" :sort="sort" right @sort="by('uses')">Uses</SortHeader>
-              <SortHeader col="last" :sort="sort" right class="sk-wide" @sort="by('last')"
-                >Last used</SortHeader
-              >
+              <template v-if="counted">
+                <SortHeader col="uses" :sort="sort" right @sort="by('uses')">Uses</SortHeader>
+                <SortHeader col="last" :sort="sort" right class="sk-wide" @sort="by('last')"
+                  >Last used</SortHeader
+                >
+              </template>
               <SortHeader col="tokens" :sort="sort" right @sort="by('tokens')"
                 >Tokens every session</SortHeader
               >
@@ -304,22 +311,24 @@ onBeforeUnmount(() => removeEventListener("keydown", slash));
                   >
                     {{ r.name }}
                   </button>
-                  <span v-if="!r.tokens" class="chip">slash-only</span>
+                  <span v-if="!r.tokens" class="chip">not loaded</span>
                   <!-- hit() escapes the description before it marks the match. -->
                   <span v-if="r.description" class="sk-what" v-html="hit(r.description)" />
                 </td>
                 <td class="muted sk-wide">{{ groupName(r.group) }}</td>
-                <td class="num r">
-                  <TableBar
-                    v-if="r.uses"
-                    :value="r.uses"
-                    :max="maxOf('uses')"
-                    :label="fmt(r.uses)"
-                  />
-                  <span v-else-if="r.never" class="chip no">never</span>
-                  <span v-else class="muted">–</span>
-                </td>
-                <td class="num r muted sk-wide">{{ r.last ? day(r.last) : "–" }}</td>
+                <template v-if="counted">
+                  <td class="num r">
+                    <TableBar
+                      v-if="r.uses"
+                      :value="r.uses"
+                      :max="maxOf('uses')"
+                      :label="fmt(r.uses)"
+                    />
+                    <span v-else-if="r.never" class="chip no">never</span>
+                    <span v-else class="muted">–</span>
+                  </td>
+                  <td class="num r muted sk-wide">{{ r.last ? day(r.last) : "–" }}</td>
+                </template>
                 <td class="num r">
                   <TableBar :value="r.tokens" :max="maxOf('tokens')" :label="fmt(r.tokens)" />
                 </td>
@@ -328,7 +337,7 @@ onBeforeUnmount(() => removeEventListener("keydown", slash));
                 </td>
               </tr>
               <tr v-if="st.open === r.name" :id="`sk-open-${r.name}`" class="sk-open">
-                <td colspan="6">
+                <td :colspan="counted ? 6 : 4">
                   <SkillFiles v-if="source" :source="source" />
                   <p v-else-if="mains.state === 'none'" class="sk-empty muted">
                     Run <code>npx loadsheet --ui</code> to read this skill’s files here.
@@ -341,7 +350,7 @@ onBeforeUnmount(() => removeEventListener("keydown", slash));
               </tr>
             </template>
             <tr v-if="visible.length > shown.length" class="sk-more">
-              <td colspan="6">
+              <td :colspan="counted ? 6 : 4">
                 <button type="button" class="more-b" @click="st.show += 80">
                   Show {{ Math.min(80, visible.length - shown.length) }} more of
                   {{ visible.length - shown.length }}

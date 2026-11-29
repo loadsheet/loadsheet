@@ -80,6 +80,7 @@ Every table on the report pages is built from the same cells, in `components/` w
 - A rate from fewer than `LOW_SAMPLE` (30) samples shows untinted, its number in `--muted-foreground`. The row's counts, bars and sparkline stay at full strength: a count is exact however small, only a rate from few samples is unreliable.
 - A list shows its top five, then one full-width "Show N more" row.
 - A grid or matrix is a chart, read across its rows, so it shows up to 12 rows before its "Show N more"; lists and tables stay at five.
+- A page whose one job is to search a single list, like the Skills page, shows 40 rows before "Show more".
 - Under 760px the tracks, the sparklines and the written difference hide; the numbers and the tint stay.
 - A chart sits above a table only when it shows what the columns can't, such as how two rates of the same rows relate. Colours are `--acc`, `--s-warn` and `--k-dead` for never used; kind and harness colours go only on kinds and harnesses. No colour per org or project, no share strip.
 
@@ -102,9 +103,9 @@ loadsheet.dev reviews a few public skill packs at `/skills`: a sortable table, o
 
 - One `.sk-t` table: Skill | Source | Uses | Last used | Tokens every session | Tokens when it runs. Uses and both token columns are `TableBar` cells, scaled to the rows the filters leave. Source, Last used and Tokens when it runs hide at 860px and under; under 760px the tracks hide, as in every table, and a name wraps anywhere rather than truncating. No KPI strip: the headline says how many skills there are and, when the harness reports calls, how many went unused in the report's window.
 - "Never used" needs the harness's coverage to grade both `modelUse` and `userUse` above none; without it, Uses shows "–", the headline counts no unused skills and the use filter is hidden. A skill used in no session it loaded in shows `.chip.no` "never".
-- A skill with 0 tokens every session gets `.chip` "slash-only", as on the pack pages.
+- A skill with 0 tokens every session gets `.chip` "not loaded", the Report's word for it. Only a pack's manifest says a skill is slash-only; on disk a 0 can also be a skill the harness turned off, so the page doesn't say "slash-only".
 - Search ranks a name over a description over SKILL.md text. A hit in a description is set in `--foreground` at weight 500, with no fill and no accent colour.
-- Source and use filters are `fchip`s in `.sk-tools`. The number columns sort through `SortHeader` and `useSort`, heaviest first; nothing else sorts. Rows past the first 40 sit behind a full-width "Show more" row.
+- Source and use filters are `fchip`s in `.sk-tools`. The number columns sort through `SortHeader` and `useSort`, heaviest first; nothing else sorts. When the harness counts no use, Uses and Last used leave the table with their headers, and it sorts by Tokens every session. Rows past the first 40 sit behind a full-width "Show more" row.
 - A row opens in place to `components/SkillFiles.vue`, the pack page's file browser, given `folderSource()` from `lib/folders.ts`: the kit's `Tree` of the folder beside the picked file as raw text, front matter in `.sk-fm`. In the row it has no border of its own and is at most 640px tall.
 - The files come only from `loadsheet --ui` (`skill-files.json`); a built or shared page lists the skills and says to run it. A folder that fails to load says so until its row is opened again.
 - Its few rules of its own are in `styles/skills.css`, every class `sk-`.
