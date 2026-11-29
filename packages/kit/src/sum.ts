@@ -255,6 +255,7 @@ export class Accumulator {
       cell.cacheWrite1h += from.cacheWrite1h;
       cell.cacheRewrite += from.cacheRewrite;
       if (from.unsplit) cell.unsplit = (cell.unsplit ?? 0) + from.unsplit;
+      if (from.activeSeconds) cell.activeSeconds = (cell.activeSeconds ?? 0) + from.activeSeconds;
     }
     for (const from of usage.turns ?? []) {
       if (!this.keepUsage(from.day)) continue;
@@ -344,6 +345,7 @@ export class Accumulator {
         cell.cacheRewrite += Math.min(fact.cacheRewrite, fact.cacheWrite);
         // Written only when some are counted, so cells without any keep their shape.
         if (fact.unsplit) cell.unsplit = (cell.unsplit ?? 0) + fact.unsplit;
+        if (fact.activeSeconds) cell.activeSeconds = (cell.activeSeconds ?? 0) + fact.activeSeconds;
         return;
       }
       case "usage-turn": {

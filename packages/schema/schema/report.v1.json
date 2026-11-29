@@ -1133,6 +1133,11 @@
                 "type": "integer",
                 "minimum": 0,
                 "description": "Tokens whose split into input, output and cache is unknown, counted in no other counter. Absent means 0."
+              },
+              "activeSeconds": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Seconds of work before these requests: each request adds the time since its conversation's previous request when that is at most 300 seconds. Absent means 0."
               }
             },
             "required": [

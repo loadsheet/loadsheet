@@ -122,7 +122,23 @@ export interface UsageTokensFact extends FactOfThread {
   readonly cacheRewrite: number;
   /** Tokens whose split is unknown, such as a thread's total alone; counted in no other counter. */
   readonly unsplit?: number;
+  /** Seconds of work before these requests, as `activeGap` counts them. */
+  readonly activeSeconds?: number;
 }
+
+/** The longest pause between two requests of a conversation that still counts as work, in seconds. */
+export const ACTIVE_GAP_SECONDS = 300;
+
+/**
+ * The seconds of work between a conversation's previous request and this one, both as epoch
+ * milliseconds: the time between them, rounded, when it is at most `ACTIVE_GAP_SECONDS`, else 0.
+ * Undefined `previous` is the conversation's first request, which adds nothing.
+ */
+export const activeGap = (previous: number | undefined, now: number): number => {
+  if (previous === undefined) return 0;
+  const seconds = (now - previous) / 1000;
+  return seconds > 0 && seconds <= ACTIVE_GAP_SECONDS ? Math.round(seconds) : 0;
+};
 
 /**
  * Turns of a conversation, keyed by the UTC day each turn started, not of the session's start. A turn is one prompt and the work

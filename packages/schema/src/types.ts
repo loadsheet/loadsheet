@@ -247,6 +247,8 @@ export interface UsageTokenCell {
   cacheRewrite: number;
   /** Tokens whose split into input, output and cache is unknown, counted in no other counter. Absent means 0. */
   unsplit?: number;
+  /** Seconds of work before these requests: each request adds the time since its conversation's previous request when that is at most 300 seconds. Absent means 0. */
+  activeSeconds?: number;
 }
 
 /** Additive turn counters for one project, harness, day, entrypoint and thread. A turn is one prompt and the work the agent did for it. */

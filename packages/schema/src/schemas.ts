@@ -541,6 +541,11 @@ const UsageTokenCellSchema = v.pipe(
         "Tokens whose split into input, output and cache is unknown, counted in no other counter. Absent means 0.",
       ),
     ),
+    activeSeconds: v.optional(
+      count(
+        "Seconds of work before these requests: each request adds the time since its conversation's previous request when that is at most 300 seconds. Absent means 0.",
+      ),
+    ),
   }),
   v.check((cell) => cell.reasoning <= cell.output, "reasoning must not exceed output"),
   v.check(

@@ -13,7 +13,7 @@ import { Accumulator } from "../sum.ts";
 import type { ParentContext, ReadPosition } from "./reader.ts";
 
 /** The layout of a cache file; a change here starts every cache cold. */
-const CACHE_LAYOUT = 9;
+const CACHE_LAYOUT = 10;
 
 /** What the cache keeps for one transcript file. */
 export interface CachedFile {
@@ -274,7 +274,8 @@ const retable = (raw: unknown, from: readonly string[], to: StringTable): unknow
 //   usageSessions: day, harness, via, project, thread, sessions, compacted, compactions,
 //                  manualCompactions, ...
 //   usageTokens:   day, harness, via, project, thread, model, requests, input, output, reasoning,
-//                  cacheRead, cacheWrite, cacheWrite5m, cacheWrite1h, cacheRewrite, ...
+//                  cacheRead, cacheWrite, cacheWrite5m, cacheWrite1h, cacheRewrite,
+//                  activeSeconds, ...
 //                  (no `unsplit`: only session stores count it, and they are never cached)
 //   usageTurns:    day, harness, via, project, thread, turns, interrupted, timed, durationMs,
 //                  toolCalls, withSubagents, ...
@@ -300,7 +301,7 @@ type EncodedTally = [
 
 const USAGE_SESSION_STRIDE = 9;
 const USAGE_SESSION_REFS = 5;
-const USAGE_TOKEN_STRIDE = 15;
+const USAGE_TOKEN_STRIDE = 16;
 const USAGE_TOKEN_REFS = 6;
 const USAGE_TURN_STRIDE = 11;
 const USAGE_TURN_REFS = 5;
@@ -379,6 +380,7 @@ const encodeTally = (tally: Tally, table: StringTable): unknown => {
       cell.cacheWrite5m,
       cell.cacheWrite1h,
       cell.cacheRewrite,
+      cell.activeSeconds ?? 0,
     );
   }
   const usage = tally.usage;
@@ -633,6 +635,7 @@ const addTally = (sum: Accumulator, raw: EncodedTally, strings: readonly string[
     cell.cacheWrite5m += at(12);
     cell.cacheWrite1h += at(13);
     cell.cacheRewrite += at(14);
+    if (at(15)) cell.activeSeconds = (cell.activeSeconds ?? 0) + at(15);
   }
   for (let index = 0; index < usageTurns.length; index += USAGE_TURN_STRIDE) {
     const day = strings[usageTurns[index]!]!;

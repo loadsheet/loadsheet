@@ -72,6 +72,8 @@ const usageTokens = (
   cacheWrite5m: n * 100,
   cacheWrite1h: n * 150,
   cacheRewrite: n * 40,
+  // Odd cells carry active seconds, even ones keep the shape without them.
+  ...(n % 2 ? { activeSeconds: n * 60 } : {}),
 });
 
 /** A cached file with cells in several groups and a state that uses every JSON type. */
@@ -338,7 +340,7 @@ describe("the scan cache file", () => {
   it("opens empty a file saved in another layout", async () => {
     await (await open()).save(new Map([["one", cachedFile(1)]]));
     const file = await readFile();
-    expect(file.layout).toBe(9);
+    expect(file.layout).toBe(10);
     // Layout 2 kept the document's fields beside its sum.
     await NodeFSP.writeFile(cacheFile(), JSON.stringify({ layout: 2, ...file.doc, sum: file.sum }));
     expect((await open()).get("one")).toBeUndefined();
@@ -346,7 +348,7 @@ describe("the scan cache file", () => {
     await NodeFSP.writeFile(cacheFile(), JSON.stringify(file));
     expect((await open()).get("one")).toEqual(cachedFile(1));
     const text = await NodeFSP.readFile(cacheFile(), "utf8");
-    await NodeFSP.writeFile(cacheFile(), text.replace('"layout":9', '"layout":8'));
+    await NodeFSP.writeFile(cacheFile(), text.replace('"layout":10', '"layout":9'));
     expect((await open()).get("one")).toBeUndefined();
   });
 
