@@ -459,7 +459,7 @@ describe("loadsheet on fixtures/home", () => {
       /^loadsheet \d+\.\d+\.\d+\n\nClaude Code {2}[\d.]+k tokens · \d+% context window\n/u,
     );
     // The page holds the breakdown; the text says what a chat can drop and links it.
-    expect(result.stdout).toMatch(/\n\nYou can save [\d.]+k? tokens per chat\.\n\n╭/u);
+    expect(result.stdout).toMatch(/\n\nYou can save [\d.]+k? tokens per chat\.\n\nTo apply them, paste this into Claude Code:\n {2}Run npx loadsheet --json, show me its fixes, and apply only the ones I accept\.\n\n╭/u);
     expect(result.stdout).not.toContain("Breakdown");
     expect(result.stdout).not.toContain("\u001b[");
   });

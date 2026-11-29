@@ -509,9 +509,9 @@ const brief = (report: Report, sheets: Sheet[], style: Style) => {
       saves: fixRows(report, sheet).reduce((total, row) => total + row.saves, 0),
     }))
     .filter(({ saves }) => saves > 0);
+  const hasEdits = report.findings.some((finding) => finding.fixes.length > 0);
   out.push("");
   if (!saves.length) {
-    const hasEdits = report.findings.some((finding) => finding.fixes.length > 0);
     out.push(
       hasEdits
         ? "Exact fixes are available, with no estimated token savings here."
@@ -527,7 +527,21 @@ const brief = (report: Report, sheets: Sheet[], style: Style) => {
     );
     out.push(`You can save ${listOf(parts)}.`);
   }
+  if (hasEdits) out.push("", ...promptLines(report, sheets, style));
   return out;
+};
+
+/**
+ * A prompt to paste into the agent, on one line so a triple click copies all of it. `--json` hands
+ * the agent the exact edits; the agent asks before it applies one.
+ */
+const promptLines = (report: Report, sheets: Sheet[], style: Style) => {
+  const names = sheets.map((sheet) => harnessName(sheet.harness));
+  const into = names.length < 2 ? (names[0] ?? "your agent") : `${names.slice(0, -1).join(", ")} or ${names.at(-1)}`;
+  return [
+    style("dim", `To apply them, paste this into ${into}:`),
+    `  ${style("cyan", `Run ${command(report, "--json")}, show me its fixes, and apply only the ones I accept.`)}`,
+  ];
 };
 
 const applyLine = (report: Report, style: Style) =>

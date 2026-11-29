@@ -362,14 +362,14 @@ describe("renderSummary for one harness", () => {
 describe("renderSummary with the web page linked", () => {
   it("is a line per harness and what a chat can drop", () => {
     expect(renderSummary(local(), { pageLinked: true })).toMatch(
-      /^loadsheet 1\.2\.3\n\nClaude Code {2}[\d.]+k tokens · \d+% context window\n\nYou can save [\d.]+k tokens per chat\.\n$/u,
+      /^loadsheet 1\.2\.3\n\nClaude Code {2}[\d.]+k tokens · \d+% context window\n\nYou can save [\d.]+k tokens per chat\.\n\nTo apply them, paste this into Claude Code:\n {2}Run npx loadsheet --json, show me its fixes, and apply only the ones I accept\.\n$/u,
     );
   });
 
   it("gives each harness's chat its own saving", () => {
     const text = renderSummary(fleet, { pageLinked: true });
     expect(text).toMatch(
-      /\nYou can save [\d.]+k? tokens per Claude Code chat and [\d.]+k? per Codex chat\.\n$/u,
+      /\nYou can save [\d.]+k? tokens per Claude Code chat and [\d.]+k? per Codex chat\.\n\nTo apply them, paste this into Claude Code or Codex:\n {2}Run npx loadsheet --json --fleet, show me its fixes, and apply only the ones I accept\.\n$/u,
     );
     expect(text).not.toContain("Breakdown");
   });
