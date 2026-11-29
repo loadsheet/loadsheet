@@ -159,8 +159,11 @@ export const codexStateDb = (home: (place: Place) => string): SqliteStore => ({
           file: codexCacheFile,
           native,
         }),
-      fallback: (value, place, sinceMs) =>
-        standaloneCacheRows(value, sinceMs).flatMap((row) => rowFacts(row, place)),
+      fallback: (value, place, sinceMs, driven) =>
+        standaloneCacheRows(value, sinceMs).flatMap((row) => {
+          const via = typeof row.threadId === "string" ? driven.get(row.threadId) : undefined;
+          return rowFacts(via === undefined ? row : { ...row, via }, place);
+        }),
     },
   ],
   facts: (rows, place) => rows.flatMap((row) => rowFacts(row, place)),

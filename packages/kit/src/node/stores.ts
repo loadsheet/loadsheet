@@ -204,8 +204,11 @@ const readSqlite = async (
     return unread ? { facts, unread } : { facts };
   }
   unread ||= rows === "unread";
+  const drivenById = new Map(
+    store.driven === undefined ? [] : driven.map(({ id, via }) => [id, via]),
+  );
   const facts = inputs.flatMap(
-    (input, index) => input.fallback?.(values[index], place, sinceMs) ?? [],
+    (input, index) => input.fallback?.(values[index], place, sinceMs, drivenById) ?? [],
   );
   if (!facts.length) return unread ? { unread } : undefined;
   return unread ? { facts, unread } : { facts };

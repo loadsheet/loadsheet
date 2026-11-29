@@ -2261,6 +2261,43 @@ describe("Paseo's agent records", () => {
     ]);
   });
 
+  it.each(["missing", "unreadable", "without the thread"])(
+    "credits cache-only Codex sessions and tokens when the state DB is %s",
+    async (state) => {
+      const driven = "id-canary-codex-driven";
+      const unmatched = "id-canary-codex-unmatched";
+      const listed = "019a0000-0000-7000-8000-00000000c0de";
+      await agent("codex", driven);
+      await agent("codex", listed);
+      await codexRollout(listed, IN.toISOString());
+      if (state === "unreadable") await write(`${home}/.codex/state_5.sqlite`, "not SQLite");
+      if (state === "without the thread") (await makeCodexState()).db.close();
+      const path = `${home}/.codex/sessions/2026/11/22/rollout-2026-11-22T10-00-00`;
+      const cached = {
+        p: "codex",
+        r: [request(IN.toISOString(), [4, 0, 0, 4], null, { model: 2 })],
+      };
+      await scanCache(
+        Object.fromEntries(
+          [driven, unmatched, listed].map((id) => [`${path}-${id}.jsonl`, cached]),
+        ),
+      );
+
+      const result = await paseoScan([codex]);
+      expect(sessionRows(result)).toEqual({
+        "codex paseo 2026-11-22 unknown main": [1, 0, 0],
+        "codex paseo 2026-11-22 ~/code/app main": [1, 0, 0],
+        "codex unknown 2026-11-22 unknown main": [1, 0, 0],
+      });
+      expect(unsplitRows(result)).toEqual([
+        "codex paseo 2026-11-22 unknown main gpt-z 1 8 0",
+        "codex paseo 2026-11-22 ~/code/app main unknown 1 110 0",
+        "codex unknown 2026-11-22 unknown main gpt-z 1 8 0",
+      ]);
+      expect(findCanary(result, [driven, unmatched, listed])).toEqual([]);
+    },
+  );
+
   it("reads legacy flat records, preferring a project record for the same agent", async () => {
     await agent("pi", null);
     const flat = `${home}/.paseo/agents`;

@@ -489,8 +489,13 @@ export interface StoreInput {
    * `[]` and lists the store as unread.
    */
   read(document: unknown, native: ReadonlySet<string>): unknown;
-  /** Facts available from the reduced input alone when the database cannot supply rows. */
-  fallback?(value: unknown, place: Place, sinceMs: number): StoreFact[];
+  /** Facts from the reduced input when the database cannot supply rows, with driver labels by id. */
+  fallback?(
+    value: unknown,
+    place: Place,
+    sinceMs: number,
+    driven: ReadonlyMap<string, string>,
+  ): StoreFact[];
 }
 
 /** One row of a store's SELECT, by column name. */
