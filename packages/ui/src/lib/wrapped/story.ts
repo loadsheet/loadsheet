@@ -77,8 +77,8 @@ const CSS = `
 #story .t.h{font-weight:700;font-size:calc(var(--u)*104);line-height:.9;letter-spacing:-.05em;text-wrap-style:balance}
 #story .t.p{font-weight:500;font-size:calc(var(--u)*27);line-height:1.22;letter-spacing:-.015em;white-space:normal;text-wrap:balance}
 #story .t.p.long{text-wrap:pretty}
-#story .t.p.list span{display:block}
-#story .t.p.list span+span{margin-top:.28em}
+#story .t.p.list>span{display:block}
+#story .t.p.list>span+span{margin-top:.28em}
 #story .t.m{font-family:var(--mono);font-weight:500;font-size:calc(var(--u)*14);line-height:1.3;font-variant-numeric:tabular-nums}
 #story .t.m b{font-weight:500;opacity:.66;margin-left:.6em}
 #story .t.m.stack b{display:block;margin-left:0}
@@ -167,6 +167,8 @@ const fB = (n: number) => (n / 1e9).toFixed(2) + "B";
 const fK = (n: number) => (n / 1e3).toFixed(1) + "k";
 const fUsd = (n: number) => "$" + comma(n);
 const fPct = (s: number) => (s * 100 < 1 ? "<1%" : Math.round(s * 100) + "%");
+// Yelling rates sit under a few percent, where "<1%" would hide every difference.
+const fRate = (s: number) => (s < 0.1 ? (s ? (s * 100).toFixed(1) : "0") + "%" : fPct(s));
 const esc = (s: unknown) =>
   String(s).replace(
     /[&<>"]/g,
@@ -433,7 +435,16 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
     projects: D.projects.length > 0,
     quadrant: !!HD && installed.length > 0 && installed.some((s) => s.tokens > 0),
     doctor: !!BACK && BACK.contextWindow > 0,
+    limits: !!D.limits && D.limits.perWeek.some((w) => w.peakPct > 0),
+    together: !!D.together && Object.keys(D.together.perDay).length > 0,
+    turns: !!D.turnLengths && D.turnLengths.count > 0,
+    tone: !!D.tone && D.tone.prompts > 0 && Object.keys(D.tone.perModel).length > 0,
   };
+  // the share of tokens that were cache reads, of everything the models read
+  const readTokens = D.totals.input + D.totals.cacheRead + D.totals.cacheWrite,
+    cacheShare = readTokens > 0 ? D.totals.cacheRead / readTokens : 0;
+  const fDur = (sec: number) =>
+    sec < 60 ? `${Math.round(sec)} s` : sec < 3600 ? `${Math.round(sec / 60)} min` : `${(sec / 3600).toFixed(1).replace(/\.0$/, "")} h`;
 
   /* ---------- slides, all from D ----------
      text items: {k, x, y, w, s, ...} in grid units. Layout helpers, resolved in order once the text is on the page:
@@ -697,6 +708,16 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
             }),
           },
         );
+        if (cacheShare >= 0.01)
+          text.push({
+            k: "p",
+            x: 0.8,
+            below: "b",
+            gap: 22,
+            w: 4.6,
+            c: "skill2",
+            html: fill(esc(C.cache), { cache: `<b>${(cacheShare * 100).toFixed(1)}%</b>` }),
+          });
         return {
           name: "dollars",
           bg: "skill",
@@ -706,6 +727,87 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
           blocks,
           text,
         };
+      },
+    ],
+    // 5 — limits: the column becomes the page; each week of the plan's limit rises as a bar, full weeks in orange
+    [
+      "limits",
+      () => {
+        const C = COPY.slides.limits,
+          L = D.limits!;
+        const weeks = L.perWeek,
+          x0 = 6.1,
+          span = 5.35,
+          slot = span / weeks.length,
+          base = 7.05,
+          maxH = 4.9;
+        // the week that held the most dollars is 'e', so the busiest-day bar comes out of it next
+        const top = weeks.reduce((b, w, i) => (w.usd > weeks[b]!.usd ? i : b), 0),
+          rest = DAY_IDS.filter((id) => id !== "e");
+        const blocks: Record<string, any> = {},
+          text: any[] = [];
+        weeks.forEach((w, i) => {
+          const v = Math.min(w.peakPct, 100) / 100,
+            id = i === top ? "e" : rest[i]!;
+          blocks[id] = {
+            r: [x0 + i * slot, base - Math.max(v, 0.012) * maxH, slot, Math.max(v, 0.012) * maxH],
+            c: w.peakPct >= 100 ? "mcp" : "skill",
+            rad: 4,
+            gap: 8,
+            z: i === top ? 3 : 2,
+            from: "bottom",
+            delay: 80 + i * 40,
+          };
+        });
+        text.push(
+          { k: "rule", x: x0, y: base - maxH, w: span, hpx: 1.5, o: 0.35 },
+          { k: "m", cls: "ax", x: x0 + span, y: base - maxH - 0.32, a: "r", t: C.full, o: 0.6 },
+          { k: "rule", x: x0, y: base, w: span, hpx: 1.5, o: 0.35 },
+          {
+            k: "m",
+            cls: "ax",
+            x: x0,
+            y: base + 0.12,
+            t: shortDate(new Date(weeks[0]!.resetsAt * 1000).toISOString().slice(0, 10)),
+            o: 0.6,
+          },
+          {
+            k: "m",
+            cls: "ax",
+            x: x0 + span,
+            y: base + 0.12,
+            a: "r",
+            t: shortDate(new Date(weeks[weeks.length - 1]!.resetsAt * 1000).toISOString().slice(0, 10)),
+            o: 0.6,
+          },
+          { id: "n", k: "num", x: 0.8, y: 1.15, s: 150, count: L.usdPer1Pct, pre: "$", dec: 2, fit: 4.8 },
+          {
+            id: "h",
+            k: "h",
+            x: 0.8,
+            below: "n",
+            gap: 30,
+            s: 72,
+            t: fill(C.head, { harness: HARNESS[L.harness] || L.harness }),
+            fit: 4.8,
+          },
+          {
+            id: "b",
+            k: "p",
+            x: 0.8,
+            below: "h",
+            gap: 36,
+            w: 4.7,
+            t: fill(L.maxedWeeks ? C.body : C.bodyNever, {
+              full: fUsd(L.usdFullWeek),
+              maxed: L.maxedWeeks,
+              weeks: L.weeks,
+            }),
+          },
+        );
+        if (L.claudeReached)
+          text.push({ k: "p", x: 0.8, below: "b", gap: 22, w: 4.7, o: 0.62, t: fill(C.claude, { n: comma(L.claudeReached) }) });
+        return { name: "limits", bg: "paper", fg: "ink", verb: "repack", wipeFrom: "e", blocks, text };
       },
     ],
     // 5 — busiest day: the dollars column narrows into the orange bar; the other days rise from the floor, rippling out from it
@@ -790,6 +892,83 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
           blocks,
           text,
           hits,
+        };
+      },
+    ],
+    // 6b — together: the same day bars, now each day's most agents at once; the day with the record in orange
+    [
+      "together",
+      () => {
+        const C = COPY.slides.together,
+          T = D.together!;
+        const days = D.perDay,
+          vals = days.map((d) => T.perDay[d.day] ?? 0),
+          max = Math.max(...vals, 1),
+          x0 = 0.55,
+          span = 10.9,
+          slot = span / days.length,
+          base = 7.05,
+          maxH = 3.85;
+        const recDay = T.peakAt.slice(0, 10),
+          ri = Math.max(
+            0,
+            days.findIndex((d) => d.day === recDay),
+          );
+        const blocks: Record<string, any> = {},
+          text: any[] = [];
+        days.forEach((d, i) => {
+          const v = vals[i]! / max;
+          blocks[DAY_IDS[i]!] = {
+            r: [x0 + i * slot, base - Math.max(v, 0.012) * maxH, slot, Math.max(v, 0.012) * maxH],
+            c: i === ri ? "mcp2" : "paper",
+            rad: 3,
+            gap: 5,
+            z: i === ri ? 3 : 2,
+            from: "bottom",
+          };
+        });
+        // a tick for every agent, up the left of the bars
+        for (let k = 1; k <= max; k++)
+          if (max <= 12 || k % Math.ceil(max / 6) === 0)
+            text.push({ k: "rule", x: x0, y: base - (k / max) * maxH, w: span, hpx: 1, o: 0.14 });
+        text.push(
+          { id: "n", k: "num", x: 0.8, y: 0.75, s: 200, count: T.avgPeak, dec: 1 },
+          {
+            k: "p",
+            side: "n",
+            gap: 12,
+            right: 11.45,
+            s: 30,
+            t: C.side,
+          },
+          {
+            k: "p",
+            x: 0.8,
+            below: "n",
+            gap: 30,
+            w: 10.6,
+            s: 25,
+            o: 0.85,
+            t: fill(C.body, {
+              peak: T.peak,
+              weekday: weekday(recDay),
+              date: longDate(recDay),
+              time: T.peakAt.slice(11, 16),
+            }),
+          },
+          { k: "m", x: x0 + 0.02, y: base + 0.12, t: shortDate(days[0]!.day), o: 0.6 },
+          { k: "m", x: x0 + ri * slot + 0.02, y: base + 0.12, t: shortDate(recDay) },
+          { k: "m", x: x0 + span, y: base + 0.12, a: "r", t: shortDate(days[days.length - 1]!.day), o: 0.6 },
+        );
+        return {
+          name: "together",
+          bg: "agent",
+          fg: "paper",
+          verb: "repack",
+          wipeFrom: DAY_IDS[ri],
+          stagger: 0,
+          blocks,
+          text,
         };
       },
     ],
@@ -904,6 +1083,88 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
           blocks,
           text,
         };
+      },
+    ],
+    // 6c — turns: the grid collapses into nine bars of how long a turn took; the median's bar is the orange one
+    [
+      "turns",
+      () => {
+        const C = COPY.slides.turns,
+          T = D.turnLengths!;
+        const bs = T.buckets,
+          max = Math.max(...bs.map((b) => b.n), 1),
+          total = bs.reduce((a, b) => a + b.n, 0);
+        // the bucket the median turn falls in
+        let acc = 0,
+          mi = 0;
+        for (let i = 0; i < bs.length; i++) {
+          acc += bs[i]!.n;
+          if (acc >= total / 2) {
+            mi = i;
+            break;
+          }
+        }
+        const x0 = 5.6,
+          span = 5.85,
+          slot = span / bs.length,
+          base = 6.85,
+          maxH = 5.2;
+        const others = DAY_IDS.filter((id) => id !== "e");
+        const blocks: Record<string, any> = {},
+          text: any[] = [];
+        bs.forEach((b, i) => {
+          const v = b.n / max,
+            id = i === mi ? "e" : others[i]!;
+          blocks[id] = {
+            r: [x0 + i * slot, base - Math.max(v, 0.012) * maxH, slot, Math.max(v, 0.012) * maxH],
+            c: i === mi ? "mcp2" : "instr2",
+            rad: 4,
+            gap: 8,
+            z: i === mi ? 3 : 2,
+          };
+          text.push({
+            k: "m",
+            cls: "ax",
+            x: x0 + i * slot + 0.06,
+            y: base + 0.14,
+            t: b.label,
+            o: i === mi ? 1 : 0.6,
+          });
+        });
+        const min = T.medianSeconds / 60;
+        text.push(
+          {
+            id: "n",
+            k: "num",
+            x: 0.8,
+            y: 1.0,
+            s: 200,
+            count: min < 1 ? T.medianSeconds : min,
+            dec: min < 1 || min >= 10 ? 0 : 1,
+            suf: min < 1 ? " s" : " min",
+            fit: 4.4,
+          },
+          { id: "h", k: "h", x: 0.8, below: "n", gap: 20, s: 72, t: C.head, fit: 4.4 },
+          {
+            id: "b",
+            k: "p",
+            x: 0.8,
+            below: "h",
+            gap: 36,
+            w: 4.3,
+            t: fill(C.body, { turns: comma(T.count), p90: fDur(T.p90Seconds) }),
+          },
+          {
+            k: "m",
+            x: x0 + mi * slot + 0.06,
+            y: blocks.e.r[1] - 0.36,
+            c: "mcp2",
+            t: fill(C.median, {
+              v: min < 1 ? `${T.medianSeconds} s` : `${min.toFixed(min >= 10 ? 0 : 1)} min`,
+            }),
+          },
+        );
+        return { name: "turns", bg: "ink", fg: "paper", verb: "repack", wipeFrom: "e", blocks, text };
       },
     ],
     // 7 — projects as cells, one per project and named: the top one sits in the middle as a round block (it becomes
@@ -1140,6 +1401,84 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
           name: "models",
           bg: "mcp2",
           fg: "ink",
+          verb: "split",
+          wipeFrom: "a",
+          stagger: 0,
+          blocks,
+          text,
+        };
+      },
+    ],
+    // 8b — tone: the model rows turn red and re-measure, now by the share of each model's prompts you yelled at it
+    [
+      "tone",
+      () => {
+        const C = COPY.slides.tone,
+          T = D.tone!;
+        const ms = Object.entries(T.perModel)
+          .map(([m, c]) => ({ m, rate: c.prompts ? c.yelled / c.prompts : 0 }))
+          .sort((a, b) => b.rate - a.rate)
+          .slice(0, 6);
+        const ids = ["a", "j", "k", "l", "m", "n"],
+          x0 = 6.1,
+          maxW = 11.45 - x0,
+          y0 = 1.3,
+          rh = 0.78,
+          top = ms[0]!.rate || 1;
+        const blocks: Record<string, any> = {},
+          text: any[] = [];
+        ms.forEach(({ m, rate }, i) => {
+          const w = Math.max(0.15, (rate / top) * maxW),
+            y = y0 + i * rh;
+          blocks[ids[i]!] = {
+            r: [x0, y, w, rh],
+            c: i ? "deadbg" : "ink",
+            rad: 5,
+            from: [x0, y, 0, rh],
+            delay: i * 50,
+            z: i ? 2 : 3,
+          };
+          const inside = w > 3.2;
+          text.push({
+            k: "m",
+            cls: "vc",
+            s: 17,
+            x: inside ? x0 + 0.25 : x0 + w + 0.15,
+            y: y + rh / 2,
+            c: inside ? (i ? "dead" : "paper") : "paper",
+            html: `${logo(provider(m))}${nm(modelName(m))}<b>${fRate(rate)}</b>`,
+          });
+        });
+        const best = ms[0]!;
+        text.push(
+          { id: "n", k: "num", x: 0.8, y: 0.9, s: 170, count: T.yelled, sep: true, fit: 4.8 },
+          { id: "h", k: "h", x: 0.8, below: "n", gap: 24, s: 72, t: C.head, fit: 4.8 },
+          {
+            id: "b",
+            k: "p",
+            x: 0.8,
+            below: "h",
+            gap: 36,
+            w: 4.8,
+            s: 25,
+            cls: "list",
+            html: [
+              esc(fill(C.body, { caps: comma(T.caps), swears: comma(T.swears) })),
+              fill(esc(C.model), {
+                model: nm(modelName(best.m)),
+                every: esc(fill(C.every, { n: comma(best.rate ? Math.round(1 / best.rate) : 0) })),
+              }),
+              esc(fill(C.thanks, { thanks: comma(T.thanks) })),
+            ]
+              .map((l) => `<span>${l}</span>`)
+              .join(""),
+          },
+          { k: "m", x: 0.8, below: "b", gap: 28, o: 0.7, t: C.note },
+        );
+        return {
+          name: "tone",
+          bg: "dead",
+          fg: "paper",
           verb: "split",
           wipeFrom: "a",
           stagger: 0,

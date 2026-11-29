@@ -23,6 +23,14 @@ export const COPY = {
       body: "This is what your tokens would cost at {date} rates, not a bill.",
       partial:
         "Estimate for {priced} of {total} tokens at {date} rates. The rest have no known price.",
+      cache: "{cache} of your input tokens came from the prompt cache.",
+    },
+    limits: {
+      head: "per 1% of your\n{harness} limit",
+      body: "A full week is {full} at API prices. You hit 100% in {maxed} of {weeks} weeks.",
+      bodyNever: "A full week is {full} at API prices. You never hit 100% across {weeks} weeks.",
+      claude: "Claude Code hit its usage limit {n} times.",
+      full: "100%",
     },
     busiest: {
       side: "tokens on {weekday} {date}, your busiest day.",
@@ -34,6 +42,10 @@ export const COPY = {
         subagents: "agent sessions",
         requests: "requests",
       },
+    },
+    together: {
+      side: "agents running at once on a typical day, including subagents.",
+      body: "{peak} agents ran at once on {weekday} {date} at {time}, your busiest moment.",
     },
     rhythm: {
       head: "hours a day\nyour agents ran",
@@ -58,6 +70,11 @@ export const COPY = {
       weekdayNames: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
       hour: "{from}:00",
     },
+    turns: {
+      head: "for the median\nagent turn",
+      body: "{turns} turns, from your prompt to the agent's last action. One in ten ran past {p90}.",
+      median: "med {v}",
+    },
     projects: {
       head: "projects\ntouched",
       body: "Your top project, {top}, used {topShare} of your tokens.",
@@ -67,6 +84,14 @@ export const COPY = {
     models: {
       side: "of your tokens went to {model}. {second} came second with {secondShare}.",
       sideOne: "of your tokens went to {model}, the only model you used.",
+    },
+    tone: {
+      head: "prompts where\nyou yelled",
+      body: "{caps} in all caps, {swears} with a swear word in English or Spanish.",
+      model: "{model} heard it most often, {every}.",
+      every: "once every {n} prompts",
+      thanks: "You also said please or thanks in {thanks} prompts.",
+      note: "Counted on this machine. Your prompts never left it.",
     },
     compactions: {
       head: "times a chat\ncompacted",
