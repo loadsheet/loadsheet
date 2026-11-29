@@ -16,7 +16,7 @@ import type {
   UsageTurnCell,
 } from "@loadsheet/schema";
 import type { Fact } from "./index.ts";
-import type { Tally, VersionSeen, WindowSeen } from "./fold.ts";
+import type { SkillListed, Tally, VersionSeen, WindowSeen } from "./fold.ts";
 
 export const SEP = "\u0000";
 const sessionKey = (cell: { day: Day; harness: string; via: string }) =>
@@ -82,7 +82,7 @@ export class Accumulator {
   readonly #usageHours = new Map<string, UsageHourCell>();
   readonly #usageTools = new Map<string, UsageToolCell>();
   readonly #usageSkills = new Map<string, UsageSkillCell>();
-  readonly #listedSkills = new Set<string>();
+  readonly #listedSkills = new Map<string, SkillListed>();
   readonly #usageLimits = new Map<string, UsageLimitCell>();
 
   constructor(window?: Span | false, usageWindow?: Span) {
@@ -226,8 +226,8 @@ export class Accumulator {
   }
 
   /** Notes a skill some session listed, which vouches for calls of it by that name. */
-  listedSkill(item: string): void {
-    this.#listedSkills.add(item);
+  listedSkill(day: Day, item: string): void {
+    if (this.keepUsage(day)) this.#listedSkills.set([day, item].join(SEP), { day, item });
   }
 
   addUsageSkill(
@@ -330,7 +330,7 @@ export class Accumulator {
         this.window({ harness, day: fact.day, tokens: fact.tokens });
         return;
       case "listed": {
-        if (fact.item.startsWith("skill:") && this.keepUsage(fact.day)) this.listedSkill(fact.item);
+        if (fact.item.startsWith("skill:")) this.listedSkill(fact.day, fact.item);
         const cell = this.cell(fact.day, harness, fact.via, fact.item);
         cell.sessions += 1;
         cell.chars += fact.chars;
@@ -429,7 +429,7 @@ export class Accumulator {
     for (const seen of tally.versions) if (keep(seen.day)) this.version(seen);
     for (const seen of tally.windows ?? []) if (keep(seen.day)) this.window(seen);
     if (tally.usage) this.usage(tally.usage);
-    for (const item of tally.listedSkills ?? []) this.listedSkill(item);
+    for (const { day, item } of tally.listedSkills ?? []) this.listedSkill(day, item);
   }
 
   result(): Tally {
@@ -445,7 +445,13 @@ export class Accumulator {
       ...tally,
       ...(this.#windows.size === 0 ? {} : { windows: sortedBy(this.#windows.values(), windowKey) }),
       ...(usage ? { usage } : {}),
-      ...(this.#listedSkills.size ? { listedSkills: [...this.#listedSkills].sort() } : {}),
+      ...(this.#listedSkills.size
+        ? {
+            listedSkills: sortedBy(this.#listedSkills.values(), (listed) =>
+              [listed.day, listed.item].join(SEP),
+            ),
+          }
+        : {}),
     };
   }
 

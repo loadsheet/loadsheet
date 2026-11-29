@@ -593,6 +593,38 @@ describe("buildScan", () => {
     expect(JSON.stringify(scan)).not.toContain("listedSkills");
   });
 
+  it("vouches for a skill call only with a listing inside the usage window", () => {
+    const session = foldFacts("h", [
+      { type: "listed", day: "2026-10-15", via: "cli", item: "skill:local", chars: 3, bare: true },
+      {
+        type: "usage-skill",
+        day: "2026-11-23",
+        via: "cli",
+        project: "a/x",
+        thread: "main",
+        item: "skill:local",
+      },
+    ]);
+    const skillsWithin = (usageWindow: readonly [string, string]) =>
+      buildScan({
+        tool: "loadsheet@0.0.0",
+        machine: "m",
+        scannedAt: "2026-11-24T00:00:00.000Z",
+        window: ["2026-11-10", "2026-11-24"],
+        harnesses: [
+          {
+            harness: "h",
+            installed: true,
+            signals,
+            items: [],
+            tally: sumTallies([session], ["2026-11-10", "2026-11-24"], usageWindow),
+          },
+        ],
+      }).usage?.skills;
+    expect(skillsWithin(["2026-09-01", "2026-11-24"])).toHaveLength(1);
+    expect(skillsWithin(["2026-10-25", "2026-11-24"])).toBeUndefined();
+  });
+
   it("drops a cell whose item a harness listed only outside the window", () => {
     const scan = buildScan({
       tool: "loadsheet@0.0.0",

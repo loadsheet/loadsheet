@@ -34,6 +34,12 @@ export interface WindowSeen {
  * Counters folded from Facts, keyed by day so a window can be cut from them later. Plain JSON,
  * sorted, with one entry per key: the cache keeps one per transcript file.
  */
+/** A skill a session listed on a day. */
+export interface SkillListed {
+  readonly day: Day;
+  readonly item: string;
+}
+
 export interface Tally {
   readonly sessions: SessionCell[];
   readonly cells: Cell[];
@@ -43,10 +49,11 @@ export interface Tally {
   /** Sessions and tokens per project; absent when no Fact said any. */
   readonly usage?: Usage;
   /**
-   * The skills its sessions listed, on any day: what a skill call's name is checked against, so a
-   * call stays in the usage as long as its session does, whatever the window. Never in a Scan.
+   * The skills its sessions listed, by day: what a skill call's name is checked against. They are
+   * kept by the usage window, not the window, so a call stays in the usage as long as its session
+   * does. Never in a Scan.
    */
-  readonly listedSkills?: string[];
+  readonly listedSkills?: SkillListed[];
 }
 
 /**
@@ -225,7 +232,9 @@ export const buildScan = (input: {
             total.usage,
             new Set([
               ...named,
-              ...input.harnesses.flatMap((part) => part.tally.listedSkills ?? []),
+              ...input.harnesses.flatMap((part) =>
+                (part.tally.listedSkills ?? []).map((listed) => listed.item),
+              ),
             ]),
           ),
         }

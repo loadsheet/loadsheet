@@ -220,7 +220,10 @@ const cachedFile = (seed: number): CachedFile => ({
         },
       ],
     },
-    listedSkills: ["skill:alpha", "skill:local"],
+    listedSkills: [
+      { day: "2026-11-22", item: "skill:alpha" },
+      { day: "2026-11-23", item: "skill:local" },
+    ],
   },
 });
 

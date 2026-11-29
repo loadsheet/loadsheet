@@ -284,7 +284,7 @@ const retable = (raw: unknown, from: readonly string[], to: StringTable): unknow
 //   usageLimits:   day, harness, windowMinutes, reached, usedPercent, at, resetsAt,
 //                  peakUsedPercent, ... with -1 for a reading's value that is absent
 //   usageSkills:   day, harness, via, project, thread, item, calls, ...
-//   listedSkills:  item, ...
+//   listedSkills:  day, item, ...
 // Within each tuple the strings come first: `refs` is how many.
 
 /** An encoded tally, as `checkTally` accepted it. */
@@ -465,7 +465,7 @@ const encodeTally = (tally: Tally, table: StringTable): unknown => {
     usageTools,
     usageLimits,
     usageSkills,
-    (tally.listedSkills ?? []).map((item) => table.ref(item)),
+    (tally.listedSkills ?? []).flatMap((listed) => [table.ref(listed.day), table.ref(listed.item)]),
   ];
 };
 
@@ -578,7 +578,11 @@ const checkTally = (raw: unknown, decoder: Decoder): EncodedTally => {
     }
     decoder.count(flatUsageSkills[index + USAGE_SKILL_REFS]);
   }
-  for (const item of decoder.tuples(listedSkills, 1)) decoder.text(item);
+  const flatListed = decoder.tuples(listedSkills, 2);
+  for (let index = 0; index < flatListed.length; index += 2) {
+    decoder.day(flatListed[index]);
+    decoder.text(flatListed[index + 1]);
+  }
   return raw as EncodedTally;
 };
 
@@ -752,7 +756,8 @@ const addTally = (sum: Accumulator, raw: EncodedTally, strings: readonly string[
       at(6),
     );
   }
-  for (const item of listedSkills) sum.listedSkill(strings[item]!);
+  for (let index = 0; index < listedSkills.length; index += 2)
+    sum.listedSkill(strings[listedSkills[index]!]!, strings[listedSkills[index + 1]!]!);
 };
 
 /** The Tally of an encoded tally. */
@@ -807,7 +812,7 @@ const retableTally = (
     retableTuples(usageTools, USAGE_TOOL_STRIDE, USAGE_TOOL_REFS, from, to),
     retableTuples(usageLimits, USAGE_LIMIT_STRIDE, USAGE_LIMIT_REFS, from, to),
     retableTuples(usageSkills, USAGE_SKILL_STRIDE, USAGE_SKILL_REFS, from, to),
-    retableTuples(listedSkills, 1, 1, from, to),
+    retableTuples(listedSkills, 2, 2, from, to),
   ];
 };
 
