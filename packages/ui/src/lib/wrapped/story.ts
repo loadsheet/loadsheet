@@ -346,8 +346,8 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
   const ICON: Record<string, string> = D.icons || {};
   const logo = (k: string | null | undefined) =>
     k && ICON[k] ? `<span class="lg" aria-hidden="true">${ICON[k]}</span>` : "";
-  // private projects never by name
-  const projName = (p: any) => (p.public ? p.project : COPY.share.card.privateName);
+  // the story runs on the user's own machine, so it names every project; only one marked not public stays unnamed
+  const projName = (p: any) => (p.public === false ? COPY.share.card.privateName : p.project);
 
   /* ---------- derived numbers (all from D) ---------- */
   const W0 = D.window,
@@ -940,7 +940,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
         };
       },
     ],
-    // 7 — projects treemap: re-pack; private projects never by name; tiles too small for a label fold into "N more"
+    // 7 — projects treemap: re-pack; projects marked not public never by name; tiles too small for a label fold into "N more"
     [
       "projects",
       () => {
@@ -965,7 +965,12 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
           const kept = ps.filter((_, i) => keep[i]),
             more = D.projectCount - kept.length;
           const items: any[] = [
-            ...kept.map((p) => ({ p, name: projName(p), share: p.share, priv: !p.public })),
+            ...kept.map((p) => ({
+              p,
+              name: projName(p),
+              share: p.share,
+              priv: p.public === false,
+            })),
             {
               name: fill(COPY.more, { n: more }),
               share: 1 - kept.reduce((a, p) => a + p.share, 0),

@@ -670,7 +670,8 @@ export const wrappedData = (
     .sort((a, b) => b[1] - a[1])
     .slice(0, PROJECTS)
     .map(([project, tokens]) => {
-      const known = project === NO_REPOSITORY ? false : options.isPublic?.(project);
+      const known =
+        options.isPublic && (project === NO_REPOSITORY ? false : options.isPublic(project));
       return {
         project,
         ...(known === undefined ? {} : { public: known }),
