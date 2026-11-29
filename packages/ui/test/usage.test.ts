@@ -199,22 +199,20 @@ describe("the usage page", () => {
 
   it("shows what each model's pull requests became, and places the models with enough of them", async () => {
     const html = (await render("/report/usage?tab=pulls")).replace(/<!--.*?-->/g, "");
-    // 92 opened, 70 merged.
-    expect(html).toContain("92 pull requests, 76% merged");
+    // 100 opened, 79 merged.
+    expect(html).toContain("100 pull requests, 79% merged");
     expect(html).toContain("What do the columns count?");
-    // Only Opus has 30 one-shot samples (38 checked and merged; Codex has 22), and one model is no scatter.
-    expect(html).not.toContain('class="psc"');
-    // Sonnet keeps its counts and only its rates go untinted; against all models' 74%, Opus merges 82% in a day.
+    // Opus (38 checked and merged) and Codex (31) have 30 one-shot samples each; Sonnet (10) stays off the chart.
+    const scatter = html.match(/<figure class="psc"[^>]*aria-label="([^"]*)"/)?.[1] ?? "";
+    expect(scatter).toContain("claude-opus-4-5");
+    expect(scatter).toContain("gpt-5.1-codex");
+    expect(scatter).not.toContain("claude-sonnet-4-5");
+    // Sonnet keeps its counts and only its rates go untinted; against all models' 70%, Opus merges 82% in a day.
     expect(cells(html, "claude-sonnet-4-5")[0]).toBe("claude-sonnet-4-5");
     expect(heats(html, "claude-sonnet-4-5")).toEqual(Array(4).fill("r num heat low"));
-    expect(html).toMatch(/class="r num heat up"[^>]*>\s*82%<span class="dl">\+8 pt/);
-    // Codex's 34 opened read follow-ups; its 22 merged are too few for the other three rates.
-    expect(heats(html, "gpt-5.1-codex")).toEqual([
-      "r num heat low",
-      "r num heat low",
-      "r num heat dn",
-      "r num heat low",
-    ]);
+    expect(html).toMatch(/class="r num heat up"[^>]*>\s*82%<span class="dl">\+12 pt/);
+    // Codex has 31 merged, enough for every rate, and trails the average on all four.
+    expect(heats(html, "gpt-5.1-codex")).toEqual(Array(4).fill("r num heat dn"));
     expect(html).toMatch(/<tr class="all"><td><span class="nm">All models/);
   });
 
