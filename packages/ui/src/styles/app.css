@@ -2666,6 +2666,315 @@
   }
 }
 
+:where(.loadsheet) .cv {
+  --cv-name: 232px;
+  --cv-cell: 22px;
+  --cv-gap: 3px;
+  --cv-col: 104px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 48px;
+}
+:where(.loadsheet) .cv h2 {
+  font-size: 15px;
+  font-weight: 600;
+}
+:where(.loadsheet) .cv-sub {
+  max-width: 62ch;
+  margin-top: -6px;
+  color: var(--muted-foreground);
+  font-size: 13.5px;
+}
+:where(.loadsheet) .cv-ctl {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-top: 4px;
+}
+:where(.loadsheet) .cv-read {
+  min-height: 22px;
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+:where(.loadsheet) .cv-read :is(b, .mono) {
+  color: var(--foreground);
+}
+:where(.loadsheet) .cv-read b {
+  font-weight: 600;
+}
+:where(.loadsheet) .cv .go {
+  color: var(--acc);
+}
+/* Positioned, so the screen-reader text in the cells scrolls and clips with them instead of widening the page. */
+:where(.loadsheet) :is(.cv-gw, .cv .ccard) {
+  position: relative;
+}
+:where(.loadsheet) .cv-gw {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+}
+/* The grid is a table so its number columns share the report's sort headers and bars; these undo the card table. */
+:where(.loadsheet) .ctable.cv-g {
+  width: max-content;
+  margin: calc(-1 * var(--cv-gap));
+  border-collapse: separate;
+  border-spacing: var(--cv-gap);
+}
+:where(.loadsheet) .cv-g :is(th, td) {
+  padding: 0;
+  border: 0;
+}
+:where(.loadsheet) .cv-g thead th {
+  vertical-align: bottom;
+}
+:where(.loadsheet) .cv-g .tcell .trk {
+  width: 40px;
+}
+:where(.loadsheet) .cv-hd {
+  position: relative;
+  width: var(--cv-cell);
+  min-width: var(--cv-cell);
+  height: max(104px, calc((var(--lh) * 1ch + 8px) * 0.82 + 16px));
+  /* The label's font, so 1ch above is one of its characters. */
+  font: 12px var(--font-mono);
+  pointer-events: none;
+}
+/* A label of --lw characters leans past the last cell by cos 55° of its width and sin 55° of its height. */
+:where(.loadsheet) .cv-hd.cv-end {
+  padding-right: calc((var(--lw) * 1ch + 8px) * 0.574 + 16px - var(--cv-cell) / 2);
+}
+:where(.loadsheet) .cv-hd button {
+  position: absolute;
+  bottom: 4px;
+  left: calc(var(--cv-cell) / 2 - 6px);
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--muted-foreground);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  pointer-events: auto;
+  transform: rotate(-55deg);
+  transform-origin: left bottom;
+  transition:
+    opacity 0.15s var(--ease),
+    color 0.15s var(--ease);
+}
+:where(.loadsheet) .cv-hd button[aria-pressed="true"] {
+  background: var(--muted);
+  color: var(--foreground);
+  font-weight: 600;
+}
+:where(.loadsheet) .cv-g th.cv-hn {
+  padding-bottom: 6px;
+}
+:where(.loadsheet) .cv-nm,
+:where(.loadsheet) .cv-g th.cv-hn:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  width: var(--cv-name);
+  min-width: var(--cv-name);
+  max-width: var(--cv-name);
+  background: var(--background);
+}
+/* Names wrap rather than truncate: two plugin skills often differ only after the colon. */
+:where(.loadsheet) .cv-nm button {
+  display: block;
+  width: 100%;
+  min-height: var(--cv-cell);
+  padding: 2px 8px 2px 0;
+  border: 0;
+  background: none;
+  color: var(--foreground);
+  font: 400 12.5px / 1.4 var(--font-mono);
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  transition: opacity 0.15s var(--ease);
+}
+:where(.loadsheet) .cv-nm button[aria-pressed="true"] {
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+:where(.loadsheet) .cv-x {
+  width: var(--cv-cell);
+  min-width: var(--cv-cell);
+}
+:where(.loadsheet) .cv-x i {
+  display: block;
+  width: var(--cv-cell);
+  height: var(--cv-cell);
+  border-radius: var(--r-b);
+  background: var(--muted);
+  transition:
+    opacity 0.15s var(--ease),
+    box-shadow 0.15s var(--ease);
+}
+:where(.loadsheet) .cv-x i.on,
+:where(.loadsheet) .cv-scale i {
+  background: color-mix(in srgb, var(--acc) var(--m), var(--muted));
+}
+:where(.loadsheet) .cv-x i.sel {
+  box-shadow:
+    0 0 0 2px var(--background),
+    0 0 0 3.5px var(--foreground);
+}
+:where(.loadsheet) .cv-g :is(.cv-k1, .cv-k2, .cv-k3) {
+  position: sticky;
+  z-index: 1;
+  width: var(--cv-col);
+  min-width: var(--cv-col);
+  background: var(--background);
+  /* Each pinned column also covers the gap on its left, so nothing scrolls into view between them. */
+  box-shadow: calc(-1 * var(--cv-gap)) 0 0 var(--background);
+}
+:where(.loadsheet) .cv-k1 {
+  right: 0;
+}
+:where(.loadsheet) .cv-k2 {
+  right: calc(var(--cv-col) + var(--cv-gap));
+}
+:where(.loadsheet) .cv-k3 {
+  right: calc(2 * (var(--cv-col) + var(--cv-gap)));
+}
+:where(.loadsheet) .cv-v {
+  font-size: 12.5px;
+}
+:where(.loadsheet) .cv .m {
+  color: var(--muted-foreground);
+}
+:where(.loadsheet) .cv .dim,
+:where(.loadsheet) .cv-v.dim .tcell {
+  opacity: 0.35;
+}
+:where(.loadsheet) .cv .cv-v.dim {
+  opacity: 1;
+}
+:where(.loadsheet) .cv-g tr.more-row td {
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+:where(.loadsheet) .cv-g .more-b {
+  padding-left: 4px;
+}
+:where(.loadsheet) .cv-scale {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+:where(.loadsheet) .cv-scale i {
+  width: 12px;
+  height: 12px;
+  border-radius: 2px;
+}
+:where(.loadsheet) .cv-mh {
+  margin-top: 20px;
+}
+:where(.loadsheet) .cvt td.mono {
+  font-size: 12.5px;
+}
+:where(.loadsheet) .cv-pch {
+  display: inline-flex;
+  white-space: nowrap;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  margin: 2px 4px 2px 0;
+  padding: 0 8px;
+  border-radius: 5px;
+  background: var(--muted);
+  font-size: 12px;
+}
+:where(.loadsheet) .cvt [data-slot="button"].ok {
+  border-color: var(--acc);
+  color: var(--acc);
+}
+@media (hover: hover) and (pointer: fine) {
+  :where(.loadsheet) .cv-hd button:hover {
+    color: var(--foreground);
+  }
+}
+@media (max-width: 760px) {
+  :where(.loadsheet) .cv {
+    --cv-name: 132px;
+    --cv-cell: 16px;
+    --cv-gap: 2px;
+  }
+  /* Too narrow to pin three number columns beside the cells: they scroll with the grid, after the projects. */
+  :where(.loadsheet) .cv-g :is(.cv-k1, .cv-k2, .cv-k3) {
+    position: static;
+    width: auto;
+    min-width: 0;
+    padding-left: 10px;
+    box-shadow: none;
+  }
+  :where(.loadsheet) .cv-nm button {
+    font-size: 11.5px;
+  }
+  :where(.loadsheet) .cv-hd {
+    height: max(84px, calc((var(--lh) * 1ch + 8px) * 0.82 + 16px));
+    font-size: 11px;
+  }
+  :where(.loadsheet) .cv-hd button {
+    left: calc(var(--cv-cell) / 2 - 5px);
+  }
+  :where(.loadsheet) .cv-g :is(th.cv-hn, .cv-v) {
+    font-size: 11.5px;
+  }
+  :where(.loadsheet) .cv-g .tcell .num {
+    min-width: 0;
+  }
+  :where(.loadsheet) .cvt .hide {
+    display: none;
+  }
+  :where(.loadsheet) .cvt :is(th, td) {
+    padding-inline: 6px;
+  }
+  /* Four columns in a phone's width: names wrap at any character, but a skill keeps a few to a line. */
+  :where(.loadsheet) .cvt td.mono {
+    min-width: 8ch;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  :where(.loadsheet) .cvt td:nth-child(2) {
+    min-width: 13ch;
+  }
+  :where(.loadsheet) .cv-pch {
+    display: inline-block;
+    height: auto;
+    padding-block: 2px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  :where(.loadsheet) .cv-pch .num {
+    margin-left: 6px;
+  }
+  :where(.loadsheet) .cvt .cv-pw {
+    display: none;
+  }
+}
+/* The context table's phone rules hide columns by position; the grid keeps every project and the moves keep Copy prompt. */
+@media (max-width: 640px) {
+  :where(.loadsheet) .ctable.cv-g :is(th, td):nth-child(3) {
+    display: table-cell;
+  }
+}
+@media (max-width: 560px) {
+  :where(.loadsheet) .ctable:is(.cv-g, .cvt) :is(th, td):nth-child(5) {
+    display: table-cell;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   :where(.loadsheet) *,
   :where(.loadsheet) *::before,

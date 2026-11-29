@@ -14,11 +14,13 @@ import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/vue/tabs";
 import { computed, reactive, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import CopyButton from "../components/CopyButton.vue";
+import SkillCoverage from "../components/SkillCoverage.vue";
 import SkillSunburst from "../components/SkillSunburst.vue";
 import SortHeader from "../components/SortHeader.vue";
 import StateBox from "../components/StateBox.vue";
 import TableBar from "../components/TableBar.vue";
 import TableSpark from "../components/TableSpark.vue";
+import { partialBy } from "../lib/coverage";
 import { fmt, harnessName, plural } from "../lib/report";
 import { useLoadsheet } from "../lib/state";
 import { skillLinks } from "../lib/sunburst";
@@ -28,7 +30,8 @@ import { SPARK_DAYS, usageDaily, usageRows } from "../lib/usage";
 /**
   Usage over the days the report holds, as `loadsheet usage` counts it, one question per tab: Projects (sessions,
   compactions and tokens by org, opening onto each project, every harness summed last), Threads (the heaviest
-  threads by title) and Skill calls (the sunburst and the skills it holds). `?tab=` holds the tab; a tab shows only
+  threads by title) and Skill calls (the sunburst, the skills it holds, and
+  which projects call each skill). `?tab=` holds the tab; a tab shows only
   when it has rows. A shared report carries no usage.
 */
 const { report, shared } = useLoadsheet();
@@ -89,6 +92,16 @@ const head = computed(() => {
     title: `${plural(totals.value.all.sessions, "session")}, ${usageTokens(totals.value.all.tokens)} tokens`,
     sub: `By org and project, ${range}.`,
   };
+});
+
+/** The usage's days as a phrase for the move prompts: "in the last 30 days", or "from … to …". */
+/** The Skill calls tab's harness, set by the sunburst's chips and followed by the grid under it. */
+const harness = ref<string | null>(null);
+const span = computed(() => {
+  const days = report.value.config.usageWindow;
+  if (days !== undefined) return `in the last ${plural(days, "day")}`;
+  const range = usageRange(report.value.usage);
+  return range?.startsWith("on ") ? range : range ? `from ${range}` : "";
 });
 
 /** The days `loadsheet usage --days` bounded the usage to; empty when it holds every day. */
@@ -317,7 +330,15 @@ const threadsRest = computed(() => {
           </div>
         </TabsPanel>
         <TabsPanel v-if="skillCalls" value="skills">
-          <SkillSunburst :usage="report.usage" :sheets="report.sheet" />
+          <SkillSunburst v-model:harness="harness" :usage="report.usage" :sheets="report.sheet" />
+          <SkillCoverage
+            :usage="report.usage"
+            :sheets="report.sheet"
+            :harness="harness"
+            :readings="report.coverage"
+            :partial="partialBy(report.config).length > 0"
+            :span="span"
+          />
         </TabsPanel>
       </component>
     </template>

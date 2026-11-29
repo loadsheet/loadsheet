@@ -79,6 +79,7 @@ Every table on the report pages is built from the same cells, in `components/` w
 - A rate gets a tint only when every row's numerator is observed for all of its denominator; otherwise it is a plain number. Compacted on Usage is plain: sessions read only from Codex's state database carry no compactions, observed or not, so a low rate there would read as "better" when it is only unseen.
 - A rate from fewer than `LOW_SAMPLE` (30) samples shows untinted, its number in `--muted-foreground`. The row's counts, bars and sparkline stay at full strength: a count is exact however small, only a rate from few samples is unreliable.
 - A list shows its top five, then one full-width "Show N more" row.
+- A grid or matrix is a chart, read across its rows, so it shows up to 12 rows before its "Show N more"; lists and tables stay at five.
 - Under 760px the tracks, the sparklines and the written difference hide; the numbers and the tint stay.
 - A chart sits above a table only when it shows what the columns can't, such as how two rates of the same rows relate. Colours are `--acc`, `--s-warn` and `--k-dead` for never used; kind and harness colours go only on kinds and harnesses. No colour per org or project, no share strip.
 
