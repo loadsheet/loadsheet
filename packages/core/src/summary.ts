@@ -537,7 +537,10 @@ const brief = (report: Report, sheets: Sheet[], style: Style) => {
  */
 const promptLines = (report: Report, sheets: Sheet[], style: Style) => {
   const names = sheets.map((sheet) => harnessName(sheet.harness));
-  const into = names.length < 2 ? (names[0] ?? "your agent") : `${names.slice(0, -1).join(", ")} or ${names.at(-1)}`;
+  const into =
+    names.length < 2
+      ? (names[0] ?? "your agent")
+      : `${names.slice(0, -1).join(", ")} or ${names.at(-1)}`;
   return [
     style("dim", `To apply them, paste this into ${into}:`),
     `  ${style("cyan", `Run ${command(report, "--json")}, show me its fixes, and apply only the ones I accept.`)}`,
