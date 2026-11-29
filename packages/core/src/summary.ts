@@ -24,6 +24,8 @@ export interface SummaryOptions {
   harness?: string;
   /** In the breakdown, lists every skill instead of the heaviest. */
   all?: boolean;
+  /** The caller links the page it wrote, so the footer leaves out `--ui`. */
+  pageLinked?: boolean;
 }
 
 const NAMES: Record<string, string> = {
@@ -429,7 +431,7 @@ const savingsLine = (
   return `  ${cell(style, nameFormat, name, width)}${text}${" ".repeat(gap)}${saves ? style(["green", "bold"], saves) : ""}`.trimEnd();
 };
 
-const overview = (report: Report, sheets: Sheet[], style: Style) => {
+const overview = (report: Report, sheets: Sheet[], style: Style, pageLinked: boolean) => {
   const out: string[] = [];
   const scale = Math.max(...sheets.map(totalOf), 1);
   for (const sheet of sheets) out.push("", ...harnessBlock(style, sheet, scale));
@@ -477,9 +479,10 @@ const overview = (report: Report, sheets: Sheet[], style: Style) => {
     .map((sheet) => style("cyan", command(report, shortId(sheet.harness))))
     .join("   ");
   out.push(`${cell(style, "dim", "More detail", NAME + 2)}${commands}`);
-  out.push(
-    `${cell(style, "dim", "As a web page", NAME + 2)}${style("cyan", command(report, "--ui"))}`,
-  );
+  if (!pageLinked)
+    out.push(
+      `${cell(style, "dim", "As a web page", NAME + 2)}${style("cyan", command(report, "--ui"))}`,
+    );
   if (hasEdits) out.push(applyLine(report, style));
   return out;
 };
@@ -704,6 +707,6 @@ export const renderSummary = (report: Report, options: SummaryOptions = {}): str
     sheets.map((sheet) => sheet.harness),
   );
   if (!sheets.length) out.push("", ...nothingYet(report));
-  else out.push(...overview(report, sheets, style));
+  else out.push(...overview(report, sheets, style, options.pageLinked ?? false));
   return `${out.join("\n")}\n`;
 };

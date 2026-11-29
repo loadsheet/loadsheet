@@ -233,6 +233,10 @@ describe("renderSummary", () => {
     expect(text).toContain("\nNothing to cut: the checks found nothing unused or oversized.\n");
     expect(text).not.toContain("Apply fixes");
     expect(text).toMatch(/\nAs a web page {2}npx loadsheet --ui\n$/u);
+    // The CLI links the page it wrote below the summary, so the footer leaves out --ui.
+    expect(renderSummary(clean, { pageLinked: true })).toMatch(
+      /\nMore detail {4}npx loadsheet claude\n$/u,
+    );
   });
 
   it("leaves out harnesses without chats, and says when no harness had one", () => {
