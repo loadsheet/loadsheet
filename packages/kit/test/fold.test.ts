@@ -6,6 +6,7 @@ import {
   coverageOf,
   foldFacts,
   mergeScans,
+  relabelTally,
   sumTallies,
   type Fact,
   type HarnessScan,
@@ -429,6 +430,29 @@ describe("foldFacts", () => {
     expect(sumTallies([sumTallies([c, a]), b], ["2026-11-21", "2026-11-21"])).toEqual(
       sumTallies([flat], ["2026-11-21", "2026-11-21"]),
     );
+  });
+
+  it("relabels every via, sums the cells that then share a key and keeps every counter", () => {
+    const tally = relabelTally(foldFacts("h", all), "driver");
+    const vias = [
+      ...tally.sessions,
+      ...tally.cells,
+      ...tally.usage!.sessions,
+      ...tally.usage!.tokens,
+      ...tally.usage!.turns!,
+    ].map((cell) => cell.via);
+    expect(new Set(vias)).toEqual(new Set(["driver"]));
+    // The 20th's cli sessions and the 21st's app one keep their days; nothing else changes.
+    expect(tally.sessions.map((cell) => [cell.day, cell.sessions, cell.fixedTokens])).toEqual([
+      ["2026-11-20", 2, 1000],
+      ["2026-11-21", 1, 250],
+    ]);
+    const relabeled = foldFacts(
+      "h",
+      all.map((fact) => ("via" in fact ? { ...fact, via: "driver" } : fact)),
+    );
+    expect(tally).toEqual(relabeled);
+    expect(relabelTally(relabeled, "driver")).toEqual(relabeled);
   });
 
   it("carries settings and unread stores into the coverage", () => {

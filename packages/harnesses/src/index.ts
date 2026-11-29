@@ -5,6 +5,7 @@ import { gemini } from "./gemini.ts";
 import { grok } from "./grok.ts";
 import { kiro } from "./kiro.ts";
 import { opencode } from "./opencode.ts";
+import { paseo } from "./paseo.ts";
 import { pi } from "./pi.ts";
 import { t3Code, t3Titles } from "./t3-code.ts";
 
@@ -37,6 +38,7 @@ export { packInventory, type PackListing } from "./pack.ts";
 export { readSkillMd, type SkillMd } from "./skill-md.ts";
 export { grokSessions } from "./grok-sessions.ts";
 export { opencodeDb } from "./opencode-db.ts";
+export { paseo } from "./paseo.ts";
 export { T3_CODE, t3Code, t3Titles } from "./t3-code.ts";
 
 /** Every built-in harness. */
@@ -44,5 +46,8 @@ export const harnesses = [claudeCode, codex, grok, pi, opencode, cursor, gemini,
 
 /** Session stores no built-in harness owns: T3 Code's database of the agents it drives. */
 export const sessionStores = [t3Code, t3Titles] as const;
+
+/** Tools that drive other harnesses' sessions and keep a record of each: Paseo. */
+export const sessionDrivers = [paseo] as const;
 
 export const findHarness = (id: string) => harnesses.find((harness) => harness.id === id);

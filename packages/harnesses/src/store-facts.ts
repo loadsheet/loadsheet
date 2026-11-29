@@ -1,4 +1,4 @@
-// What the session stores share: reading a row's counters and days, and naming a project.
+// What the session stores share: reading a row's counters and days, and naming a project or a harness.
 import type { UsageTokensFact } from "@loadsheet/kit";
 import type { Day } from "@loadsheet/schema";
 export { projectOfCwd } from "./path.ts";
@@ -78,3 +78,22 @@ export const noTokens = (tokens: {
   unsplit?: number;
 }) =>
   tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite + (tokens.unsplit ?? 0) === 0;
+
+/**
+ * A provider as a harness id: `aliases`' name for it, else its own, lowercased and hyphenated.
+ * Undefined when that is not an id.
+ */
+export const harnessOf = (
+  provider: unknown,
+  aliases: Readonly<Record<string, string>>,
+): string | undefined => {
+  if (typeof provider !== "string" || !provider) return undefined;
+  const known = aliases[provider];
+  if (known) return known;
+  const id = provider
+    .replace(/([a-z0-9])([A-Z])/gu, "$1-$2")
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/gu, "-")
+    .replace(/^-+|-+$/gu, "");
+  return /^[a-z][a-z0-9-]*$/u.test(id) ? id : undefined;
+};

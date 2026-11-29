@@ -2,13 +2,16 @@
 // or a folder of per-session JSON files. Nothing is cached: one SELECT bound to the window's start,
 // or a few small files per session changed in the window, costs less than a cache would. A SQLite
 // store's JSON inputs are read once per scan however many stores read one; an input with `open`,
-// such as T3 Code's 100 MB usage cache, is held as its bytes rather than parsed whole.
+// such as T3 Code's 100 MB usage cache, is held as its bytes rather than parsed whole. A session
+// driver's records, small JSON files too, are read the same way, uncached.
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type {
+  DrivenSession,
   FolderStore,
   Place,
+  SessionDriver,
   SessionStore,
   SqliteStore,
   StoreFact,
@@ -90,7 +93,7 @@ const parse = async (path: string, open: StoreInput["open"]): Promise<Parsed> =>
  * cannot be read or parsed, or `read` throws.
  */
 const inputValue = async (
-  input: StoreInput,
+  input: Pick<StoreInput, "path" | "open" | "read">,
   place: Place,
   native: ReadonlySet<string>,
   documents: InputDocuments,
@@ -162,12 +165,14 @@ const readSqlite = async (
   sinceMs: number,
   native: readonly string[],
   documents: InputDocuments,
+  driven: readonly DrivenId[],
 ): Promise<StoreRead> => {
   const params: Record<string, string | number> = {};
   if (store.since !== "none") {
     params.$since = store.since === "ms" ? sinceMs : new Date(sinceMs).toISOString();
   }
   if (store.native !== undefined) params.$native = JSON.stringify(native);
+  if (store.driven !== undefined) params.$driven = JSON.stringify(driven);
   const inputs = store.inputs ?? [];
   const ids = new Set(native);
   const values = await Promise.all(inputs.map((input) => inputValue(input, place, ids, documents)));
@@ -247,10 +252,17 @@ const readFolder = async (
   return { facts: folders.flatMap((folder) => read.get(folder) ?? []) };
 };
 
+/** A session a driver drove, by one of its ids, as a SQLite store's `$driven` binds it. */
+export interface DrivenId {
+  readonly id: string;
+  readonly via: string;
+}
+
 /**
  * Reads one store: its usage Facts since `sinceMs`, or that it could not be read. A store that is
  * not on the disk gives undefined. `native` is the ids a SQLite store with a `native` harness gets
- * as `$native`; `documents` holds the JSON inputs parsed so far, for the stores of one scan to share.
+ * as `$native`, and `driven` the sessions one with a `driven` harness gets as `$driven`;
+ * `documents` holds the JSON inputs parsed so far, for the stores of one scan to share.
  */
 export const readStore = (
   store: SessionStore,
@@ -258,7 +270,54 @@ export const readStore = (
   sinceMs: number,
   native: readonly string[] = [],
   documents: InputDocuments = new Map(),
+  driven: readonly DrivenId[] = [],
 ): Promise<StoreRead> =>
   store.kind === "sqlite"
-    ? readSqlite(store, place, sinceMs, native, documents)
+    ? readSqlite(store, place, sinceMs, native, documents, driven)
     : readFolder(store, place, sinceMs);
+
+/**
+ * What reading a driver gave: the sessions its records describe, that its folder exists and could
+ * not be listed, or undefined when it does not exist.
+ */
+export type DriverRead =
+  | { readonly sessions: DrivenSession[] }
+  | { readonly unread: true }
+  | undefined;
+
+/**
+ * Reads every record of a driver, whatever its age: usage history reaches back to the epoch, and
+ * a transcript of any age is relabeled by its record. A record that cannot be read or used is
+ * left out. The sessions come in record order, so a scan does not depend on which read finished first.
+ */
+export const readDriver = async (driver: SessionDriver, place: Place): Promise<DriverRead> => {
+  const root = driver.root(place);
+  const info = await stat(root).catch(() => undefined);
+  if (!info?.isDirectory()) return undefined;
+  const folders = driver.depth > 0 ? await foldersBelow(root, driver.depth) : [""];
+  if (!folders) return { unread: true };
+  const records: string[] = [];
+  for (const folder of folders) {
+    const dir = folder ? join(root, folder) : root;
+    const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      if (entry.isFile() && entry.name.endsWith(".json")) records.push(join(dir, entry.name));
+    }
+  }
+  records.sort();
+  const input = driver.input && (await inputValue(driver.input, place, new Set(), new Map()));
+  const read = new Map<string, DrivenSession>();
+  const queue = records.values();
+  const worker = async () => {
+    for (const path of queue) {
+      const text = await readSmall(path);
+      if (text === undefined) continue;
+      try {
+        const session = driver.read(text, place, input);
+        if (session) read.set(path, session);
+      } catch {}
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(FOLDER_CONCURRENCY, records.length) }, worker));
+  return { sessions: records.flatMap((path) => read.get(path) ?? []) };
+};

@@ -431,6 +431,12 @@ export interface SqliteStore {
    * then does `$native` name every session they count.
    */
   readonly supplies?: readonly string[];
+  /**
+   * The harness whose sessions in the store a `SessionDriver` may have driven. kit binds `$driven`
+   * to a JSON array of `{ "id", "via" }`, one per id of a session a driver recorded for it, so the
+   * query can credit those rows to the driver. The ids stay in memory and in the query.
+   */
+  readonly driven?: string;
   /** JSON files the query reads as parameters of their own. */
   readonly inputs?: readonly StoreInput[];
   /**
@@ -469,6 +475,51 @@ export interface FolderStore {
 
 /** Where a harness keeps sessions other than JSONL transcripts. */
 export type SessionStore = SqliteStore | FolderStore;
+
+/**
+ * A session another tool drove, as that tool's record says: the harness that ran it, the ids it
+ * goes by, and the via its usage counts under in place of the one its transcript or row gives.
+ */
+export interface DrivenSession {
+  /** The harness that ran it, by loadsheet's id. */
+  readonly harness: string;
+  /**
+   * Its ids as the harness names it: `MachineReader.sessionId` of its main transcript, or the id
+   * a store's row has. A transcript whose id is one of them, or starts with one and a `/`, as a
+   * Claude Code subagent's does, is the session's.
+   */
+  readonly ids: readonly string[];
+  readonly via: string;
+  /**
+   * What the record alone says, such as that the session started. They count only for a harness
+   * loadsheet reads no transcripts or stores of, which would count the session themselves.
+   */
+  readonly facts: readonly StoreFact[];
+}
+
+/**
+ * A tool that drives other agents and keeps a JSON record of each session, such as Paseo. kit
+ * reads every `.json` file `depth` folders below the root and passes its text to `read`. The ids
+ * it returns stay in memory: never in a Scan or the cache.
+ */
+export interface SessionDriver {
+  /** Its name in `Coverage.unread`, such as `paseo-agents`: never a path. */
+  readonly name: string;
+  /** The id its Coverage row takes when it cannot be read. */
+  readonly harness: string;
+  /** The folder the records are under, absolute. */
+  root(place: Place): string;
+  /** How many folders below the root a record is: 1 for `<root>/<folder>/<id>.json`. */
+  readonly depth: number;
+  /**
+   * A JSON file every record is read with, such as the driver's config: kit reads it once per scan
+   * as a store's input, and passes `read`'s value, `[]` when the file is not there, or undefined
+   * when it cannot be read or parsed, to each record's `read`.
+   */
+  readonly input?: Pick<StoreInput, "path" | "open" | "read">;
+  /** The session a record's text describes; undefined, or a throw, for one it cannot use. */
+  read(text: string, place: Place, input?: unknown): DrivenSession | undefined;
+}
 
 /**
  * A folder's repository as a harness remembers it: a project under `prefix`, a path keyed as the

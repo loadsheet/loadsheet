@@ -352,9 +352,11 @@ export const unreadUsageStores = (report: Report): string[] => {
       const via =
         store === "statev2.sqlite"
           ? "t3-code"
-          : row.harness === "opencode" && store === "opencode.db"
-            ? "cli"
-            : undefined;
+          : store === "paseo-agents"
+            ? "paseo"
+            : row.harness === "opencode" && store === "opencode.db"
+              ? "cli"
+              : undefined;
       return !via || (!exclude.includes(via) && (!include.length || include.includes(via)));
     }),
   );

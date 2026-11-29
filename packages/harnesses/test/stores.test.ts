@@ -7,7 +7,15 @@ import { threadHash, type Harness } from "@loadsheet/kit";
 import { scanMachine } from "@loadsheet/kit/node";
 import { parseScan, type Scan } from "@loadsheet/schema";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
-import { claudeCode, codex, grok, opencode, sessionStores, t3Code } from "../src/index.ts";
+import {
+  claudeCode,
+  codex,
+  grok,
+  opencode,
+  sessionDrivers,
+  sessionStores,
+  t3Code,
+} from "../src/index.ts";
 import { noTokens, tokensOf } from "../src/store-facts.ts";
 
 // Every session below is invented for these tests; nothing comes from a real machine.
@@ -1492,5 +1500,229 @@ describe("Codex's state database", () => {
     db.close();
     const result = await scan([]);
     expect(result.usage?.tokens ?? []).toEqual([]);
+  });
+});
+
+describe("Paseo's agent records", () => {
+  const paseoScan = (harnesses: Harness[], env: Record<string, string> = {}, cwd?: string) =>
+    scanMachine({
+      harnesses,
+      drivers: sessionDrivers,
+      days: 7,
+      usageDays: 7,
+      tool: "loadsheet@0.0.0-test",
+      machine: "test-machine",
+      now: NOW,
+      place: { home, env, ...(cwd ? { cwd } : {}) },
+      cacheDir: false,
+    });
+  /** A record as Paseo 0.18 writes it, under `<PASEO_HOME>/agents/<project>/`, title and all. */
+  const agent = async (
+    provider: string,
+    sessionId: string | null,
+    root = `${home}/.paseo`,
+    createdAt = IN.toISOString(),
+  ) => {
+    const id = `id-canary-agent-${provider}-${sessionId ?? "none"}`;
+    await write(`${root}/agents/home-code-app/${id}.json`, {
+      id,
+      provider,
+      cwd: `${home}/code/app`,
+      createdAt,
+      updatedAt: createdAt,
+      title: SECRET,
+      labels: { note: SECRET },
+      config: { model: "m" },
+      runtimeInfo: { provider, sessionId, model: "m" },
+      persistence: sessionId ? { provider, sessionId, nativeHandle: sessionId } : null,
+      internal: false,
+    });
+  };
+  const claudeLine = (sessionId: string, side: boolean, entrypoint: string) =>
+    `${JSON.stringify({
+      type: "assistant",
+      timestamp: IN.toISOString(),
+      sessionId,
+      cwd: `${home}/code/app`,
+      entrypoint,
+      isSidechain: side,
+      message: {
+        id: `id-canary-request-${side}`,
+        model: "claude-x",
+        content: [],
+        usage: { input_tokens: side ? 7 : 100, output_tokens: 1 },
+      },
+    })}\n`;
+  const claudeFile = async (path: string, text: string) => {
+    await write(path, text);
+    await NodeFSP.utimes(path, IN, IN);
+  };
+
+  it("credits the Claude Code sessions it drove, subagents too, and counts none twice", async () => {
+    const project = `${home}/.claude/projects/${`${home}/code/app`.replace(/[^a-zA-Z0-9]/gu, "-")}`;
+    const driven = "id-canary-claude-driven";
+    await claudeFile(`${project}/${driven}.jsonl`, claudeLine(driven, false, "sdk-cli"));
+    await claudeFile(
+      `${project}/${driven}/subagents/agent-id-canary-a.jsonl`,
+      claudeLine(driven, true, "sdk-cli"),
+    );
+    await claudeFile(`${project}/id-canary-own.jsonl`, claudeLine("id-canary-own", false, "cli"));
+    await agent("claude", driven);
+
+    const result = await paseoScan([claudeCode]);
+
+    expect(parseScan(result)).toEqual(result);
+    expect(sessionRows(result)).toEqual({
+      "claude-code cli 2026-11-22 ~/code/app main": [1, 0, 0],
+      "claude-code paseo 2026-11-22 ~/code/app main": [1, 0, 0],
+      "claude-code paseo 2026-11-22 ~/code/app subagent": [1, 0, 0],
+    });
+    expect(tokenRows(result)).toEqual([
+      { key: "claude-code cli 2026-11-22 ~/code/app main claude-x", counts: [1, 100, 1, 0, 0, 0] },
+      {
+        key: "claude-code paseo 2026-11-22 ~/code/app main claude-x",
+        counts: [1, 100, 1, 0, 0, 0],
+      },
+      {
+        key: "claude-code paseo 2026-11-22 ~/code/app subagent claude-x",
+        counts: [1, 7, 1, 0, 0, 0],
+      },
+    ]);
+    expect(result.sessions.map((cell) => cell.via).sort()).toEqual(["cli", "paseo"]);
+    // Without the record, the session is the SDK's again.
+    await NodeFSP.rm(`${home}/.paseo`, { recursive: true });
+    expect(Object.keys(sessionRows(await paseoScan([claudeCode])))).toEqual([
+      "claude-code cli 2026-11-22 ~/code/app main",
+      "claude-code sdk-cli 2026-11-22 ~/code/app main",
+      "claude-code sdk-cli 2026-11-22 ~/code/app subagent",
+    ]);
+    expect(findCanary(result, [tmp, SECRET, "id-canary"])).toEqual([]);
+  });
+
+  it("reads a custom provider as the one it extends, and its own id without a config", async () => {
+    const project = `${home}/.claude/projects/${`${home}/code/app`.replace(/[^a-zA-Z0-9]/gu, "-")}`;
+    const driven = "id-canary-claude-custom";
+    await claudeFile(`${project}/${driven}.jsonl`, claudeLine(driven, false, "sdk-cli"));
+    await agent("my-claude", driven);
+    await agent("my-gemini", "id-canary-gemini");
+    const config = (providers: Record<string, unknown>) =>
+      write(`${home}/.paseo/config.json`, {
+        version: 1,
+        agents: { providers },
+      });
+    await config({
+      "my-claude": { extends: "claude-work", label: SECRET, env: { ANTHROPIC_API_KEY: SECRET } },
+      "claude-work": { extends: "claude", label: "Work" },
+      "my-gemini": { extends: "acp", label: "Gemini", command: ["gemini", "--acp"] },
+      loop: { extends: "loop" },
+    });
+
+    const result = await paseoScan([claudeCode]);
+
+    expect(sessionRows(result)).toEqual({
+      "claude-code paseo 2026-11-22 ~/code/app main": [1, 0, 0],
+      "my-gemini paseo 2026-11-22 ~/code/app main": [1, 0, 0],
+    });
+    expect(tokenRows(result).map((row) => row.key)).toEqual([
+      "claude-code paseo 2026-11-22 ~/code/app main claude-x",
+    ]);
+    expect(findCanary(result, [tmp, SECRET, "id-canary"])).toEqual([]);
+
+    // A broken or missing config leaves each provider its own id, as before.
+    const today = {
+      "claude-code sdk-cli 2026-11-22 ~/code/app main": [1, 0, 0],
+      "my-claude paseo 2026-11-22 ~/code/app main": [1, 0, 0],
+      "my-gemini paseo 2026-11-22 ~/code/app main": [1, 0, 0],
+    };
+    await write(`${home}/.paseo/config.json`, "{");
+    expect(sessionRows(await paseoScan([claudeCode]))).toEqual(today);
+    await NodeFSP.rm(`${home}/.paseo/config.json`);
+    expect(sessionRows(await paseoScan([claudeCode]))).toEqual(today);
+  });
+
+  it("credits Codex's rollouts by thread id and OpenCode's sessions and their subagents", async () => {
+    const thread = "019a0000-0000-7000-8000-0000000c0de1";
+    await codexRollout(thread, IN.toISOString());
+    await codexRollout("019a0000-0000-7000-8000-0000000c0de2", IN.toISOString());
+    const db = await sqlite(
+      `${home}/.local/share/opencode/opencode.db`,
+      `CREATE TABLE session (id TEXT PRIMARY KEY, project_id TEXT, parent_id TEXT, directory TEXT,
+        title TEXT, model TEXT, tokens_input INTEGER, tokens_output INTEGER, tokens_reasoning INTEGER,
+        tokens_cache_read INTEGER, tokens_cache_write INTEGER, time_created INTEGER,
+        time_updated INTEGER, time_compacting INTEGER)`,
+    );
+    const insert = db.prepare("INSERT INTO session VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
+    const at = IN.getTime();
+    for (const [id, parent] of [
+      ["ses_canary_driven", null],
+      ["ses_canary_child", "ses_canary_driven"],
+      ["ses_canary_own", null],
+    ] as const) {
+      insert.run(id, "p", parent, `${home}/code/app`, SECRET, "gpt-y", 5, 1, 0, 0, 0, at, at, null);
+    }
+    db.close();
+    await agent("codex", thread);
+    await agent("opencode", "ses_canary_driven");
+
+    const result = await paseoScan([codex, opencode]);
+
+    expect(sessionRows(result)).toEqual({
+      "codex codex_cli_rs 2026-11-22 ~/code/app main": [1, 0, 0],
+      "codex paseo 2026-11-22 ~/code/app main": [1, 0, 0],
+      "opencode cli 2026-11-22 ~/code/app main": [1, 0, 0],
+      "opencode paseo 2026-11-22 ~/code/app main": [1, 0, 0],
+      "opencode paseo 2026-11-22 ~/code/app subagent": [1, 0, 0],
+    });
+    expect(tokenRows(result).map((row) => row.key.split(" ").slice(0, 2).join(" "))).toEqual([
+      "codex codex_cli_rs",
+      "codex paseo",
+      "opencode cli",
+      "opencode paseo",
+      "opencode paseo",
+    ]);
+    expect(findCanary(result, [tmp, SECRET, "id-canary", "ses_canary", thread])).toEqual([]);
+  });
+
+  it("counts one session per record for an agent loadsheet reads no usage of", async () => {
+    await agent("copilot", "id-canary-copilot");
+    await agent("pi", null);
+    await agent("pi", "id-canary-pi", `${home}/.paseo`, "2026-11-23T09:00:00.000Z");
+    await agent("claude", "id-canary-claude-gone");
+    await write(`${home}/.paseo/agents/home-code-app/broken.json`, "{");
+    await write(`${home}/.paseo/agents/home-code-app/notes.txt`, SECRET);
+
+    const result = await paseoScan([claudeCode]);
+
+    expect(parseScan(result)).toEqual(result);
+    // A Claude Code session counts from its transcript alone, which is gone here.
+    expect(sessionRows(result)).toEqual({
+      "copilot paseo 2026-11-22 ~/code/app main": [1, 0, 0],
+      "pi paseo 2026-11-22 ~/code/app main": [1, 0, 0],
+      "pi paseo 2026-11-23 ~/code/app main": [1, 0, 0],
+    });
+    expect(result.usage!.tokens).toEqual([]);
+    expect(result.coverage.find((row) => row.harness === "paseo")).toBeUndefined();
+    expect(findCanary(result, [tmp, SECRET, "id-canary"])).toEqual([]);
+  });
+
+  it("finds PASEO_HOME as Paseo does, and is unread when its agents cannot be listed", async () => {
+    await agent("copilot", "id-canary-1", `${tmp}/work/state`);
+    await agent("copilot", "id-canary-2", `${home}/elsewhere`);
+    const relative = await paseoScan([], { PASEO_HOME: "state" }, `${tmp}/work`);
+    expect(Object.values(sessionRows(relative))).toEqual([[1, 0, 0]]);
+    const tilde = await paseoScan([], { PASEO_HOME: "~/elsewhere" });
+    expect(Object.values(sessionRows(tilde))).toEqual([[1, 0, 0]]);
+
+    await NodeFSP.mkdir(`${home}/blocked/agents`, { recursive: true });
+    await NodeFSP.chmod(`${home}/blocked/agents`, 0o000);
+    try {
+      const blocked = await paseoScan([], { PASEO_HOME: `${home}/blocked` });
+      expect(blocked.coverage.find((row) => row.harness === "paseo")).toMatchObject({
+        installed: false,
+        unread: ["paseo-agents"],
+      });
+    } finally {
+      await NodeFSP.chmod(`${home}/blocked/agents`, 0o755);
+    }
   });
 });
