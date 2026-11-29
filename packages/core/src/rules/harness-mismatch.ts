@@ -10,10 +10,9 @@ interface Mismatch extends Hit {
 }
 
 /**
- * A skill installed on a machine only for harnesses that had fewer than minSessions sessions there
- * in the window. A harness's sessions are read before the entrypoint and harness filters, and one
- * that cannot tell its sessions on that machine counts as used, so a folder another harness may
- * load is never judged. Each finding is removed through the same guard as a dead skill.
+ * A skill path loaded on a machine only by harnesses that had fewer than minSessions sessions there
+ * in the window. Loaders and sessions are read before filtering, and a harness that cannot tell
+ * its sessions on that machine counts as used. Fixes go through the same guard as a dead skill.
  */
 export const harnessMismatch = defineRule({
   id: "harness-mismatch",
@@ -28,16 +27,29 @@ export const harnessMismatch = defineRule({
       : [],
   enough: (sheet) => sheet.machines.length > 0,
   run: ({ sheets, options, unfiltered }) => {
-    const unused = (machine: string, harness: string) => {
-      const sessions = unfiltered.sessions(machine, harness);
-      return sessions !== undefined && sessions < options.minSessions;
-    };
+    const keptPaths = new Map<string, Set<string>>();
+    for (const machine of unfiltered.machines) {
+      const paths = new Set<string>();
+      const unused = new Map<string, boolean>();
+      const isUnused = (harness: string) => {
+        const known = unused.get(harness);
+        if (known !== undefined) return known;
+        const sessions = unfiltered.sessions(machine, harness);
+        const belowMinimum = sessions !== undefined && sessions < options.minSessions;
+        unused.set(harness, belowMinimum);
+        return belowMinimum;
+      };
+      for (const item of unfiltered.items(machine)) {
+        if (item.ref.kind === "skill" && !item.harnesses.every(isUnused)) paths.add(item.path);
+      }
+      keptPaths.set(machine, paths);
+    }
     const hits = new Map<Id, Mismatch[]>();
     for (const sheet of sheets) {
       for (const line of sheet.lines) {
         if (line.ref.kind !== "skill") continue;
-        const installs = installsOf(sheet, line).filter(({ machine, item }) =>
-          item.harnesses.every((harness) => unused(machine, harness)),
+        const installs = installsOf(sheet, line).filter(
+          ({ machine, item }) => !keptPaths.get(machine)?.has(item.path),
         );
         if (!installs.length) continue;
         const machines = [...new Set(installs.map(({ machine }) => machine))];

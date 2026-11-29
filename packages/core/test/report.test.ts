@@ -1231,6 +1231,30 @@ describe("harness-mismatch", () => {
     expect(result.skipped).toEqual([]);
   });
 
+  it("checks split skill listings on the same machine even when their loader is filtered out", () => {
+    const claude = skill("manual-display", { path: "~/.claude/skills/manual" });
+    const windsurf = skill("manual", {
+      path: claude.path,
+      harnesses: ["windsurf"],
+      modelInvocable: false,
+      chars: { listed: 0, body: claude.chars.body },
+    });
+    const laptop = scan("laptop", {
+      coverage: [
+        coverage("laptop", "claude-code", { sessions: 0 }),
+        coverage("laptop", "windsurf", { sessions: 0, signals: { ...EXACT, listing: "none" } }),
+      ],
+      sessions: [],
+      items: [claude, windsurf, skill("claude-only")],
+    });
+    const server = scan("server", { sessions: [], items: [claude] });
+    const result = findingsOf([laptop, server], "harness-mismatch", { harnesses: ["claude-code"] });
+    expect(result.findings).toMatchObject([
+      { item: "skill:claude-only", where: [{ machine: "laptop", harness: "claude-code" }] },
+      { item: claude.id, where: [{ machine: "server", harness: "claude-code" }] },
+    ]);
+  });
+
   it("removes it through the dead skill's guard, on the machines where it is unused", () => {
     const { findings } = findingsOf(
       [both(0, { items: [agents("pdf")] }), scan("server", { items: [] })],
