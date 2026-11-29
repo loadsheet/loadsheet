@@ -1,4 +1,4 @@
-import { reactive } from "vue";
+import { type Ref, reactive, watch } from "vue";
 
 /**
   The shared parts of every usage table: which column it sorts by, how far a rate sits from the All row's, and when a
@@ -25,6 +25,18 @@ export function useSort<K extends string>(key: K) {
   };
   return { sort, by };
 }
+
+/**
+  Turns a chip filter off when its chip leaves the page, which a chip does when its count drops to 0, say on a harness
+  switch. Otherwise the filter would keep hiding rows with no pressed chip to undo it.
+*/
+export const dropGoneFilter = <K extends string>(
+  filter: Ref<K | "all">,
+  counts: () => Record<K, number>,
+) =>
+  watch(counts, (count) => {
+    if (filter.value !== "all" && !count[filter.value]) filter.value = "all";
+  });
 
 /** Compares two rows by a number in the sort's direction; ties keep their order. */
 export const compareBy =

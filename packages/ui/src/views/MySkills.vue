@@ -6,6 +6,7 @@ import {
   onMounted,
   reactive,
   shallowRef,
+  toRef,
   useTemplateRef,
   watch,
 } from "vue";
@@ -19,7 +20,7 @@ import { useHarness } from "../lib/harness";
 import { type Line, day, fmt, harnessName, isDead, K, plural, uses } from "../lib/report";
 import { FRONT_MATTER } from "../lib/skills";
 import { useLoadsheet } from "../lib/state";
-import { compareBy, useSort } from "../lib/table";
+import { compareBy, dropGoneFilter, useSort } from "../lib/table";
 import { esc } from "../lib/ui";
 
 /**
@@ -100,11 +101,10 @@ const st = reactive({
 
 // A harness with no counted use has no use columns to sort by and no use chips to filter with.
 watch(counted, (on) => {
-  if (on) return;
-  st.use = "all";
-  if (sort.key === "uses" || sort.key === "last")
+  if (!on && (sort.key === "uses" || sort.key === "last"))
     Object.assign(sort, { key: "tokens", dir: "desc" });
 });
+dropGoneFilter(toRef(st, "use"), () => ({ used: used.value, never: never.value }));
 
 /** The open row's folder, asked for each time a row opens; none when no server sends files. */
 const openRow = computed(() => rows.value.find((r) => r.name === st.open));
