@@ -214,8 +214,16 @@ export const buildScan = (input: {
     ),
     sessions: total.sessions,
     cells: total.cells.filter((cell) => named.has(cell.item)),
-    ...(total.usage ? { usage: total.usage } : {}),
+    ...(total.usage ? { usage: namedUsage(total.usage, named) } : {}),
   };
+};
+
+/** The usage with only the skill calls of named skills, by the rule `buildScan` keeps cells by. */
+const namedUsage = (usage: Usage, named: ReadonlySet<string>): Usage => {
+  if (!usage.skills) return usage;
+  const { skills, ...rest } = usage;
+  const kept = skills.filter((cell) => named.has(cell.item));
+  return kept.length ? { ...rest, skills: kept } : rest;
 };
 
 /**

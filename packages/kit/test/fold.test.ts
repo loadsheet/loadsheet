@@ -552,6 +552,25 @@ describe("buildScan", () => {
     expect(items(scan)).toEqual(["skill:a", "skill:g", "skill:listed-by-g"]);
   });
 
+  it("keeps a skill's calls by project only when some harness installed or listed it", () => {
+    const call = (item: string): Fact => ({
+      type: "usage-skill",
+      day: "2026-11-20",
+      via: "cli",
+      project: "a/x",
+      thread: "main",
+      item,
+    });
+    const scan = scanOf([
+      { harness: "h", facts: [call("skill:unknown"), call("skill:a"), call("skill:listed-by-g")] },
+      { harness: "g", facts: [listed] },
+    ]);
+    expect(scan.usage!.skills!.map((cell) => cell.item)).toEqual(["skill:a", "skill:listed-by-g"]);
+    expect(
+      scanOf([{ harness: "h", facts: [call("skill:unknown")] }]).usage?.skills,
+    ).toBeUndefined();
+  });
+
   it("drops a cell whose item a harness listed only outside the window", () => {
     const scan = buildScan({
       tool: "loadsheet@0.0.0",
