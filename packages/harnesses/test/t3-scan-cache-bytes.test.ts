@@ -127,6 +127,35 @@ describe("indexScanCache", () => {
       expect(() => indexScanCache(bytesOf(broken))).toThrow();
     }
   });
+
+  it.each([
+    "[1,]",
+    "[1 2]",
+    "[1:2]",
+    "[-]",
+    "[01]",
+    "[1.]",
+    "[1e+]",
+    "[truefalse]",
+    "[nul]",
+    '{"x":1,}',
+    '{"x" 1}',
+    '{"x":}',
+    "{1:2}",
+    '["\\q"]',
+    '["\\u123x"]',
+    '[[0,0,0,0,0,0,0,0,"\\q"]]',
+  ])("rejects invalid JSON in skipped data: %s", (value) => {
+    const text = `{"files":{"sample":{"r":${value}}}}`;
+    expect(() => JSON.parse(text)).toThrow();
+    expect(() => indexScanCache(bytesOf(text))).toThrow();
+  });
+
+  it("accepts JSON number forms and escapes in skipped data", () => {
+    const text =
+      '{"files":{"sample":{"r":[-0,0.25,-12.34E-5,3e+4,true,false,null,{"key":"\\/\\b\\f\\uD800"}]}}}';
+    expect(() => indexScanCache(bytesOf(text))).not.toThrow();
+  });
 });
 
 describe("reduceScanCache", () => {

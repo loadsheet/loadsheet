@@ -121,17 +121,32 @@ function fnv1a(buffer: Buffer): number {
 
 /** Runs tasks given to it at most `limit` at a time, in the order they are given. */
 const limiter = (limit: number) => {
+  interface Waiter {
+    resolve: () => void;
+    next?: Waiter;
+  }
   let active = 0;
-  const waiting: Array<() => void> = [];
+  let first: Waiter | undefined;
+  let last: Waiter | undefined;
   return async <T>(task: () => Promise<T>): Promise<T> => {
     if (active < limit) active += 1;
-    else await new Promise<void>((resolve) => waiting.push(resolve));
+    else {
+      await new Promise<void>((resolve) => {
+        const waiter: Waiter = { resolve };
+        if (last) last.next = waiter;
+        else first = waiter;
+        last = waiter;
+      });
+    }
     try {
       return await task();
     } finally {
-      const next = waiting.shift();
-      if (next) next();
-      else active -= 1;
+      if (first) {
+        const waiter = first;
+        first = waiter.next;
+        if (!first) last = undefined;
+        waiter.resolve();
+      } else active -= 1;
     }
   };
 };

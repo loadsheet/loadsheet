@@ -3,9 +3,7 @@
 // over the bytes finds where each `files` entry's provider and record arrays sit, and where each
 // record's dedupe key does, and parses the root's small members; a reader then parses only the
 // arrays it needs, one file at a time, and reads the other files' keys from the index.
-// The pass checks that strings close, brackets pair up and no byte outside a string is foreign to
-// JSON, so a truncated or garbled file throws as `JSON.parse` would; the numbers and literals it
-// steps over are not parsed.
+// The pass also validates the JSON grammar of values it skips, without allocating their contents.
 
 /** An array of records: where it sits in the bytes, and its records' keys in `CacheIndex.keys`. */
 export interface Records {
@@ -53,47 +51,38 @@ const CLOSE_ARRAY = 0x5d;
 const OPEN_OBJECT = 0x7b;
 const CLOSE_OBJECT = 0x7d;
 
-// What each byte outside a string is to the pass: foreign to JSON, part of a number or literal, a
-// space, a separator, or a quote or bracket.
-const FOREIGN = 0;
-const SCALAR = 1;
-const SPACE = 2;
-const SEPARATOR = 3;
-const QUOTE_KIND = 4;
-const OPEN = 5;
-const CLOSE = 6;
-const KIND = new Uint8Array(256).fill(FOREIGN);
-for (const char of "0123456789+-.eEtruefalsn") KIND[char.charCodeAt(0)] = SCALAR;
-for (const char of " \t\n\r") KIND[char.charCodeAt(0)] = SPACE;
-KIND[COMMA] = SEPARATOR;
-KIND[COLON] = SEPARATOR;
-KIND[QUOTE] = QUOTE_KIND;
-KIND[OPEN_ARRAY] = OPEN;
-KIND[OPEN_OBJECT] = OPEN;
-KIND[CLOSE_ARRAY] = CLOSE;
-KIND[CLOSE_OBJECT] = CLOSE;
+const SPACE = new Uint8Array(256);
+for (const char of " \t\n\r") SPACE[char.charCodeAt(0)] = 1;
 
 const fail = (): never => {
   throw new Error("not JSON");
 };
 
-const decoder = new TextDecoder();
+const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
 
 const skipSpace = (bytes: Uint8Array, at: number) => {
-  while (KIND[bytes[at]!] === SPACE) at += 1;
+  while (SPACE[bytes[at]!]) at += 1;
   return at;
 };
 
+const digit = (byte: number) => byte >= 0x30 && byte <= 0x39;
+const hex = (byte: number) => digit(byte) || ((byte | 0x20) >= 0x61 && (byte | 0x20) <= 0x66);
+
 /**
- * Where the string that opens at `at` closes; throws when it does not, or holds a raw control
- * byte. Loops read bytes one by one: a search method call costs more than the few bytes it passes.
+ * Where the string that opens at `at` closes; throws on invalid escapes or raw control bytes.
  */
 const stringEnd = (bytes: Uint8Array, at: number) => {
   for (let index = at + 1; index < bytes.length; index += 1) {
     const code = bytes[index]!;
     if (code === QUOTE) return index;
-    if (code === BACKSLASH) index += 1;
-    else if (code < 0x20) fail();
+    if (code === BACKSLASH) {
+      const escape = bytes[++index] ?? 0;
+      if (escape === 0x75) {
+        for (let offset = 0; offset < 4; offset += 1) {
+          if (!hex(bytes[++index]!)) fail();
+        }
+      } else if (ESCAPES[escape] === -1) fail();
+    } else if (code < 0x20) fail();
   }
   return fail();
 };
@@ -207,7 +196,6 @@ class KeyList implements Keys {
 
 /** The deepest nesting the pass follows; past it, a document is not one T3 writes. */
 const MAX_DEPTH = 256;
-const stack = new Uint8Array(MAX_DEPTH);
 
 /** The record index that holds its dedupe key. */
 const KEY_INDEX = 8;
@@ -216,52 +204,65 @@ const KEY_INDEX = 8;
  * Where the array or object that opens at `at` ends. With `keys`, the value is an array of
  * records and the string at each record's index 8 goes to `keys`.
  */
-const nestedEnd = (bytes: Uint8Array, at: number, keys?: KeyList): number => {
-  let depth = 0;
-  // A record's commas, from 0 at its `[`; -1 outside a record, or in one that is no array.
-  let field = -1;
-  for (let index = at; index < bytes.length; index += 1) {
-    const code = bytes[index]!;
-    switch (KIND[code]) {
-      case SCALAR:
-      case SPACE:
-        break;
-      case SEPARATOR:
-        if (code === COMMA && depth === 2 && field !== -1) field += 1;
-        break;
-      case QUOTE_KIND:
-        index =
-          keys && depth === 2 && field === KEY_INDEX
-            ? keys.add(bytes, index)
-            : stringEnd(bytes, index);
-        break;
-      case OPEN:
-        if (depth === MAX_DEPTH) fail();
-        stack[depth++] = code;
-        if (depth === 2) field = code === OPEN_ARRAY ? 0 : -1;
-        break;
-      case CLOSE:
-        // `]` and `}` are two past `[` and `{`.
-        if (depth === 0 || stack[--depth] !== code - 2) fail();
-        if (depth === 0) return index + 1;
-        if (depth === 1) field = -1;
-        break;
-      default:
-        fail();
+const nestedEnd = (bytes: Uint8Array, at: number, depth: number, keys?: KeyList): number => {
+  if (depth === MAX_DEPTH) fail();
+  const object = bytes[at] === OPEN_OBJECT;
+  const close = object ? CLOSE_OBJECT : CLOSE_ARRAY;
+  at = skipSpace(bytes, at + 1);
+  if (bytes[at] === close) return at + 1;
+  for (let field = 0; ; field += 1) {
+    if (object) {
+      if (bytes[at] !== QUOTE) fail();
+      at = skipSpace(bytes, stringEnd(bytes, at) + 1);
+      if (bytes[at] !== COLON) fail();
+      at = skipSpace(bytes, at + 1);
     }
+    const code = bytes[at];
+    const end =
+      keys && depth === 0 && code === OPEN_ARRAY
+        ? nestedEnd(bytes, at, 1, keys)
+        : keys && depth === 1 && field === KEY_INDEX && code === QUOTE
+          ? keys.add(bytes, at) + 1
+          : valueEnd(bytes, at, depth + 1);
+    at = skipSpace(bytes, end);
+    if (bytes[at] === close) return at + 1;
+    if (bytes[at] !== COMMA) fail();
+    at = skipSpace(bytes, at + 1);
   }
-  return fail();
+};
+
+const numberEnd = (bytes: Uint8Array, at: number): number => {
+  if (bytes[at] === 0x2d) at += 1;
+  if (!digit(bytes[at]!)) fail();
+  if (bytes[at++] !== 0x30) while (digit(bytes[at]!)) at += 1;
+  if (bytes[at] === 0x2e) {
+    if (!digit(bytes[++at]!)) fail();
+    do at += 1;
+    while (digit(bytes[at]!));
+  }
+  if (bytes[at] === 0x65 || bytes[at] === 0x45) {
+    at += 1;
+    if (bytes[at] === 0x2b || bytes[at] === 0x2d) at += 1;
+    if (!digit(bytes[at]!)) fail();
+    do at += 1;
+    while (digit(bytes[at]!));
+  }
+  return at;
 };
 
 /** Where the value that starts at `at` ends. */
-const valueEnd = (bytes: Uint8Array, at: number): number => {
-  const kind = KIND[bytes[at]!];
-  if (kind === QUOTE_KIND) return stringEnd(bytes, at) + 1;
-  if (kind === OPEN) return nestedEnd(bytes, at);
-  if (kind !== SCALAR) return fail();
-  let end = at + 1;
-  while (KIND[bytes[end]!] === SCALAR) end += 1;
-  return end;
+const valueEnd = (bytes: Uint8Array, at: number, depth = 0): number => {
+  const code = bytes[at]!;
+  if (code === QUOTE) return stringEnd(bytes, at) + 1;
+  if (code === OPEN_ARRAY || code === OPEN_OBJECT) return nestedEnd(bytes, at, depth);
+  if (digit(code) || code === 0x2d) return numberEnd(bytes, at);
+  const literal =
+    code === 0x6e ? "null" : code === 0x74 ? "true" : code === 0x66 ? "false" : undefined;
+  if (!literal) return fail();
+  for (let offset = 1; offset < literal.length; offset += 1) {
+    if (bytes[at + offset] !== literal.charCodeAt(offset)) fail();
+  }
+  return at + literal.length;
 };
 
 /**
@@ -293,7 +294,7 @@ const parseAt = (bytes: Uint8Array, start: number, end: number): unknown =>
 
 const readRecords = (bytes: Uint8Array, at: number, keys: KeyList): Records => {
   const from = keys.count;
-  const end = nestedEnd(bytes, at, keys);
+  const end = nestedEnd(bytes, at, 0, keys);
   return { start: at, end, from, to: keys.count };
 };
 

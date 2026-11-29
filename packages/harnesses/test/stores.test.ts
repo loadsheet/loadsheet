@@ -887,25 +887,51 @@ describe("T3 Code's database", () => {
     expect(await read(16)).toEqual([[], ["statev2.sqlite"]]);
   });
 
-  it("lists both stores that read a truncated scan cache as unread", async () => {
+  it.each(["truncated", "trailing comma"])(
+    "lists both stores with a scan cache containing a %s error as unread",
+    async (damage) => {
+      const { db } = await makeT3();
+      db.close();
+      (await makeCodexState()).db.close();
+      await listTranscript("id-canary-listed");
+      await scanCache({
+        [`${home}/.claude/projects/-code-app/id-canary-listed.jsonl`]: {
+          r: [request("2026-11-21T09:00:00.000Z", [5, 0, 0, 5], "id-canary-native")],
+        },
+        [`${home}/.claude/projects/-code-app/id-canary-gone.jsonl`]: {
+          r: [request("2026-11-21T09:00:00.000Z", [5, 0, 0, 5], "id-canary-k1")],
+        },
+      });
+      const path = `${home}/.t3/userdata/usage-scan-cache-v17.json`;
+      const text = await NodeFSP.readFile(path, "utf8");
+      const broken =
+        damage === "truncated"
+          ? text.slice(0, text.indexOf("id-canary-k1"))
+          : text.replace(",0,1]],", ",0,1],],");
+      expect(() => JSON.parse(broken)).toThrow();
+      await NodeFSP.writeFile(path, broken);
+
+      const result = await scan([claudeCode, codex], sessionStores);
+      expect(claudeRows(result)).toEqual([]);
+      expect(result.coverage.find((row) => row.harness === "claude-code")?.unread).toEqual([
+        "statev2.sqlite",
+      ]);
+      expect(result.coverage.find((row) => row.harness === "codex")?.unread).toEqual([
+        "codex-state",
+      ]);
+    },
+  );
+
+  it("dedupes a deleted transcript against a listed one with a leading U+FEFF in its key", async () => {
     const { db } = await makeT3();
     db.close();
-    (await makeCodexState()).db.close();
+    await listTranscript("id-canary-listed");
+    const row = request("2026-11-21T09:00:00.000Z", [5, 0, 0, 5], "\uFEFFid-canary-key");
     await scanCache({
-      [`${home}/.claude/projects/-code-app/id-canary-gone.jsonl`]: {
-        r: [request("2026-11-21T09:00:00.000Z", [5, 0, 0, 5], "id-canary-k1")],
-      },
+      [`${home}/.claude/projects/-code-app/id-canary-listed.jsonl`]: { r: [row] },
+      [`${home}/.claude/projects/-code-app/id-canary-gone.jsonl`]: { r: [row] },
     });
-    const path = `${home}/.t3/userdata/usage-scan-cache-v17.json`;
-    const text = await NodeFSP.readFile(path, "utf8");
-    await NodeFSP.writeFile(path, text.slice(0, text.indexOf("id-canary-k1")));
-
-    const result = await scan([claudeCode, codex], sessionStores);
-    expect(claudeRows(result)).toEqual([]);
-    expect(result.coverage.find((row) => row.harness === "claude-code")?.unread).toEqual([
-      "statev2.sqlite",
-    ]);
-    expect(result.coverage.find((row) => row.harness === "codex")?.unread).toEqual(["codex-state"]);
+    expect(claudeRows(await scan([claudeCode], sessionStores))).toEqual([]);
   });
 
   it.each([false, true])(

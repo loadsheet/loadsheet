@@ -26,11 +26,8 @@ export type StoreRead =
   | { readonly unread: true }
   | undefined;
 
-/** A JSON input file as parsed: its document, that it is not there, or that it could not be read. */
-type Parsed =
-  | { readonly document: unknown }
-  | { readonly missing: true }
-  | { readonly failed: true };
+/** A JSON input file as parsed: its document or that it is not there; read and parse errors reject. */
+type Parsed = { readonly document: unknown } | { readonly missing: true };
 
 /**
  * The JSON inputs one scan's stores read, by file and then by `open` (undefined for `JSON.parse`),
@@ -78,16 +75,14 @@ const pathOf = async (where: string | VersionedFile): Promise<string | undefined
   typeof where === "string" ? where : newestFile(where);
 
 const parse = async (path: string, open: StoreInput["open"]): Promise<Parsed> => {
-  try {
-    return {
-      document: open ? open(await readFile(path)) : JSON.parse(await readFile(path, "utf8")),
-    };
-  } catch (error) {
-    // Anything else, such as a file past V8's longest string, is a file that is there unread.
-    return (error as NodeJS.ErrnoException).code === "ENOENT"
-      ? { missing: true }
-      : { failed: true };
-  }
+  const contents = await (open ? readFile(path) : readFile(path, "utf8")).catch(
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return undefined;
+      throw error;
+    },
+  );
+  if (contents === undefined) return { missing: true };
+  return { document: typeof contents === "string" ? JSON.parse(contents) : open!(contents) };
 };
 
 /**
@@ -115,7 +110,6 @@ const inputValue = async (
     }
     const result = await parsed;
     if ("missing" in result) return [];
-    if ("failed" in result) return undefined;
     return input.read(result.document, native) ?? [];
   } catch {
     return undefined;
