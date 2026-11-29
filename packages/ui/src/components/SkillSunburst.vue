@@ -491,10 +491,15 @@ const deadTokens = computed(() =>
               /></span>
             </td>
           </tr>
-          <tr v-if="fold(rows.length) && !moreSkills" class="more-row">
+          <tr v-if="fold(rows.length)" class="more-row">
             <td colspan="4">
-              <button type="button" class="more-b" @click="moreSkills = true">
-                <span class="mi"
+              <button
+                type="button"
+                class="more-b"
+                :aria-expanded="moreSkills"
+                @click="moreSkills = !moreSkills"
+              >
+                <span class="mi" :class="{ up: moreSkills }"
                   ><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
                     <path
                       d="M2.5 4.5 6 8l3.5-3.5"
@@ -505,12 +510,15 @@ const deadTokens = computed(() =>
                       stroke-linejoin="round"
                     /></svg
                 ></span>
-                Show {{ rows.length - TOP }} more<span class="mv num">{{
-                  plural(
-                    rows.slice(TOP).reduce((n, x) => n + x.n, 0),
-                    "call",
-                  )
-                }}</span>
+                <template v-if="moreSkills">Show less</template>
+                <template v-else
+                  >Show {{ rows.length - TOP }} more<span class="mv num">{{
+                    plural(
+                      rows.slice(TOP).reduce((n, x) => n + x.n, 0),
+                      "call",
+                    )
+                  }}</span></template
+                >
               </button>
             </td>
           </tr>
@@ -549,10 +557,15 @@ const deadTokens = computed(() =>
                 <span v-else class="muted">not loaded</span>
               </td>
             </tr>
-            <tr v-if="fold(deadList.length) && !moreDead" class="more-row">
+            <tr v-if="fold(deadList.length)" class="more-row">
               <td colspan="4">
-                <button type="button" class="more-b" @click="moreDead = true">
-                  <span class="mi"
+                <button
+                  type="button"
+                  class="more-b"
+                  :aria-expanded="moreDead"
+                  @click="moreDead = !moreDead"
+                >
+                  <span class="mi" :class="{ up: moreDead }"
                     ><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
                       <path
                         d="M2.5 4.5 6 8l3.5-3.5"
@@ -563,7 +576,7 @@ const deadTokens = computed(() =>
                         stroke-linejoin="round"
                       /></svg
                   ></span>
-                  Show {{ deadList.length - TOP }} more
+                  {{ moreDead ? "Show less" : `Show ${deadList.length - TOP} more` }}
                 </button>
               </td>
             </tr>
