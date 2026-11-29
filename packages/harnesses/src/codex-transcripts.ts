@@ -1,6 +1,12 @@
 import {
   activeGap,
+  requestHours,
+  lengthsPassed,
+  byAgent,
+  promptTone,
   repoOfRemote,
+  viaT3,
+  threadHash,
   toolName,
   type Fact,
   type LineBytes,
@@ -42,6 +48,8 @@ export interface CodexState {
   turn: string[];
   /** Whether the session is a subagent's conversation. */
   thread?: "main" | "subagent";
+  /** The thread its requests count in, as `threadHash` gives it: a subagent's is its parent's. */
+  threadId?: string;
   /** The project, as a usage Fact names it: `owner/repo`, `~/...`, an absolute path outside the home, or `unknown`. */
   project?: string;
   /** The model the latest `turn_context` named. */
@@ -55,9 +63,13 @@ export interface CodexState {
   compacted?: boolean;
   /**
    * The task running now, from its `task_started` to its `task_complete` or `turn_aborted`: the
-   * UTC day it started on, and whether it started a subagent yet.
+   * UTC day it started on, whether it started a subagent yet, and whether its prompt was read.
    */
-  task?: { day: string; subagents: boolean };
+  task?: { day: string; subagents: boolean; prompted?: boolean };
+  /** A prompt of the session's was one the user wrote. */
+  spoke?: boolean;
+  /** A prompt of the session's was one where the user yelled. */
+  yelled?: boolean;
   /** The latest `token_count` said a rate limit was reached. */
   limited?: boolean;
   /** The epoch milliseconds of the session's latest request, for its active time. */
@@ -429,6 +441,28 @@ const readHead = (text: string): Head => {
   return { type: top.get("type"), payload };
 };
 
+/** Whether the running task's prompt is still to come: the first user message that is not context. */
+const awaitsPrompt = (state: CodexState): boolean =>
+  !state.copying && state.thread === "main" && state.task !== undefined && !state.task.prompted;
+
+/** Context Codex sends as a user message of its own: the environment, instructions, a skill. */
+const CONTEXT =
+  /^(?:<(?:environment_context|user_instructions|user_shell_command|skill|turn_aborted|subagent_notification)\b|# AGENTS\.md|# Context from my IDE)/u;
+/** Where the user's request starts in a message that opens with the IDE's state, as Codex marks it. */
+const REQUEST = "## My request for Codex:";
+
+/** Blocks of context Codex adds about the world outside, such as `<external_browser_info>`; an id after `external_` is any text up to `>`, repeated in the closing tag. */
+const EXTERNAL = /^(?:\s*<(external_[^>]*)>[\s\S]*?<\/\1>)+/u;
+
+/** The request the user wrote in a user message, or undefined for context Codex sent. */
+const requestOf = (text: string): string | undefined => {
+  const own = text.replace(EXTERNAL, "").trimStart();
+  const at = own.indexOf(REQUEST);
+  const request = at === -1 ? own : own.slice(at + REQUEST.length);
+  if (at === -1 && CONTEXT.test(own)) return undefined;
+  return request.trim() ? request.trim() : undefined;
+};
+
 /** A message does something only through these fragments, each until its part of State is set. */
 const quietMessage = (line: LineBytes, state: CodexState, role: string | undefined) => {
   const developer =
@@ -437,7 +471,8 @@ const quietMessage = (line: LineBytes, state: CodexState, role: string | undefin
   if (role === "developer") return developer;
   const user =
     (state.instructions || !line.includes("# AGENTS.md instructions")) &&
-    (state.copying || !line.includes("<skill>"));
+    (state.copying || !line.includes("<skill>")) &&
+    !awaitsPrompt(state);
   if (role === "user") return user;
   return role !== undefined || (developer && user);
 };
@@ -669,9 +704,48 @@ const taskEnd = (payload: Record<string, unknown>, state: CodexState): Fact[] =>
       project: state.project ?? "unknown",
       thread: state.thread ?? "main",
       ...(interrupted ? { interrupted: 1 } : {}),
-      ...(ms === undefined ? {} : { timed: 1, durationMs: ms }),
+      ...(ms === undefined
+        ? {}
+        : { timed: 1, durationMs: ms, longer: lengthsPassed(undefined, ms) }),
     },
   ];
+};
+
+/**
+ * A task's prompt, when the user wrote it: its tone on the task's turn, and the session's first
+ * such prompt and first yell. A delegated task's brief came from the agent that sent it.
+ */
+const promptFacts = (text: string, state: CodexState): Fact[] => {
+  const task = state.task!;
+  task.prompted = true;
+  if (byAgent(text, viaT3(state.via))) return [];
+  const tone = promptTone(text);
+  const where = {
+    via: state.via!,
+    project: state.project ?? "unknown",
+    thread: "main",
+  } as const;
+  const facts: Fact[] = [
+    {
+      type: "usage-turn",
+      day: task.day,
+      ...where,
+      spoke: 1,
+      ...(tone.yelled ? { yelled: 1 } : {}),
+      ...(tone.shouted ? { shouted: 1 } : {}),
+      ...(tone.swore ? { swore: 1 } : {}),
+      ...(tone.thanked ? { thanked: 1 } : {}),
+    },
+  ];
+  if (!state.spoke) {
+    state.spoke = true;
+    facts.push({ type: "usage-spoke", day: state.day!, ...where });
+  }
+  if (tone.yelled && !state.yelled) {
+    state.yelled = true;
+    facts.push({ type: "usage-yelled", day: state.day!, ...where });
+  }
+  return facts;
 };
 
 /**
@@ -711,6 +785,8 @@ export const codexTranscripts: TranscriptFormat<CodexState> = {
     "<skill>",
     '"turn_context"',
     '"compacted"',
+    // A task's prompt, for its tone; quietMessage skips the rest of the user's messages unread.
+    '"role":"user"',
   ],
   initial: () => ({
     started: false,
@@ -758,6 +834,9 @@ export const codexTranscripts: TranscriptFormat<CodexState> = {
       const project = projectOf(payload, place);
       state.thread = thread;
       state.project = project;
+      const parent = record(record(record(source)?.subagent)?.thread_spawn)?.parent_thread_id;
+      const id = typeof parent === "string" && parent ? parent : payload.id;
+      if (typeof id === "string" && id) state.threadId = threadHash(id);
       const version = payload.cli_version;
       return [
         {
@@ -772,6 +851,20 @@ export const codexTranscripts: TranscriptFormat<CodexState> = {
     if (state.day === undefined || state.via === undefined) return [];
     const { day, via } = state;
     const listed = (fact: ListedInput) => facts.push({ type: "listed", day, via, ...fact });
+    const usedSkill = (name: string, by: "model" | "user") => {
+      const item = `skill:${name}`;
+      facts.push(
+        { type: "used", day, via, item, by },
+        {
+          type: "usage-skill",
+          day,
+          via,
+          project: state.project ?? "unknown",
+          thread: state.thread ?? "main",
+          item,
+        },
+      );
+    };
 
     const readSkills = (body: string) => {
       if (state.skills) return;
@@ -884,7 +977,8 @@ export const codexTranscripts: TranscriptFormat<CodexState> = {
         const cacheWrite = Math.min(write, input - cacheRead);
         if (input + output > 0) {
           const time = Date.parse(value.timestamp as string);
-          const active = Number.isNaN(time) ? {} : { activeSeconds: activeGap(state.at, time) };
+          const activeSeconds = Number.isNaN(time) ? undefined : activeGap(state.at, time);
+          const active = activeSeconds === undefined ? {} : { activeSeconds };
           if (!Number.isNaN(time) && (state.at === undefined || time > state.at)) state.at = time;
           facts.push({
             type: "usage-tokens",
@@ -902,14 +996,22 @@ export const codexTranscripts: TranscriptFormat<CodexState> = {
             cacheWrite1h: 0,
             cacheRewrite: 0,
             ...active,
+            ...(state.threadId ? { threadId: state.threadId } : {}),
           });
-          facts.push({
-            type: "usage-hour",
-            day: moment.day,
-            hour: moment.hour,
-            thread: state.thread ?? "main",
-            requests: 1,
-          });
+          const thread = state.thread ?? "main";
+          facts.push(
+            ...(Number.isNaN(time)
+              ? [
+                  {
+                    type: "usage-hour" as const,
+                    day: moment.day,
+                    hour: moment.hour,
+                    thread,
+                    requests: 1,
+                  },
+                ]
+              : requestHours(time, thread, activeSeconds)),
+          );
         }
       }
       if (state.tokens || state.copying) return facts;
@@ -944,10 +1046,12 @@ export const codexTranscripts: TranscriptFormat<CodexState> = {
         } else if (payload.role === "user" && text.startsWith("# AGENTS.md instructions")) {
           readInstructions(instructionsFromFragment(text));
         } else if (payload.role === "user" && !state.copying) {
+          const request = awaitsPrompt(state) ? requestOf(text) : undefined;
+          if (request !== undefined) facts.push(...promptFacts(request, state));
           const name = USER_SKILL.exec(text)?.[1];
           if (name !== undefined && SKILL_NAME.test(name) && !state.turn.includes(name)) {
             state.turn.push(name);
-            facts.push({ type: "used", day, via, item: `skill:${name}`, by: "user" });
+            usedSkill(name, "user");
           }
         }
       }
@@ -979,7 +1083,7 @@ export const codexTranscripts: TranscriptFormat<CodexState> = {
         const name = skillAt(path, state);
         if (name === undefined || state.turn.includes(name)) continue;
         state.turn.push(name);
-        facts.push({ type: "used", day, via, item: `skill:${name}`, by: "model" });
+        usedSkill(name, "model");
       }
     }
     const servers = new Set<string>();

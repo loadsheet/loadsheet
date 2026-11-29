@@ -1,5 +1,8 @@
 // What a harness adapter is written against. This entry is isomorphic: the Node readers live in `@loadsheet/kit/node`.
 import type { Day, Grade, Id, Item, Settings, Signal, Thread } from "@loadsheet/schema";
+import { TURN_LENGTH_SECONDS } from "@loadsheet/schema";
+
+export { byAgent, promptTone, viaT3, type PromptTone } from "./tone.ts";
 
 /** A read-only set of text files, keyed by POSIX path relative to their root. */
 export interface Files {
@@ -124,7 +127,55 @@ export interface UsageTokensFact extends FactOfThread {
   readonly unsplit?: number;
   /** Seconds of work before these requests, as `activeGap` counts them. */
   readonly activeSeconds?: number;
+  /** The thread the requests belong to, as `threadHash` gives it; a subagent's is its parent's. */
+  readonly threadId?: string;
 }
+
+/**
+ * A thread's title, as the harness or T3 Code names it: the latest one read wins. It is one
+ * line, at most `TITLE_CHARS` characters; `threadTitle` makes one.
+ */
+export interface UsageTitleFact {
+  readonly type: "usage-title";
+  /** The thread, as `threadHash` gives it. */
+  readonly threadId: string;
+  readonly title: string;
+}
+
+/** The longest title a Scan keeps, in characters. */
+export const TITLE_CHARS = 120;
+
+/**
+ * A title as a Scan keeps it: whitespace collapsed to single spaces and cut to `TITLE_CHARS`
+ * characters; undefined when nothing is left.
+ */
+export const threadTitle = (value: unknown): string | undefined => {
+  if (typeof value !== "string") return undefined;
+  const title = value.replace(/\s+/gu, " ").trim();
+  if (!title) return undefined;
+  const chars = Array.from(title);
+  return chars.length > TITLE_CHARS
+    ? `${chars
+        .slice(0, TITLE_CHARS - 1)
+        .join("")
+        .trimEnd()}…`
+    : title;
+};
+
+/**
+ * A harness's thread id as Facts carry it: two 32-bit FNV-1a hashes in hex, so the same id hashes
+ * the same in a transcript and in a store, and nothing of the id is kept.
+ */
+export const threadHash = (id: string): string => {
+  let a = 0x811c9dc5;
+  let b = 0x050c5d1f;
+  for (let index = 0; index < id.length; index += 1) {
+    const code = id.charCodeAt(index);
+    a = Math.imul(a ^ code, 0x01000193);
+    b = Math.imul(b ^ code, 0x01000193);
+  }
+  return (a >>> 0).toString(16).padStart(8, "0") + (b >>> 0).toString(16).padStart(8, "0");
+};
 
 /** The longest pause between two requests of a conversation that still counts as work, in seconds. */
 export const ACTIVE_GAP_SECONDS = 300;
@@ -154,6 +205,39 @@ export interface UsageTurnFact extends FactOfThread {
   readonly durationMs?: number;
   readonly toolCalls?: number;
   readonly withSubagents?: number;
+  /** The indexes into `TURN_LENGTH_SECONDS` of the lengths the turn ran past with this Fact, as `lengthsPassed` gives them. */
+  readonly longer?: readonly number[];
+  /** Set on the Fact that starts a turn: 1 when the user wrote its prompt, not an agent (`byAgent`). */
+  readonly spoke?: number;
+  /** Set on the Fact that starts a turn the user spoke, from `promptTone` of its prompt: 1 when it is true. */
+  readonly yelled?: number;
+  readonly shouted?: number;
+  readonly swore?: number;
+  readonly thanked?: number;
+}
+
+/**
+ * The indexes into `TURN_LENGTH_SECONDS` of the lengths a turn passed as it grew from `fromMs` to
+ * `toMs` long: those at least `fromMs` and at most `toMs`, past `fromMs` exactly. Undefined
+ * `fromMs` is a turn not timed until now, which passes the length 0 too.
+ */
+export const lengthsPassed = (fromMs: number | undefined, toMs: number): number[] => {
+  const passed: number[] = [];
+  TURN_LENGTH_SECONDS.forEach((seconds, index) => {
+    const ms = seconds * 1000;
+    if ((fromMs === undefined || ms > fromMs) && ms <= toMs) passed.push(index);
+  });
+  return passed;
+};
+
+/** A conversation's first prompt the user wrote, not an agent. At most once per conversation, keyed by the day its session started. */
+export interface UsageSpokeFact extends FactOfThread {
+  readonly type: "usage-spoke";
+}
+
+/** A conversation's first prompt where the user yelled. At most once per conversation, keyed by the day its session started. */
+export interface UsageYelledFact extends FactOfThread {
+  readonly type: "usage-yelled";
 }
 
 /** Activity in one UTC hour: model requests made and turns started in it. Counters default to 0. */
@@ -166,7 +250,36 @@ export interface UsageHourFact {
   readonly thread: Thread;
   readonly requests?: number;
   readonly turns?: number;
+  /** Seconds of work in the hour, as `activeGap` counts them for its requests. */
+  readonly activeSeconds?: number;
 }
+
+const HOUR_MS = 3_600_000;
+
+/**
+ * A request's hour Facts: the request in the UTC hour it was made, and its `activeGap` seconds
+ * in the hours the gap before it spans, so a gap across an hour or midnight gives each hour its part.
+ */
+export const requestHours = (time: number, thread: Thread, activeSeconds = 0): UsageHourFact[] => {
+  const hourOf = (ms: number) => {
+    const date = new Date(ms);
+    return { day: date.toISOString().slice(0, 10) as Day, hour: date.getUTCHours() };
+  };
+  const facts: UsageHourFact[] = [{ type: "usage-hour", ...hourOf(time), thread, requests: 1 }];
+  let end = time;
+  let left = activeSeconds;
+  while (left > 0) {
+    const start = Math.floor((end - 1) / HOUR_MS) * HOUR_MS;
+    const seconds = Math.min(left, Math.max(1, Math.round((end - start) / 1000)));
+    const at = hourOf(start);
+    const own = facts[0]!;
+    if (own.day === at.day && own.hour === at.hour) facts[0] = { ...own, activeSeconds: seconds };
+    else facts.push({ type: "usage-hour", ...at, thread, activeSeconds: seconds });
+    left -= seconds;
+    end = start;
+  }
+  return facts;
+};
 
 /** Calls of one tool (`calls`, default 1), on the UTC day they were made. `tool` is a `toolName`. */
 export interface UsageToolFact {
@@ -176,6 +289,13 @@ export interface UsageToolFact {
   readonly tool: string;
   readonly calls?: number;
   readonly unattributedMcp?: number;
+}
+
+/** Invocations of one skill (`calls`, default 1) by the model or the user. `item` is `skill:<name>`. */
+export interface UsageSkillFact extends FactOfThread {
+  readonly type: "usage-skill";
+  readonly item: Id;
+  readonly calls?: number;
 }
 
 /**
@@ -196,6 +316,26 @@ export interface UsageLimitFact {
   readonly reached?: number;
 }
 
+/**
+ * One pull request an agent opened, once, under the agent that first linked it. `day` is the day it
+ * was opened. `mergeSeconds` is its time from opening to merging when it was merged. `stale` marks
+ * an open one whose state was last seen more than 7 days ago. The commit counters are given only
+ * when GitHub answered for it, which makes it `checked`.
+ */
+export interface UsagePullFact {
+  readonly type: "usage-pull";
+  readonly day: Day;
+  readonly via: string;
+  /** The repository, `owner/repo`. */
+  readonly project: string;
+  readonly model: string;
+  readonly state: "open" | "merged" | "closed";
+  readonly stale?: boolean;
+  readonly mergeSeconds?: number;
+  readonly commits?: number;
+  readonly commitsAfterOpen?: number;
+}
+
 /** A tool's name as usage keeps it: letters, digits, `_`, `.`, `:` and `-`, at most 64. */
 const TOOL = /^[A-Za-z0-9_.:-]{1,64}$/u;
 
@@ -207,8 +347,8 @@ export const toolName = (label: string | undefined): string =>
   label !== undefined && TOOL.test(label) ? label : "other";
 
 /**
- * What one transcript line says, in names, days and counters only: no text, no session id, no
- * path. A Scan is a sum over Facts: `session` and `tokens` fill a SessionCell and the Coverage,
+ * What one transcript line says, in names, days, counters and thread titles only: no other text,
+ * no session id unhashed, no path. A Scan is a sum over Facts: `session` and `tokens` fill a SessionCell and the Coverage,
  * `window` the Coverage's context window, `listed` and `used` fill the Cell of their item, and the
  * `usage-*` and `compaction` Facts fill the Scan's usage. Every one is counted where it is read, so
  * a transcript read in two parts sums to the same as one read whole; `usage-limit` is the one
@@ -222,11 +362,16 @@ export type Fact =
   | UsedFact
   | UsageSessionFact
   | CompactionFact
+  | UsageSpokeFact
+  | UsageYelledFact
   | UsageTokensFact
   | UsageTurnFact
   | UsageHourFact
   | UsageToolFact
-  | UsageLimitFact;
+  | UsageSkillFact
+  | UsageLimitFact
+  | UsageTitleFact
+  | UsagePullFact;
 
 /**
  * One transcript line's bytes, before they are decoded: a view the reader points at each line in
@@ -301,6 +446,8 @@ export type StoreFact = (
   | UsageTokensFact
   | UsageTurnFact
   | UsageHourFact
+  | UsageTitleFact
+  | UsagePullFact
 ) & {
   readonly harness?: string;
 };
@@ -361,13 +508,14 @@ export interface SqliteStore {
   /** The database file, absolute, or the newest of the files a folder holds by version. */
   path(place: Place): string | VersionedFile;
   /**
-   * One SELECT. `$since` is bound to the usage window's first instant, as epoch milliseconds or as
-   * an ISO 8601 timestamp (`since`), and `$native`, when the store names a `native` harness, to a
-   * JSON array of ids for `json_each($native)`. It selects numbers, model names and folders only:
-   * a title, message, payload or id stays in SQLite, so `json_extract` the one field needed.
+   * One SELECT. Unless `since` is `none`, `$since` is bound to the usage window's first instant,
+   * as epoch milliseconds or an ISO 8601 timestamp. When the store names a `native` harness, `$native` is bound to a
+   * JSON array of ids for `json_each($native)`. It selects numbers, model names, folders, thread
+   * ids and titles only: a message or payload stays in SQLite, so `json_extract` the one field
+   * needed. `facts` hashes a thread id with `threadHash` and keeps a title through `threadTitle`.
    */
   readonly query: string;
-  readonly since: "ms" | "iso";
+  readonly since: "ms" | "iso" | "none";
   /**
    * The harness whose sessions the store also holds copies of. kit binds `$native` to the ids
    * (`MachineReader.sessionId`) of that harness's transcripts this scan read, so the query
@@ -382,6 +530,11 @@ export interface SqliteStore {
   readonly supplies?: readonly string[];
   /** JSON files the query reads as parameters of their own. */
   readonly inputs?: readonly StoreInput[];
+  /**
+   * It only names threads: one it cannot read, such as a database without the column, leaves no
+   * usage incomplete, so no Coverage lists it as unread.
+   */
+  readonly titles?: true;
   /** The rows as Facts; a project is keyed as the Files keys paths, through `place`. */
   facts(rows: readonly StoreRow[], place: Place): StoreFact[];
 }

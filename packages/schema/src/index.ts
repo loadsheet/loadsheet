@@ -1,5 +1,12 @@
 import * as v from "valibot";
-import { ConfigSchema, ReportSchema, RULES, SIGNALS, ScanSchema } from "./schemas.ts";
+import {
+  ConfigSchema,
+  ReportSchema,
+  RULES,
+  SIGNALS,
+  ScanSchema,
+  TURN_LENGTH_SECONDS,
+} from "./schemas.ts";
 import type {
   Config,
   Id,
@@ -12,7 +19,7 @@ import type {
 } from "./types.ts";
 
 export type * from "./types.ts";
-export { ConfigSchema, ReportSchema, RULES, SIGNALS, ScanSchema };
+export { ConfigSchema, ReportSchema, RULES, SIGNALS, ScanSchema, TURN_LENGTH_SECONDS };
 export { isProjectKey, isRepositoryKey } from "./schemas.ts";
 
 /**

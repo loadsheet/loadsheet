@@ -1,6 +1,6 @@
 // After a text report, the same Report as the web UI's single HTML file, written to loadsheet's cache,
 // and a box that links to it: the person opens the web view without running anything else.
-import { randomUUID } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, sep } from "node:path";
@@ -20,7 +20,7 @@ export const writePage = async (report: Report, route?: string): Promise<string 
   const dir = join(defaultCacheDir({ home: homedir(), env: process.env }), "reports");
   await mkdir(dir, { recursive: true, mode: 0o700 });
   // Through a temporary file, so a browser that opens the page never reads half of it.
-  const id = randomUUID();
+  const id = randomBytes(13).toString("hex");
   const temporary = join(dir, `${id}.tmp`);
   const file = join(dir, `${Date.now()}-${id}.html`);
   try {
@@ -32,7 +32,9 @@ export const writePage = async (report: Report, route?: string): Promise<string 
   }
   const entries = await readdir(dir, { withFileTypes: true });
   const snapshots = entries
-    .filter((entry) => entry.isFile() && /^\d{13}-[\da-f-]{36}\.html$/u.test(entry.name))
+    .filter(
+      (entry) => entry.isFile() && /^\d{13}-(?:[\da-f]{26}|[\da-f-]{36})\.html$/u.test(entry.name),
+    )
     .map((entry) => entry.name)
     .sort()
     .reverse();

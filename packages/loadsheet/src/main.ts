@@ -18,6 +18,7 @@ import { dirFiles, githubFiles, githubUrl, scanMachine } from "@loadsheet/kit/no
 import { parseConfig, resolveConfig, RULES, type Config, type Report } from "@loadsheet/schema";
 import pkg from "../package.json" with { type: "json" };
 import { fleetScans } from "./fleet.ts";
+import { githubRefresh } from "./github.ts";
 import { pageBox, tildify, writePage } from "./page.ts";
 import { scanProgress } from "./progress.ts";
 
@@ -68,6 +69,10 @@ Options:
   --rule <id>.<option>=<n>
                         Set a rule's threshold, repeatable
   --no-cache            Read every transcript in full and write no cache
+  --github              Ask GitHub, through the GitHub CLI (gh), for the state and commits of
+                        the pull requests T3 Code's agents opened here, and keep its answers in
+                        loadsheet's cache folder: the PR counts of \`loadsheet usage\` then
+                        have up-to-date states, follow-up commits and one-shot merges
   --all                 With <harness>, list every skill, not only the heaviest
   --full                Print every finding and fix in full, as text
   --json                Print the Report as JSON: what your agent reads to apply fixes
@@ -112,6 +117,7 @@ try {
       "exclude-via": { type: "string", multiple: true },
       rule: { type: "string", multiple: true },
       "no-cache": { type: "boolean" },
+      github: { type: "boolean" },
       json: { type: "boolean" },
       all: { type: "boolean" },
       full: { type: "boolean" },
@@ -163,7 +169,7 @@ if (values.all && breakdown === undefined)
   fail(`--all lists every skill of one harness, such as loadsheet ${claudeCode.id} --all`);
 if (values.fleet && values.scan) fail("--scan prints this machine's Scan; it takes no --fleet");
 if (values.fleet && values.local) fail("--local and --fleet ask for different reports");
-for (const flag of ["fleet", "local", "scan", "timeout"] as const)
+for (const flag of ["fleet", "local", "scan", "timeout", "github"] as const)
   if (positionals.length > 0 && values[flag] !== undefined)
     fail(`--${flag} is for this machine and its fleet, not a pack`);
 if (values.timeout !== undefined && !values.fleet) fail("--timeout is for --fleet");
@@ -313,6 +319,9 @@ const askFleet = async (): Promise<RunResult[] | undefined> => {
   const argv: [string, ...string[]] = [
     program!,
     ...args,
+    // A bounded `loadsheet usage` bounds each host's usage too, so the hosts vouch for a skill call
+    // with listings from the same days as this machine.
+    ...(config.usageWindow === undefined ? [] : ["usage"]),
     "--scan",
     "--days",
     String(config.window),
@@ -333,6 +342,13 @@ const askFleet = async (): Promise<RunResult[] | undefined> => {
 if (positionals.length === 0) {
   for (const id of config.harnesses ?? []) {
     if (!findHarness(id)) fail(`Unknown harness ${id}`);
+  }
+  if (values.github) {
+    await githubRefresh(
+      { home: homedir(), env: process.env },
+      (text) => process.stderr.write(text),
+      process.stderr.isTTY === true,
+    );
   }
   const fleet = values.fleet ? askFleet() : undefined;
   let scan;

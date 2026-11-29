@@ -3,11 +3,19 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { findCanary } from "@loadsheet/fixtures";
-import type { Harness } from "@loadsheet/kit";
+import { threadHash, type Harness } from "@loadsheet/kit";
 import { scanMachine } from "@loadsheet/kit/node";
 import { parseScan, type Scan } from "@loadsheet/schema";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
-import { claudeCode, codex, grok, opencode, sessionStores, t3Code } from "../src/index.ts";
+import {
+  claudeCode,
+  codex,
+  grok,
+  opencode,
+  PULL_KEYS_QUERY,
+  sessionStores,
+  t3Code,
+} from "../src/index.ts";
 import { noTokens, tokensOf } from "../src/store-facts.ts";
 
 // Every session below is invented for these tests; nothing comes from a real machine.
@@ -286,7 +294,7 @@ describe("OpenCode's database", () => {
 const T3_SCHEMA = `
 CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY, title TEXT, workspace_root TEXT);
 CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY, project_id TEXT,
-  default_provider TEXT, created_at TEXT, payload_json TEXT);
+  default_provider TEXT, created_at TEXT, payload_json TEXT, title TEXT, updated_at TEXT);
 CREATE TABLE orchestration_v2_projection_provider_threads (provider_thread_id TEXT PRIMARY KEY,
   thread_id TEXT, provider TEXT, payload_json TEXT);
 CREATE TABLE orchestration_v2_projection_provider_turns (provider_turn_id TEXT PRIMARY KEY,
@@ -300,7 +308,13 @@ CREATE UNIQUE INDEX provider_turns_provider_thread_idx
   ON orchestration_v2_projection_provider_turns(provider_thread_id, provider_turn_id);
 CREATE INDEX threads_provider_idx ON orchestration_v2_projection_threads(default_provider);
 CREATE TABLE provider_session_runtime (thread_id TEXT PRIMARY KEY, provider_name TEXT,
-  resume_cursor_json TEXT, runtime_payload_json TEXT);`;
+  resume_cursor_json TEXT, runtime_payload_json TEXT);
+CREATE TABLE orchestration_v2_projection_runs (run_id TEXT PRIMARY KEY, thread_id TEXT,
+  ordinal INTEGER, provider TEXT, requested_at TEXT, payload_json TEXT);
+CREATE UNIQUE INDEX runs_thread_ordinal_idx ON orchestration_v2_projection_runs(thread_id, ordinal);
+CREATE TABLE orchestration_events (sequence INTEGER PRIMARY KEY AUTOINCREMENT, aggregate_kind TEXT,
+  stream_id TEXT, event_type TEXT, payload_json TEXT);
+CREATE INDEX events_stream_idx ON orchestration_events(aggregate_kind, stream_id, sequence);`;
 
 const usage = (input: number, cached: number, output: number, reasoning: number, creation = 0) =>
   JSON.stringify({
@@ -319,7 +333,9 @@ const makeT3 = async () => {
   const db = await sqlite(`${home}/.t3/userdata/statev2.sqlite`, T3_SCHEMA);
   const project = db.prepare("INSERT INTO projection_projects VALUES (?,?,?)");
   project.run("id-canary-p1", SECRET, `${home}/code/app`);
-  const thread = db.prepare("INSERT INTO orchestration_v2_projection_threads VALUES (?,?,?,?,?)");
+  const thread = db.prepare(
+    "INSERT INTO orchestration_v2_projection_threads (thread_id,project_id,default_provider,created_at,payload_json) VALUES (?,?,?,?,?)",
+  );
   const providerThread = db.prepare(
     "INSERT INTO orchestration_v2_projection_provider_threads VALUES (?,?,?,?)",
   );
@@ -404,7 +420,32 @@ const makeT3 = async () => {
       ["2026-11-22T10:05:00.000Z", usage(5000, 0, 500, 0)],
     ]);
   }
-  return { db, add, addProviderThread, item };
+  const runRow = db.prepare("INSERT INTO orchestration_v2_projection_runs VALUES (?,?,?,?,?,?)");
+  let runs = 0;
+  /** A run of a thread, on the provider and model it was asked of; `started` null is still queued. */
+  const run = (
+    threadId: string,
+    provider: string,
+    requested: string,
+    model: string,
+    started: string | null = requested,
+  ) => {
+    runs += 1;
+    runRow.run(
+      `id-canary-run-${runs}`,
+      threadId,
+      runs,
+      provider,
+      requested,
+      JSON.stringify({
+        text: SECRET,
+        requestedAt: requested,
+        startedAt: started,
+        modelSelection: { instanceId: provider, model },
+      }),
+    );
+  };
+  return { db, add, addProviderThread, item, run };
 };
 
 /** T3 Code's usage cache: each file's records, `[at, model, session, uncached, cached, creation, output, reasoning, key, cost, speed, rate model, tier, 1h, calls]`. */
@@ -447,6 +488,25 @@ const request = (
 ];
 
 describe("T3 Code's database", () => {
+  it("names a counted thread that was created before the usage window", async () => {
+    const { db, add } = await makeT3();
+    const id = "id-canary-old-t3";
+    add(id, "antigravity", OLD.toISOString(), {}, null, [[IN.toISOString(), usage(90, 0, 10, 0)]]);
+    db.prepare(
+      "UPDATE orchestration_v2_projection_threads SET title=?, updated_at=? WHERE thread_id=?",
+    ).run("Old T3 thread", OLD.toISOString(), id);
+    db.close();
+
+    const result = await scan([], sessionStores);
+
+    expect(result.usage?.threads).toContainEqual(
+      expect.objectContaining({ harness: "antigravity", id: threadHash(id), tokens: 100 }),
+    );
+    expect(result.usage?.titles).toEqual([
+      { harness: "antigravity", id: threadHash(id), title: "Old T3 thread" },
+    ]);
+  });
+
   it("counts the threads of the agents loadsheet does not read, per turn", async () => {
     // Open while read, as T3 keeps it: its newest rows are in the WAL.
     const { db } = await makeT3();
@@ -648,6 +708,90 @@ describe("T3 Code's database", () => {
     await write(transcript, '{"type":"summary"}\n');
     await NodeFSP.utimes(transcript, IN, IN);
   };
+
+  it.each([
+    { relationship: "subagent", cache: false },
+    { relationship: "subagent", cache: true },
+    { relationship: "fork", cache: false },
+    { relationship: "fork", cache: true },
+  ])(
+    "attributes a Claude $relationship with a listed parent (cache: $cache)",
+    async ({ relationship, cache }) => {
+      const { db, add } = await makeT3();
+      const parent = "id-canary-parent";
+      const child = "id-canary-child";
+      const parentThread = "id-canary-t3-parent";
+      const at = IN.toISOString();
+      add(
+        parentThread,
+        "claudeAgent",
+        at,
+        {},
+        "id-canary-p1",
+        [[at, usage(500, 0, 0, 0)]],
+        claudeRef(parent),
+      );
+      add(
+        "id-canary-t3-child",
+        "claudeAgent",
+        at,
+        { lineage: { parentThreadId: parentThread, relationshipToParent: relationship } },
+        "id-canary-p1",
+        [[at, usage(cache ? 500 : 50, 0, 0, 0)]],
+        claudeRef(child),
+      );
+      db.prepare(
+        "UPDATE orchestration_v2_projection_threads SET title=?, updated_at=? WHERE thread_id=?",
+      ).run("Claude child", at, "id-canary-t3-child");
+      db.close();
+      const app = `${home}/.claude/projects/${folderOf(`${home}/code/app`)}`;
+      const transcript = `${app}/${parent}.jsonl`;
+      await write(
+        transcript,
+        `${JSON.stringify({
+          type: "assistant",
+          timestamp: at,
+          sessionId: parent,
+          cwd: `${home}/code/app`,
+          entrypoint: "cli",
+          message: {
+            id: "id-canary-request",
+            model: "claude-x",
+            content: [],
+            usage: { input_tokens: 100, output_tokens: 0 },
+          },
+        })}\n`,
+      );
+      await NodeFSP.utimes(transcript, IN, IN);
+      if (cache) {
+        await scanCache({
+          [`${app}/${child}.jsonl`]: { r: [request(at, [50, 0, 0, 0], "id-canary-cache-key")] },
+        });
+      }
+
+      const result = await scan([claudeCode], sessionStores);
+
+      const threads =
+        result.usage?.threads?.filter(({ harness }) => harness === "claude-code") ?? [];
+      expect(threads).toHaveLength(2);
+      expect(threads).toContainEqual(
+        expect.objectContaining({ id: threadHash(parent), tokens: 100 }),
+      );
+      expect(threads).toContainEqual(
+        expect.objectContaining({
+          id: threadHash(relationship === "fork" ? child : parent),
+          tokens: 50,
+        }),
+      );
+      if (relationship === "fork") {
+        expect(result.usage?.titles).toContainEqual({
+          harness: "claude-code",
+          id: threadHash(child),
+          title: "Claude child",
+        });
+      }
+    },
+  );
 
   it("backfills a gone Claude session from T3's scan cache with its subagents", async () => {
     const { db, add } = await makeT3();
@@ -1056,6 +1200,507 @@ describe("T3 Code's database", () => {
     expect(findCanary(result, [tmp, "id-canary"])).toEqual([]);
   });
 
+  it("counts each pull request once, under the agent that first linked it", async () => {
+    const { db, add, run } = await makeT3();
+    const now = new Date().toISOString();
+    const pr = (
+      number: number,
+      linkedAt: string,
+      snapshot: { state: string; syncedAt: string; mergedAt?: string; closedAt?: string },
+      login = "id-canary-me",
+      host = "github.com",
+    ) => ({
+      host,
+      repository: "acme/app",
+      number,
+      url: `https://${host}/acme/app/pull/${number}`,
+      title: SECRET,
+      source: "agent",
+      linkedAt,
+      snapshot: { ...snapshot, title: SECRET, author: { login } },
+    });
+    const merged = {
+      state: "merged",
+      syncedAt: "2026-11-20T12:05:00.000Z",
+      mergedAt: "2026-11-20T12:00:00.000Z",
+    };
+    add(
+      "id-canary-pa",
+      "claudeAgent",
+      "2026-11-20T09:00:00.000Z",
+      {
+        modelSelection: { model: "claude-x" },
+        pullRequests: [
+          pr(1, "2026-11-20T10:01:00.000Z", merged),
+          // Someone else's pull request the agent was pointed at.
+          pr(3, "2026-11-22T10:00:00.000Z", { state: "open", syncedAt: now }, "id-canary-other"),
+          // Linked after it was merged: the agent did not open it.
+          pr(4, "2026-11-22T10:00:00.000Z", { ...merged, mergedAt: "2026-11-21T10:00:00.000Z" }),
+          // Linked before the window.
+          pr(6, "2026-11-10T10:00:00.000Z", merged),
+        ],
+      },
+      null,
+      [],
+    );
+    add(
+      "id-canary-pb",
+      "codex",
+      "2026-11-21T09:00:00.000Z",
+      {
+        modelSelection: { model: "gpt-z" },
+        pullRequests: [
+          // Linked again later: still the first agent's, with the later copy's state.
+          pr(1, "2026-11-21T10:00:00.000Z", { ...merged, syncedAt: "2026-11-21T10:00:00.000Z" }),
+          pr(2, "2026-11-21T10:00:00.000Z", {
+            state: "open",
+            syncedAt: "2026-11-01T10:00:00.000Z",
+          }),
+          pr(5, "2026-11-23T10:00:00.000Z", { state: "open", syncedAt: now }),
+          // Old too, and GitHub did not find it, which tells nothing: T3's state, still stale.
+          pr(7, "2026-11-21T11:00:00.000Z", {
+            state: "open",
+            syncedAt: "2026-11-01T10:00:00.000Z",
+          }),
+          // Opened before this thread started: an agent took it over.
+          pr(8, "2026-11-21T12:00:00.000Z", { state: "open", syncedAt: now }),
+        ],
+      },
+      null,
+      [],
+    );
+    run("id-canary-pa", "claudeAgent", "2026-11-20T09:00:01.000Z", "claude-x");
+    run("id-canary-pb", "codex", "2026-11-21T09:00:01.000Z", "gpt-z");
+    db.close();
+    await write(`${home}/.cache/loadsheet/github-pulls.json`, {
+      version: 1,
+      pulls: {
+        "acme/app#1": {
+          state: "merged",
+          createdAt: "2026-11-20T10:00:00Z",
+          mergedAt: "2026-11-20T12:00:00Z",
+          commits: 2,
+          after: 0,
+          checkedAt: now,
+        },
+        "acme/app#5": {
+          state: "merged",
+          createdAt: "2026-11-23T09:00:00Z",
+          mergedAt: "2026-11-23T10:30:00Z",
+          commits: 3,
+          after: 1,
+          checkedAt: now,
+        },
+        "acme/app#7": { gone: true, checkedAt: now },
+        "acme/app#8": {
+          state: "open",
+          createdAt: "2026-11-01T10:00:00Z",
+          commits: 9,
+          after: 4,
+          checkedAt: now,
+        },
+      },
+    });
+
+    const result = await scan([], sessionStores);
+
+    expect(parseScan(result)).toEqual(result);
+    const blank = { closed: 0, open: 0, stale: 0, mergeSeconds: 0, mergedIn1h: 0, mergedIn1d: 0 };
+    const unchecked = { checked: 0, checkedMerged: 0, commits: 0, commitsAfterOpen: 0, oneShot: 0 };
+    const cell = { via: "t3-code", project: "acme/app" };
+    expect(result.usage!.pulls).toEqual([
+      {
+        ...cell,
+        day: "2026-11-20",
+        harness: "claude-code",
+        model: "claude-x",
+        ...blank,
+        pulls: 1,
+        merged: 1,
+        mergeSeconds: 7200,
+        mergedIn1d: 1,
+        checked: 1,
+        checkedMerged: 1,
+        commits: 2,
+        commitsAfterOpen: 0,
+        oneShot: 1,
+      },
+      {
+        ...cell,
+        day: "2026-11-21",
+        harness: "codex",
+        model: "gpt-z",
+        ...blank,
+        ...unchecked,
+        pulls: 2,
+        merged: 0,
+        open: 2,
+        stale: 2,
+      },
+      {
+        ...cell,
+        day: "2026-11-23",
+        harness: "codex",
+        model: "gpt-z",
+        ...blank,
+        pulls: 1,
+        merged: 1,
+        mergeSeconds: 5400,
+        mergedIn1d: 1,
+        checked: 1,
+        checkedMerged: 1,
+        commits: 3,
+        commitsAfterOpen: 1,
+        oneShot: 0,
+      },
+    ]);
+    expect(findCanary(result, [tmp, SECRET, "id-canary"])).toEqual([]);
+  });
+
+  it("credits the run a pull request was linked in, and weighs GitHub's answer by when it was read", async () => {
+    const { db, add, run } = await makeT3();
+    const now = new Date().toISOString();
+    const pr = (
+      number: number,
+      source: string,
+      snapshot: { state: string; syncedAt: string; mergedAt?: string },
+      linkedAt = `2026-11-18T10:${String(number).padStart(2, "0")}:00.000Z`,
+    ) => ({
+      host: "github.com",
+      repository: "acme/app",
+      number,
+      url: `https://github.com/acme/app/pull/${number}`,
+      title: SECRET,
+      source,
+      linkedAt,
+      snapshot: { ...snapshot, title: SECRET, author: { login: "id-canary-me" } },
+    });
+    const open = { state: "open", syncedAt: now };
+    const oldOpen = { state: "open", syncedAt: "2026-11-18T10:30:00.000Z" };
+    add(
+      "id-canary-px",
+      // Switched to Claude after the links: the credit stays with the run that linked them.
+      "claudeAgent",
+      "2026-11-18T09:00:00.700Z",
+      {
+        modelSelection: { model: "claude-later" },
+        pullRequests: [
+          // Linked before the thread's first run started: no model ran it.
+          pr(10, "created", open, "2026-11-18T09:00:00.900Z"),
+          pr(11, "created", open),
+          // The user pasted their own open pull request into the thread: not one it opened.
+          pr(12, "manual", open),
+          // Opened by GitHub's whole second in the second the thread started: kept.
+          pr(13, "agent", oldOpen),
+          // Opened a second before the thread started: taken over.
+          pr(14, "agent", open),
+          // T3 saw it merged after GitHub's cached answer said open: merged, with the commits GitHub
+          // counted while it was open left unchecked.
+          pr(15, "agent", {
+            state: "merged",
+            syncedAt: "2026-11-23T10:00:00.000Z",
+            mergedAt: "2026-11-18T11:10:00.000Z",
+          }),
+          // Open in both, and both looked over 7 days ago: stale.
+          pr(16, "agent", oldOpen),
+          // Old in T3, but GitHub saw it open just now: not stale.
+          pr(17, "agent", oldOpen),
+        ],
+      },
+      null,
+      [],
+    );
+    run("id-canary-px", "codex", "2026-11-18T09:00:01.000Z", "gpt-z");
+    run("id-canary-px", "claudeAgent", "2026-11-18T15:00:00.000Z", "claude-later");
+    // No runs of its own: a provider's subagent, never switched, keeps the model it started with.
+    add(
+      "id-canary-sub",
+      "codex",
+      "2026-11-19T09:00:00.000Z",
+      {
+        modelSelection: { model: "gpt-sub" },
+        lineage: { parentThreadId: "id-canary-px", relationshipToParent: "subagent" },
+        pullRequests: [pr(21, "agent", open, "2026-11-19T10:00:00.000Z")],
+      },
+      null,
+      [],
+    );
+    // Imported from T3's first version, which kept no runs: the model its creation event names,
+    // else unknown.
+    for (const [id, number] of [
+      ["id-canary-v1", 22],
+      ["id-canary-v1-bare", 23],
+    ] as const) {
+      add(
+        id,
+        "codex",
+        "2026-11-19T09:00:00.000Z",
+        {
+          modelSelection: { model: "gpt-v1-later" },
+          historyOrigin: "v1_import",
+          pullRequests: [pr(number, "agent", open, "2026-11-19T10:00:00.000Z")],
+        },
+        null,
+        [],
+      );
+    }
+    db.prepare(
+      "INSERT INTO orchestration_events (aggregate_kind, stream_id, event_type, payload_json) VALUES (?,?,?,?)",
+    ).run(
+      "thread",
+      "id-canary-v1",
+      "thread.created",
+      JSON.stringify({ title: SECRET, modelSelection: { model: "gpt-v1-start" } }),
+    );
+    db.close();
+    const github = (createdAt: string, rest: object) => ({
+      createdAt,
+      commits: 1,
+      after: 0,
+      ...rest,
+    });
+    await write(`${home}/.cache/loadsheet/github-pulls.json`, {
+      version: 1,
+      pulls: {
+        "acme/app#13": github("2026-11-18T09:00:00Z", {
+          state: "merged",
+          mergedAt: "2026-11-18T09:30:00Z",
+          checkedAt: now,
+        }),
+        "acme/app#14": github("2026-11-18T08:59:59Z", { state: "open", checkedAt: now }),
+        "acme/app#15": github("2026-11-18T09:10:00Z", {
+          state: "open",
+          checkedAt: "2026-11-22T10:00:00Z",
+        }),
+        "acme/app#16": github("2026-11-18T09:20:00Z", {
+          state: "open",
+          checkedAt: "2026-11-18T12:00:00Z",
+        }),
+        "acme/app#17": github("2026-11-18T09:20:00Z", { state: "open", checkedAt: now }),
+      },
+    });
+
+    const result = await scan([], sessionStores);
+
+    const cell = { via: "t3-code", project: "acme/app", harness: "codex" };
+    const blank = { closed: 0, stale: 0, mergeSeconds: 0, mergedIn1h: 0, mergedIn1d: 0 };
+    const unchecked = { checked: 0, checkedMerged: 0, commits: 0, commitsAfterOpen: 0, oneShot: 0 };
+    expect(result.usage!.pulls).toEqual([
+      {
+        ...cell,
+        harness: "claude-code",
+        day: "2026-11-18",
+        model: "unknown",
+        ...blank,
+        ...unchecked,
+        pulls: 1,
+        merged: 0,
+        open: 1,
+      },
+      {
+        ...cell,
+        day: "2026-11-18",
+        model: "gpt-z",
+        pulls: 5,
+        merged: 2,
+        closed: 0,
+        open: 3,
+        stale: 1,
+        mergeSeconds: 1800 + 7200,
+        mergedIn1h: 1,
+        mergedIn1d: 2,
+        checked: 3,
+        checkedMerged: 1,
+        commits: 3,
+        commitsAfterOpen: 0,
+        oneShot: 1,
+      },
+      ...["gpt-sub", "gpt-v1-start", "unknown"].map((model) => ({
+        ...cell,
+        day: "2026-11-19",
+        model,
+        ...blank,
+        ...unchecked,
+        pulls: 1,
+        merged: 0,
+        open: 1,
+      })),
+    ]);
+    expect(findCanary(result, [tmp, SECRET, "id-canary"])).toEqual([]);
+  });
+
+  it("credits neither a queued run nor a resumed import's later run with an earlier link", async () => {
+    const { db, add, run } = await makeT3();
+    const link = (number: number, linkedAt: string) => ({
+      host: "github.com",
+      repository: "acme/app",
+      number,
+      title: SECRET,
+      source: "agent",
+      linkedAt,
+      snapshot: { state: "open", syncedAt: new Date().toISOString(), title: SECRET },
+    });
+    add(
+      "id-canary-queued",
+      "codex",
+      "2026-11-20T09:00:00.000Z",
+      {
+        modelSelection: { model: "gpt-q-later" },
+        pullRequests: [link(31, "2026-11-20T10:00:00.000Z")],
+      },
+      null,
+      [],
+    );
+    run("id-canary-queued", "codex", "2026-11-20T09:00:01.000Z", "gpt-q");
+    // Asked for before the link: one still queued, one that started after it.
+    run("id-canary-queued", "codex", "2026-11-20T09:30:00.000Z", "gpt-queued", null);
+    run(
+      "id-canary-queued",
+      "codex",
+      "2026-11-20T09:40:00.000Z",
+      "gpt-late",
+      "2026-11-20T11:00:00.000Z",
+    );
+    // Imported from T3's first version and resumed after its first link.
+    add(
+      "id-canary-resumed",
+      "codex",
+      "2026-11-21T09:00:00.000Z",
+      {
+        modelSelection: { model: "gpt-resumed" },
+        historyOrigin: "v1_import",
+        pullRequests: [link(41, "2026-11-21T10:00:00.000Z"), link(42, "2026-11-21T13:00:00.000Z")],
+      },
+      null,
+      [],
+    );
+    db.prepare(
+      "INSERT INTO orchestration_events (aggregate_kind, stream_id, event_type, payload_json) VALUES (?,?,?,?)",
+    ).run(
+      "thread",
+      "id-canary-resumed",
+      "thread.created",
+      JSON.stringify({ title: SECRET, modelSelection: { model: "gpt-v1" } }),
+    );
+    run("id-canary-resumed", "codex", "2026-11-21T12:00:00.000Z", "gpt-resumed");
+    db.close();
+
+    const result = await scan([], sessionStores);
+
+    const pull = (day: string, model: string) =>
+      expect.objectContaining({ harness: "codex", day, model, pulls: 1, open: 1 });
+    expect(result.usage!.pulls).toEqual([
+      pull("2026-11-20", "gpt-q"),
+      pull("2026-11-21", "gpt-resumed"),
+      pull("2026-11-21", "gpt-v1"),
+    ]);
+    expect(findCanary(result, [tmp, SECRET, "id-canary"])).toEqual([]);
+  });
+
+  it("leaves unchecked the commits GitHub did not date, or a file --github wrote could not count", async () => {
+    const { db, add } = await makeT3();
+    const now = new Date().toISOString();
+    add(
+      "id-canary-long",
+      "codex",
+      "2026-11-22T09:00:00.000Z",
+      {
+        modelSelection: { model: "gpt-z" },
+        pullRequests: [50, 51, 52, 53].map((number) => ({
+          host: "github.com",
+          repository: "acme/app",
+          number,
+          title: SECRET,
+          source: "agent",
+          linkedAt: "2026-11-22T10:00:00.000Z",
+          snapshot: { state: "open", syncedAt: "2026-11-22T10:00:00.000Z", title: SECRET },
+        })),
+      },
+      null,
+      [],
+    );
+    db.close();
+    const merged = (commits?: number) => ({
+      state: "merged",
+      createdAt: "2026-11-22T09:30:00Z",
+      mergedAt: "2026-11-22T10:30:00Z",
+      ...(commits === undefined ? {} : { commits, after: 0 }),
+      checkedAt: now,
+    });
+    const pulls = {
+      "acme/app#50": merged(3),
+      "acme/app#51": merged(45),
+      "acme/app#52": merged(260),
+      // GitHub answered, but did not date every commit: no counts, which is not none.
+      "acme/app#53": merged(),
+    };
+    /** The cell when the commit counts of `counted` are checked. */
+    const cell = (counted: number[]) => ({
+      via: "t3-code",
+      project: "acme/app",
+      harness: "codex",
+      day: "2026-11-22",
+      model: "gpt-z",
+      pulls: 4,
+      merged: 4,
+      closed: 0,
+      open: 0,
+      stale: 0,
+      mergeSeconds: 4 * 3600,
+      mergedIn1h: 4,
+      mergedIn1d: 4,
+      checked: counted.length,
+      checkedMerged: counted.length,
+      commits: counted.reduce((sum, each) => sum + each, 0),
+      commitsAfterOpen: 0,
+      oneShot: counted.length,
+    });
+    const scanWith = async (complete: object) => {
+      await write(`${home}/.cache/loadsheet/github-pulls.json`, { version: 1, ...complete, pulls });
+      return (await scan([], sessionStores)).usage!.pulls;
+    };
+
+    // Written when --github read the last 40 commits of each pull request.
+    expect(await scanWith({})).toEqual([cell([3])]);
+    // Written when it read the 250 GitHub lists.
+    expect(await scanWith({ complete: true })).toEqual([cell([3, 45])]);
+    expect(await scanWith({ complete: 2 })).toEqual([cell([3, 45, 260])]);
+  });
+
+  it("lists the GitHub pull requests it counts, for --github to ask about", async () => {
+    const { db, add } = await makeT3();
+    add(
+      "id-canary-pc",
+      "codex",
+      "2026-11-21T09:00:00.000Z",
+      {
+        pullRequests: [
+          {
+            host: "github.com",
+            repository: "acme/app",
+            number: 7,
+            linkedAt: "2026-11-21T10:00:00Z",
+          },
+          {
+            host: "gitlab.com",
+            repository: "acme/app",
+            number: 8,
+            linkedAt: "2026-11-21T10:00:00Z",
+          },
+        ],
+      },
+      null,
+      [],
+    );
+    try {
+      expect(db.prepare(PULL_KEYS_QUERY).all()).toEqual([
+        { repo: "acme/app", number: 7, state: null, synced: null },
+      ]);
+    } finally {
+      db.close();
+    }
+  });
+
   it("gets a Coverage row only to say it could not be read", async () => {
     await write(`${home}/.t3/userdata/statev2.sqlite`, "not a database\n");
     const result = await scan([], sessionStores);
@@ -1234,6 +1879,31 @@ describe("Codex's state database", () => {
     threadSource: "subagent",
     originator: "codex_exec",
   };
+
+  it("names a counted rollout from a thread older than the usage window", async () => {
+    const id = "019a0000-0000-7000-8000-00000000c0de";
+    await codexRollout(id, IN.toISOString());
+    const { db, row } = await makeCodexState();
+    row(id, OLD, plain, 500, null);
+    db.exec(
+      "ALTER TABLE threads ADD COLUMN name TEXT; ALTER TABLE threads ADD COLUMN updated_at INTEGER; ALTER TABLE threads ADD COLUMN updated_at_ms INTEGER",
+    );
+    db.prepare("UPDATE threads SET name=?, updated_at=? WHERE id=?").run(
+      "Old Codex thread",
+      OLD.getTime() / 1000,
+      id,
+    );
+    db.close();
+
+    const result = await scan([codex]);
+
+    expect(result.usage?.threads).toContainEqual(
+      expect.objectContaining({ harness: "codex", id: threadHash(id), tokens: 110 }),
+    );
+    expect(result.usage?.titles).toEqual([
+      { harness: "codex", id: threadHash(id), title: "Old Codex thread" },
+    ]);
+  });
 
   it("counts state-only sessions without attributing their token snapshots as spend", async () => {
     const { db, row } = await makeCodexState();

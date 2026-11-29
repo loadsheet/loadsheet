@@ -425,4 +425,45 @@ describe("renderSummary with the web page linked", () => {
       "You can save 0.2k tokens per Claude Code chat and 25 per Codex chat.",
     );
   });
+
+  it("only credits removal when the listing can be attributed to the edited install", () => {
+    const report = local();
+    report.mode = "fleet";
+    report.machines.push({ name: "laptop", reachable: true });
+    const listing = {
+      ...line("shared", 200, 0),
+      path: "~/.codex/skills/shared",
+      machines: ["desk", "laptop"],
+    };
+    report.sheet = [{ harness: "codex", sessions: 40, lines: [listing] }];
+    report.findings = [
+      {
+        ...report.findings[0]!,
+        item: listing.item,
+        rule: "manual-only",
+        where: listing.machines.map((machine) => ({ machine, harness: "codex" })),
+        fixes: [
+          {
+            machine: "laptop",
+            action: "hide-from-model",
+            path: "~/.codex/skills/shared/agents/openai.yaml",
+            set: { key: "policy.allow_implicit_invocation", value: false },
+          },
+        ],
+      },
+    ];
+
+    expect(renderSummary(report, { pagePath })).toContain(
+      "Exact fixes are available, with no estimated token savings here.",
+    );
+
+    listing.machines = ["laptop"];
+    listing.path = "~/.agents/skills/shared";
+    expect(renderSummary(report, { pagePath })).toContain(
+      "Exact fixes are available, with no estimated token savings here.",
+    );
+
+    listing.path = "~/.codex/skills/shared";
+    expect(renderSummary(report, { pagePath })).toContain("You can save 0.2k tokens per chat.");
+  });
 });

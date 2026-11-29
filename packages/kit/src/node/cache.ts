@@ -1,19 +1,21 @@
 // The scan cache: the only thing loadsheet writes. Per transcript file it keeps where reading
-// stopped and the counters the committed lines gave, so a warm run reads only new bytes. It holds
-// no transcript text, session id, file name or path: files are keyed by a salted hash.
+// stopped and the counters the committed lines gave, so a warm run reads only new bytes. Of the
+// transcript's text it holds only thread titles; no session id but hashed, no file name or path:
+// files are keyed by a salted hash.
 //
 // On disk every string is an index into one table per cache file, and counters are flat tuples
 // grouped by day, harness and entrypoint, because thousands of transcripts repeat the same names.
 import { createHash, randomBytes } from "node:crypto";
 import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { TURN_LENGTH_SECONDS } from "@loadsheet/schema";
 import type { Cell, Day, Thread } from "@loadsheet/schema";
 import type { Tally, TranscriptFormat } from "../index.ts";
 import { Accumulator } from "../sum.ts";
 import type { ParentContext, ReadPosition } from "./reader.ts";
 
 /** The layout of a cache file; a change here starts every cache cold. */
-const CACHE_LAYOUT = 10;
+const CACHE_LAYOUT = 13;
 
 /** What the cache keeps for one transcript file. */
 export interface CachedFile {
@@ -266,23 +268,28 @@ const retable = (raw: unknown, from: readonly string[], to: StringTable): unknow
 };
 
 // A Tally encodes as [sessions, cells, versions, windows, usageSessions, usageTokens, usageTurns,
-// usageHours, usageTools, usageLimits]:
+// usageHours, usageTools, usageLimits, usageThreads, titles, usageSkills, listedSkills]:
 //   sessions:      day, harness, via, sessions, fixedTokens, measured, ...
 //   cells:         day, harness, via, [item, sessions, bare, chars, byModel, byUser, ...], ...
 //   versions:      harness, day, version, ...
 //   windows:       harness, day, tokens, ...
 //   usageSessions: day, harness, via, project, thread, sessions, compacted, compactions,
-//                  manualCompactions, ...
+//                  manualCompactions, spoke, yelled, ...
 //   usageTokens:   day, harness, via, project, thread, model, requests, input, output, reasoning,
 //                  cacheRead, cacheWrite, cacheWrite5m, cacheWrite1h, cacheRewrite,
 //                  activeSeconds, ...
 //                  (no `unsplit`: only session stores count it, and they are never cached)
 //   usageTurns:    day, harness, via, project, thread, turns, interrupted, timed, durationMs,
-//                  toolCalls, withSubagents, ...
-//   usageHours:    day, harness, thread, hour, requests, turns, ...
+//                  toolCalls, withSubagents, spoke, yelled, shouted, swore, thanked, then `longer`'s
+//                  entries, all 0 when it is absent, ...
+//   usageHours:    day, harness, thread, hour, requests, turns, activeSeconds, ...
 //   usageTools:    day, harness, thread, tool, calls, unattributedMcp, ...
 //   usageLimits:   day, harness, windowMinutes, reached, usedPercent, at, resetsAt,
 //                  peakUsedPercent, ... with -1 for a reading's value that is absent
+//   usageThreads:  day, harness, via, project, id, requests, tokens, ...
+//   titles:        harness, id, title, ...
+//   usageSkills:   day, harness, via, project, thread, item, calls, ...
+//   listedSkills:  day, item, ...
 // Within each tuple the strings come first: `refs` is how many.
 
 /** An encoded tally, as `checkTally` accepted it. */
@@ -297,20 +304,30 @@ type EncodedTally = [
   number[],
   number[],
   number[],
+  number[],
+  number[],
+  number[],
+  number[],
 ];
 
-const USAGE_SESSION_STRIDE = 9;
+const USAGE_SESSION_STRIDE = 11;
 const USAGE_SESSION_REFS = 5;
 const USAGE_TOKEN_STRIDE = 16;
 const USAGE_TOKEN_REFS = 6;
-const USAGE_TURN_STRIDE = 11;
+const USAGE_TURN_LONGER = 16;
+const USAGE_TURN_STRIDE = USAGE_TURN_LONGER + TURN_LENGTH_SECONDS.length;
 const USAGE_TURN_REFS = 5;
-const USAGE_HOUR_STRIDE = 6;
+const USAGE_HOUR_STRIDE = 7;
 const USAGE_HOUR_REFS = 3;
 const USAGE_TOOL_STRIDE = 6;
 const USAGE_TOOL_REFS = 4;
 const USAGE_LIMIT_STRIDE = 8;
 const USAGE_LIMIT_REFS = 2;
+const USAGE_THREAD_STRIDE = 7;
+const USAGE_THREAD_REFS = 5;
+const TITLE_STRIDE = 3;
+const USAGE_SKILL_STRIDE = 7;
+const USAGE_SKILL_REFS = 6;
 
 /** A limit reading's optional value as a tuple holds it. */
 const gauge = (value: number | undefined) => value ?? -1;
@@ -360,6 +377,8 @@ const encodeTally = (tally: Tally, table: StringTable): unknown => {
       cell.compacted,
       cell.compactions,
       cell.manualCompactions,
+      cell.spoke ?? 0,
+      cell.yelled ?? 0,
     );
   }
   const usageTokens: number[] = [];
@@ -398,7 +417,14 @@ const encodeTally = (tally: Tally, table: StringTable): unknown => {
       cell.durationMs,
       cell.toolCalls,
       cell.withSubagents,
+      cell.spoke ?? 0,
+      cell.yelled ?? 0,
+      cell.shouted ?? 0,
+      cell.swore ?? 0,
+      cell.thanked ?? 0,
     );
+    if (cell.longer) usageTurns.push(...cell.longer);
+    else for (const _ of TURN_LENGTH_SECONDS) usageTurns.push(0);
   }
   const usageHours: number[] = [];
   for (const cell of usage?.hours ?? []) {
@@ -409,6 +435,7 @@ const encodeTally = (tally: Tally, table: StringTable): unknown => {
       cell.hour,
       cell.requests,
       cell.turns,
+      cell.activeSeconds ?? 0,
     );
   }
   const usageTools: number[] = [];
@@ -435,6 +462,34 @@ const encodeTally = (tally: Tally, table: StringTable): unknown => {
       gauge(cell.peakUsedPercent),
     );
   }
+  const usageThreads: number[] = [];
+  for (const cell of usage?.threads ?? []) {
+    usageThreads.push(
+      table.ref(cell.day),
+      table.ref(cell.harness),
+      table.ref(cell.via),
+      table.ref(cell.project),
+      table.ref(cell.id),
+      cell.requests,
+      cell.tokens,
+    );
+  }
+  const titles: number[] = [];
+  for (const title of usage?.titles ?? []) {
+    titles.push(table.ref(title.harness), table.ref(title.id), table.ref(title.title));
+  }
+  const usageSkills: number[] = [];
+  for (const cell of usage?.skills ?? []) {
+    usageSkills.push(
+      table.ref(cell.day),
+      table.ref(cell.harness),
+      table.ref(cell.via),
+      table.ref(cell.project),
+      table.ref(cell.thread),
+      table.ref(cell.item),
+      cell.calls,
+    );
+  }
   return [
     sessions,
     cells,
@@ -446,12 +501,16 @@ const encodeTally = (tally: Tally, table: StringTable): unknown => {
     usageHours,
     usageTools,
     usageLimits,
+    usageThreads,
+    titles,
+    usageSkills,
+    (tally.listedSkills ?? []).flatMap((listed) => [table.ref(listed.day), table.ref(listed.item)]),
   ];
 };
 
 /** Throws Malformed unless `raw` is an encoded tally. */
 const checkTally = (raw: unknown, decoder: Decoder): EncodedTally => {
-  if (!Array.isArray(raw) || raw.length !== 10) throw new Malformed();
+  if (!Array.isArray(raw) || raw.length !== 14) throw new Malformed();
   const [
     sessions,
     groups,
@@ -463,6 +522,10 @@ const checkTally = (raw: unknown, decoder: Decoder): EncodedTally => {
     usageHours,
     usageTools,
     usageLimits,
+    usageThreads,
+    titles,
+    usageSkills,
+    listedSkills,
   ] = raw as unknown[];
   const flatSessions = decoder.tuples(sessions, 6);
   for (let index = 0; index < flatSessions.length; index += 6) {
@@ -527,8 +590,7 @@ const checkTally = (raw: unknown, decoder: Decoder): EncodedTally => {
     decoder.text(flatUsageHours[index + 1]);
     decoder.thread(flatUsageHours[index + 2]);
     if (decoder.count(flatUsageHours[index + 3]) > 23) throw new Malformed();
-    decoder.count(flatUsageHours[index + 4]);
-    decoder.count(flatUsageHours[index + 5]);
+    for (let at = 4; at < USAGE_HOUR_STRIDE; at += 1) decoder.count(flatUsageHours[index + at]);
   }
   const flatUsageTools = decoder.tuples(usageTools, USAGE_TOOL_STRIDE);
   for (let index = 0; index < flatUsageTools.length; index += USAGE_TOOL_STRIDE) {
@@ -547,6 +609,29 @@ const checkTally = (raw: unknown, decoder: Decoder): EncodedTally => {
     decoder.count(flatUsageLimits[index + 3]);
     for (let at = 4; at < USAGE_LIMIT_STRIDE; at += 1) decoder.gauge(flatUsageLimits[index + at]);
   }
+  const flatUsageThreads = decoder.tuples(usageThreads, USAGE_THREAD_STRIDE);
+  for (let index = 0; index < flatUsageThreads.length; index += USAGE_THREAD_STRIDE) {
+    decoder.day(flatUsageThreads[index]);
+    for (let at = 1; at < USAGE_THREAD_REFS; at += 1) decoder.text(flatUsageThreads[index + at]);
+    for (let at = USAGE_THREAD_REFS; at < USAGE_THREAD_STRIDE; at += 1)
+      decoder.count(flatUsageThreads[index + at]);
+  }
+  const flatTitles = decoder.tuples(titles, TITLE_STRIDE);
+  for (const ref of flatTitles) decoder.text(ref);
+  const flatUsageSkills = decoder.tuples(usageSkills, USAGE_SKILL_STRIDE);
+  for (let index = 0; index < flatUsageSkills.length; index += USAGE_SKILL_STRIDE) {
+    decoder.day(flatUsageSkills[index]);
+    for (let at = 1; at < USAGE_SKILL_REFS; at += 1) {
+      if (at === 4) decoder.thread(flatUsageSkills[index + at]);
+      else decoder.text(flatUsageSkills[index + at]);
+    }
+    decoder.count(flatUsageSkills[index + USAGE_SKILL_REFS]);
+  }
+  const flatListed = decoder.tuples(listedSkills, 2);
+  for (let index = 0; index < flatListed.length; index += 2) {
+    decoder.day(flatListed[index]);
+    decoder.text(flatListed[index + 1]);
+  }
   return raw as EncodedTally;
 };
 
@@ -563,6 +648,10 @@ const addTally = (sum: Accumulator, raw: EncodedTally, strings: readonly string[
     usageHours,
     usageTools,
     usageLimits,
+    usageThreads,
+    titles,
+    usageSkills,
+    listedSkills,
   ] = raw;
   for (let index = 0; index < sessions.length; index += 6) {
     const day = strings[sessions[index]!]!;
@@ -613,6 +702,8 @@ const addTally = (sum: Accumulator, raw: EncodedTally, strings: readonly string[
     cell.compacted += at(6);
     cell.compactions += at(7);
     cell.manualCompactions += at(8);
+    if (at(9)) cell.spoke = (cell.spoke ?? 0) + at(9);
+    if (at(10)) cell.yelled = (cell.yelled ?? 0) + at(10);
   }
   for (let index = 0; index < usageTokens.length; index += USAGE_TOKEN_STRIDE) {
     const day = strings[usageTokens[index]!]!;
@@ -654,6 +745,17 @@ const addTally = (sum: Accumulator, raw: EncodedTally, strings: readonly string[
     cell.durationMs += at(8);
     cell.toolCalls += at(9);
     cell.withSubagents += at(10);
+    if (at(11)) cell.spoke = (cell.spoke ?? 0) + at(11);
+    if (at(12)) cell.yelled = (cell.yelled ?? 0) + at(12);
+    if (at(13)) cell.shouted = (cell.shouted ?? 0) + at(13);
+    if (at(14)) cell.swore = (cell.swore ?? 0) + at(14);
+    if (at(15)) cell.thanked = (cell.thanked ?? 0) + at(15);
+    // Entries never rise, so a first entry of 0 is a turn cell with no lengths.
+    if (at(USAGE_TURN_LONGER)) {
+      const longer = (cell.longer ??= TURN_LENGTH_SECONDS.map(() => 0));
+      for (let entry = 0; entry < longer.length; entry += 1)
+        longer[entry]! += at(USAGE_TURN_LONGER + entry);
+    }
   }
   for (let index = 0; index < usageHours.length; index += USAGE_HOUR_STRIDE) {
     const day = strings[usageHours[index]!]!;
@@ -667,6 +769,7 @@ const addTally = (sum: Accumulator, raw: EncodedTally, strings: readonly string[
     });
     cell.requests += at(4);
     cell.turns += at(5);
+    if (at(6)) cell.activeSeconds = (cell.activeSeconds ?? 0) + at(6);
   }
   for (let index = 0; index < usageTools.length; index += USAGE_TOOL_STRIDE) {
     const day = strings[usageTools[index]!]!;
@@ -702,6 +805,45 @@ const addTally = (sum: Accumulator, raw: EncodedTally, strings: readonly string[
       ...(peakUsedPercent === undefined ? {} : { peakUsedPercent }),
     });
   }
+  for (let index = 0; index < usageThreads.length; index += USAGE_THREAD_STRIDE) {
+    const day = strings[usageThreads[index]!]!;
+    if (!sum.keepUsage(day)) continue;
+    const at = (offset: number) => usageThreads[index + offset]!;
+    const cell = sum.usageThread({
+      day,
+      harness: strings[at(1)]!,
+      via: strings[at(2)]!,
+      project: strings[at(3)]!,
+      id: strings[at(4)]!,
+    });
+    cell.requests += at(5);
+    cell.tokens += at(6);
+  }
+  for (let index = 0; index < titles.length; index += TITLE_STRIDE) {
+    sum.title({
+      harness: strings[titles[index]!]!,
+      id: strings[titles[index + 1]!]!,
+      title: strings[titles[index + 2]!]!,
+    });
+  }
+  for (let index = 0; index < usageSkills.length; index += USAGE_SKILL_STRIDE) {
+    const day = strings[usageSkills[index]!]!;
+    if (!sum.keepUsage(day)) continue;
+    const at = (offset: number) => usageSkills[index + offset]!;
+    sum.addUsageSkill(
+      {
+        day,
+        harness: strings[at(1)]!,
+        via: strings[at(2)]!,
+        project: strings[at(3)]!,
+        thread: strings[at(4)] as Thread,
+        item: strings[at(5)]!,
+      },
+      at(6),
+    );
+  }
+  for (let index = 0; index < listedSkills.length; index += 2)
+    sum.listedSkill(strings[listedSkills[index]!]!, strings[listedSkills[index + 1]!]!);
 };
 
 /** The Tally of an encoded tally. */
@@ -737,6 +879,10 @@ const retableTally = (
     usageHours,
     usageTools,
     usageLimits,
+    usageThreads,
+    titles,
+    usageSkills,
+    listedSkills,
   ] = raw;
   return [
     retableTuples(sessions, 6, 3, from, to),
@@ -753,6 +899,10 @@ const retableTally = (
     retableTuples(usageHours, USAGE_HOUR_STRIDE, USAGE_HOUR_REFS, from, to),
     retableTuples(usageTools, USAGE_TOOL_STRIDE, USAGE_TOOL_REFS, from, to),
     retableTuples(usageLimits, USAGE_LIMIT_STRIDE, USAGE_LIMIT_REFS, from, to),
+    retableTuples(usageThreads, USAGE_THREAD_STRIDE, USAGE_THREAD_REFS, from, to),
+    retableTuples(titles, TITLE_STRIDE, TITLE_STRIDE, from, to),
+    retableTuples(usageSkills, USAGE_SKILL_STRIDE, USAGE_SKILL_REFS, from, to),
+    retableTuples(listedSkills, 2, 2, from, to),
   ];
 };
 

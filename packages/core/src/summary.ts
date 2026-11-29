@@ -43,6 +43,7 @@ const NAMES: Record<string, string> = {
   antigravity: "Antigravity",
   kiro: "Kiro",
   pi: "Pi",
+  windsurf: "Windsurf (legacy Cascade)",
 };
 
 /** A harness's name as people write it. */
@@ -70,6 +71,7 @@ const FOLDERS: Record<string, string[]> = {
   gemini: [".gemini"],
   grok: [".grok"],
   opencode: [".opencode", "opencode"],
+  windsurf: [".codeium", ".windsurf"],
 };
 
 const ownerOf = (path: string) => {
@@ -282,13 +284,22 @@ export const tally = (findings: Finding[], sheet: Sheet) => {
 };
 
 /** Items a set of findings would save from a harness's chats, each once at the most any saves. */
-export const unionSavings = (findings: Finding[], sheet: Sheet) => {
+export const unionSavings = (findings: Finding[], sheet: Sheet, { exactRemovals = false } = {}) => {
   const items = new Map<string, number>();
   for (const finding of findings) {
     const lines = linesOf(finding, sheet);
     if (REMOVES.has(finding.rule) && lines.length) {
-      for (const line of lines)
+      const edits = exactRemovals
+        ? fixesFor(finding, sheet.harness).filter((edit) =>
+            finding.where.some(
+              ({ harness, machine }) => harness === sheet.harness && machine === edit.machine,
+            ),
+          )
+        : undefined;
+      for (const line of lines) {
+        if (edits !== undefined && !removesMeasuredListing(line, edits)) continue;
         items.set(line.item, Math.max(items.get(line.item) ?? 0, line.tokens.value));
+      }
     } else if (finding.item !== undefined) {
       const saves = finding.savesTokens?.value ?? 0;
       items.set(finding.item, Math.max(items.get(finding.item) ?? 0, saves));
@@ -297,9 +308,13 @@ export const unionSavings = (findings: Finding[], sheet: Sheet) => {
   return { items: items.size, tokensPerChat: [...items.values()].reduce((a, b) => a + b, 0) };
 };
 
-const removesListing = (edit: Fix, shorten: Fix, item: string | undefined) => {
-  if (edit.machine !== shorten.machine) return false;
-  const path = shorten.path;
+const removesListing = (
+  edit: Fix,
+  target: Pick<Fix, "machine" | "path">,
+  item: string | undefined,
+) => {
+  if (edit.machine !== target.machine) return false;
+  const path = target.path;
   switch (edit.action) {
     case "remove":
       return path === edit.path || path.startsWith(`${edit.path}/`);
@@ -317,6 +332,13 @@ const removesListing = (edit: Fix, shorten: Fix, item: string | undefined) => {
     default:
       return false;
   }
+};
+
+const removesMeasuredListing = (line: Line, edits: Fix[]) => {
+  if (line.path === undefined || line.machines.length !== 1) return false;
+  const machine = line.machines[0];
+  const path = line.ref.kind === "skill" ? skillFile(line.path) : line.path;
+  return edits.some((edit) => removesListing(edit, { machine, path }, line.item));
 };
 
 /** Scope shortening to surviving installs and use the sheet's size only for its own file. */
@@ -588,6 +610,7 @@ const brief = (report: Report, sheets: Sheet[], style: Style, pagePath: string) 
     const savings = unionSavings(
       [...other, ...survivingDescriptions(descriptions, edits, sheet)],
       sheet,
+      { exactRemovals: true },
     );
     return {
       sheet,
@@ -856,7 +879,8 @@ export const renderSummary = (report: Report, options: SummaryOptions = {}): str
     options.pagePath === undefined ? sheets.map((sheet) => sheet.harness) : undefined,
   );
   if (!sheets.length) out.push("", ...nothingYet(report));
-  else if (options.pagePath !== undefined) out.push(...brief(report, sheets, style, options.pagePath));
+  else if (options.pagePath !== undefined)
+    out.push(...brief(report, sheets, style, options.pagePath));
   else out.push(...overview(report, sheets, style));
   return `${out.join("\n")}\n`;
 };

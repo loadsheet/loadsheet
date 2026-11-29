@@ -220,11 +220,18 @@ describe("resolveProjects", () => {
           { ...tokens, project: `${home}/notes` },
           { ...tokens, project: "~/notes" },
         ],
+        skills: [
+          { ...cell, project: `${home}/notes`, item: "skill:alpha", calls: 1 },
+          { ...cell, project: "~/notes", item: "skill:alpha", calls: 2 },
+        ],
       },
     };
     const result = resolveProjects(base, [], { home, env: {} });
     expect(result.usage!.tokens.map((entry) => [entry.project, entry.input])).toEqual([
       ["~/notes", 2],
+    ]);
+    expect(result.usage!.skills!.map((entry) => [entry.project, entry.calls])).toEqual([
+      ["~/notes", 3],
     ]);
     expect(findCanary(result, [tmp])).toEqual([]);
   });

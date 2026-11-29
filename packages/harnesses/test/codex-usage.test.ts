@@ -2,7 +2,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { findCanary } from "@loadsheet/fixtures";
-import { foldFacts, memoryFiles, type Fact, type Place } from "@loadsheet/kit";
+import { foldFacts, memoryFiles, threadHash, type Fact, type Place } from "@loadsheet/kit";
 import { readTranscript, scanMachine, type ReadPosition } from "@loadsheet/kit/node";
 import { parseScan } from "@loadsheet/schema";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
@@ -265,9 +265,147 @@ describe("codex turns, hours, tools and limits", () => {
     });
   });
 
+  it("reads a role brief as an agent's only in a session T3 Code started", () => {
+    const said = (time: string, text: string) => ({
+      timestamp: at(time),
+      type: "response_item",
+      payload: { type: "message", role: "user", content: [{ type: "input_text", text }] },
+    });
+    const brief = "Act as the reviewer for this task. Please review the diff.";
+    const spoke = (originator: string) =>
+      summed(
+        ofType(
+          parseAll([meta({ originator }), started(at("10:00:00")), said("10:00:01", brief)]).facts,
+          "usage-turn",
+        ),
+        () => "all",
+      ).all?.spoke ?? 0;
+    expect(spoke("codex_cli_rs")).toBe(1);
+    expect(spoke("T3 Code")).toBe(0);
+  });
+
+  it("reads the tone of each task's first prompt past injected context, and the first yell once", () => {
+    const said = (time: string, text: string) => ({
+      timestamp: at(time),
+      type: "response_item",
+      payload: { type: "message", role: "user", content: [{ type: "input_text", text }] },
+    });
+    const { facts } = parseAll([
+      meta(),
+      started(at("10:00:00")),
+      said("10:00:00", "<environment_context>damn</environment_context>"),
+      said("10:00:00", "# Context from my IDE\n\nwtf.ts is open"),
+      said("10:00:01", "seriously, the build is still red"),
+      said("10:00:30", "and fuck the linter"),
+      ended(at("10:02:00"), "task_complete", { duration_ms: 120_000 }),
+      started(at("10:03:00")),
+      said("10:03:01", "Thanks, now ship it"),
+      ended(at("10:03:20"), "task_complete", { duration_ms: 20_000 }),
+      started(at("10:04:00")),
+      said("10:04:01", "come on, again"),
+      ended(at("10:04:05"), "task_complete", { duration_ms: 5_000 }),
+      // a brief an agent wrote is a turn with no tone
+      started(at("10:05:00")),
+      said("10:05:01", "Delegated task (from the parent thread): STOP AND FIX IT"),
+      ended(at("10:05:02"), "task_complete", { duration_ms: 1_000 }),
+    ]);
+    const turns = ofType(facts, "usage-turn");
+    expect(summed(turns, () => "all")).toEqual({
+      all: { turns: 4, timed: 4, durationMs: 146_000, spoke: 3, yelled: 2, thanked: 1 },
+    });
+    const longer = Array.from({ length: 10 }, () => 0);
+    for (const turn of turns) for (const index of turn.longer ?? []) longer[index]! += 1;
+    expect(longer).toEqual([4, 1, 1, 1, 0, 0, 0, 0, 0, 0]);
+    expect(ofType(facts, "usage-spoke")).toEqual([
+      {
+        type: "usage-spoke",
+        day: "2026-11-10",
+        via: "codex_cli_rs",
+        project: "~/work/app",
+        thread: "main",
+      },
+    ]);
+    expect(ofType(facts, "usage-yelled")).toEqual([
+      {
+        type: "usage-yelled",
+        day: "2026-11-10",
+        via: "codex_cli_rs",
+        project: "~/work/app",
+        thread: "main",
+      },
+    ]);
+  });
+
+  it("reads the request past the IDE's state and Codex's own context, and a prompt that starts with markup", () => {
+    const said = (time: string, text: string) => ({
+      timestamp: at(time),
+      type: "response_item",
+      payload: { type: "message", role: "user", content: [{ type: "input_text", text }] },
+    });
+    const { facts } = parseAll([
+      meta(),
+      started(at("10:00:00")),
+      said("10:00:01", "<skill>\nname: lint\n</skill>"),
+      said(
+        "10:00:01",
+        "# Context from my IDE setup:\n\n## Active file: a.ts\n\n## My request for Codex:\nbro, it's red",
+      ),
+      ended(at("10:00:05"), "task_complete", { duration_ms: 4_000 }),
+      started(at("10:01:00")),
+      said("10:01:01", "<b>Ship it</b>, thanks"),
+      ended(at("10:01:05"), "task_complete", { duration_ms: 4_000 }),
+      // Codex adds what it knows of the browser as a user message before the prompt
+      started(at("10:02:00")),
+      said(
+        "10:02:00",
+        "<external_browser_info>\nurl: http://localhost:4000\n</external_browser_info>",
+      ),
+      said("10:02:01", "WHY IS THIS STILL BROKEN"),
+      ended(at("10:02:05"), "task_complete", { duration_ms: 4_000 }),
+      // a source id is any text: hyphens,
+      started(at("10:03:00")),
+      said("10:03:00", "<external_browser-info>\ntab: 2\n</external_browser-info>"),
+      said("10:03:01", "come on, again"),
+      ended(at("10:03:05"), "task_complete", { duration_ms: 4_000 }),
+      // or a path
+      started(at("10:04:00")),
+      said("10:04:00", "<external_browser/tab 2>\nurl: /\n</external_browser/tab 2>"),
+      said("10:04:01", "WHY IS THIS STILL BROKEN"),
+      ended(at("10:04:05"), "task_complete", { duration_ms: 4_000 }),
+      // or several blocks in one message
+      started(at("10:05:00")),
+      said(
+        "10:05:00",
+        "<external_browser_info>\nurl: /\n</external_browser_info>\n<external_tabs>\n2\n</external_tabs>",
+      ),
+      said("10:05:01", "WHY IS THIS STILL BROKEN"),
+      ended(at("10:05:05"), "task_complete", { duration_ms: 4_000 }),
+      // or before Codex's own context
+      started(at("10:06:00")),
+      said(
+        "10:06:00",
+        "<external_browser_info>\nurl: /\n</external_browser_info>\n<environment_context>\ncwd: /tmp\n</environment_context>",
+      ),
+      said("10:06:01", "WHY IS THIS STILL BROKEN"),
+      ended(at("10:06:05"), "task_complete", { duration_ms: 4_000 }),
+    ]);
+    expect(summed(ofType(facts, "usage-turn"), () => "all").all).toMatchObject({
+      turns: 7,
+      spoke: 7,
+      yelled: 6,
+      shouted: 4,
+      thanked: 1,
+    });
+  });
+
   it("counts requests and turns by the UTC hour they happened in", () => {
     const hours = ofType(parseAll(TURNS).facts, "usage-hour");
-    expect(summed(hours, (fact) => `${fact.day} ${(fact as { hour: number }).hour}`)).toEqual({
+    expect(
+      summed(hours, (fact) => {
+        const hour = fact as { day: string; hour: number };
+        return `${hour.day} ${hour.hour}`;
+      }),
+    ).toEqual({
       "2026-11-10 10": { turns: 1, requests: 1 },
       "2026-11-10 23": { turns: 1 },
       "2026-11-11 0": { requests: 1 },
@@ -445,6 +583,7 @@ describe("codex usage", () => {
         cacheRead: 200,
         cacheWrite: 0,
         ...zero,
+        threadId: threadHash("session-id-1234"),
         activeSeconds: 0,
       },
       {
@@ -458,6 +597,7 @@ describe("codex usage", () => {
         cacheRead: 1000,
         cacheWrite: 0,
         ...zero,
+        threadId: threadHash("session-id-1234"),
         // Four seconds after the request before.
         activeSeconds: 4,
       },
@@ -472,6 +612,7 @@ describe("codex usage", () => {
         cacheRead: 400,
         cacheWrite: 100,
         ...zero,
+        threadId: threadHash("session-id-1234"),
         // Hours after the request before: a pause, not work.
         activeSeconds: 0,
       },
@@ -566,6 +707,7 @@ describe("codex usage", () => {
           cacheRead: 300,
           cacheWrite: 0,
           ...zero,
+          threadId: threadHash("parent-id"),
           // The copied requests add no time before the subagent's first one.
           activeSeconds: 0,
         },

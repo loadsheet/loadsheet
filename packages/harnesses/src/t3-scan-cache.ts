@@ -87,6 +87,7 @@ export const standaloneCacheRows = (value: unknown, sinceMs: number): StoreRow[]
       reasoning: row.r ?? null,
       requests: row.n ?? null,
       active: row.a ?? null,
+      threadId: row.s,
     }));
 };
 

@@ -497,7 +497,9 @@ describe("loadsheet on fixtures/home", () => {
     const path = /in <script id="report"> in ("[^\n]+?") as data/u.exec(result.stdout)?.[1];
     expect(path).toBeDefined();
     const page = readFileSync(JSON.parse(path!), "utf8");
-    const json = /<script type="application\/json" id="report">([\s\S]+?)<\/script>/u.exec(page)?.[1];
+    const json = /<script type="application\/json" id="report">([\s\S]+?)<\/script>/u.exec(
+      page,
+    )?.[1];
     const { findings } = parseReport(JSON.parse(json!));
     expect(findings.some(({ fixes }) => fixes.length > 0)).toBe(true);
     expect(findings.some(({ item }) => item === "skill:old-notes")).toBe(false);

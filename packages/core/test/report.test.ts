@@ -2,6 +2,7 @@ import {
   parseReport,
   resolveConfig,
   RULES,
+  shareableReport,
   type Cell,
   type Config,
   type Coverage,
@@ -17,10 +18,12 @@ import {
   fixPrompt,
   harnessTokens,
   renderText,
+  renderUsage,
   setupTokens,
   wrappedData,
   wrappedFixes,
   type BuildReportInput,
+  REPORT_THREADS,
 } from "../src/index.ts";
 
 const EXACT: Record<Signal, Grade> = {
@@ -1228,6 +1231,30 @@ describe("harness-mismatch", () => {
     expect(result.skipped).toEqual([]);
   });
 
+  it("checks split skill listings on the same machine even when their loader is filtered out", () => {
+    const claude = skill("manual-display", { path: "~/.claude/skills/manual" });
+    const windsurf = skill("manual", {
+      path: claude.path,
+      harnesses: ["windsurf"],
+      modelInvocable: false,
+      chars: { listed: 0, body: claude.chars.body },
+    });
+    const laptop = scan("laptop", {
+      coverage: [
+        coverage("laptop", "claude-code", { sessions: 0 }),
+        coverage("laptop", "windsurf", { sessions: 0, signals: { ...EXACT, listing: "none" } }),
+      ],
+      sessions: [],
+      items: [claude, windsurf, skill("claude-only")],
+    });
+    const server = scan("server", { sessions: [], items: [claude] });
+    const result = findingsOf([laptop, server], "harness-mismatch", { harnesses: ["claude-code"] });
+    expect(result.findings).toMatchObject([
+      { item: "skill:claude-only", where: [{ machine: "laptop", harness: "claude-code" }] },
+      { item: claude.id, where: [{ machine: "server", harness: "claude-code" }] },
+    ]);
+  });
+
   it("removes it through the dead skill's guard, on the machines where it is unused", () => {
     const { findings } = findingsOf(
       [both(0, { items: [agents("pdf")] }), scan("server", { items: [] })],
@@ -2316,6 +2343,48 @@ describe("buildReport", () => {
     expect(report(scans, { harnesses: ["opencode"] })).not.toHaveProperty("usage");
   });
 
+  it("sums skill invocations by project, filtered by harness, entrypoint and usage window", () => {
+    const skill = (day: string, harness: string, via: string, project: string, calls: number) => ({
+      day,
+      harness,
+      via,
+      project,
+      thread: "main" as const,
+      item: "skill:review",
+      calls,
+    });
+    const usageOf = (n: number): Scan["usage"] => ({
+      sessions: [],
+      tokens: [],
+      skills: [
+        skill("2026-11-20", "claude-code", "cli", "acme/web", n),
+        skill("2026-11-20", "claude-code", "cli", "acme/api", 1),
+        skill("2026-11-20", "claude-code", "sdk-ts", "acme/web", n),
+        skill("2026-11-20", "codex", "cli", "acme/web", n),
+        skill("2026-09-01", "claude-code", "cli", "acme/web", n),
+      ],
+    });
+    const scans = [scan("laptop", { usage: usageOf(2) }), scan("server", { usage: usageOf(3) })];
+    expect(report(scans).usage!.skills?.[0]?.day).toBe("2026-09-01");
+    expect(report(scans, {}, 7).usage!.skills).toEqual([
+      skill("2026-11-20", "claude-code", "cli", "acme/api", 2),
+      skill("2026-11-20", "claude-code", "cli", "acme/web", 5),
+      skill("2026-11-20", "claude-code", "sdk-ts", "acme/web", 5),
+      skill("2026-11-20", "codex", "cli", "acme/web", 5),
+    ]);
+    const filtered = report(
+      scans,
+      { harnesses: ["claude-code"], via: { include: ["cli"] } },
+      7,
+    ).usage!;
+    expect(filtered.skills!.map((cell) => [cell.project, cell.calls])).toEqual([
+      ["acme/api", 2],
+      ["acme/web", 5],
+    ]);
+    expect(report(scans, { harnesses: ["opencode"] })).not.toHaveProperty("usage");
+    expect(shareableReport(report(scans))).not.toHaveProperty("usage");
+  });
+
   it("throws on two Scans of the same machine", () => {
     expect(() => report([scan("laptop"), scan("laptop")])).toThrow(/laptop/u);
     expect(() =>
@@ -2611,5 +2680,49 @@ describe("what a session starts with", () => {
     const text = renderText(empty);
     expect(text).toContain("No Claude Code or Codex sessions were found on this machine");
     expect(text).not.toContain("No findings");
+  });
+});
+
+describe("Report threads", () => {
+  it("keeps the heaviest threads and only their titles", () => {
+    const threads = Array.from({ length: REPORT_THREADS + 2 }, (_, i) => ({
+      day: LAST,
+      harness: "claude-code",
+      via: "cli",
+      project: "acme/app",
+      id: `t${i}`,
+      requests: 1,
+      tokens: i + 1,
+    }));
+    const titles = [
+      { harness: "claude-code", id: "t0", title: "Lightest" },
+      { harness: "claude-code", id: `t${REPORT_THREADS + 1}`, title: "Heaviest" },
+    ];
+    const built = report([
+      scan("laptop", {
+        usage: {
+          sessions: [
+            {
+              day: LAST,
+              harness: "claude-code",
+              via: "cli",
+              project: "acme/app",
+              thread: "main",
+              sessions: 1,
+              compacted: 0,
+              compactions: 0,
+              manualCompactions: 0,
+            },
+          ],
+          tokens: [],
+          threads,
+          titles,
+        },
+      }),
+    ]);
+    expect(built.usage?.threads).toHaveLength(REPORT_THREADS);
+    expect(built.usage?.threads?.some((cell) => cell.id === "t0" || cell.id === "t1")).toBe(false);
+    expect(built.usage?.titles).toEqual([titles[1]]);
+    expect(renderUsage(built)).toContain("+ 490 more threads in this report\n");
   });
 });

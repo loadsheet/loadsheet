@@ -225,6 +225,7 @@ const usageOnly = (tally: Tally): Tally => ({
   cells: [],
   versions: [],
   ...(tally.usage ? { usage: tally.usage } : {}),
+  ...(tally.listedSkills ? { listedSkills: tally.listedSkills } : {}),
 });
 
 /** One harness's transcript files: the cache, what it holds unchanged, and what to read. */
@@ -657,9 +658,9 @@ const readStores = async (
     const { harness, store } = stores[index]!;
     if (!read) return;
     const supplies = new Set(store.kind === "sqlite" ? (store.supplies ?? []) : []);
-    if (read.unread) {
+    if (read.unread && !(store.kind === "sqlite" && store.titles)) {
       for (const about of new Set([harness, ...[...supplies].filter((id) => listed.has(id))]))
-        unread.set(about, [...(unread.get(about) ?? []), store.name]);
+        unread.set(about, [...new Set([...(unread.get(about) ?? []), store.name])]);
     }
     if (!("facts" in read)) return;
     const added = new Map<string, Backfill>();
@@ -667,7 +668,7 @@ const readStores = async (
       const about = fact.harness ?? harness;
       if (supplies.has(about)) {
         if (!listed.has(about)) continue;
-        if (fact.day >= firstDay && fact.day <= lastDay) {
+        if (fact.type !== "usage-title" && fact.day >= firstDay && fact.day <= lastDay) {
           const known = added.get(about);
           const sessions = fact.type === "usage-session" ? 1 : 0;
           added.set(
@@ -709,13 +710,22 @@ export const resolveProjects = (scan: Scan, hints: readonly ProjectHint[], place
   if (!scan.usage) return scan;
   const resolve = createProjectResolver({ home: place.home, hints });
   const counters = new Accumulator();
-  const { sessions, tokens, turns, ...rest } = scan.usage;
+  const { sessions, tokens, turns, skills, threads, ...rest } = scan.usage;
   counters.usage({
     ...rest,
     sessions: sessions.map((cell) => ({ ...cell, project: resolve(cell.project) })),
     tokens: tokens.map((cell) => ({ ...cell, project: resolve(cell.project) })),
     ...(turns ? { turns: turns.map((cell) => ({ ...cell, project: resolve(cell.project) })) } : {}),
+    ...(skills
+      ? { skills: skills.map((cell) => ({ ...cell, project: resolve(cell.project) })) }
+      : {}),
+    ...(threads
+      ? { threads: threads.map((cell) => ({ ...cell, project: resolve(cell.project) })) }
+      : {}),
   });
-  const usage = counters.usageResult();
-  return usage ? { ...scan, usage } : scan;
+  // A store names every thread it has, read or not: only the titles of counted threads stay.
+  const usage = counters.usageResult({ onlyCountedTitles: true });
+  if (usage) return { ...scan, usage };
+  const { usage: _titlesAlone, ...withoutUsage } = scan;
+  return withoutUsage;
 };

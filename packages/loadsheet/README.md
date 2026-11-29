@@ -8,7 +8,7 @@ npx loadsheet claude     # Claude Code, item by item
 npx loadsheet --full     # every finding and fix in full
 npx loadsheet --json     # the Report as JSON, schema 1
 npx loadsheet --fleet    # this machine and every machine of its fleetrc fleet, over ssh
-npx loadsheet usage      # sessions, compactions and tokens per project
+npx loadsheet usage      # sessions, tokens and pull requests per project and model
 npx loadsheet ./skills   # weigh a skill pack, with no usage data
 npx loadsheet build      # the report as a web page in ./loadsheet-report
 npx loadsheet --ui       # the same page, served on 127.0.0.1
@@ -19,6 +19,6 @@ npx loadsheet mcp <url>  # what each MCP client does with a server's tools
 
 The first run reads every transcript and can take a minute; it prints its progress on stderr, and later runs read only what changed.
 
-A Report holds counters, names and your skills' descriptions: no transcript text, tool input or output, file bodies, session ids, environment values or home paths. A report you share through loadsheet.dev drops the descriptions too. The Report's JSON Schema is at https://loadsheet.dev/schema/v1.json.
+A Report holds counters, names, your skills' descriptions and your threads' titles: no other transcript text, tool input or output, file bodies, session ids, environment values or home paths. A report you share through loadsheet.dev drops the descriptions and titles too. The Report's JSON Schema is at https://loadsheet.dev/schema/v1.json.
 
 MIT licensed.

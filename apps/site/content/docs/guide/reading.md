@@ -82,7 +82,7 @@ Settings
   Codex        auto-compact      Codex's default limit
 ```
 
-`npx loadsheet usage` counts the sessions you started, how many compacted their context at least once, and the tokens they used, per harness, per organisation and for the 10 biggest projects. It covers every day your machines still have a record of, not only the last 30, and the first line names the first and last of those days. `--days 90` keeps only the last 90.
+`npx loadsheet usage` counts the sessions you started, how many compacted their context at least once, and the tokens they used, per harness, per organisation and for the 10 biggest projects, then the 10 heaviest threads by title. It covers every day your machines still have a record of, not only the last 30, and the first line names the first and last of those days. `--days 90` keeps only the last 90.
 
 Tokens are input, output, cache reads and cache writes, subagents' included; the share is of all of them. Some records keep only a session's total, with no split into input, output and cache; those totals count too.
 
