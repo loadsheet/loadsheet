@@ -336,7 +336,7 @@ describe("codex turns, hours, tools and limits", () => {
     ]);
   });
 
-  it("reads the request after the IDE's state, and a prompt that starts with markup", () => {
+  it("reads the request past the IDE's state and Codex's own context, and a prompt that starts with markup", () => {
     const said = (time: string, text: string) => ({
       timestamp: at(time),
       type: "response_item",
@@ -354,11 +354,20 @@ describe("codex turns, hours, tools and limits", () => {
       started(at("10:01:00")),
       said("10:01:01", "<b>Ship it</b>, thanks"),
       ended(at("10:01:05"), "task_complete", { duration_ms: 4_000 }),
+      // Codex adds what it knows of the browser as a user message before the prompt
+      started(at("10:02:00")),
+      said(
+        "10:02:00",
+        "<external_browser_info>\nurl: http://localhost:4000\n</external_browser_info>",
+      ),
+      said("10:02:01", "WHY IS THIS STILL BROKEN"),
+      ended(at("10:02:05"), "task_complete", { duration_ms: 4_000 }),
     ]);
     expect(summed(ofType(facts, "usage-turn"), () => "all").all).toMatchObject({
-      turns: 2,
-      spoke: 2,
-      yelled: 1,
+      turns: 3,
+      spoke: 3,
+      yelled: 2,
+      shouted: 1,
       thanked: 1,
     });
   });

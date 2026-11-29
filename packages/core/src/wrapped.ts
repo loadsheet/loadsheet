@@ -793,9 +793,10 @@ const LIMIT_WEEKS = 2;
 
 // Codex reads how full its weekly window is; a day keeps its latest reading and that day's peak.
 // Days that name the same reset belong to one window, and the window holds those days' Codex spend.
-// A day the window started on also holds the end of the window before: its latest reading is the
-// new window's, a higher peak the old one's, and its spend splits by the Codex requests made on
-// each side of the reset. Without hour counters for that day, neither window's spend is exact.
+// A day the window started on also holds the end of the window before. Its latest reading is the
+// new window's; its peak could be either's, so it counts for neither. Its spend is one window's only
+// when all its Codex requests fall on one side of the reset; otherwise, or without hour counters,
+// neither window's spend is exact.
 const limitsOf = (
   limits: UsageLimitCell[],
   cells: UsageTokenCell[],
@@ -836,21 +837,21 @@ const limitsOf = (
     }
     week.peakPct = Math.max(week.peakPct, latest);
     const before = weeks.get(started);
-    if (before && peak > latest) before.peakPct = Math.max(before.peakPct, peak);
-    let all = 0;
+    let earlier = 0;
     let after = 0;
     for (let hour = 0; hour < 24; hour += 1) {
       const requests = requestsAt.get(`${cell.day} ${hour}`) ?? 0;
-      all += requests;
       if (dayStart + hour * 3600 >= started) after += requests;
+      else earlier += requests;
     }
-    if (!all) {
+    if (earlier && !after) {
+      if (before) before.usd += usd;
+    } else if (after && !earlier) {
+      week.usd += usd;
+    } else {
       week.exact = false;
       if (before) before.exact = false;
-      continue;
     }
-    week.usd += (usd * after) / all;
-    if (before) before.usd += (usd * (all - after)) / all;
   }
   if ([...weeks.values()].filter((week) => week.peakPct > 0).length < LIMIT_WEEKS) return undefined;
   const perWeek = [...weeks]

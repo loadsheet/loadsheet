@@ -297,25 +297,38 @@ describe("wrappedData", () => {
           hours,
         },
       })!.limits;
-    const straddle = [
+    // the day's last reading, 1%, is B's first; its 100% peak could be A's end or B's start
+    const straddle = (peak = 100, after = 30) => [
       limit("2026-11-05", resetA, 40),
-      // the day's last reading is B's first; its 100% peak came before the reset, in A
-      limit("2026-11-10", resetB, 1, 100),
-      limit("2026-11-12", resetB, 30),
+      limit("2026-11-10", resetB, 1, peak),
+      limit("2026-11-12", resetB, after),
     ];
 
-    it("gives a day that holds a reset its peak to the old window and splits its spend by requests", () => {
-      // three of the day's four Codex requests came before noon
-      const limits = limitsWith(straddle, [codexHour(9, 3), codexHour(15, 1)])!;
-      expect(limits.perWeek.map((week) => week.peakPct)).toEqual([100, 30]);
-      expect(limits.maxedWeeks).toBe(1);
+    it("gives a reset day's spend to the one window all its requests fell in", () => {
+      const limits = limitsWith(straddle(), [codexHour(9, 3)])!;
+      // the day's peak names no window, so neither counts it
+      expect(limits.perWeek.map((week) => week.peakPct)).toEqual([40, 30]);
+      expect(limits.maxedWeeks).toBe(0);
       const [a, b] = limits.perWeek;
-      expect(a!.usd / b!.usd).toBeCloseTo(1.75 / 1.25, 2);
-      expect(limits.usdPer1Pct).toBeCloseTo((a!.usd + b!.usd) / 130, 2);
+      expect(a!.usd).toBeCloseTo(2 * b!.usd, 2);
+      expect(limits.usdPer1Pct).toBeCloseTo((a!.usd + b!.usd) / 70, 2);
     });
 
-    it("leaves the price out when it can't split a reset day or no window is used enough", () => {
-      expect(limitsWith(straddle, [])).toBeUndefined();
+    it("doesn't mark the old window maxed by a peak read after the reset", () => {
+      // 100% at 13:00 and 99% at 14:00, both in B: the day keeps 99 and a peak of 100
+      const limits = limitsWith(
+        [limit("2026-11-05", resetA, 40), limit("2026-11-10", resetB, 99, 100)],
+        [codexHour(15, 2)],
+      )!;
+      expect(limits.perWeek.map((week) => week.peakPct)).toEqual([40, 99]);
+      expect(limits.maxedWeeks).toBe(0);
+    });
+
+    it("leaves the price out when a reset day's spend can't be placed or no window is used enough", () => {
+      // requests on both sides of the reset: their costs differ, so neither window's spend is
+      // known, and B is under 10% anyway
+      expect(limitsWith(straddle(100, 5), [codexHour(9, 1), codexHour(15, 1)])).toBeUndefined();
+      expect(limitsWith(straddle(), [])).toBeUndefined();
       expect(
         limitsWith([limit("2026-11-05", resetA, 5), limit("2026-11-12", resetB, 7)], []),
       ).toBeUndefined();
