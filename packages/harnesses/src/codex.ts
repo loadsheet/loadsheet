@@ -1,7 +1,7 @@
 import { defineHarness, sha256, type Files, type Place } from "@loadsheet/kit";
 import type { Item, Settings } from "@loadsheet/schema";
 import { parse } from "tinyaml";
-import { codexStateDb } from "./codex-state.ts";
+import { codexNames, codexStateDb } from "./codex-state.ts";
 import { readCodexConfig, type SkillRule } from "./codex-toml.ts";
 import { CODEX_INSTRUCTIONS, codexSessionId, codexTranscripts } from "./codex-transcripts.ts";
 import { readManagers, skillsLockPath, type Manager } from "./managed.ts";
@@ -423,6 +423,6 @@ export const codex = defineHarness({
     roots: (place) => [`${codexHome(place)}/sessions`, `${codexHome(place)}/archived_sessions`],
     transcripts: codexTranscripts,
     sessionId: codexSessionId,
-    stores: () => [codexStateDb(codexHome)],
+    stores: () => [codexStateDb(codexHome), codexNames(codexHome)],
   },
 });

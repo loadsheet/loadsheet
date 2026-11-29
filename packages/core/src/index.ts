@@ -34,10 +34,11 @@ export {
   type SummaryOptions,
 } from "./summary.ts";
 export { PROMPT_DOC, renderText } from "./text.ts";
-export { sumUsage } from "./usage.ts";
+export { REPORT_THREADS, sumUsage, threadTotals, type ThreadTotal } from "./usage.ts";
 export {
   NO_REPOSITORY,
   renderUsage,
+  threadName,
   unreadUsageStores,
   tokens as usageTokens,
   usageRange,

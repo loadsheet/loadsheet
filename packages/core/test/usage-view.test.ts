@@ -4,10 +4,17 @@ import {
   type Finding,
   type Report,
   type UsageSessionCell,
+  type UsageThreadCell,
   type UsageTokenCell,
 } from "@loadsheet/schema";
 import { describe, expect, it } from "vite-plus/test";
-import { renderUsage, sumUsage, unreadUsageStores, usageTotals } from "../src/index.ts";
+import {
+  renderUsage,
+  sumUsage,
+  threadTotals,
+  unreadUsageStores,
+  usageTotals,
+} from "../src/index.ts";
 
 const fleet = parseReport(
   JSON.parse(
@@ -265,5 +272,112 @@ describe("renderUsage", () => {
     expect(renderUsage(report)).toContain("nothing to count yet");
     report.coverage[1]!.unread!.push("unknown.sqlite");
     expect(unreadUsageStores(report)).toEqual(["unknown.sqlite"]);
+  });
+});
+
+const thread = (
+  id: string,
+  tokens: number,
+  day = "2026-11-20",
+  project = "acme/app",
+  harness = "claude-code",
+): UsageThreadCell => ({ day, harness, via: "cli", project, id, requests: 1, tokens });
+
+describe("threads", () => {
+  it("sums a thread over its days and projects, names it, and lists the heaviest first", () => {
+    const totals = threadTotals({
+      sessions: [],
+      tokens: [],
+      threads: [
+        thread("a", 100, "2026-11-20"),
+        thread("a", 300, "2026-11-22", "~/notes"),
+        thread("b", 1000),
+        thread("a", 50, "2026-11-21", "acme/app", "codex"),
+      ],
+      titles: [{ harness: "claude-code", id: "a", title: "Fix the build" }],
+    });
+    expect(totals).toEqual([
+      {
+        harness: "claude-code",
+        id: "b",
+        project: "acme/app",
+        firstDay: "2026-11-20",
+        lastDay: "2026-11-20",
+        requests: 1,
+        tokens: 1000,
+      },
+      {
+        harness: "claude-code",
+        id: "a",
+        title: "Fix the build",
+        project: "~/notes",
+        firstDay: "2026-11-20",
+        lastDay: "2026-11-22",
+        requests: 2,
+        tokens: 400,
+      },
+      {
+        harness: "codex",
+        id: "a",
+        project: "acme/app",
+        firstDay: "2026-11-21",
+        lastDay: "2026-11-21",
+        requests: 1,
+        tokens: 50,
+      },
+    ]);
+  });
+
+  it("drops the title of a thread whose cells it does not keep", () => {
+    const usage = sumUsage(
+      [
+        {
+          sessions: [],
+          tokens: [],
+          threads: [thread("a", 10, "2026-11-01"), thread("b", 10, "2026-11-20")],
+          titles: [
+            { harness: "claude-code", id: "a", title: "Old" },
+            { harness: "claude-code", id: "b", title: "New" },
+            { harness: "claude-code", id: "c", title: "Never counted" },
+          ],
+        },
+      ],
+      (cell) => cell.day >= "2026-11-10",
+    );
+    expect(usage?.titles).toEqual([{ harness: "claude-code", id: "b", title: "New" }]);
+  });
+
+  it("lists the 10 heaviest threads by title, an untitled one by its project", () => {
+    const text = renderUsage(
+      withUsage({
+        sessions: [sessions("acme/app", 1)],
+        tokens: [tokens("acme/app", 100_000)],
+        threads: [
+          ...Array.from({ length: 11 }, (_, i) => thread(`t${i}`, 1000 * (20 - i))),
+          thread("u", 30_000, "2026-11-20", "~/notes"),
+        ],
+        titles: Array.from({ length: 11 }, (_, i) => ({
+          harness: "claude-code",
+          id: `t${i}`,
+          title:
+            i === 0 ? "A title much longer than the column it has to fit in, cut" : `Thread ${i}`,
+        })),
+      }),
+    );
+    const block = text.slice(text.indexOf("Threads"), text.indexOf("Settings")).trimEnd();
+    const lines = block.split("\n");
+    expect(lines[0]).toMatch(/^Threads +harness +tokens +share$/u);
+    expect(lines[1]).toMatch(/^  untitled, no repository +Claude Code +30\.0k +/u);
+    expect(lines[2]).toMatch(/^  A title much longer than the column it.*… +Claude Code +20\.0k/u);
+    expect(lines).toHaveLength(12);
+    expect(lines[11]).toBe("  + 2 more threads");
+    for (const line of text.split("\n")) expect(line.length).toBeLessThanOrEqual(80);
+  });
+
+  it("lists no threads when no harness keeps them apart", () => {
+    const text = renderUsage(
+      withUsage({ sessions: [sessions("acme/app", 1)], tokens: [tokens("acme/app", 10)] }),
+    );
+    expect(text).not.toContain("Threads");
   });
 });

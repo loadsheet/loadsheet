@@ -124,7 +124,55 @@ export interface UsageTokensFact extends FactOfThread {
   readonly unsplit?: number;
   /** Seconds of work before these requests, as `activeGap` counts them. */
   readonly activeSeconds?: number;
+  /** The thread the requests belong to, as `threadHash` gives it; a subagent's is its parent's. */
+  readonly threadId?: string;
 }
+
+/**
+ * A thread's title, as the harness or T3 Code names it: the latest one read wins. It is one
+ * line, at most `TITLE_CHARS` characters; `threadTitle` makes one.
+ */
+export interface UsageTitleFact {
+  readonly type: "usage-title";
+  /** The thread, as `threadHash` gives it. */
+  readonly threadId: string;
+  readonly title: string;
+}
+
+/** The longest title a Scan keeps, in characters. */
+export const TITLE_CHARS = 120;
+
+/**
+ * A title as a Scan keeps it: whitespace collapsed to single spaces and cut to `TITLE_CHARS`
+ * characters; undefined when nothing is left.
+ */
+export const threadTitle = (value: unknown): string | undefined => {
+  if (typeof value !== "string") return undefined;
+  const title = value.replace(/\s+/gu, " ").trim();
+  if (!title) return undefined;
+  const chars = Array.from(title);
+  return chars.length > TITLE_CHARS
+    ? `${chars
+        .slice(0, TITLE_CHARS - 1)
+        .join("")
+        .trimEnd()}…`
+    : title;
+};
+
+/**
+ * A harness's thread id as Facts carry it: two 32-bit FNV-1a hashes in hex, so the same id hashes
+ * the same in a transcript and in a store, and nothing of the id is kept.
+ */
+export const threadHash = (id: string): string => {
+  let a = 0x811c9dc5;
+  let b = 0x050c5d1f;
+  for (let index = 0; index < id.length; index += 1) {
+    const code = id.charCodeAt(index);
+    a = Math.imul(a ^ code, 0x01000193);
+    b = Math.imul(b ^ code, 0x01000193);
+  }
+  return (a >>> 0).toString(16).padStart(8, "0") + (b >>> 0).toString(16).padStart(8, "0");
+};
 
 /** The longest pause between two requests of a conversation that still counts as work, in seconds. */
 export const ACTIVE_GAP_SECONDS = 300;
@@ -207,8 +255,8 @@ export const toolName = (label: string | undefined): string =>
   label !== undefined && TOOL.test(label) ? label : "other";
 
 /**
- * What one transcript line says, in names, days and counters only: no text, no session id, no
- * path. A Scan is a sum over Facts: `session` and `tokens` fill a SessionCell and the Coverage,
+ * What one transcript line says, in names, days, counters and thread titles only: no other text,
+ * no session id unhashed, no path. A Scan is a sum over Facts: `session` and `tokens` fill a SessionCell and the Coverage,
  * `window` the Coverage's context window, `listed` and `used` fill the Cell of their item, and the
  * `usage-*` and `compaction` Facts fill the Scan's usage. Every one is counted where it is read, so
  * a transcript read in two parts sums to the same as one read whole; `usage-limit` is the one
@@ -226,7 +274,8 @@ export type Fact =
   | UsageTurnFact
   | UsageHourFact
   | UsageToolFact
-  | UsageLimitFact;
+  | UsageLimitFact
+  | UsageTitleFact;
 
 /**
  * One transcript line's bytes, before they are decoded: a view the reader points at each line in
@@ -301,6 +350,7 @@ export type StoreFact = (
   | UsageTokensFact
   | UsageTurnFact
   | UsageHourFact
+  | UsageTitleFact
 ) & {
   readonly harness?: string;
 };
@@ -361,13 +411,14 @@ export interface SqliteStore {
   /** The database file, absolute, or the newest of the files a folder holds by version. */
   path(place: Place): string | VersionedFile;
   /**
-   * One SELECT. `$since` is bound to the usage window's first instant, as epoch milliseconds or as
-   * an ISO 8601 timestamp (`since`), and `$native`, when the store names a `native` harness, to a
-   * JSON array of ids for `json_each($native)`. It selects numbers, model names and folders only:
-   * a title, message, payload or id stays in SQLite, so `json_extract` the one field needed.
+   * One SELECT. Unless `since` is `none`, `$since` is bound to the usage window's first instant,
+   * as epoch milliseconds or an ISO 8601 timestamp. When the store names a `native` harness, `$native` is bound to a
+   * JSON array of ids for `json_each($native)`. It selects numbers, model names, folders, thread
+   * ids and titles only: a message or payload stays in SQLite, so `json_extract` the one field
+   * needed. `facts` hashes a thread id with `threadHash` and keeps a title through `threadTitle`.
    */
   readonly query: string;
-  readonly since: "ms" | "iso";
+  readonly since: "ms" | "iso" | "none";
   /**
    * The harness whose sessions the store also holds copies of. kit binds `$native` to the ids
    * (`MachineReader.sessionId`) of that harness's transcripts this scan read, so the query
@@ -382,6 +433,11 @@ export interface SqliteStore {
   readonly supplies?: readonly string[];
   /** JSON files the query reads as parameters of their own. */
   readonly inputs?: readonly StoreInput[];
+  /**
+   * It only names threads: one it cannot read, such as a database without the column, leaves no
+   * usage incomplete, so no Coverage lists it as unread.
+   */
+  readonly titles?: true;
   /** The rows as Facts; a project is keyed as the Files keys paths, through `place`. */
   facts(rows: readonly StoreRow[], place: Place): StoreFact[];
 }

@@ -19,6 +19,6 @@ npx loadsheet mcp <url>  # what each MCP client does with a server's tools
 
 The first run reads every transcript and can take a minute; it prints its progress on stderr, and later runs read only what changed.
 
-A Report holds counters, names and your skills' descriptions: no transcript text, tool input or output, file bodies, session ids, environment values or home paths. A report you share through loadsheet.dev drops the descriptions too. The Report's JSON Schema is at https://loadsheet.dev/schema/v1.json.
+A Report holds counters, names, your skills' descriptions and your threads' titles: no other transcript text, tool input or output, file bodies, session ids, environment values or home paths. A report you share through loadsheet.dev drops the descriptions and titles too. The Report's JSON Schema is at https://loadsheet.dev/schema/v1.json.
 
 MIT licensed.

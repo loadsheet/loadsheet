@@ -207,17 +207,17 @@ function guardWindow(position: ReadPosition): Buffer | undefined {
 }
 
 /**
- * Tests raw line bytes for any marker. One marker is searched from the line's end, where Claude
- * Code writes `"entrypoint"`. Several become latin1 strings of their UTF-8 bytes, so one regex
- * over a latin1 view matches bytes exactly, without decoding the line.
+ * Tests raw line bytes for any marker. The first is searched from the line's end, where Claude
+ * Code writes `"entrypoint"`, so most of its lines pass without a copy. Only a line without it
+ * meets the rest, as latin1 strings of their UTF-8 bytes, so one regex over a latin1 view matches
+ * bytes exactly, without decoding the line.
  */
 export function lineGate(markers: readonly [string, ...string[]]): (line: Buffer) => boolean {
-  if (markers.length === 1) {
-    const marker = Buffer.from(markers[0]);
-    return (line) => line.lastIndexOf(marker) !== -1;
-  }
+  const [first, ...rest] = markers;
+  const marker = Buffer.from(first);
+  if (!rest.length) return (line) => line.lastIndexOf(marker) !== -1;
   const pattern = new RegExp(
-    markers
+    rest
       .map((marker) =>
         Buffer.from(marker)
           .toString("latin1")
@@ -225,7 +225,7 @@ export function lineGate(markers: readonly [string, ...string[]]): (line: Buffer
       )
       .join("|"),
   );
-  return (line) => pattern.test(line.toString("latin1"));
+  return (line) => line.lastIndexOf(marker) !== -1 || pattern.test(line.toString("latin1"));
 }
 
 const gates = new WeakMap<LineFormat<unknown, unknown>, (line: Buffer) => boolean>();
