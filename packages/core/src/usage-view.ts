@@ -2,6 +2,7 @@ import { orgOf } from "@loadsheet/schema";
 import type { Backfill, Coverage, Day, Finding, Report, Settings, Usage } from "@loadsheet/schema";
 import type { Format, Style } from "./summary.ts";
 import { promptCacheDays } from "./prompt-cache.ts";
+import { pullTotals, sumPullRows, type PullRow } from "./pulls.ts";
 import { harnessName } from "./summary.ts";
 import { visible } from "./text.ts";
 import { REPORT_THREADS, threadTotals, type ThreadTotal } from "./usage.ts";
@@ -79,23 +80,25 @@ const rowsBy = (usage: Usage, key: (cell: { harness: string; project: string }) 
   return sorted;
 };
 
-/** The first and last day any of the usage's cells counts; undefined when it has none. */
-const usageDays = (usage: Usage | undefined): [Day, Day] | undefined => {
+/** The days `cells` span, `2026-08-01 to 2026-11-28` or `on 2026-11-28`; undefined without any. */
+const dayRange = (cells: readonly { day: Day }[]): string | undefined => {
   let first: Day | undefined;
   let last: Day | undefined;
-  for (const cell of [...(usage?.sessions ?? []), ...(usage?.tokens ?? [])]) {
+  for (const cell of cells) {
     if (!first || cell.day < first) first = cell.day;
     if (!last || cell.day > last) last = cell.day;
   }
-  return first && last ? [first, last] : undefined;
+  if (!first || !last) return undefined;
+  return first === last ? `on ${first}` : `${first} to ${last}`;
 };
 
-/** The days usage spans, `2026-08-01 to 2026-11-28` or `on 2026-11-28`; undefined without any. */
-export const usageRange = (usage: Usage | undefined): string | undefined => {
-  const days = usageDays(usage);
-  if (!days) return undefined;
-  return days[0] === days[1] ? `on ${days[0]}` : `${days[0]} to ${days[1]}`;
-};
+/** The days usage's sessions and tokens span, `2026-08-01 to 2026-11-28` or `on 2026-11-28`; undefined without any. */
+export const usageRange = (usage: Usage | undefined): string | undefined =>
+  dayRange([...(usage?.sessions ?? []), ...(usage?.tokens ?? [])]);
+
+/** The days usage's pull requests were opened on, as `usageRange` writes them; undefined without any. */
+export const pullRange = (usage: Usage | undefined): string | undefined =>
+  dayRange((usage?.pulls ?? []).filter((cell) => cell.pulls > 0));
 
 /**
  * Where a store that backfills a harness's gone sessions read them, and what they lack, by store
@@ -432,6 +435,67 @@ const fixesBlock = (report: Report, style: Style) => {
   return out;
 };
 
+/** Pull requests: column ends of opened, merged, merged within a day, follow-ups and one-shot. */
+const PULL_COLUMNS: readonly [number, string][] = [
+  [38, "opened"],
+  [50, "merged"],
+  [60, "in a day"],
+  [71, "follow-ups"],
+  [80, "one-shot"],
+];
+
+const pullRow = (style: Style, row: PullRow, format?: Format) => {
+  const label = `  ${fit(visible(row.name), NAME - 3)}`;
+  const checked = row.checked > 0;
+  const texts = [
+    num(row.pulls),
+    `${num(row.merged)} ${`${percent(row.merged, row.pulls)}%`.padStart(4)}`,
+    row.merged ? `${percent(row.mergedIn1d, row.merged)}%` : "–",
+    checked ? (row.commitsAfterOpen / row.checked).toFixed(1) : "–",
+    row.checkedMerged ? `${percent(row.oneShot, row.checkedMerged)}%` : "–",
+  ];
+  let line = label;
+  PULL_COLUMNS.forEach(([end], index) => (line += at(line.length, end, texts[index]!)));
+  return format ? `  ${cell(style, format, label.slice(2))}${line.slice(label.length)}` : line;
+};
+
+/** The pull requests agents opened, by model: how many merged, how fast, and with how much rework. */
+const pullsBlock = (report: Report, style: Style): string[] => {
+  const totals = pullTotals(report.usage);
+  if (!totals) return [];
+  let head = "Pull requests";
+  let styled = style("bold", head);
+  for (const [end, label] of PULL_COLUMNS) {
+    const gap = at(head.length, end, label);
+    head += gap;
+    styled += style("dim", gap);
+  }
+  const out = ["", styled];
+  const models = totals.models;
+  const shown = models.length <= TOP + 1 ? models : models.slice(0, TOP);
+  for (const row of shown) out.push(pullRow(style, row));
+  if (shown.length < models.length) {
+    const rest = models.slice(TOP);
+    out.push(pullRow(style, sumPullRows(rest, `+ ${plural(rest.length, "more model")}`)));
+  }
+  if (models.length > 1) out.push(pullRow(style, totals.all, "bold"));
+  const note = (text: string) => out.push(`  ${style("dim", text)}`);
+  if (totals.all.checked) {
+    note("follow-ups: commits written after a PR opened, per PR GitHub was asked about;");
+    note("one-shot: merged PRs that got none.");
+  }
+  const unchecked = totals.all.pulls - totals.all.checked;
+  if (totals.all.stale)
+    note(
+      `${plural(totals.all.stale, "open PR")} not seen in a week; run \`loadsheet usage --github\` to check.`,
+    );
+  else if (!totals.all.checked)
+    note("`loadsheet usage --github` asks GitHub for their commits, for follow-ups and one-shot.");
+  else if (unchecked)
+    note(`${plural(unchecked, "PR")} not asked about yet; \`loadsheet usage --github\` asks.`);
+  return out;
+};
+
 /**
  * What a person reads after `npx loadsheet usage`: sessions, compactions and tokens over the days
  * the usage holds, by harness, organisation and project, the heaviest threads by title, then the
@@ -452,11 +516,23 @@ export const renderUsage = (report: Report, options: UsageViewOptions = {}): str
     for (const store of unread) out.push(`  ${visible(store).slice(0, WIDTH - 2)}`);
   }
   if (!totals.all.sessions && !totals.all.tokens && !totals.subagentSessions) {
-    if (unread.length) return `${out.join("\n")}\n`;
     const bound =
       report.config.usageWindow === undefined
         ? ""
         : ` in the last ${plural(report.config.usageWindow, "day")}`;
+    // Pull requests can outlast the sessions that opened them: `--days` keeps a pull request opened
+    // in the window from a thread whose usage fell before it.
+    const pulls = pullsBlock(report, style);
+    if (pulls.length) {
+      out.push(
+        "",
+        `No session${bound} ${where} said its project or tokens.`,
+        `Pull requests agents opened, ${pullRange(report.usage)}, ${where}.`,
+        ...pulls,
+      );
+      return `${out.join("\n")}\n`;
+    }
+    if (unread.length) return `${out.join("\n")}\n`;
     out.push(
       "",
       `No session${bound} ${where} said its project or tokens,`,
@@ -481,6 +557,8 @@ export const renderUsage = (report: Report, options: UsageViewOptions = {}): str
   out.push("", tableHead(style, "Projects"));
   for (const row of topRows(totals.projects, "project")) out.push(tableRow(style, row));
   out.push(...threadsBlock(report, style, totals.all.tokens));
+
+  out.push(...pullsBlock(report, style));
 
   const used = new Set(totals.harnesses.map((row) => row.name));
   const settings = settingsBlock(report, style, used);

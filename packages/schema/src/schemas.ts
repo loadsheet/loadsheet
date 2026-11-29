@@ -20,6 +20,7 @@ import type {
   Usage,
   UsageHourCell,
   UsageLimitCell,
+  UsagePullCell,
   UsageSessionCell,
   UsageTokenCell,
   UsageSkillCell,
@@ -781,6 +782,50 @@ const UsageTitleSchema = v.pipe(
   ),
 );
 
+const UsagePullCellSchema = v.pipe(
+  v.looseObject({
+    day: day(
+      "The day the pull requests were opened: GitHub's creation day when it was asked, else the day an agent first linked each one.",
+    ),
+    harness: nonEmpty("The harness of the agent that first linked them."),
+    via: nonEmpty("The app the agent ran in, such as `t3-code`."),
+    project: v.pipe(
+      v.string(),
+      v.regex(new RegExp(`^${REPO_KEY}$`), "must be owner/repo"),
+      v.description("The repository, `owner/repo`."),
+    ),
+    model: nonEmpty("The model of the agent that first linked them, as the harness names it."),
+    pulls: count("Pull requests counted."),
+    merged: count("Of those, how many were merged."),
+    closed: count("Of those, how many were closed without merging."),
+    open: count("Of those, how many are still open."),
+    stale: count(
+      "Of the open ones, how many were last seen open more than 7 days before the scan, with no answer from GitHub since: their state is likely out of date.",
+    ),
+    mergeSeconds: count("The summed time from opening to merging of the merged ones, in seconds."),
+    mergedIn1h: count("Of the merged ones, how many merged within an hour of opening."),
+    mergedIn1d: count(
+      "Of the merged ones, how many merged within a day of opening; includes mergedIn1h.",
+    ),
+    checked: count(
+      "Of the pull requests, how many GitHub answered for: the commit counters cover these only.",
+    ),
+    checkedMerged: count(
+      "Of the merged ones, how many GitHub answered for: the share of them that is oneShot.",
+    ),
+    commits: count("Commits in the checked pull requests."),
+    commitsAfterOpen: count(
+      "Of those commits, how many were written after the pull request was opened, by their author date.",
+    ),
+    oneShot: count(
+      "Of the checked pull requests that were merged, how many got no commit written after they were opened.",
+    ),
+  }),
+  v.description(
+    "Additive counters for the pull requests agents opened in one repository, harness, entrypoint, model and day, each counted once, under the agent that first linked it. States are as last known: GitHub's when it was asked, else the app's last copy.",
+  ),
+);
+
 const UsageSchema = v.pipe(
   v.looseObject({
     sessions: describe(v.array(UsageSessionCellSchema), "Session counters."),
@@ -827,9 +872,15 @@ const UsageSchema = v.pipe(
         "The titles of the threads in `threads` that have one; absent when none has.",
       ),
     ),
+    pulls: v.optional(
+      describe(
+        v.array(UsagePullCellSchema),
+        "Pull requests agents opened; absent when no app read reports them.",
+      ),
+    ),
   }),
   v.description(
-    "A machine's or a Report's usage history: sessions, tokens, turns, hours, tools, skills and rate limits as counters, and threads with their titles.",
+    "A machine's or a Report's usage history: sessions, tokens, turns, hours, tools, skills, rate limits and pull requests as counters, and threads with their titles.",
   ),
 );
 
@@ -1370,6 +1421,7 @@ export type SchemasMatchTypes = [
   Assert<Same<v.InferOutput<typeof UsageLimitCellSchema>, UsageLimitCell>>,
   Assert<Same<v.InferOutput<typeof UsageThreadCellSchema>, UsageThreadCell>>,
   Assert<Same<v.InferOutput<typeof UsageTitleSchema>, UsageTitle>>,
+  Assert<Same<v.InferOutput<typeof UsagePullCellSchema>, UsagePullCell>>,
   Assert<Same<v.InferOutput<typeof LineSchema>, Line>>,
   Assert<Same<v.InferOutput<typeof ResolvedConfigSchema>, ResolvedConfig>>,
   Assert<Same<v.InferOutput<typeof configSchema>, Config>>,

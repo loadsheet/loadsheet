@@ -9,6 +9,7 @@ import type {
   Usage,
   UsageHourCell,
   UsageLimitCell,
+  UsagePullCell,
   UsageSessionCell,
   UsageSkillCell,
   UsageThreadCell,
@@ -42,6 +43,8 @@ const usageThreadKey = (cell: UsageThreadCell) =>
 const titleKey = (title: { harness: string; id: string }) => [title.harness, title.id].join(SEP);
 const usageLimitKey = (cell: UsageLimitCell) =>
   [cell.day, cell.harness, String(cell.windowMinutes).padStart(9, "0")].join(SEP);
+const usagePullKey = (cell: UsagePullCell) =>
+  [cell.day, cell.harness, cell.via, cell.project, cell.model].join(SEP);
 const versionKey = (seen: VersionSeen) => [seen.harness, seen.day, seen.version].join(SEP);
 const windowKey = (seen: WindowSeen) =>
   [seen.harness, seen.day, String(seen.tokens).padStart(12, "0")].join(SEP);
@@ -92,6 +95,7 @@ export class Accumulator {
   readonly #usageThreads = new Map<string, UsageThreadCell>();
   /** Titles by harness and thread: the latest one set wins. */
   readonly #titles = new Map<string, UsageTitle>();
+  readonly #usagePulls = new Map<string, UsagePullCell>();
 
   constructor(window?: Span | false, usageWindow?: Span) {
     this.keep = inSpan(window);
@@ -276,6 +280,37 @@ export class Accumulator {
     mergeUsageLimit(cell, from);
   }
 
+  usagePull(key: {
+    day: Day;
+    harness: string;
+    via: string;
+    project: string;
+    model: string;
+  }): UsagePullCell {
+    const { day, harness, via, project, model } = key;
+    const blank: UsagePullCell = {
+      day,
+      harness,
+      via,
+      project,
+      model,
+      pulls: 0,
+      merged: 0,
+      closed: 0,
+      open: 0,
+      stale: 0,
+      mergeSeconds: 0,
+      mergedIn1h: 0,
+      mergedIn1d: 0,
+      checked: 0,
+      checkedMerged: 0,
+      commits: 0,
+      commitsAfterOpen: 0,
+      oneShot: 0,
+    };
+    return cellIn(this.#usagePulls, usagePullKey(blank), blank);
+  }
+
   /** Adds a Usage's cells inside the usage window. */
   usage(usage: Usage): void {
     for (const from of usage.sessions) {
@@ -336,6 +371,11 @@ export class Accumulator {
       cell.tokens += from.tokens;
     }
     for (const title of usage.titles ?? []) this.title(title);
+    for (const from of usage.pulls ?? []) {
+      if (!this.keepUsage(from.day)) continue;
+      const cell = this.usagePull(from);
+      for (const counter of PULL_COUNTERS) cell[counter] += from[counter];
+    }
   }
 
   version(seen: VersionSeen): void {
@@ -464,6 +504,29 @@ export class Accumulator {
         });
         return;
       }
+      case "usage-pull": {
+        const cell = this.usagePull({ ...fact, harness });
+        cell.pulls += 1;
+        cell[fact.state] += 1;
+        if (fact.state === "open" && fact.stale) cell.stale += 1;
+        const merge = fact.state === "merged" ? Math.max(0, Math.round(fact.mergeSeconds ?? 0)) : 0;
+        if (fact.state === "merged") {
+          cell.mergeSeconds += merge;
+          if (merge <= 3600) cell.mergedIn1h += 1;
+          if (merge <= 86_400) cell.mergedIn1d += 1;
+        }
+        if (fact.commits !== undefined) {
+          const after = Math.min(fact.commitsAfterOpen ?? 0, fact.commits);
+          cell.checked += 1;
+          cell.commits += fact.commits;
+          cell.commitsAfterOpen += after;
+          if (fact.state === "merged") {
+            cell.checkedMerged += 1;
+            if (after === 0) cell.oneShot += 1;
+          }
+        }
+        return;
+      }
       case "usage-title":
         this.title({ harness, id: fact.threadId, title: fact.title });
     }
@@ -537,6 +600,7 @@ export class Accumulator {
       this.#usageSkills.size,
       this.#usageLimits.size,
       this.#usageThreads.size,
+      this.#usagePulls.size,
       titles.length,
     ];
     if (sizes.every((size) => size === 0)) return undefined;
@@ -562,6 +626,9 @@ export class Accumulator {
         ? { threads: sortedBy(this.#usageThreads.values(), usageThreadKey) }
         : {}),
       ...(titles.length ? { titles } : {}),
+      ...(this.#usagePulls.size
+        ? { pulls: sortedBy(this.#usagePulls.values(), usagePullKey) }
+        : {}),
     };
   }
 }
@@ -583,6 +650,23 @@ export const addTurnExtras = (cell: UsageTurnCell, from: UsageTurnCell): void =>
   }
   addTone(cell, from);
 };
+
+/** The counters of a pull-request cell, which sum. */
+export const PULL_COUNTERS = [
+  "pulls",
+  "merged",
+  "closed",
+  "open",
+  "stale",
+  "mergeSeconds",
+  "mergedIn1h",
+  "mergedIn1d",
+  "checked",
+  "checkedMerged",
+  "commits",
+  "commitsAfterOpen",
+  "oneShot",
+] as const satisfies readonly (keyof UsagePullCell)[];
 
 /** The cell at `key`, set to `blank` when there is none yet. */
 const cellIn = <T>(cells: Map<string, T>, key: string, blank: T): T => {

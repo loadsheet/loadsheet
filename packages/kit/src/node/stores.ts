@@ -55,10 +55,16 @@ const isFile = (path: string) =>
     () => false,
   );
 
+/** No file there: the path does not exist, or one of its folders is a file. */
+const isMissing = (error: unknown) => {
+  const code = (error as NodeJS.ErrnoException).code;
+  return code === "ENOENT" || code === "ENOTDIR";
+};
+
 /** The file with the highest version in the folder; undefined when none matches. */
 const newestFile = async ({ dir, pattern }: VersionedFile): Promise<string | undefined> => {
-  const names = await readdir(dir).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT") return [];
+  const names = await readdir(dir).catch((error: unknown) => {
+    if (isMissing(error)) return [];
     throw error;
   });
   let newest: { name: string; version: number } | undefined;
@@ -76,8 +82,8 @@ const pathOf = async (where: string | VersionedFile): Promise<string | undefined
 
 const parse = async (path: string, open: StoreInput["open"]): Promise<Parsed> => {
   const contents = await (open ? readFile(path) : readFile(path, "utf8")).catch(
-    (error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return undefined;
+    (error: unknown) => {
+      if (isMissing(error)) return undefined;
       throw error;
     },
   );
@@ -117,21 +123,23 @@ const inputValue = async (
 };
 
 /**
- * A database is opened so that no file appears beside it. One in WAL mode whose `-wal` and `-shm`
- * are there holds rows its main file does not yet: it is opened read-only and reads them through
- * those files. With no WAL, an immutable read avoids creating sidecars. With a WAL but no
- * shared-memory index, neither approach is safe: one omits data and the other can create files.
+ * One SELECT on the SQLite database at `path`, bound to `params`: its rows, `missing` when there is
+ * no such file, or `unread` when it cannot be opened or queried. The database is opened so that no
+ * file appears beside it. One in WAL mode whose `-wal` and `-shm` are there holds rows its main
+ * file does not yet: it is opened read-only and reads them through those files. With no WAL, an
+ * immutable read avoids creating sidecars. With a WAL but no shared-memory index, neither approach
+ * is safe: one omits data and the other can create files.
  */
-const querySqlite = async (
+export const querySqlite = async (
   path: string | undefined,
-  store: SqliteStore,
+  query: string,
   params: Record<string, string | number>,
 ): Promise<StoreRow[] | "missing" | "unread"> => {
   if (!path) return "missing";
   try {
     if (!(await stat(path)).isFile()) return "unread";
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "ENOENT" ? "missing" : "unread";
+    return isMissing(error) ? "missing" : "unread";
   }
   const module = await loadSqlite();
   if (!module) return "unread";
@@ -143,7 +151,7 @@ const querySqlite = async (
   try {
     db = new module.DatabaseSync(uri, { readOnly: true });
     db.exec(`PRAGMA busy_timeout = ${BUSY_MS}`);
-    rows = db.prepare(store.query).all(params) as StoreRow[];
+    rows = db.prepare(query).all(params) as StoreRow[];
   } catch {
     // Locked, corrupt, not a database, or a schema the query does not fit.
     return "unread";
@@ -183,7 +191,7 @@ const readSqlite = async (
     }
   }
   const rows = await pathOf(store.path(place)).then(
-    (path) => querySqlite(path, store, params),
+    (path) => querySqlite(path, store.query, params),
     () => "unread" as const,
   );
   if (typeof rows !== "string") {

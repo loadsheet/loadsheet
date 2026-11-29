@@ -6,6 +6,7 @@ import type {
   Usage,
   UsageHourCell,
   UsageLimitCell,
+  UsagePullCell,
   UsageSessionCell,
   UsageSkillCell,
   UsageThreadCell,
@@ -33,6 +34,9 @@ const titleKey = (cell: { harness: string; id: string }) => [cell.harness, cell.
 const limitKey = (cell: UsageLimitCell) =>
   [cell.day, cell.harness, String(cell.windowMinutes).padStart(9, "0")].join(SEP);
 
+const pullKey = (cell: UsagePullCell) =>
+  [cell.day, cell.harness, cell.via, cell.project, cell.model].join(SEP);
+
 const SESSION_COUNTS = ["sessions", "compacted", "compactions", "manualCompactions"] as const;
 const TOKEN_COUNTS = [
   "requests",
@@ -57,6 +61,21 @@ const HOUR_COUNTS = ["requests", "turns"] as const;
 const SKILL_COUNTS = ["calls"] as const;
 const THREAD_COUNTS = ["requests", "tokens"] as const;
 const TURN_TONE = ["spoke", "yelled", "shouted", "swore", "thanked"] as const;
+const PULL_COUNTS = [
+  "pulls",
+  "merged",
+  "closed",
+  "open",
+  "stale",
+  "mergeSeconds",
+  "mergedIn1h",
+  "mergedIn1d",
+  "checked",
+  "checkedMerged",
+  "commits",
+  "commitsAfterOpen",
+  "oneShot",
+] as const;
 
 const sorted = <T>(cells: Map<string, T>): T[] =>
   [...cells.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, cell]) => cell);
@@ -114,6 +133,7 @@ export const sumUsage = (
   const limits = new Map<string, UsageLimitCell>();
   const threads = new Map<string, UsageThreadCell>();
   const titles = new Map<string, UsageTitle>();
+  const pulls = new Map<string, UsagePullCell>();
   for (const usage of usages) {
     if (!usage) continue;
     sumInto(sessions, usage.sessions, sessionKey, SESSION_COUNTS, keep, ["spoke", "yelled"]);
@@ -151,13 +171,14 @@ export const sumUsage = (
       if (known) mergeUsageLimit(known, cell);
       else limits.set(id, { ...cell });
     }
+    sumInto(pulls, usage.pulls, pullKey, PULL_COUNTS, keep);
     sumInto(threads, usage.threads, threadKey, THREAD_COUNTS, keep);
     for (const title of usage.titles ?? []) titles.set(titleKey(title), { ...title });
   }
   // A title stays with its thread: one whose cells `keep` dropped goes too.
   const counted = new Set([...threads.values()].map(titleKey));
   for (const key of titles.keys()) if (!counted.has(key)) titles.delete(key);
-  const parts = [sessions, tokens, turns, hours, tools, skills, limits, threads];
+  const parts = [sessions, tokens, turns, hours, tools, skills, limits, threads, pulls];
   if (parts.every((part) => part.size === 0)) return undefined;
   return {
     sessions: sorted(sessions),
@@ -167,6 +188,7 @@ export const sumUsage = (
     ...(tools.size ? { tools: sorted(tools) } : {}),
     ...(skills.size ? { skills: sorted(skills) } : {}),
     ...(limits.size ? { limits: sorted(limits) } : {}),
+    ...(pulls.size ? { pulls: sorted(pulls) } : {}),
     ...(threads.size ? { threads: sorted(threads) } : {}),
     ...(titles.size ? { titles: sorted(titles) } : {}),
   };

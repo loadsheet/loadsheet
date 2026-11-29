@@ -393,7 +393,47 @@ export interface UsageTitle {
   title: string;
 }
 
-/** A machine's or a Report's usage history: sessions, tokens, turns, hours, tools, skills and rate limits as counters, and threads with their titles. */
+/** Additive counters for the pull requests agents opened in one repository, harness, entrypoint, model and day, each counted once, under the agent that first linked it. States are as last known: GitHub's when it was asked, else the app's last copy. */
+export interface UsagePullCell {
+  /** The day the pull requests were opened: GitHub's creation day when it was asked, else the day an agent first linked each one. */
+  day: Day;
+  /** The harness of the agent that first linked them. */
+  harness: string;
+  /** The app the agent ran in, such as `t3-code`. */
+  via: string;
+  /** The repository, `owner/repo`. */
+  project: string;
+  /** The model of the agent that first linked them, as the harness names it. */
+  model: string;
+  /** Pull requests counted. */
+  pulls: number;
+  /** Of those, how many were merged. */
+  merged: number;
+  /** Of those, how many were closed without merging. */
+  closed: number;
+  /** Of those, how many are still open. */
+  open: number;
+  /** Of the open ones, how many were last seen open more than 7 days before the scan, with no answer from GitHub since: their state is likely out of date. */
+  stale: number;
+  /** The summed time from opening to merging of the merged ones, in seconds. */
+  mergeSeconds: number;
+  /** Of the merged ones, how many merged within an hour of opening. */
+  mergedIn1h: number;
+  /** Of the merged ones, how many merged within a day of opening; includes mergedIn1h. */
+  mergedIn1d: number;
+  /** Of the pull requests, how many GitHub answered for: the commit counters cover these only. */
+  checked: number;
+  /** Of the merged ones, how many GitHub answered for: the share of them that is oneShot. */
+  checkedMerged: number;
+  /** Commits in the checked pull requests. */
+  commits: number;
+  /** Of those commits, how many were written after the pull request was opened, by their author date. */
+  commitsAfterOpen: number;
+  /** Of the checked pull requests that were merged, how many got no commit written after they were opened. */
+  oneShot: number;
+}
+
+/** A machine's or a Report's usage history: sessions, tokens, turns, hours, tools, skills, rate limits and pull requests as counters, and threads with their titles. */
 export interface Usage {
   /** Session counters. */
   sessions: UsageSessionCell[];
@@ -413,6 +453,8 @@ export interface Usage {
   threads?: UsageThreadCell[];
   /** The titles of the threads in `threads` that have one; absent when none has. */
   titles?: UsageTitle[];
+  /** Pull requests agents opened; absent when no app read reports them. */
+  pulls?: UsagePullCell[];
 }
 
 /** One machine's counters for a window: what is installed and how it was used, with no text but thread titles. Scans of the same machine merge by summing their counters; Scans of different machines stay separate, and a Report is built from the list. */

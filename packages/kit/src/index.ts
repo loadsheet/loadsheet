@@ -316,6 +316,26 @@ export interface UsageLimitFact {
   readonly reached?: number;
 }
 
+/**
+ * One pull request an agent opened, once, under the agent that first linked it. `day` is the day it
+ * was opened. `mergeSeconds` is its time from opening to merging when it was merged. `stale` marks
+ * an open one whose state was last seen more than 7 days ago. The commit counters are given only
+ * when GitHub answered for it, which makes it `checked`.
+ */
+export interface UsagePullFact {
+  readonly type: "usage-pull";
+  readonly day: Day;
+  readonly via: string;
+  /** The repository, `owner/repo`. */
+  readonly project: string;
+  readonly model: string;
+  readonly state: "open" | "merged" | "closed";
+  readonly stale?: boolean;
+  readonly mergeSeconds?: number;
+  readonly commits?: number;
+  readonly commitsAfterOpen?: number;
+}
+
 /** A tool's name as usage keeps it: letters, digits, `_`, `.`, `:` and `-`, at most 64. */
 const TOOL = /^[A-Za-z0-9_.:-]{1,64}$/u;
 
@@ -350,7 +370,8 @@ export type Fact =
   | UsageToolFact
   | UsageSkillFact
   | UsageLimitFact
-  | UsageTitleFact;
+  | UsageTitleFact
+  | UsagePullFact;
 
 /**
  * One transcript line's bytes, before they are decoded: a view the reader points at each line in
@@ -426,6 +447,7 @@ export type StoreFact = (
   | UsageTurnFact
   | UsageHourFact
   | UsageTitleFact
+  | UsagePullFact
 ) & {
   readonly harness?: string;
 };
