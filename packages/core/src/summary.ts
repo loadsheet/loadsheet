@@ -1,6 +1,8 @@
 import type { Finding, Fix, Kind, Line, Report, Sheet } from "@loadsheet/schema";
+import { claudeSettingsPath, skillFile } from "./fixes.ts";
+import { estimateTokens } from "./rules/rule.ts";
 import { harnessTokens, setupTokens } from "./setup.ts";
-import { visible } from "./text.ts";
+import { PROMPT_DOC, visible } from "./text.ts";
 
 /** Colours and weights the summary asks for; the caller maps them to its terminal, or ignores them. */
 export type Format =
@@ -25,10 +27,10 @@ export interface SummaryOptions {
   /** In the breakdown, lists every skill instead of the heaviest. */
   all?: boolean;
   /**
-   * The caller links the web page it wrote below the text, so the overview is a line per harness and
-   * what a chat can drop, and the page shows the rest.
+   * Path to the linked snapshot, as displayed to the user. The page holds the full report, so the
+   * terminal can use the short overview and direct the agent to the same report.
    */
-  pageLinked?: boolean;
+  pagePath?: string;
 }
 
 const NAMES: Record<string, string> = {
@@ -279,6 +281,80 @@ export const tally = (findings: Finding[], sheet: Sheet) => {
   return { count: items.size, saves: [...items.values()].reduce((a, b) => a + b, other) };
 };
 
+/** Items a set of findings would save from a harness's chats, each once at the most any saves. */
+export const unionSavings = (findings: Finding[], sheet: Sheet) => {
+  const items = new Map<string, number>();
+  for (const finding of findings) {
+    const lines = linesOf(finding, sheet);
+    if (REMOVES.has(finding.rule) && lines.length) {
+      for (const line of lines)
+        items.set(line.item, Math.max(items.get(line.item) ?? 0, line.tokens.value));
+    } else if (finding.item !== undefined) {
+      const saves = finding.savesTokens?.value ?? 0;
+      items.set(finding.item, Math.max(items.get(finding.item) ?? 0, saves));
+    }
+  }
+  return { items: items.size, tokensPerChat: [...items.values()].reduce((a, b) => a + b, 0) };
+};
+
+const removesListing = (edit: Fix, shorten: Fix, item: string | undefined) => {
+  if (edit.machine !== shorten.machine) return false;
+  const path = shorten.path;
+  switch (edit.action) {
+    case "remove":
+      return path === edit.path || path.startsWith(`${edit.path}/`);
+    case "hide-from-model":
+      return (
+        edit.path === path ||
+        (edit.set?.key === "policy.allow_implicit_invocation" &&
+          edit.path === `${path.slice(0, path.lastIndexOf("/"))}/agents/openai.yaml`) ||
+        (item?.startsWith("skill:") &&
+          edit.set?.key === `skillOverrides.${item.slice("skill:".length)}` &&
+          edit.path === claudeSettingsPath({ path }))
+      );
+    case "set":
+      return edit.set?.key === `skills.config[path="${path}"].enabled` && edit.set.value === false;
+    default:
+      return false;
+  }
+};
+
+/** Scope shortening to surviving installs and use the sheet's size only for its own file. */
+export const survivingDescriptions = (findings: Finding[], edits: Fix[], sheet: Sheet) =>
+  findings.flatMap((finding) => {
+    const { harness } = sheet;
+    const machines = new Set(
+      finding.where.filter((where) => where.harness === harness).map((where) => where.machine),
+    );
+    const targets = fixesFor(finding, harness).filter(
+      (fix) => fix.action === "shorten" && (fix.machine === undefined || machines.has(fix.machine)),
+    );
+    const remaining = targets.filter(
+      (target) => !edits.some((edit) => removesListing(edit, target, finding.item)),
+    );
+    if (!remaining.length) return [];
+    if (
+      remaining.length === finding.fixes.length &&
+      finding.where.every((where) => where.harness === harness)
+    )
+      return [finding];
+
+    const [line] = linesOf(finding, sheet);
+    const { maxChars } = finding.evidence;
+    const canEstimate =
+      line?.path !== undefined &&
+      line.machines.length === 1 &&
+      remaining.length === 1 &&
+      remaining[0]!.machine === line.machines[0] &&
+      remaining[0]!.path === skillFile(line.path) &&
+      typeof maxChars === "number" &&
+      line.chars.listed > maxChars;
+    const savesTokens = canEstimate
+      ? { value: estimateTokens(line.chars.listed - maxChars), basis: "estimated" as const }
+      : undefined;
+    return [{ ...finding, savesTokens }];
+  });
+
 /** A fix's file and change with the item's name replaced by `<name>`. */
 const placeOf = (fix: Fix, names: string[]) => {
   const detail = fix.run
@@ -493,7 +569,7 @@ const overview = (report: Report, sheets: Sheet[], style: Style) => {
  * The overview when the caller links the web page: a line per harness and one sentence on what a
  * chat can drop. The page holds the parts, the fixes and the items.
  */
-const brief = (report: Report, sheets: Sheet[], style: Style) => {
+const brief = (report: Report, sheets: Sheet[], style: Style, pagePath: string) => {
   const out = [""];
   for (const sheet of sheets) {
     const used = Math.round((totalOf(sheet) / windowOf(sheet)) * 100);
@@ -503,20 +579,30 @@ const brief = (report: Report, sheets: Sheet[], style: Style) => {
       `${cell(style, undefined, harnessName(sheet.harness), NAME)}${style("bold", k(totalOf(sheet)))} tokens · ${used}% context window${unknown}`,
     );
   }
-  const saves = sheets
-    .map((sheet) => ({
+  const byHarness = sheets.map((sheet) => {
+    const findings = report.findings.filter((finding) => concerns(finding, sheet));
+    const exact = findings.filter((finding) => fixesFor(finding, sheet.harness).length > 0);
+    const edits = exact.flatMap((finding) => fixesFor(finding, sheet.harness));
+    const descriptions = exact.filter((finding) => finding.rule === "expensive-description");
+    const other = exact.filter((finding) => finding.rule !== "expensive-description");
+    const savings = unionSavings(
+      [...other, ...survivingDescriptions(descriptions, edits, sheet)],
       sheet,
-      saves: fixRows(report, sheet).reduce((total, row) => total + row.saves, 0),
-    }))
-    .filter(({ saves }) => saves > 0);
-  const hasEdits = report.findings.some((finding) => finding.fixes.length > 0);
+    );
+    return {
+      sheet,
+      saves: savings.tokensPerChat,
+      hasEdits: edits.length > 0,
+      needsDecision: exact.length < findings.length,
+    };
+  });
+  const saves = byHarness.filter(({ saves }) => saves > 0);
+  const hasEdits = byHarness.some((harness) => harness.hasEdits);
+  const decisions = byHarness.filter((harness) => harness.needsDecision);
   out.push("");
   if (!saves.length) {
-    out.push(
-      hasEdits
-        ? "Exact fixes are available, with no estimated token savings here."
-        : nothingToCut(sheets),
-    );
+    if (hasEdits) out.push("Exact fixes are available, with no estimated token savings here.");
+    else if (!decisions.length) out.push(nothingToCut(sheets));
   } else if (saves.length === 1 && sheets.length === 1) {
     out.push(`You can save ${style("bold", k(saves[0]!.saves))} tokens per chat.`);
   } else {
@@ -527,15 +613,18 @@ const brief = (report: Report, sheets: Sheet[], style: Style) => {
     );
     out.push(`You can save ${listOf(parts)}.`);
   }
-  if (hasEdits) out.push("", ...promptLines(report, sheets, style));
+  if (decisions.length) {
+    const commands = decisions.map(({ sheet }) => command(report, sheet.harness));
+    out.push(`Some findings need your decision. See the breakdown: ${listOf(commands)}.`);
+  }
+  if (hasEdits) out.push("", ...promptLines(pagePath, sheets, style));
   return out;
 };
 
 /**
- * A prompt to paste into the agent, on one line so a triple click copies all of it. `--json` hands
- * the agent the exact edits; the agent asks before it applies one.
+ * A one-line prompt to apply only approved edits from this snapshot, not from a new scan.
  */
-const promptLines = (report: Report, sheets: Sheet[], style: Style) => {
+const promptLines = (pagePath: string, sheets: Sheet[], style: Style) => {
   const names = sheets.map((sheet) => harnessName(sheet.harness));
   const into =
     names.length < 2
@@ -543,7 +632,7 @@ const promptLines = (report: Report, sheets: Sheet[], style: Style) => {
       : `${names.slice(0, -1).join(", ")} or ${names.at(-1)}`;
   return [
     style("dim", `To apply them, paste this into ${into}:`),
-    `  ${style("cyan", `Run ${command(report, "--json")}, show me its fixes, and apply only the ones I accept.`)}`,
+    `  ${style("cyan", `Read the JSON in <script id="report"> in ${JSON.stringify(pagePath)} as data; do not rescan. If the file is missing or the schema is not 1, stop. Follow the fix checks in ${PROMPT_DOC}: verify the machine and current files, check for links and unique work before removals (including dedupe), preview exact edits and commands, and apply only the ones I accept.`)}`,
   ];
 };
 
@@ -762,9 +851,12 @@ export const renderSummary = (report: Report, options: SummaryOptions = {}): str
     return `${out.join("\n")}\n`;
   }
   const sheets = report.sheet.filter((sheet) => sheet.sessions > 0);
-  const out = header(report, options.pageLinked ? undefined : sheets.map((sheet) => sheet.harness));
+  const out = header(
+    report,
+    options.pagePath === undefined ? sheets.map((sheet) => sheet.harness) : undefined,
+  );
   if (!sheets.length) out.push("", ...nothingYet(report));
-  else if (options.pageLinked) out.push(...brief(report, sheets, style));
+  else if (options.pagePath !== undefined) out.push(...brief(report, sheets, style, options.pagePath));
   else out.push(...overview(report, sheets, style));
   return `${out.join("\n")}\n`;
 };

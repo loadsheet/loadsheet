@@ -18,7 +18,7 @@ import { dirFiles, githubFiles, githubUrl, scanMachine } from "@loadsheet/kit/no
 import { parseConfig, resolveConfig, RULES, type Config, type Report } from "@loadsheet/schema";
 import pkg from "../package.json" with { type: "json" };
 import { fleetScans } from "./fleet.ts";
-import { pageBox, writePage } from "./page.ts";
+import { pageBox, tildify, writePage } from "./page.ts";
 import { scanProgress } from "./progress.ts";
 
 const ids = harnesses.map((h) => h.id).join(", ");
@@ -273,11 +273,16 @@ const print = async (report: Report) => {
     return;
   }
   let page: string | undefined;
-  if (!values.full) {
+  if (!values.full && !values["no-cache"]) {
+    const route = usageView
+      ? "/report/usage"
+      : breakdown === undefined
+        ? undefined
+        : `/report?h=${encodeURIComponent(breakdown)}`;
     try {
-      page = await writePage(report, !values["no-cache"]);
-    } catch (error) {
-      process.stderr.write(`Cannot write the report's web page: ${(error as Error).message}\n`);
+      page = await writePage(report, route);
+    } catch {
+      process.stderr.write("Cannot write the report's web page.\n");
     }
   }
   process.stdout.write(
@@ -289,18 +294,13 @@ const print = async (report: Report) => {
             style,
             harness: breakdown,
             all: values.all,
-            pageLinked: page !== undefined,
+            pagePath: page === undefined ? undefined : tildify(page),
           }),
   );
   if (page === undefined) return;
-  const hash = usageView
-    ? "#/report/usage"
-    : breakdown === undefined
-      ? ""
-      : `#/report?h=${encodeURIComponent(breakdown)}`;
   // A link only on a terminal: piped text never holds the file's URL, and with it the home path.
   const link = process.stdout.isTTY === true;
-  process.stdout.write(`\n${pageBox(page, hash, style ?? ((_, text) => text), link)}`);
+  process.stdout.write(`\n${pageBox(page, style ?? ((_, text) => text), link)}`);
 };
 
 /**

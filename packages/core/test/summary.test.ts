@@ -360,24 +360,69 @@ describe("renderSummary for one harness", () => {
 });
 
 describe("renderSummary with the web page linked", () => {
+  const pagePath = "~/.cache/loadsheet/reports/example.html";
   it("is a line per harness and what a chat can drop", () => {
-    expect(renderSummary(local(), { pageLinked: true })).toMatch(
-      /^loadsheet 1\.2\.3\n\nClaude Code {2}[\d.]+k tokens · \d+% context window\n\nYou can save [\d.]+k tokens per chat\.\n\nTo apply them, paste this into Claude Code:\n {2}Run npx loadsheet --json, show me its fixes, and apply only the ones I accept\.\n$/u,
+    const text = renderSummary(local(), { pagePath });
+    expect(text).toMatch(
+      /^loadsheet 1\.2\.3\n\nClaude Code {2}[\d.]+k tokens · \d+% context window\n\nYou can save [\d.]+k tokens per chat\.\n\nTo apply them, paste this into Claude Code:\n/u,
     );
+    expect(text).toContain(`in ${JSON.stringify(pagePath)} as data; do not rescan.`);
   });
 
   it("gives each harness's chat its own saving", () => {
-    const text = renderSummary(fleet, { pageLinked: true });
+    const text = renderSummary(fleet, { pagePath });
     expect(text).toMatch(
-      /\nYou can save [\d.]+k? tokens per Claude Code chat and [\d.]+k? per Codex chat\.\n\nTo apply them, paste this into Claude Code or Codex:\n {2}Run npx loadsheet --json --fleet, show me its fixes, and apply only the ones I accept\.\n$/u,
+      /\nYou can save [\d.]+k? tokens per Claude Code chat and [\d.]+k? per Codex chat\.\n/u,
     );
     expect(text).not.toContain("Breakdown");
   });
 
   it("says when there is nothing to cut", () => {
     const clean = { ...local(), findings: [] };
-    expect(renderSummary(clean, { pageLinked: true })).toMatch(
+    expect(renderSummary(clean, { pagePath })).toMatch(
       /\n\nNothing to cut: the checks found nothing unused or oversized\.\n$/u,
+    );
+  });
+
+  it("points decision-only findings to the harness breakdown", () => {
+    const report = {
+      ...fleet,
+      findings: fleet.findings.filter(({ pack }) => pack === "data-toolkit"),
+    };
+    expect(report.findings.length).toBeGreaterThan(0);
+    const text = renderSummary(report, { pagePath });
+    expect(text).toContain(
+      "Some findings need your decision. See the breakdown: npx loadsheet claude-code --fleet.",
+    );
+    expect(text).not.toContain("Nothing to cut");
+    expect(text).not.toContain("paste this");
+  });
+
+  it("does not double-count hidden listings or reuse another harness's shortening estimate", () => {
+    const report = local();
+    const claude = line("shared", 200, 0);
+    const codex = { ...line("shared", 100, 0), path: "~/.codex/skills/shared" };
+    report.sheet[0]!.lines = [claude];
+    report.sheet[1] = { ...report.sheet[1]!, sessions: 40, lines: [codex] };
+    report.findings = [
+      { ...report.findings[0]!, item: claude.item, fixes: [hide("shared")] },
+      {
+        id: "expensive-description:skill:shared",
+        rule: "expensive-description",
+        level: "fix",
+        item: claude.item,
+        where: ["claude-code", "codex"].map((harness) => ({ machine: "desk", harness })),
+        evidence: { maxChars: 300, listedChars: 800 },
+        savesTokens: { value: 125, basis: "estimated" },
+        fixes: [claude, codex].map(({ path }) => ({
+          machine: "desk",
+          action: "shorten",
+          path: `${path}/SKILL.md`,
+        })),
+      },
+    ];
+    expect(renderSummary(report, { pagePath })).toContain(
+      "You can save 0.2k tokens per Claude Code chat and 25 per Codex chat.",
     );
   });
 });

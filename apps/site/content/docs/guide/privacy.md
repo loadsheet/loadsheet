@@ -26,6 +26,8 @@ These stay out of every Report and Scan:
 
 loadsheet edits none of your files. It writes its scan cache to `~/.cache/loadsheet`, or `$XDG_CACHE_HOME/loadsheet`. The cache holds counters, keyed by a salted hash of each transcript's path, and no transcript text, session id or file name. Its usage counters name the folder each session ran in, as `~/...`. To resume a transcript it keeps a hash of the last message id, never the id. It opens T3 Code's, OpenCode's and Codex's state databases read-only, so no file appears beside them, and reads T3 Code's usage cache file; it caches nothing from them. The session ids it compares with your transcripts, so that no session counts twice, stay in memory. `--no-cache` writes no cache.
 
+The CLI's linked web page is a private HTML snapshot under `reports/` in the cache folder. Unlike the scan cache, it holds the full local Report, including descriptions and usage projects. The CLI keeps the ten newest snapshots; older links expire. `--no-cache`, `--json`, `--scan` and `--full` don't write a snapshot. You can delete the `reports/` folder at any time.
+
 `loadsheet build` writes the web page into the folder you name. See [The report as a web page](/docs/guide/web-page).
 
 ## What leaves your machine

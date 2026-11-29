@@ -39,8 +39,9 @@ export const reportJson = (report: Report): string =>
     .replaceAll("\u2029", String.raw`\u2029`);
 
 /** The page with the Report element before its first script, so the app finds it when it runs. */
-export const injectReport = (html: string, report: Report): string => {
-  const element = `<script type="application/json" id="report">${reportJson(report)}</script>`;
+export const injectReport = (html: string, report: Report, route?: string): string => {
+  const initial = route === undefined ? "" : ` data-route="${encodeURIComponent(route)}"`;
+  const element = `<script type="application/json" id="report"${initial}>${reportJson(report)}</script>`;
   const at = html.search(/<script/iu);
   if (at !== -1) return html.slice(0, at) + element + html.slice(at);
   const end = html.search(/<\/body/iu);

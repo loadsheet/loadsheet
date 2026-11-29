@@ -424,7 +424,9 @@ describe("no canary leaves the machine", () => {
 
   it("the page a text report writes to the cache folder", () => {
     expect(run().status).toBe(0);
-    const page = readFileSync(join(cache, "loadsheet", "report.html"), "utf8");
+    const reports = join(cache, "loadsheet", "reports");
+    const [name] = readdirSync(reports);
+    const page = readFileSync(join(reports, name!), "utf8");
     expect(page).toContain("brew-notes");
     expect(leaks(page)).toEqual([]);
     expect(page).not.toContain(root);
@@ -433,7 +435,7 @@ describe("no canary leaves the machine", () => {
   it("the cache folder's files", async () => {
     // The page holds the Report on the user's own machine, with the skills' descriptions; the scan
     // cache holds none of them.
-    rmSync(join(cache, "loadsheet", "report.html"), { force: true });
+    rmSync(join(cache, "loadsheet", "reports"), { force: true, recursive: true });
     expect(run("--json").status).toBe(0);
     const files = readdirSync(cache, { recursive: true, withFileTypes: true }).filter((entry) =>
       entry.isFile(),
