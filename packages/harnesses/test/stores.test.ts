@@ -422,8 +422,14 @@ const makeT3 = async () => {
   }
   const runRow = db.prepare("INSERT INTO orchestration_v2_projection_runs VALUES (?,?,?,?,?,?)");
   let runs = 0;
-  /** A run of a thread, on the provider and model it was asked of. */
-  const run = (threadId: string, provider: string, requested: string, model: string) => {
+  /** A run of a thread, on the provider and model it was asked of; `started` null is still queued. */
+  const run = (
+    threadId: string,
+    provider: string,
+    requested: string,
+    model: string,
+    started: string | null = requested,
+  ) => {
     runs += 1;
     runRow.run(
       `id-canary-run-${runs}`,
@@ -431,7 +437,12 @@ const makeT3 = async () => {
       runs,
       provider,
       requested,
-      JSON.stringify({ text: SECRET, modelSelection: { instanceId: provider, model } }),
+      JSON.stringify({
+        text: SECRET,
+        requestedAt: requested,
+        startedAt: started,
+        modelSelection: { instanceId: provider, model },
+      }),
     );
   };
   return { db, add, addProviderThread, item, run };
@@ -1374,7 +1385,7 @@ describe("T3 Code's database", () => {
       {
         modelSelection: { model: "claude-later" },
         pullRequests: [
-          // Linked before the thread's first run: that run's model.
+          // Linked before the thread's first run started: no model ran it.
           pr(10, "created", open, "2026-11-18T09:00:00.900Z"),
           pr(11, "created", open),
           // The user pasted their own open pull request into the thread: not one it opened.
@@ -1383,7 +1394,8 @@ describe("T3 Code's database", () => {
           pr(13, "agent", oldOpen),
           // Opened a second before the thread started: taken over.
           pr(14, "agent", open),
-          // T3 saw it merged after GitHub's cached answer said open: merged.
+          // T3 saw it merged after GitHub's cached answer said open: merged, with the commits GitHub
+          // counted while it was open left unchecked.
           pr(15, "agent", {
             state: "merged",
             syncedAt: "2026-11-23T10:00:00.000Z",
@@ -1476,21 +1488,32 @@ describe("T3 Code's database", () => {
     expect(result.usage!.pulls).toEqual([
       {
         ...cell,
+        harness: "claude-code",
+        day: "2026-11-18",
+        model: "unknown",
+        ...blank,
+        ...unchecked,
+        pulls: 1,
+        merged: 0,
+        open: 1,
+      },
+      {
+        ...cell,
         day: "2026-11-18",
         model: "gpt-z",
-        pulls: 6,
+        pulls: 5,
         merged: 2,
         closed: 0,
-        open: 4,
+        open: 3,
         stale: 1,
         mergeSeconds: 1800 + 7200,
         mergedIn1h: 1,
         mergedIn1d: 2,
-        checked: 4,
-        checkedMerged: 2,
-        commits: 4,
+        checked: 3,
+        checkedMerged: 1,
+        commits: 3,
         commitsAfterOpen: 0,
-        oneShot: 2,
+        oneShot: 1,
       },
       ...["gpt-sub", "gpt-v1-start", "unknown"].map((model) => ({
         ...cell,
@@ -1504,6 +1527,144 @@ describe("T3 Code's database", () => {
       })),
     ]);
     expect(findCanary(result, [tmp, SECRET, "id-canary"])).toEqual([]);
+  });
+
+  it("credits neither a queued run nor a resumed import's later run with an earlier link", async () => {
+    const { db, add, run } = await makeT3();
+    const link = (number: number, linkedAt: string) => ({
+      host: "github.com",
+      repository: "acme/app",
+      number,
+      title: SECRET,
+      source: "agent",
+      linkedAt,
+      snapshot: { state: "open", syncedAt: new Date().toISOString(), title: SECRET },
+    });
+    add(
+      "id-canary-queued",
+      "codex",
+      "2026-11-20T09:00:00.000Z",
+      {
+        modelSelection: { model: "gpt-q-later" },
+        pullRequests: [link(31, "2026-11-20T10:00:00.000Z")],
+      },
+      null,
+      [],
+    );
+    run("id-canary-queued", "codex", "2026-11-20T09:00:01.000Z", "gpt-q");
+    // Asked for before the link: one still queued, one that started after it.
+    run("id-canary-queued", "codex", "2026-11-20T09:30:00.000Z", "gpt-queued", null);
+    run(
+      "id-canary-queued",
+      "codex",
+      "2026-11-20T09:40:00.000Z",
+      "gpt-late",
+      "2026-11-20T11:00:00.000Z",
+    );
+    // Imported from T3's first version and resumed after its first link.
+    add(
+      "id-canary-resumed",
+      "codex",
+      "2026-11-21T09:00:00.000Z",
+      {
+        modelSelection: { model: "gpt-resumed" },
+        historyOrigin: "v1_import",
+        pullRequests: [link(41, "2026-11-21T10:00:00.000Z"), link(42, "2026-11-21T13:00:00.000Z")],
+      },
+      null,
+      [],
+    );
+    db.prepare(
+      "INSERT INTO orchestration_events (aggregate_kind, stream_id, event_type, payload_json) VALUES (?,?,?,?)",
+    ).run(
+      "thread",
+      "id-canary-resumed",
+      "thread.created",
+      JSON.stringify({ title: SECRET, modelSelection: { model: "gpt-v1" } }),
+    );
+    run("id-canary-resumed", "codex", "2026-11-21T12:00:00.000Z", "gpt-resumed");
+    db.close();
+
+    const result = await scan([], sessionStores);
+
+    const pull = (day: string, model: string) =>
+      expect.objectContaining({ harness: "codex", day, model, pulls: 1, open: 1 });
+    expect(result.usage!.pulls).toEqual([
+      pull("2026-11-20", "gpt-q"),
+      pull("2026-11-21", "gpt-resumed"),
+      pull("2026-11-21", "gpt-v1"),
+    ]);
+    expect(findCanary(result, [tmp, SECRET, "id-canary"])).toEqual([]);
+  });
+
+  it("leaves unchecked the commits GitHub did not date, or a file --github wrote could not count", async () => {
+    const { db, add } = await makeT3();
+    const now = new Date().toISOString();
+    add(
+      "id-canary-long",
+      "codex",
+      "2026-11-22T09:00:00.000Z",
+      {
+        modelSelection: { model: "gpt-z" },
+        pullRequests: [50, 51, 52, 53].map((number) => ({
+          host: "github.com",
+          repository: "acme/app",
+          number,
+          title: SECRET,
+          source: "agent",
+          linkedAt: "2026-11-22T10:00:00.000Z",
+          snapshot: { state: "open", syncedAt: "2026-11-22T10:00:00.000Z", title: SECRET },
+        })),
+      },
+      null,
+      [],
+    );
+    db.close();
+    const merged = (commits?: number) => ({
+      state: "merged",
+      createdAt: "2026-11-22T09:30:00Z",
+      mergedAt: "2026-11-22T10:30:00Z",
+      ...(commits === undefined ? {} : { commits, after: 0 }),
+      checkedAt: now,
+    });
+    const pulls = {
+      "acme/app#50": merged(3),
+      "acme/app#51": merged(45),
+      "acme/app#52": merged(260),
+      // GitHub answered, but did not date every commit: no counts, which is not none.
+      "acme/app#53": merged(),
+    };
+    /** The cell when the commit counts of `counted` are checked. */
+    const cell = (counted: number[]) => ({
+      via: "t3-code",
+      project: "acme/app",
+      harness: "codex",
+      day: "2026-11-22",
+      model: "gpt-z",
+      pulls: 4,
+      merged: 4,
+      closed: 0,
+      open: 0,
+      stale: 0,
+      mergeSeconds: 4 * 3600,
+      mergedIn1h: 4,
+      mergedIn1d: 4,
+      checked: counted.length,
+      checkedMerged: counted.length,
+      commits: counted.reduce((sum, each) => sum + each, 0),
+      commitsAfterOpen: 0,
+      oneShot: counted.length,
+    });
+    const scanWith = async (complete: object) => {
+      await write(`${home}/.cache/loadsheet/github-pulls.json`, { version: 1, ...complete, pulls });
+      return (await scan([], sessionStores)).usage!.pulls;
+    };
+
+    // Written when --github read the last 40 commits of each pull request.
+    expect(await scanWith({})).toEqual([cell([3])]);
+    // Written when it read the 250 GitHub lists.
+    expect(await scanWith({ complete: true })).toEqual([cell([3, 45])]);
+    expect(await scanWith({ complete: 2 })).toEqual([cell([3, 45, 260])]);
   });
 
   it("lists the GitHub pull requests it counts, for --github to ask about", async () => {

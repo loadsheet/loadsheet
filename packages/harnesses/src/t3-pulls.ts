@@ -1,11 +1,12 @@
 // T3 Code's pull requests (`~/.t3/userdata/statev2.sqlite`): each thread lists the pull requests
 // linked to it in `$.pullRequests`, with T3's last copy of each one's state. A pull request linked
 // from several threads counts once, under the thread that linked it first. Its provider and model
-// are those of that thread's last run requested by the time it was linked, or its first run, as a
-// thread's current model is whatever it was switched to last. A thread with no runs is a provider's
-// subagent, which keeps the model it started with, or one imported from T3's first version, whose
-// model is the one its `thread.created` event in `orchestration_events` names, else unknown. Its
-// state is from the copy synced last.
+// are those of that thread's last run started by the time it was linked, as a thread's current
+// model is whatever it was switched to last, and a run still queued never ran; T3 does not record
+// which run linked it. With none started by then, a thread imported from T3's first version takes
+// the model its `thread.created` event in `orchestration_events` names, as its runs since are
+// later; a thread with no runs, a provider's subagent, keeps the model it started with; any other
+// is unknown. Its state is from the copy synced last.
 //
 // Only the machine's own pull requests count: those whose author is the one most of them name, so
 // a pull request an agent was only pointed at is left out, as is one first linked by hand
@@ -15,11 +16,12 @@
 //
 // `loadsheet usage --github` asks GitHub for the state, dates and commits of each and keeps the
 // answers in `github-pulls.json` in loadsheet's cache folder, which the query reads as `$github`.
-// A pull request GitHub answered for takes its opening time and commits from GitHub, and its state
-// from GitHub or T3, whichever looked last. T3 stops syncing a pull request's state some time after
-// it is linked, so an open one whose last look, by T3 or GitHub, is more than 7 days old is
-// `stale`, as is one neither has looked at, which counts as open. GitHub not finding one is no
-// look: it keeps T3's state and staleness.
+// A pull request GitHub answered for takes its opening time from GitHub, and its state from GitHub
+// or T3, whichever looked last. Its commits are GitHub's unless T3 later saw another state: those
+// were counted before the follow-ups that state may have had. T3 stops syncing a pull request's
+// state some time after it is linked, so an open one whose last look, by T3 or GitHub, is more
+// than 7 days old is `stale`, as is one neither has looked at, which counts as open. GitHub not
+// finding one is no look: it keeps T3's state and staleness.
 //
 // The query picks out the host, repository, number, dates and state with `json_extract`; no title,
 // branch or thread id leaves SQLite.
@@ -37,10 +39,10 @@ export interface GithubPull {
   readonly createdAt: string;
   readonly mergedAt?: string;
   readonly closedAt?: string;
-  /** Commits in the pull request. */
-  readonly commits: number;
+  /** Commits in the pull request; absent, with `after`, when GitHub did not date them all. */
+  readonly commits?: number;
   /** Of those, how many were written after it was opened, by their author date. */
-  readonly after: number;
+  readonly after?: number;
   /** When GitHub was asked, as an ISO 8601 timestamp. */
   readonly checkedAt: string;
 }
@@ -63,14 +65,22 @@ export const githubPullsPath = (place: Place): string =>
 
 const STATES = new Set(["open", "merged", "closed"]);
 
+/**
+ * The most commits a file `loadsheet usage --github` wrote before it dated every commit could
+ * count of one pull request, by its `complete` marker (`readCache` in its `github.ts`): without
+ * one, the last 40; with `complete: true`, the 250 GitHub lists. `complete: 2` counts them all.
+ */
+const capOf = (complete: unknown): number =>
+  complete === 2 ? Infinity : complete === true ? 250 : 40;
+
 /** One row of `$github`. */
 interface GithubRow {
   readonly k: string;
   readonly s: string;
   readonly c: string;
   readonly m: string | null;
-  readonly n: number;
-  readonly a: number;
+  readonly n: number | null;
+  readonly a: number | null;
   /** `checkedAt`, to weigh against T3's `syncedAt`. */
   readonly t: string | null;
 }
@@ -78,28 +88,32 @@ interface GithubRow {
 /**
  * The rows `$github` binds, from `github-pulls.json`; throws on a version it does not know. Only
  * pull requests GitHub found bind: one it did not find tells nothing of its state, so T3's stands,
- * stale or not.
+ * stale or not. One with no commit count, or more commits than its file could count, keeps its
+ * state and dates but binds no commits.
  */
 export const githubRows = (document: unknown): GithubRow[] => {
-  const doc = document as Partial<GithubPulls> | null;
+  const doc = document as (Partial<GithubPulls> & { complete?: unknown }) | null;
   if (doc?.version !== 1 || typeof doc.pulls !== "object" || doc.pulls === null) {
     throw new Error("unknown github-pulls.json");
   }
-  return Object.entries(doc.pulls).flatMap(([key, pull]): GithubRow[] =>
-    pull && !("gone" in pull) && STATES.has(pull.state) && typeof pull.createdAt === "string"
-      ? [
-          {
-            k: key,
-            s: pull.state,
-            c: pull.createdAt,
-            m: pull.mergedAt ?? null,
-            n: count(pull.commits),
-            a: count(pull.after),
-            t: typeof pull.checkedAt === "string" ? pull.checkedAt : null,
-          },
-        ]
-      : [],
-  );
+  const cap = capOf(doc.complete);
+  return Object.entries(doc.pulls).flatMap(([key, pull]): GithubRow[] => {
+    if (!pull || "gone" in pull || !STATES.has(pull.state) || typeof pull.createdAt !== "string") {
+      return [];
+    }
+    const known = typeof pull.commits === "number" && pull.commits <= cap;
+    return [
+      {
+        k: key,
+        s: pull.state,
+        c: pull.createdAt,
+        m: pull.mergedAt ?? null,
+        n: known ? count(pull.commits) : null,
+        a: known ? count(pull.after) : null,
+        t: typeof pull.checkedAt === "string" ? pull.checkedAt : null,
+      },
+    ];
+  });
 };
 
 const FIELD = (name: string, path: string) => `json_extract(pr.value, '$.${path}') AS ${name}`;
@@ -149,24 +163,26 @@ pulls AS (SELECT f.thread, f.provider, f.model, f.origin, f.repo, coalesce(g.c, 
   coalesce(l.state, 'open') AS t3, l.merged AS t3merged, g.s, g.m, g.commits, g.after,
   g.s IS NOT NULL AND (l.synced IS NULL OR julianday(g.checked) >= julianday(l.synced)) AS newer,
   max(coalesce(julianday(l.synced), 0), coalesce(julianday(g.checked), 0)) AS seen,
-  coalesce((SELECT r.run_id FROM orchestration_v2_projection_runs r WHERE r.thread_id = f.thread
-      AND julianday(r.requested_at) <= julianday(f.linked) ORDER BY r.ordinal DESC LIMIT 1),
-    (SELECT r.run_id FROM orchestration_v2_projection_runs r WHERE r.thread_id = f.thread
-      ORDER BY r.ordinal LIMIT 1)) AS run
+  (SELECT r.run_id FROM orchestration_v2_projection_runs r WHERE r.thread_id = f.thread
+    AND julianday(json_extract(r.payload_json, '$.startedAt')) <= julianday(f.linked)
+    ORDER BY julianday(json_extract(r.payload_json, '$.startedAt')) DESC, r.ordinal DESC
+    LIMIT 1) AS run,
+  EXISTS (SELECT 1 FROM orchestration_v2_projection_runs r WHERE r.thread_id = f.thread) AS ran
 FROM first f JOIN latest l ON ${LATEST}
 LEFT JOIN github g ON f.host = 'github.com' AND g.k = f.repo || '#' || f.number
 WHERE ${OWN} AND f.linked >= $since
   AND (g.c IS NULL OR unixepoch(g.c) >= unixepoch(f.started)))
 SELECT coalesce(r.provider, p.provider) AS provider,
   CASE WHEN r.run_id IS NOT NULL THEN json_extract(r.payload_json, '$.modelSelection.model')
-    WHEN p.origin IS NULL THEN p.model
-    ELSE (SELECT json_extract(e.payload_json, '$.modelSelection.model') FROM orchestration_events e
-      WHERE e.aggregate_kind = 'thread' AND e.stream_id = p.thread AND e.event_type = 'thread.created'
-      ORDER BY e.sequence LIMIT 1) END AS model, p.repo, p.opened,
+    WHEN p.origin IS NOT NULL THEN (SELECT json_extract(e.payload_json, '$.modelSelection.model')
+      FROM orchestration_events e WHERE e.aggregate_kind = 'thread' AND e.stream_id = p.thread
+        AND e.event_type = 'thread.created' ORDER BY e.sequence LIMIT 1)
+    WHEN NOT p.ran THEN p.model END AS model, p.repo, p.opened,
   CASE WHEN p.newer THEN p.s ELSE p.t3 END AS state,
   CASE WHEN p.newer THEN p.m ELSE p.t3merged END AS merged,
   CASE WHEN p.newer THEN p.s ELSE p.t3 END = 'open' AND julianday('now') - p.seen > 7 AS stale,
-  p.commits, p.after
+  CASE WHEN p.newer OR p.s = p.t3 THEN p.commits END AS commits,
+  CASE WHEN p.newer OR p.s = p.t3 THEN p.after END AS after
 FROM pulls p LEFT JOIN orchestration_v2_projection_runs r ON r.run_id = p.run`;
 
 /**
