@@ -78,8 +78,11 @@ const days = computed(() => {
 });
 const used = computed(() => rows.value.filter((r) => r.uses).length);
 const never = computed(() => rows.value.filter((r) => r.never).length);
-/** Whether the use columns and chips say anything: the report reads calls and counted some use or some none. */
-const counted = computed(() => measured.value && (used.value > 0 || never.value > 0));
+/**
+  Whether the use columns and chips say anything: some skill has recorded calls, or the report reads every kind of call
+  and some skill had none. A recorded call shows under partial coverage; only "never" needs both.
+*/
+const counted = computed(() => used.value > 0 || never.value > 0);
 
 const mainOf = (r: Row) =>
   mains.value.state === "ok" && r.line.path ? mains.value.mains[r.line.path] : undefined;
@@ -245,6 +248,7 @@ onBeforeUnmount(() => removeEventListener("keydown", slash));
         </div>
         <div v-if="counted" class="fchips" role="group" :aria-label="`Use in ${days} days`">
           <button
+            v-if="used"
             class="fchip"
             type="button"
             :aria-pressed="st.use === 'used'"
@@ -253,6 +257,7 @@ onBeforeUnmount(() => removeEventListener("keydown", slash));
             Used <b>{{ fmt(used) }}</b>
           </button>
           <button
+            v-if="never"
             class="fchip"
             type="button"
             :aria-pressed="st.use === 'never'"

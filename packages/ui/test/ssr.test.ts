@@ -174,10 +174,27 @@ describe("the views on a server", () => {
     expect(html).toContain(">Last used<");
     expect(html).not.toContain("Reading the folder");
 
-    // With no use counted, the use columns leave and it sorts by tokens.
-    const unread = await render("/report/skills", undefined, { ...exampleReport, coverage: [] });
+    // Recorded calls show when the report can't read every kind of call; only "never" needs both.
+    const partial = await render("/report/skills", undefined, { ...exampleReport, coverage: [] });
+    expect(partial).toContain(">Last used<");
+    expect(partial).toContain("Used <b>");
+    expect(partial).not.toContain("Never used");
+
+    // With no use to show, the use columns leave and it sorts by tokens.
+    const unused = {
+      ...exampleReport,
+      coverage: [],
+      sheet: exampleReport.sheet.map((sheet) => ({
+        ...sheet,
+        lines: sheet.lines.map((l) => ({
+          ...l,
+          use: { ...l.use, byModel: 0, byUser: 0, lastUsed: undefined },
+        })),
+      })),
+    };
+    const unread = await render("/report/skills", undefined, unused);
     expect(unread).not.toContain(">Last used<");
-    expect(unread).not.toContain("Never used");
+    expect(unread).not.toContain("Used <b>");
     expect(unread).toMatch(/aria-sort="descending"[^]*?Tokens every session/);
   });
 
