@@ -103,7 +103,18 @@ describe("the inventory-only harnesses", () => {
   });
 
   it("are all found by id, with the two full ones", () => {
-    const ids = ["claude-code", "codex", "grok", "pi", "opencode", "cursor", "gemini", "kiro"];
+    const ids = [
+      "claude-code",
+      "codex",
+      "grok",
+      "copilot",
+      "copilot-chat",
+      "pi",
+      "opencode",
+      "cursor",
+      "gemini",
+      "kiro",
+    ];
     expect(harnesses.map((harness) => harness.id)).toEqual(ids);
     for (const id of ids) expect(findHarness(id)?.id).toBe(id);
     expect(findHarness("claude-code")).toBe(claudeCode);

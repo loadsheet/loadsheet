@@ -41,7 +41,7 @@ npx loadsheet mcp <url | file> [options]        # check an MCP server's tools
 | `-v`, `--version`          | Print the version.                                                                                         |
 | `-h`, `--help`             | Print the help.                                                                                            |
 
-The harness ids are `claude-code`, `codex`, `grok`, `pi`, `opencode`, `cursor`, `gemini` and `kiro`.
+The harness ids are `claude-code`, `codex`, `grok`, `copilot` (the Copilot CLI), `copilot-chat` (Copilot Chat in VS Code), `pi`, `opencode`, `cursor`, `gemini` and `kiro`.
 
 Flags override the config file. `--ignore` adds to the file's list; every other flag replaces the file's value.
 

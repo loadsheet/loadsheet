@@ -1,0 +1,332 @@
+// GitHub Copilot CLI (`copilot`): what is installed for the user, and from its session logs
+// (`copilot-transcripts.ts`) each session's skill listing, skill uses, turns, tools and tokens.
+//
+// Source: the CLI itself (1.0.117): the files appendix of its built-in help (`settings.json`,
+// `config.json`, `mcp-config.json`, `copilot-instructions.md`, `instructions/`, `agents/`,
+// `skills/`, `installed-plugins/`, `session-state/`), its help on skills (personal folders, plugin
+// skills named `<plugin>:<skill>`, the first of a name wins) and on `COPILOT_HOME` and
+// `COPILOT_SKILLS_DIRS`, its bundle (`cli-main.js`: `disabledMcpServers`, `disabledSkills` and
+// `enabledPlugins` in `settings.json`, `installedPlugins` in `config.json`), and a real session's
+// system prompt for how a skill is listed.
+//
+// Left out: the `skillDirectories` setting, `--config-dir` and `--plugin-dir`, which name folders
+// a source list fixed before config is read cannot follow; `COPILOT_CUSTOM_INSTRUCTIONS_DIRS`,
+// whose files are not established; the skills, agents and plugins the CLI bundles; and the
+// GitHub MCP server it adds when signed in, which no file names. Before `COPILOT_HOME` existed the
+// CLI kept these files under `$XDG_CONFIG_HOME/.copilot` and `$XDG_STATE_HOME/.copilot`; it moves
+// them to its home when it starts, so only the home is read.
+import { defineHarness, sha256, type Files, type Place } from "@loadsheet/kit";
+import type { Item, Scope } from "@loadsheet/schema";
+import { copilotTranscripts } from "./copilot-transcripts.ts";
+import {
+  envDir,
+  findSkills,
+  instructionItem,
+  isRecord,
+  jsonMcpItems,
+  keyOf,
+  NO_USAGE,
+  oneByKey,
+  placeOr,
+  plainListedChars,
+  readJsonc,
+  skillItem,
+  trimSlash,
+  type FoundSkill,
+} from "./inventory.ts";
+import { skillsLockPath } from "./managed.ts";
+import { packInventory } from "./pack.ts";
+import { normalPath } from "./path.ts";
+import { readSkillMd } from "./skill-md.ts";
+
+const HARNESS = "copilot";
+
+/** Copilot CLI's home: `COPILOT_HOME`, else `~/.copilot`. */
+export const copilotHome = (place: Place) =>
+  envDir(place, "COPILOT_HOME") ?? `${trimSlash(place.home)}/.copilot`;
+
+/** Where a plugin's manifest may sit, in the order Copilot looks. */
+const MANIFESTS = [
+  "plugin.json",
+  ".plugin/plugin.json",
+  ".github/plugin/plugin.json",
+  ".claude-plugin/plugin.json",
+];
+
+/** The folders `COPILOT_SKILLS_DIRS` names, comma-separated, `~` for home. */
+const envSkillDirs = (place: Place) =>
+  (place.env.COPILOT_SKILLS_DIRS ?? "")
+    .split(",")
+    .map((dir) => dir.trim())
+    .filter(Boolean)
+    .map((dir) => envDir({ ...place, env: { COPILOT_SKILLS_DIRS: dir } }, "COPILOT_SKILLS_DIRS")!);
+
+/**
+ * The entry Copilot lists for a skill in `<available_skills>`, with its newline: name,
+ * description and where it came from, unescaped.
+ */
+export const copilotListedChars = (
+  name: string,
+  description: string | undefined,
+  location: string,
+) =>
+  [
+    "<skill>",
+    `  <name>${name}</name>`,
+    `  <description>${description ?? ""}</description>`,
+    `  <location>${location}</location>`,
+    "</skill>",
+    "",
+  ].join("\n").length;
+
+/** An installed plugin: its name, and its folder as Files keys it. */
+interface Plugin {
+  readonly name: string;
+  readonly dir: string;
+}
+
+/** The plugins `config.json` records as installed and neither it nor `settings.json` turns off. */
+const installedPlugins = (
+  config: Record<string, unknown>,
+  settings: Record<string, unknown>,
+  home: string,
+  place: Place,
+): Plugin[] => {
+  const switches = isRecord(settings.enabledPlugins) ? settings.enabledPlugins : {};
+  const plugins: Plugin[] = [];
+  for (const entry of Array.isArray(config.installedPlugins) ? config.installedPlugins : []) {
+    if (!isRecord(entry) || typeof entry.name !== "string" || !entry.name) continue;
+    const marketplace = typeof entry.marketplace === "string" ? entry.marketplace : "";
+    const id = marketplace ? `${entry.name}@${marketplace}` : entry.name;
+    const enabled = switches[id] ?? switches[entry.name] ?? entry.enabled;
+    if (enabled === false) continue;
+    const root = `${home}/installed-plugins`;
+    const cached =
+      typeof entry.cache_path === "string" ? keyOf(normalPath(entry.cache_path), place) : undefined;
+    const dir =
+      cached !== undefined && cached.startsWith(`${root}/`)
+        ? cached
+        : `${root}/${marketplace || "_direct"}/${entry.name}`;
+    plugins.push({ name: entry.name, dir });
+  }
+  return plugins;
+};
+
+/** The relative folders a manifest's field names, or `fallback`. */
+const manifestDirs = (value: unknown, fallback: string) => {
+  const dirs = (Array.isArray(value) ? value : [value]).filter(
+    (dir): dir is string => typeof dir === "string" && dir.length > 0,
+  );
+  return (dirs.length > 0 ? dirs : [fallback]).map((dir) => normalPath(dir.replace(/^\.\//u, "")));
+};
+
+/**
+ * A custom agent file's name: its frontmatter's, else the file's without `.agent.md`,
+ * `.chatmode.md` or `.md`.
+ */
+const agentName = (file: string, name: string | undefined) =>
+  name ?? file.slice(file.lastIndexOf("/") + 1).replace(/(?:\.agent|\.chatmode)?\.md$/u, "");
+
+/**
+ * The custom agents directly in `dir`: each `.md` file, or each file `pattern` matches, named as
+ * `agentName` says, `<plugin>:` before a plugin's.
+ */
+export const agentItems = async (
+  harness: string,
+  files: Files,
+  dir: string,
+  owner?: { scope: Scope; pack: string },
+  pattern = /\.md$/u,
+): Promise<Item[]> => {
+  const items: Item[] = [];
+  for (const file of files.paths) {
+    const rest = file.startsWith(`${dir}/`) ? file.slice(dir.length + 1) : "";
+    if (!pattern.test(rest) || rest.includes("/") || rest.startsWith(".")) continue;
+    const source = await files.text(file);
+    if (source === undefined) continue;
+    const md = readSkillMd(source);
+    const base = agentName(file, md.name);
+    const name = owner ? `${owner.pack}:${base}` : base;
+    items.push({
+      id: `subagent:${name}`,
+      ref: { kind: "subagent", name },
+      harnesses: [harness],
+      scope: owner?.scope ?? "user",
+      ...(owner ? { pack: owner.pack } : {}),
+      managedBy: owner ? "plugin" : "hand",
+      path: file,
+      digest: await sha256(source),
+      chars: { listed: plainListedChars(name, md.description), body: md.bodyChars },
+      modelInvocable: true,
+      ...(md.description ? { description: md.description } : {}),
+    });
+  }
+  return items;
+};
+
+const machineInventory = async (files: Files, given?: Place): Promise<Item[]> => {
+  const place = placeOr(given);
+  const home = keyOf(copilotHome(place), place);
+  const user = (path: string) => keyOf(`${trimSlash(place.home)}/${path}`, place);
+  const settings = await readJsonc(files, `${home}/settings.json`);
+  const config = await readJsonc(files, `${home}/config.json`);
+  const plugins = installedPlugins(config, settings, home, place);
+  const manifests = new Map<string, Record<string, unknown>>();
+  for (const plugin of plugins) {
+    let manifest: Record<string, unknown> = {};
+    for (const at of MANIFESTS) {
+      const read = await readJsonc(files, `${plugin.dir}/${at}`);
+      if (Object.keys(read).length > 0) {
+        manifest = read;
+        break;
+      }
+    }
+    manifests.set(plugin.name, manifest);
+  }
+  const items: Item[] = [];
+
+  // Skills: personal (Copilot's home, then `~/.agents` unless `COPILOT_HOME` moves the home), then
+  // the plugins', then `COPILOT_SKILLS_DIRS`. The first of a name wins.
+  const found: { skill: FoundSkill; location: string; plugin?: string }[] = [];
+  const personal = [home, ...(place.env.COPILOT_HOME?.trim() ? [] : [user(".agents")])];
+  for (const dir of personal) {
+    for (const skill of await findSkills(files, { dir: `${dir}/skills`, depth: 1 })) {
+      found.push({ skill, location: "user" });
+    }
+  }
+  for (const plugin of plugins) {
+    for (const dir of manifestDirs(manifests.get(plugin.name)?.skills, "skills")) {
+      for (const skill of await findSkills(files, { dir: `${plugin.dir}/${dir}`, depth: 1 })) {
+        const name = `${plugin.name}:${skill.name}`;
+        found.push({ skill: { ...skill, name }, location: "plugin", plugin: plugin.name });
+      }
+    }
+  }
+  for (const dir of envSkillDirs(place)) {
+    for (const skill of await findSkills(files, { dir: keyOf(dir, place), depth: 1 })) {
+      found.push({ skill, location: "user" });
+    }
+  }
+  const disabled = new Set(
+    Array.isArray(settings.disabledSkills)
+      ? settings.disabledSkills.filter((name): name is string => typeof name === "string")
+      : [],
+  );
+  for (const { skill, location, plugin } of oneByKey(found, (entry) => entry.skill.name, "first")) {
+    const off = disabled.has(skill.name) || skill.skill.disableModelInvocation;
+    // A skill without a description is listed with an empty one.
+    const listed = off ? 0 : copilotListedChars(skill.name, skill.skill.description, location);
+    items.push(
+      await skillItem(
+        HARNESS,
+        skill,
+        { listed, modelInvocable: !off },
+        plugin ? { scope: "plugin", pack: plugin } : undefined,
+      ),
+    );
+  }
+
+  // Custom agents: personal, then the plugins'.
+  items.push(...(await agentItems(HARNESS, files, `${home}/agents`)));
+  for (const plugin of plugins) {
+    for (const dir of manifestDirs(manifests.get(plugin.name)?.agents, "agents")) {
+      items.push(
+        ...(await agentItems(HARNESS, files, `${plugin.dir}/${dir}`, {
+          scope: "plugin",
+          pack: plugin.name,
+        })),
+      );
+    }
+  }
+
+  // Personal instructions: `copilot-instructions.md`, and every `*.instructions.md` below `instructions/`.
+  const instructionFiles = [
+    `${home}/copilot-instructions.md`,
+    ...files.paths.filter(
+      (path) => path.startsWith(`${home}/instructions/`) && path.endsWith(".instructions.md"),
+    ),
+  ];
+  for (const path of instructionFiles) {
+    const source = await files.text(path);
+    if (source === undefined) continue;
+    items.push(await instructionItem(HARNESS, { name: path, path, source }));
+  }
+
+  // MCP servers: `mcp-config.json`, then the plugins'; `disabledMcpServers` turns one off, and a
+  // name counts once.
+  const off = new Set(
+    Array.isArray(settings.disabledMcpServers)
+      ? settings.disabledMcpServers.filter((name): name is string => typeof name === "string")
+      : [],
+  );
+  const seen = new Set<string>();
+  const keep = (name: string) => {
+    if (off.has(name) || seen.has(name)) return false;
+    seen.add(name);
+    return true;
+  };
+  const mcpPath = `${home}/mcp-config.json`;
+  items.push(
+    ...(await jsonMcpItems(HARNESS, (await readJsonc(files, mcpPath)).mcpServers, mcpPath, keep)),
+  );
+  for (const plugin of plugins) {
+    const declared = manifests.get(plugin.name)?.mcpServers;
+    const path = `${plugin.dir}/${typeof declared === "string" ? normalPath(declared.replace(/^\.\//u, "")) : ".mcp.json"}`;
+    const servers = isRecord(declared) ? declared : (await readJsonc(files, path)).mcpServers;
+    const owner = { scope: "plugin" as const, pack: plugin.name };
+    items.push(...(await jsonMcpItems(HARNESS, servers, path, keep, owner)));
+  }
+  return items;
+};
+
+/**
+ * GitHub Copilot CLI: what it has installed for the user, and from each session's `events.jsonl`
+ * its skill listing, skill uses and usage.
+ */
+export const copilot = defineHarness({
+  id: HARNESS,
+  signals: {
+    ...NO_USAGE,
+    // The system prompt holds `<available_skills>` as sent, names past its budget included.
+    listing: "exact",
+    // `skill.invoked` says whether the agent or the user invoked a skill.
+    modelUse: "exact",
+    userUse: "exact",
+    // Each model call's `session.usage_record` holds its tokens, model and prompt limit.
+    tokens: "exact",
+    usage: "exact",
+    // A turn runs from a typed prompt to its last model turn; `abort` marks one stopped.
+    turns: "exact",
+    hours: "exact",
+    tools: "exact",
+  },
+  inventory: (files: Files) =>
+    packInventory(files, {
+      harness: HARNESS,
+      description: (skill) => skill.description,
+      listedChars: (name, skill) => copilotListedChars(name, skill.description, "user"),
+    }),
+  machine: {
+    home: copilotHome,
+    sources: (place) => {
+      const home = copilotHome(place);
+      const user = trimSlash(place.home);
+      return [
+        `${home}/skills`,
+        `${home}/agents`,
+        `${home}/instructions`,
+        `${home}/copilot-instructions.md`,
+        `${home}/mcp-config.json`,
+        `${home}/settings.json`,
+        `${home}/config.json`,
+        `${home}/installed-plugins`,
+        ...(place.env.COPILOT_HOME?.trim() ? [] : [`${user}/.agents/skills`]),
+        ...envSkillDirs(place),
+        skillsLockPath(user, place.env),
+      ];
+    },
+    inventory: machineInventory,
+    roots: (place) => [`${copilotHome(place)}/session-state`],
+    transcripts: copilotTranscripts,
+  },
+});

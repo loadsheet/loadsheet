@@ -36,6 +36,8 @@ export const HARNESS_NAMES: Record<string, string> = {
   "claude-code": "Claude Code",
   codex: "Codex",
   grok: "Grok",
+  copilot: "Copilot CLI",
+  "copilot-chat": "Copilot Chat",
   antigravity: "Antigravity",
   opencode: "OpenCode",
 };

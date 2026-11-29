@@ -32,6 +32,8 @@ const NAMES: Record<string, string> = {
   cursor: "Cursor",
   gemini: "Gemini CLI",
   grok: "Grok",
+  copilot: "Copilot CLI",
+  "copilot-chat": "Copilot Chat",
   opencode: "OpenCode",
   antigravity: "Antigravity",
   kiro: "Kiro",
@@ -41,8 +43,16 @@ const NAMES: Record<string, string> = {
 /** A harness's name as people write it. */
 export const harnessName = (harness: string) => NAMES[harness] ?? harness;
 
-/** What a person types after `loadsheet` to name a harness: the part of its id before the dash. */
-const shortId = (harness: string) => harness.split("-")[0]!;
+/**
+ * What a person types after `loadsheet` to name a harness: the part of its id before the dash, or
+ * the whole id when that part is another harness's id (`copilot-chat`, as `copilot` is the CLI's).
+ */
+const shortId = (report: Report, harness: string) => {
+  const short = harness.split("-")[0]!;
+  return short !== harness && report.sheet.some((sheet) => sheet.harness === short)
+    ? harness
+    : short;
+};
 
 /** `npx loadsheet` with arguments, as a command to copy. */
 const command = (report: Report, args: string) =>
@@ -474,7 +484,7 @@ const overview = (report: Report, sheets: Sheet[], style: Style) => {
 
   out.push("");
   const commands = sheets
-    .map((sheet) => style("cyan", command(report, shortId(sheet.harness))))
+    .map((sheet) => style("cyan", command(report, shortId(report, sheet.harness))))
     .join("   ");
   out.push(`${cell(style, "dim", "More detail", NAME + 2)}${commands}`);
   out.push(
@@ -593,7 +603,9 @@ const breakdown = (report: Report, sheet: Sheet, style: Style, all: boolean) => 
     const moreNever = unused.length - unusedShown.length;
     if (moreUsed + moreNever) {
       const text = `+ ${num(moreUsed + moreNever)} more: ${num(moreUsed)} used, ${num(moreNever)} never used`;
-      out.push(`  ${text}   ${style("cyan", command(report, `${shortId(sheet.harness)} --all`))}`);
+      out.push(
+        `  ${text}   ${style("cyan", command(report, `${shortId(report, sheet.harness)} --all`))}`,
+      );
     }
   }
 
