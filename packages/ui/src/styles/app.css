@@ -3085,3 +3085,9 @@
     padding-left: 6px;
   }
 }
+/* On the narrowest phones merged goes too; the title already says what share merged. */
+@media (max-width: 420px) {
+  :where(.loadsheet) .ctable.pt :is(th, td):nth-child(3) {
+    display: none;
+  }
+}
