@@ -1,5 +1,6 @@
 import { NO_REPOSITORY } from "@loadsheet/core";
 import type {
+  Coverage,
   Line,
   Scope,
   Sheet,
@@ -42,6 +43,17 @@ const line = (item: string, calls: number, tokens = 100, scope: Scope = "user"):
 });
 const sheet = (harness: string, lines: Line[]) =>
   ({ harness, sessions: 10, lines }) as unknown as Sheet;
+/** What a harness could tell on one machine: whether its sessions record skill calls, and the days a store filled in. */
+const reading = (harness: string, calls = true, backfill?: [string, string]) =>
+  ({
+    machine: "m",
+    harness,
+    signals: { modelUse: calls ? "exact" : "none" },
+    ...(backfill && {
+      backfill: [{ store: "s", firstDay: backfill[0], lastDay: backfill[1], sessions: 1 }],
+    }),
+  }) as unknown as Coverage;
+const readings = [reading("codex"), reading("claude-code")];
 
 const usage: Usage = {
   sessions: [
@@ -76,7 +88,7 @@ const sheets = [
 
 describe("coverage", () => {
   it("orders project columns by sessions and keeps no repository last", () => {
-    const all = coverage(usage, sheets, null);
+    const all = coverage(usage, sheets, null, readings);
     expect(all.projects.map((p) => [p.id, p.sessions])).toEqual([
       ["o/a", 14],
       ["o/c", 9],
@@ -84,7 +96,9 @@ describe("coverage", () => {
       [NO_REPOSITORY, 2],
     ]);
     // The columns stay when one harness is on view; only its sessions count.
-    expect(coverage(usage, sheets, "claude-code").projects.map((p) => [p.id, p.sessions])).toEqual([
+    expect(
+      coverage(usage, sheets, "claude-code", readings).projects.map((p) => [p.id, p.sessions]),
+    ).toEqual([
       ["o/a", 4],
       ["o/c", 6],
       ["o/b", 0],
@@ -93,7 +107,7 @@ describe("coverage", () => {
   });
 
   it("sorts called skills by spread, then calls", () => {
-    const all = coverage(usage, sheets, null);
+    const all = coverage(usage, sheets, null, readings);
     expect(all.called.map((s) => [s.s, s.projects.length, s.calls])).toEqual([
       ["skill:vue", 3, 9],
       ["skill:nuxt", 2, 7],
@@ -105,7 +119,7 @@ describe("coverage", () => {
   });
 
   it("saves the global copy's tokens in the main sessions of projects that never call it", () => {
-    const all = coverage(usage, sheets, null);
+    const all = coverage(usage, sheets, null, readings);
     const nuxt = all.called.find((s) => s.s === "skill:nuxt")!;
     // Codex's o/b and no-repository sessions at 200; with every harness on view, o/a and o/c call it.
     expect(nuxt.global).toEqual(["claude-code", "codex"]);
@@ -114,20 +128,74 @@ describe("coverage", () => {
     expect(all.narrow.map((s) => s.s)).toEqual(["skill:nuxt"]);
 
     // One harness on view counts only its own calls, so codex's call in o/a no longer covers claude-code there.
-    const claude = coverage(usage, sheets, "claude-code");
+    const claude = coverage(usage, sheets, "claude-code", readings);
     expect(claude.called.map((s) => [s.s, s.saves])).toEqual([["skill:nuxt", 4 * 300]]);
   });
 
   it("does not suggest moving project skills, skills called outside a repository, or wide ones", () => {
-    const all = coverage(usage, sheets, null);
+    const all = coverage(usage, sheets, null, readings);
     const by = new Map(all.called.map((s) => [s.s, s]));
     expect(by.get("skill:local")!.narrow).toBe(false);
     expect(by.get("skill:scratch")!.narrow).toBe(false);
     expect(by.get("skill:vue")!.narrow).toBe(false);
   });
 
+  it("keeps columns with equal sessions in place when a harness filters the calls", () => {
+    const tie: Usage = {
+      sessions: [ran("codex", "o/alpha", 3), ran("claude-code", "o/beta", 3)],
+      tokens: [],
+      skills: [
+        call("codex", "o/alpha", "skill:vue", 4),
+        call("codex", "o/beta", "skill:vue", 1),
+        call("claude-code", "o/beta", "skill:vue", 10),
+      ],
+    };
+    const ids = (h: string | null) => coverage(tie, [], h).projects.map((p) => p.id);
+    expect(ids(null)).toEqual(["o/beta", "o/alpha"]);
+    // Codex alone calls o/alpha more, but the columns keep every harness's order.
+    expect(ids("codex")).toEqual(ids(null));
+  });
+
+  it("does not suggest a move a harness without skill calls could still need", () => {
+    // OpenCode reads the same global folder and records sessions in o/b, but not which skills they called.
+    const shared = { ...line("skill:nuxt", 4, 200), path: "~/.agents/skills/nuxt" };
+    const both = [sheet("codex", [shared]), sheet("opencode", [shared])];
+    const withOpencode = { ...usage, sessions: [...usage.sessions, ran("opencode", "o/b", 9)] };
+    const nuxt = (r: Coverage[]) =>
+      coverage(withOpencode, both, "codex", r).called.find((s) => s.s === "skill:nuxt")!;
+    expect(nuxt([...readings, reading("opencode", false)])).toMatchObject({
+      global: ["codex", "opencode"],
+      narrow: false,
+    });
+    // Nor without a reading at all, as in a report that carries none.
+    expect(nuxt([]).narrow).toBe(false);
+    // Once OpenCode records calls, its sessions in o/b count toward what the move saves.
+    expect(nuxt([...readings, reading("opencode")])).toMatchObject({
+      narrow: true,
+      saves: (5 + 3 + 2 + 9) * 200,
+    });
+  });
+
+  it("does not count days a store without skill calls filled in", () => {
+    const back = [reading("codex", true, ["2026-11-01", "2026-11-20"]), reading("claude-code")];
+    const nuxt = coverage(usage, sheets, null, back).called.find((s) => s.s === "skill:nuxt")!;
+    expect(nuxt.saves).toBe(0);
+    expect(nuxt.narrow).toBe(false);
+  });
+
+  it("never moves Codex's bundled skills, but keeps their calls", () => {
+    const bundled = { ...line("skill:imagegen", 1, 90), path: "~/.codex/skills/.system/imagegen" };
+    const u = { ...usage, skills: [...usage.skills!, call("codex", "o/a", "skill:imagegen", 2)] };
+    const all = coverage(u, [sheet("codex", [bundled])], null, readings);
+    expect(all.called.find((s) => s.s === "skill:imagegen")).toMatchObject({
+      calls: 2,
+      global: [],
+      narrow: false,
+    });
+  });
+
   it("shades cells by the quantiles of every cell's calls", () => {
-    const { level } = coverage(usage, sheets, null);
+    const { level } = coverage(usage, sheets, null, readings);
     expect(level(1)).toBe(32);
     expect(level(7)).toBe(100);
   });
@@ -140,7 +208,7 @@ describe("coverage", () => {
 
 describe("movePrompt", () => {
   it("names the skill, its projects, the window and the harnesses holding the global copy", () => {
-    const nuxt = coverage(usage, sheets, null).called.find((s) => s.s === "skill:nuxt")!;
+    const nuxt = coverage(usage, sheets, null, readings).called.find((s) => s.s === "skill:nuxt")!;
     expect(movePrompt(nuxt, "in the last 30 days", (h) => h.toUpperCase())).toBe(
       "Move my `nuxt` skill from my global skills into o/a and o/c: in the last 30 days only those " +
         "projects called it. Put it in each project's skills folder for CLAUDE-CODE, CODEX, then remove " +

@@ -1,10 +1,9 @@
 <script setup lang="ts">
 import { NO_REPOSITORY } from "@loadsheet/core";
-import type { Sheet, Usage } from "@loadsheet/schema";
+import type { Coverage, Sheet, Usage } from "@loadsheet/schema";
 import { computed, ref, watch } from "vue";
 import { coverage, LEVELS, movePrompt, type CoverageSkill } from "../lib/coverage";
 import { fmt, harnessName, itemName, plural } from "../lib/report";
-import { skillLinks } from "../lib/sunburst";
 import { compareBy, useSort } from "../lib/table";
 import { copied, copy, esc, hideTip, showTip } from "../lib/ui";
 import SortHeader from "./SortHeader.vue";
@@ -19,42 +18,37 @@ import TableBar from "./TableBar.vue";
 const props = defineProps<{
   usage: Usage | undefined;
   sheets: readonly Sheet[];
+  /** The harness the sunburst above has on view, or null for all of them. */
+  harness: string | null;
+  /** The report's coverage rows, which say which harnesses record skill calls. */
+  readings: readonly Coverage[];
   /** The usage's days as a phrase: "in the last 30 days", or "from … to …". */
   span: string;
 }>();
 
 const ROWS = 12;
 const TOP = 5;
-const SLOTS = ["claude-code", "codex", "grok", "antigravity", "gemini", "cursor"];
-const slot = (h: string) => {
-  const i = SLOTS.indexOf(h);
-  return i >= 0 ? i : [...h].reduce((n, c) => n + c.charCodeAt(0), 0) % SLOTS.length;
-};
-const hc = (h: string) => `var(--hc-${slot(h)})`;
 
 type Filter = "called" | "narrow";
 /** `n` is the calls, or what a move saves while the narrow ones are on view. */
 type Col = "n" | "projects" | "tokens";
-const hf = ref<string | null>(null);
 const filter = ref<Filter>("called");
 const pick = ref<string | null>(null);
 const col = ref<string | null>(null);
 const more = ref(false);
 const moreMoves = ref(false);
 
-const harnesses = computed(() => {
-  const calls = new Map<string, number>();
-  for (const l of skillLinks(props.usage)) calls.set(l.h, (calls.get(l.h) ?? 0) + l.n);
-  return [...calls].sort((a, b) => b[1] - a[1]).map(([id, n]) => ({ id, n }));
-});
-const cov = computed(() => coverage(props.usage, props.sheets, hf.value));
+const cov = computed(() => coverage(props.usage, props.sheets, props.harness, props.readings));
 const shade = (n: number) => ({ "--m": `${cov.value.level(n)}%` });
 const { sort, by } = useSort<Col>("projects");
 
-watch(hf, () => {
-  pick.value = null;
-  more.value = moreMoves.value = false;
-});
+watch(
+  () => props.harness,
+  () => {
+    pick.value = null;
+    more.value = moreMoves.value = false;
+  },
+);
 function setFilter(f: Filter) {
   filter.value = f;
   pick.value = null;
@@ -64,6 +58,17 @@ function setFilter(f: Filter) {
 
 const label = (p: string) => (p === NO_REPOSITORY ? p : p.split("/").pop()!);
 const np = computed(() => cov.value.projects.length);
+/**
+  The rotated labels lean right, about 4.5 characters per column at 55°: the header grows to fit the longest, and the
+  last column takes the room the furthest-reaching one needs past it, so none hides under the Calls column.
+*/
+const labels = computed(() => {
+  const len = cov.value.projects.map((p) => label(p.id).length);
+  return {
+    "--lh": Math.max(0, ...len),
+    "--lw": Math.max(0, ...len.map((n, i) => n - 4.5 * (len.length - 1 - i))),
+  };
+});
 const value = (row: CoverageSkill, col: Col) =>
   col === "n"
     ? filter.value === "narrow"
@@ -125,19 +130,6 @@ const chev = "M2.5 4.5 6 8l3.5-3.5";
       everywhere else.
     </p>
     <div class="cv-ctl">
-      <div v-if="harnesses.length > 1" class="fchips" role="group" aria-label="Harness">
-        <button
-          v-for="h in harnesses"
-          :key="h.id"
-          type="button"
-          class="fchip"
-          :aria-pressed="hf === h.id"
-          @click="hf = hf === h.id ? null : h.id"
-        >
-          <i :style="{ background: hc(h.id) }" />{{ harnessName(h.id)
-          }}<b class="num">{{ fmt(h.n) }}</b>
-        </button>
-      </div>
       <div class="fchips" role="group" aria-label="Skills">
         <button
           type="button"
@@ -159,7 +151,12 @@ const chev = "M2.5 4.5 6 8l3.5-3.5";
     </div>
 
     <p class="cv-read" role="status">
-      <template v-if="picked">
+      <template v-if="picked && column">
+        <span class="mono">{{ itemName(picked.s) }}</span> in
+        <span class="mono">{{ column.id }}</span> ·
+        <b class="num">{{ plural(cov.cell(picked.s, column.id)?.n ?? 0, "call") }}</b>
+      </template>
+      <template v-else-if="picked">
         <span class="mono">{{ itemName(picked.s) }}</span> · called in
         <b>{{ picked.projects.length }}</b> of {{ np }} projects ·
         <b class="num">{{ plural(picked.calls, "call") }}</b>
@@ -167,7 +164,7 @@ const chev = "M2.5 4.5 6 8l3.5-3.5";
           · <span class="num">{{ fmt(picked.tokens) }}</span> tokens a session</template
         >
         <span v-if="picked.narrow" class="go">
-          · moving it into {{ picked.projects.length === 1 ? "that project" : "those two" }} saves
+          · moving it into {{ picked.reach.length === 1 ? "that project" : "those two" }} saves
           {{ fmt(picked.saves) }} tokens</span
         >
       </template>
@@ -180,18 +177,19 @@ const chev = "M2.5 4.5 6 8l3.5-3.5";
         <b>{{ cov.narrow.length }}</b> skills load in every project but are called in one or two ·
         moving them saves <b class="num">{{ fmt(narrowSaves) }}</b> tokens {{ span }}
       </template>
-      <template v-else>
-        <b>{{ cov.called.length }}</b> skills called across <b>{{ np }}</b> projects ·
-        <b>{{ cov.narrow.length }}</b> of them in only one or two
-      </template>
     </p>
 
     <div class="cv-gw">
-      <table class="ctable cv-g">
+      <table class="ctable cv-g" :style="labels">
         <thead>
           <tr>
             <th class="cv-hn">Skill</th>
-            <th v-for="p in cov.projects" :key="p.id" class="cv-hd">
+            <th
+              v-for="(p, i) in cov.projects"
+              :key="p.id"
+              class="cv-hd"
+              :class="{ 'cv-end': i === np - 1 }"
+            >
               <button
                 type="button"
                 :class="{ dim: dimCol(p.id) }"
@@ -240,7 +238,9 @@ const chev = "M2.5 4.5 6 8l3.5-3.5";
                   dim: dimRow(row.s) || dimCol(p.id),
                 }"
                 :style="cov.cell(row.s, p.id) ? shade(cov.cell(row.s, p.id)!.n) : undefined"
-              />
+              /><span class="sr"
+                >{{ p.id }}: {{ plural(cov.cell(row.s, p.id)?.n ?? 0, "call") }}</span
+              >
             </td>
             <td class="r cv-v cv-k3" :class="{ dim: dimRow(row.s), go: filter === 'narrow' }">
               <TableBar :value="value(row, 'n')" :max="maxOf('n')" :label="fmt(value(row, 'n'))" />
@@ -307,7 +307,7 @@ const chev = "M2.5 4.5 6 8l3.5-3.5";
             <tr v-for="row in moves" :key="row.s">
               <td class="mono">{{ itemName(row.s) }}</td>
               <td>
-                <span v-for="[p, n] in row.projects" :key="p" class="cv-pch mono"
+                <span v-for="[p, n] in row.reach" :key="p" class="cv-pch mono"
                   >{{ label(p) }}<span class="num muted">{{ fmt(n) }}</span></span
                 >
               </td>
@@ -321,7 +321,8 @@ const chev = "M2.5 4.5 6 8l3.5-3.5";
                   :class="{ ok: copied.key === promptKey(row.s) }"
                   @click="copyPrompt(row)"
                 >
-                  {{ copied.key === promptKey(row.s) ? "Copied" : "Copy prompt" }}
+                  <template v-if="copied.key === promptKey(row.s)">Copied</template
+                  ><span v-else>Copy<span class="cv-pw"> prompt</span></span>
                 </button>
               </td>
             </tr>

@@ -2707,6 +2707,10 @@
 :where(.loadsheet) .cv .go {
   color: var(--acc);
 }
+/* Positioned, so the screen-reader text in the cells scrolls and clips with them instead of widening the page. */
+:where(.loadsheet) :is(.cv-gw, .cv .ccard) {
+  position: relative;
+}
 :where(.loadsheet) .cv-gw {
   max-width: 100%;
   overflow-x: auto;
@@ -2734,8 +2738,14 @@
   position: relative;
   width: var(--cv-cell);
   min-width: var(--cv-cell);
-  height: 104px;
+  height: max(104px, calc((var(--lh) * 1ch + 8px) * 0.82 + 16px));
+  /* The label's font, so 1ch above is one of its characters. */
+  font: 12px var(--font-mono);
   pointer-events: none;
+}
+/* A label of --lw characters leans past the last cell by cos 55° of its width and sin 55° of its height. */
+:where(.loadsheet) .cv-hd.cv-end {
+  padding-right: calc((var(--lw) * 1ch + 8px) * 0.574 + 16px - var(--cv-cell) / 2);
 }
 :where(.loadsheet) .cv-hd button {
   position: absolute;
@@ -2746,7 +2756,7 @@
   border-radius: 4px;
   background: none;
   color: var(--muted-foreground);
-  font: 12px var(--font-mono);
+  font: inherit;
   white-space: nowrap;
   cursor: pointer;
   pointer-events: auto;
@@ -2801,6 +2811,7 @@
 }
 :where(.loadsheet) .cv-x i {
   display: block;
+  width: var(--cv-cell);
   height: var(--cv-cell);
   border-radius: var(--r-b);
   background: var(--muted);
@@ -2912,11 +2923,11 @@
     font-size: 11.5px;
   }
   :where(.loadsheet) .cv-hd {
-    height: 84px;
+    height: max(84px, calc((var(--lh) * 1ch + 8px) * 0.82 + 16px));
+    font-size: 11px;
   }
   :where(.loadsheet) .cv-hd button {
     left: calc(var(--cv-cell) / 2 - 5px);
-    font-size: 11px;
   }
   :where(.loadsheet) .cv-g :is(th.cv-hn, .cv-v) {
     font-size: 11.5px;
@@ -2927,9 +2938,41 @@
   :where(.loadsheet) .cvt .hide {
     display: none;
   }
+  :where(.loadsheet) .cvt :is(th, td) {
+    padding-inline: 6px;
+  }
+  /* Four columns in a phone's width: names wrap at any character, but a skill keeps a few to a line. */
   :where(.loadsheet) .cvt td.mono {
+    min-width: 8ch;
     white-space: normal;
     overflow-wrap: anywhere;
+  }
+  :where(.loadsheet) .cvt td:nth-child(2) {
+    min-width: 13ch;
+  }
+  :where(.loadsheet) .cv-pch {
+    display: inline-block;
+    height: auto;
+    padding-block: 2px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  :where(.loadsheet) .cv-pch .num {
+    margin-left: 6px;
+  }
+  :where(.loadsheet) .cvt .cv-pw {
+    display: none;
+  }
+}
+/* The context table's phone rules hide columns by position; the grid keeps every project and the moves keep Copy prompt. */
+@media (max-width: 640px) {
+  :where(.loadsheet) .ctable.cv-g :is(th, td):nth-child(3) {
+    display: table-cell;
+  }
+}
+@media (max-width: 560px) {
+  :where(.loadsheet) .ctable:is(.cv-g, .cvt) :is(th, td):nth-child(5) {
+    display: table-cell;
   }
 }
 @media (prefers-reduced-motion: reduce) {

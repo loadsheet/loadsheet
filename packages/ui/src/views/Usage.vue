@@ -94,6 +94,8 @@ const head = computed(() => {
 });
 
 /** The usage's days as a phrase for the move prompts: "in the last 30 days", or "from … to …". */
+/** The Skill calls tab's harness, set by the sunburst's chips and followed by the grid under it. */
+const harness = ref<string | null>(null);
 const span = computed(() => {
   const days = report.value.config.usageWindow;
   if (days !== undefined) return `in the last ${plural(days, "day")}`;
@@ -327,8 +329,14 @@ const threadsRest = computed(() => {
           </div>
         </TabsPanel>
         <TabsPanel v-if="skillCalls" value="skills">
-          <SkillSunburst :usage="report.usage" :sheets="report.sheet" />
-          <SkillCoverage :usage="report.usage" :sheets="report.sheet" :span="span" />
+          <SkillSunburst v-model:harness="harness" :usage="report.usage" :sheets="report.sheet" />
+          <SkillCoverage
+            :usage="report.usage"
+            :sheets="report.sheet"
+            :harness="harness"
+            :readings="report.coverage"
+            :span="span"
+          />
         </TabsPanel>
       </component>
     </template>
