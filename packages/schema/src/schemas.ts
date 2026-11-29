@@ -1013,6 +1013,12 @@ const FixSchema = v.pipe(
         "The machine to change; absent in pack mode, where the change goes to the pack's source.",
       ),
     ),
+    harnesses: v.optional(
+      describe(
+        v.array(v.pipe(v.string(), v.minLength(1))),
+        "Harnesses this edit applies to, when recorded per edit rather than only on the finding.",
+      ),
+    ),
     action: describe(
       v.picklist(["remove", "hide-from-model", "shorten", "dedupe", "set"]),
       "What to do.",

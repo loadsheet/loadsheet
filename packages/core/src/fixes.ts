@@ -320,15 +320,20 @@ export const dedupeFixes = (sheet: RuleSheet, installs: Install[], unfiltered: U
   );
 };
 
-/** Shortens the file that holds a skill's description, for each of these installs. */
-export const shortenFixes = (installs: Install[]): Fix[] =>
-  uniqueFixes(
-    installs.map(({ machine, item }) => ({
-      machine,
-      action: "shorten",
-      path: skillFile(item.path),
-    })),
-  );
+/** Shortens each installed skill file once, retaining the harnesses that need the edit. */
+export const shortenFixes = (groups: { sheet: RuleSheet; installs: Install[] }[]): Fix[] => {
+  const fixes = new Map<string, Fix & { harnesses: string[] }>();
+  for (const { sheet, installs } of groups) {
+    for (const { machine, item } of installs) {
+      const path = skillFile(item.path);
+      const key = JSON.stringify([machine, path]);
+      const fix = fixes.get(key);
+      if (!fix) fixes.set(key, { machine, action: "shorten", path, harnesses: [sheet.harness] });
+      else if (!fix.harnesses.includes(sheet.harness)) fix.harnesses.push(sheet.harness);
+    }
+  }
+  return [...fixes.values()];
+};
 
 /** Whether every install of a line lists it bare by the user's own setting. */
 export const bareByChoice = (sheet: RuleSheet, line: Line) => {

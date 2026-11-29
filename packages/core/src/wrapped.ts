@@ -487,7 +487,7 @@ const survivingDescriptions = (findings: Finding[], edits: Fix[], harness: strin
       (target) => !edits.some((edit) => removesListing(edit, target, finding.item)),
     );
     if (!remaining.length) return [];
-    return remaining.length === targets.length
+    return remaining.length === finding.fixes.length
       ? [finding]
       : [{ ...finding, savesTokens: undefined }];
   });

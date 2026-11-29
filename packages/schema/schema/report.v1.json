@@ -860,6 +860,14 @@
                   "minLength": 1,
                   "description": "The machine to change; absent in pack mode, where the change goes to the pack's source."
                 },
+                "harnesses": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "description": "Harnesses this edit applies to, when recorded per edit rather than only on the finding."
+                },
                 "action": {
                   "enum": ["remove", "hide-from-model", "shorten", "dedupe", "set"],
                   "type": "string",

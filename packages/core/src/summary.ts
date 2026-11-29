@@ -74,6 +74,7 @@ const ownerOf = (path: string) => {
 
 export const fixesFor = (finding: Finding, harness: string) =>
   finding.fixes.filter((fix) => {
+    if (fix.harnesses !== undefined) return fix.harnesses.includes(harness);
     const owner = ownerOf(fix.path);
     return owner === undefined || owner === harness;
   });

@@ -1,5 +1,5 @@
 import type { Finding, Id } from "@loadsheet/schema";
-import { bareEntry, installsOf, shortenFixes, uniqueFixes } from "../fixes.ts";
+import { bareEntry, installsOf, shortenFixes } from "../fixes.ts";
 import { defineRule, estimateTokens, sum, type Hit, type Install } from "./rule.ts";
 
 const usesOf = (hits: Hit[]) => sum(hits, ({ line }) => line.use.byModel + line.use.byUser);
@@ -78,7 +78,7 @@ export const expensiveDescription = defineRule({
         finding.evidence.sessions = sum(group, ({ line }) => line.exposure.sessions);
         finding.evidence.uses = usesOf(group);
         finding.evidence.tokensPerUse = tokensPerUse(group);
-        finding.fixes = uniqueFixes(group.flatMap(({ installs }) => shortenFixes(installs)));
+        finding.fixes = shortenFixes(group);
       }
       found.push({ finding, cost: mode === "pack" ? 0 : tokensPerUse(group) });
     }

@@ -562,6 +562,8 @@ export interface Sheet {
 export interface Fix {
   /** The machine to change; absent in pack mode, where the change goes to the pack's source. */
   machine?: string;
+  /** Harnesses this edit applies to, when recorded per edit rather than only on the finding. */
+  harnesses?: string[];
   /** What to do. */
   action: "remove" | "hide-from-model" | "shorten" | "dedupe" | "set";
   /** The file or folder to change, relative to the home directory or the project. */
