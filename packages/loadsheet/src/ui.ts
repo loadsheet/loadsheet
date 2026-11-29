@@ -1,5 +1,5 @@
-// `loadsheet build` and `loadsheet --ui`: the Report the default command prints, put into the web
-// UI's page, written to a folder or served from memory on 127.0.0.1.
+// `loadsheet build`, `loadsheet --ui` and `loadsheet wrapped`: the Report the default command prints, put
+// into the web UI's page, written to a folder or served from memory on 127.0.0.1.
 import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, readdirSync, readFileSync, rmdirSync, rmSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -15,6 +15,8 @@ export const MARKER = ".loadsheet-build";
 const usage = `Usage: loadsheet build [--out <dir>] [options]  Write the report as a web page to <dir>
                                                 (default ./loadsheet-report)
        loadsheet --ui [--port <n>] [options]     Serve the report as a web page on 127.0.0.1
+       loadsheet wrapped [--port <n>] [options]  Serve it open at Wrapped: your last days with
+                                                your agents, as a story
 
 The options are the default command's (\`loadsheet --help\`); the Report is the one it prints.
 build writes only into a folder that is missing, empty or one it wrote before.
@@ -58,10 +60,11 @@ const distFiles = (dir: string): string[] =>
  */
 const parse = (argv: string[]) => {
   const build = argv[0] === "build";
-  const rest = build ? argv.slice(1) : argv;
+  const wrapped = argv[0] === "wrapped";
+  const rest = build || wrapped ? argv.slice(1) : argv;
   let out: string | undefined;
   let port: string | undefined;
-  let ui = false;
+  let ui = wrapped;
   let help = false;
   let version = false;
   let scan = false;
@@ -93,7 +96,7 @@ const parse = (argv: string[]) => {
     else if (arg === "--json") continue;
     else forward.push(arg);
   }
-  return { build, ui, out, port, help, version, scan, forward };
+  return { build, wrapped, ui, out, port, help, version, scan, forward };
 };
 
 /** The Report the default command prints for these flags, or its exit code when it fails. */
@@ -247,7 +250,7 @@ const TYPES: Record<string, string> = {
 };
 
 /** Serves the page and the UI's files from memory on 127.0.0.1 until the process is stopped. */
-const serve = (web: string, html: string, port: number) => {
+const serve = (web: string, html: string, port: number, hash = "") => {
   // Only these paths are served, so no request reaches a file outside the UI's folder.
   const files = new Map<string, Buffer>(
     distFiles(web).map((file) => [
@@ -295,7 +298,9 @@ const serve = (web: string, html: string, port: number) => {
   );
   server.listen(port, "127.0.0.1", () => {
     const { port: bound } = server.address() as { port: number };
-    process.stdout.write(`Serving the report at http://127.0.0.1:${bound}/ (Ctrl+C stops it)\n`);
+    process.stdout.write(
+      `Serving ${hash ? "your Wrapped" : "the report"} at http://127.0.0.1:${bound}/${hash} (Ctrl+C stops it)\n`,
+    );
   });
   const stop = () => {
     server.close();
@@ -306,7 +311,7 @@ const serve = (web: string, html: string, port: number) => {
 };
 
 export async function run(argv: string[]): Promise<void> {
-  const { build, ui, out, port, help, version, scan, forward } = parse(argv);
+  const { build, wrapped, ui, out, port, help, version, scan, forward } = parse(argv);
   // The version before the help, as the default command answers both.
   if (version) {
     process.stdout.write(`${pkg.version}\n`);
@@ -318,7 +323,7 @@ export async function run(argv: string[]): Promise<void> {
   }
   if (build && ui) fail(`build writes the page and --ui serves it; pick one\n\n${usage}`);
   if (!build && out !== undefined) fail(`--out is for loadsheet build\n\n${usage}`);
-  if (!ui && port !== undefined) fail(`--port is for loadsheet --ui\n\n${usage}`);
+  if (!ui && port !== undefined) fail(`--port is for loadsheet --ui and wrapped\n\n${usage}`);
   if (scan) fail(`--scan prints a Scan, not a Report to show\n\n${usage}`);
   const portNumber = port === undefined ? 0 : Number(port);
   if (port !== undefined && (!/^\d+$/u.test(port) || portNumber < 1 || portNumber > 65_535))
@@ -338,6 +343,6 @@ export async function run(argv: string[]): Promise<void> {
     await writeBuild(resolve(dir), web, html);
     process.stdout.write(`Wrote the report to ${join(dir, "index.html")}\n`);
   } else {
-    serve(web, html, portNumber);
+    serve(web, html, portNumber, wrapped ? "#/wrapped" : "");
   }
 }

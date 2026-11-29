@@ -390,13 +390,13 @@ const get = (port: number, path: string, host = `127.0.0.1:${port}`) =>
   });
 
 /** Starts `loadsheet --ui` and resolves with its port once it prints the URL. */
-const startUi = (args: string[], cwd: string) => {
-  const child = spawn(process.execPath, [cli, "--ui", ...args], {
+const startUi = (args: string[], cwd: string, word = "--ui") => {
+  const child = spawn(process.execPath, [cli, word, ...args], {
     cwd,
     env: { ...env, LOADSHEET_WEB_DIR: stub },
   });
+  let out = "";
   const port = new Promise<number>((done, failed) => {
-    let out = "";
     child.stdout.on("data", (chunk: Buffer) => {
       out += chunk.toString();
       const match = /http:\/\/127\.0\.0\.1:(\d+)\//u.exec(out);
@@ -405,7 +405,7 @@ const startUi = (args: string[], cwd: string) => {
     child.on("exit", (code) => failed(new Error(`exited ${code}`)));
   });
   const exited = new Promise<number | null>((done) => child.on("exit", (code) => done(code)));
-  return { child, port, exited };
+  return { child, port, exited, output: () => out };
 };
 
 describe("loadsheet --ui", () => {
@@ -457,6 +457,15 @@ describe("loadsheet --ui", () => {
     child.kill("SIGINT");
     expect(await exited).toBe(0);
     expect(readdirSync(cwd)).toEqual([]);
+  });
+
+  it("wrapped serves the same page and prints its #/wrapped address", async () => {
+    const { child, port, exited, output } = startUi([join(root, "pack")], root, "wrapped");
+    const bound = await port;
+    expect(output()).toContain(`Serving your Wrapped at http://127.0.0.1:${bound}/#/wrapped`);
+    expect(reportIn((await get(bound, "/")).body).report.source).toBe("pack");
+    child.kill("SIGINT");
+    expect(await exited).toBe(0);
   });
 
   it("--port serves on the port given", async () => {

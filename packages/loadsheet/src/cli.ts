@@ -9,6 +9,6 @@ const options = argv.includes("--") ? argv.slice(0, argv.indexOf("--")) : argv;
 if (first === "fleet")
   await import("@loadsheet/fleet").then(({ run }) => run(rest, "loadsheet fleet"));
 else if (first === "mcp") await import("./mcp.ts").then(({ run }) => run(rest));
-else if (first === "build" || options.includes("--ui"))
+else if (first === "build" || first === "wrapped" || options.includes("--ui"))
   await import("./ui.ts").then(({ run }) => run(argv));
 else await import("./main.ts");
