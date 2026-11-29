@@ -1,0 +1,353 @@
+<script setup lang="ts">
+import { NO_REPOSITORY } from "@loadsheet/core";
+import type { Sheet, Usage } from "@loadsheet/schema";
+import { computed, ref, watch } from "vue";
+import { coverage, LEVELS, movePrompt, type CoverageSkill } from "../lib/coverage";
+import { fmt, harnessName, itemName, plural } from "../lib/report";
+import { skillLinks } from "../lib/sunburst";
+import { compareBy, useSort } from "../lib/table";
+import { copied, copy, esc, hideTip, showTip } from "../lib/ui";
+import SortHeader from "./SortHeader.vue";
+import TableBar from "./TableBar.vue";
+
+/**
+  Which projects call which skill: one row per skill, one column per project, a cell shaded by its calls. A skill
+  called in one or two repositories still loads in every other project's sessions, so the list under the grid
+  says what moving each one into its projects saves, with a prompt to do it. The skills table above it already lists
+  the never-called ones.
+*/
+const props = defineProps<{
+  usage: Usage | undefined;
+  sheets: readonly Sheet[];
+  /** The usage's days as a phrase: "in the last 30 days", or "from … to …". */
+  span: string;
+}>();
+
+const ROWS = 12;
+const TOP = 5;
+const SLOTS = ["claude-code", "codex", "grok", "antigravity", "gemini", "cursor"];
+const slot = (h: string) => {
+  const i = SLOTS.indexOf(h);
+  return i >= 0 ? i : [...h].reduce((n, c) => n + c.charCodeAt(0), 0) % SLOTS.length;
+};
+const hc = (h: string) => `var(--hc-${slot(h)})`;
+
+type Filter = "called" | "narrow";
+/** `n` is the calls, or what a move saves while the narrow ones are on view. */
+type Col = "n" | "projects" | "tokens";
+const hf = ref<string | null>(null);
+const filter = ref<Filter>("called");
+const pick = ref<string | null>(null);
+const col = ref<string | null>(null);
+const more = ref(false);
+const moreMoves = ref(false);
+
+const harnesses = computed(() => {
+  const calls = new Map<string, number>();
+  for (const l of skillLinks(props.usage)) calls.set(l.h, (calls.get(l.h) ?? 0) + l.n);
+  return [...calls].sort((a, b) => b[1] - a[1]).map(([id, n]) => ({ id, n }));
+});
+const cov = computed(() => coverage(props.usage, props.sheets, hf.value));
+const shade = (n: number) => ({ "--m": `${cov.value.level(n)}%` });
+const { sort, by } = useSort<Col>("projects");
+
+watch(hf, () => {
+  pick.value = null;
+  more.value = moreMoves.value = false;
+});
+function setFilter(f: Filter) {
+  filter.value = f;
+  pick.value = null;
+  more.value = false;
+  Object.assign(sort, { key: f === "narrow" ? "n" : "projects", dir: "desc" });
+}
+
+const label = (p: string) => (p === NO_REPOSITORY ? p : p.split("/").pop()!);
+const np = computed(() => cov.value.projects.length);
+const value = (row: CoverageSkill, col: Col) =>
+  col === "n"
+    ? filter.value === "narrow"
+      ? row.saves
+      : row.calls
+    : col === "projects"
+      ? row.projects.length
+      : (row.tokens ?? 0);
+const rows = computed(() =>
+  (filter.value === "narrow" ? cov.value.narrow : cov.value.called)
+    .slice()
+    .sort(compareBy((row) => value(row, sort.key), sort.dir)),
+);
+/** Each number column's bars scale to its largest row. */
+const maxOf = (col: Col) => rows.value.reduce((max, row) => Math.max(max, value(row, col)), 0);
+const fold = (n: number) => n > ROWS + 1;
+const rowsShown = computed(() =>
+  more.value || !fold(rows.value.length) ? rows.value : rows.value.slice(0, ROWS),
+);
+
+const picked = computed(() => rows.value.find((r) => r.s === pick.value));
+const column = computed(() => cov.value.projects.find((p) => p.id === col.value));
+const narrowSaves = computed(() => cov.value.narrow.reduce((n, s) => n + s.saves, 0));
+
+const dimRow = (s: string) => !!pick.value && pick.value !== s;
+const dimCol = (p: string) => !!col.value && col.value !== p;
+
+function onCell(e: MouseEvent, row: CoverageSkill, p: string) {
+  const c = cov.value.cell(row.s, p);
+  const head = `<span class="mono">${esc(itemName(row.s))}</span> in <span class="mono">${esc(p)}</span><br>`;
+  if (!c) return showTip(e, `${head}<span class="muted">not called here</span>`);
+  const by =
+    c.by.size > 1
+      ? ` · ${[...c.by]
+          .sort((a, b) => b[1] - a[1])
+          .map(([h, n]) => `${esc(harnessName(h))} ${fmt(n)}`)
+          .join(" · ")}`
+      : "";
+  showTip(e, `${head}<b class="num">${plural(c.n, "call")}</b>${by}`);
+}
+
+const moves = computed(() =>
+  moreMoves.value || !fold(cov.value.narrow.length)
+    ? cov.value.narrow
+    : cov.value.narrow.slice(0, TOP),
+);
+const promptKey = (s: string) => `cov:${s}`;
+const copyPrompt = (row: CoverageSkill) =>
+  copy(movePrompt(row, props.span, harnessName), "Prompt copied", promptKey(row.s));
+
+const chev = "M2.5 4.5 6 8l3.5-3.5";
+</script>
+
+<template>
+  <section v-if="cov.called.length" class="cv">
+    <h2>Skills by project</h2>
+    <p class="cv-sub">
+      A skill that only one or two projects call can live in those projects and stop loading
+      everywhere else.
+    </p>
+    <div class="cv-ctl">
+      <div v-if="harnesses.length > 1" class="fchips" role="group" aria-label="Harness">
+        <button
+          v-for="h in harnesses"
+          :key="h.id"
+          type="button"
+          class="fchip"
+          :aria-pressed="hf === h.id"
+          @click="hf = hf === h.id ? null : h.id"
+        >
+          <i :style="{ background: hc(h.id) }" />{{ harnessName(h.id)
+          }}<b class="num">{{ fmt(h.n) }}</b>
+        </button>
+      </div>
+      <div class="fchips" role="group" aria-label="Skills">
+        <button
+          type="button"
+          class="fchip"
+          :aria-pressed="filter === 'called'"
+          @click="setFilter('called')"
+        >
+          Called<b class="num">{{ fmt(cov.called.length) }}</b>
+        </button>
+        <button
+          type="button"
+          class="fchip"
+          :aria-pressed="filter === 'narrow'"
+          @click="setFilter('narrow')"
+        >
+          In 1–2 projects<b class="num">{{ fmt(cov.narrow.length) }}</b>
+        </button>
+      </div>
+    </div>
+
+    <p class="cv-read" role="status">
+      <template v-if="picked">
+        <span class="mono">{{ itemName(picked.s) }}</span> · called in
+        <b>{{ picked.projects.length }}</b> of {{ np }} projects ·
+        <b class="num">{{ plural(picked.calls, "call") }}</b>
+        <template v-if="picked.tokens !== undefined">
+          · <span class="num">{{ fmt(picked.tokens) }}</span> tokens a session</template
+        >
+        <span v-if="picked.narrow" class="go">
+          · moving it into {{ picked.projects.length === 1 ? "that project" : "those two" }} saves
+          {{ fmt(picked.saves) }} tokens</span
+        >
+      </template>
+      <template v-else-if="column">
+        <span class="mono">{{ column.id }}</span> called <b>{{ column.skills }}</b> of
+        {{ cov.called.length }} skills · <b class="num">{{ plural(column.calls, "call") }}</b> in
+        <span class="num">{{ plural(column.sessions, "session") }}</span>
+      </template>
+      <template v-else-if="filter === 'narrow'">
+        <b>{{ cov.narrow.length }}</b> skills load in every project but are called in one or two ·
+        moving them saves <b class="num">{{ fmt(narrowSaves) }}</b> tokens {{ span }}
+      </template>
+      <template v-else>
+        <b>{{ cov.called.length }}</b> skills called across <b>{{ np }}</b> projects ·
+        <b>{{ cov.narrow.length }}</b> of them in only one or two
+      </template>
+    </p>
+
+    <div class="cv-gw">
+      <table class="ctable cv-g">
+        <thead>
+          <tr>
+            <th class="cv-hn">Skill</th>
+            <th v-for="p in cov.projects" :key="p.id" class="cv-hd">
+              <button
+                type="button"
+                :class="{ dim: dimCol(p.id) }"
+                :aria-pressed="col === p.id"
+                :aria-label="p.id"
+                @click="col = col === p.id ? null : p.id"
+              >
+                {{ label(p.id) }}
+              </button>
+            </th>
+            <SortHeader class="cv-hn cv-k3" col="n" :sort="sort" right @sort="by('n')">{{
+              filter === "narrow" ? "Saves" : "Calls"
+            }}</SortHeader>
+            <SortHeader class="cv-hn cv-k2" col="projects" :sort="sort" right @sort="by('projects')"
+              >Projects</SortHeader
+            >
+            <SortHeader class="cv-hn cv-k1" col="tokens" :sort="sort" right @sort="by('tokens')"
+              >Tokens</SortHeader
+            >
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="row in rowsShown" :key="row.s">
+            <th scope="row" class="cv-nm">
+              <button
+                type="button"
+                :class="{ dim: dimRow(row.s) }"
+                :aria-pressed="pick === row.s"
+                @click="pick = pick === row.s ? null : row.s"
+              >
+                {{ itemName(row.s) }}
+              </button>
+            </th>
+            <td
+              v-for="p in cov.projects"
+              :key="p.id"
+              class="cv-x"
+              @mouseenter="onCell($event, row, p.id)"
+              @mousemove="onCell($event, row, p.id)"
+              @mouseleave="hideTip"
+            >
+              <i
+                :class="{
+                  on: !!cov.cell(row.s, p.id),
+                  sel: pick === row.s && col === p.id,
+                  dim: dimRow(row.s) || dimCol(p.id),
+                }"
+                :style="cov.cell(row.s, p.id) ? shade(cov.cell(row.s, p.id)!.n) : undefined"
+              />
+            </td>
+            <td class="r cv-v cv-k3" :class="{ dim: dimRow(row.s), go: filter === 'narrow' }">
+              <TableBar :value="value(row, 'n')" :max="maxOf('n')" :label="fmt(value(row, 'n'))" />
+            </td>
+            <td class="r cv-v cv-k2" :class="{ dim: dimRow(row.s) }">
+              <TableBar
+                :value="row.projects.length"
+                :max="maxOf('projects')"
+                :label="fmt(row.projects.length)"
+              />
+            </td>
+            <td class="r cv-v cv-k1" :class="{ dim: dimRow(row.s) }">
+              <TableBar
+                :value="row.tokens ?? 0"
+                :max="maxOf('tokens')"
+                :label="row.tokens === undefined ? '—' : fmt(row.tokens)"
+              />
+            </td>
+          </tr>
+          <tr v-if="fold(rows.length)" class="more-row">
+            <td :colspan="np + 4">
+              <button type="button" class="more-b" :aria-expanded="more" @click="more = !more">
+                <span class="mi" :class="{ up: more }"
+                  ><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+                    <path
+                      :d="chev"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.5"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    /></svg
+                ></span>
+                {{ more ? "Show less" : `Show ${rows.length - ROWS} more` }}
+              </button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="cv-scale" aria-hidden="true">
+      fewer calls
+      <i v-for="m in LEVELS" :key="m" :style="{ '--m': `${m}%` }" />
+      more
+    </div>
+
+    <template v-if="cov.narrow.length">
+      <p class="cv-read cv-mh">
+        <b>Move {{ plural(cov.narrow.length, "skill") }} into their projects</b> · saves
+        <b class="num">{{ fmt(narrowSaves) }}</b> tokens {{ span }}
+      </p>
+      <div class="ccard">
+        <table class="ctable cvt">
+          <thead>
+            <tr>
+              <th>Skill</th>
+              <th>Called in</th>
+              <th class="r hide">Calls</th>
+              <th class="r">Saves</th>
+              <th><span class="sr">Prompt</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="row in moves" :key="row.s">
+              <td class="mono">{{ itemName(row.s) }}</td>
+              <td>
+                <span v-for="[p, n] in row.projects" :key="p" class="cv-pch mono"
+                  >{{ label(p) }}<span class="num muted">{{ fmt(n) }}</span></span
+                >
+              </td>
+              <td class="r num hide">{{ fmt(row.calls) }}</td>
+              <td class="r num go">{{ fmt(row.saves) }}</td>
+              <td class="r">
+                <button
+                  type="button"
+                  data-slot="button"
+                  data-size="sm"
+                  :class="{ ok: copied.key === promptKey(row.s) }"
+                  @click="copyPrompt(row)"
+                >
+                  {{ copied.key === promptKey(row.s) ? "Copied" : "Copy prompt" }}
+                </button>
+              </td>
+            </tr>
+            <tr v-if="fold(cov.narrow.length) && !moreMoves" class="more-row">
+              <td colspan="5">
+                <button type="button" class="more-b" @click="moreMoves = true">
+                  <span class="mi"
+                    ><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+                      <path
+                        :d="chev"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.5"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                      /></svg
+                  ></span>
+                  Show {{ cov.narrow.length - TOP }} more<span class="mv num"
+                    >{{ fmt(cov.narrow.slice(TOP).reduce((n, x) => n + x.saves, 0)) }} tokens</span
+                  >
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </template>
+  </section>
+</template>
