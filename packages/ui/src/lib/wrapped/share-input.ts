@@ -1,0 +1,93 @@
+import type { WrappedData } from "@loadsheet/core";
+import type { ShareInput } from "./share-modal.ts";
+
+type SpanWords = Record<
+  "year" | "years" | "month" | "months" | "day" | "days" | "hour" | "hours",
+  string
+>;
+
+/** Hours as "4 months", "12 days" or "30 hours", in the unit words given. */
+export function fmtSpan(hours: number, words: SpanWords): string {
+  const u = (n: number, one: keyof SpanWords, many: keyof SpanWords) =>
+      `${n} ${n === 1 ? words[one] : words[many]}`,
+    d = hours / 24;
+  if (d < 2) return u(Math.round(hours), "hour", "hours");
+  if (d < 30.44) return u(Math.round(d), "day", "days");
+  const mo = Math.round(d / 30.44);
+  if (mo < 12) return u(mo, "month", "months");
+  const y = Math.floor(mo / 12),
+    m = mo % 12;
+  return u(y, "year", "years") + (m ? " " + u(m, "month", "months") : "");
+}
+
+/** A model id as a display name: claude-opus-5-5 is "Opus 5.5", gpt-5.5-codex is "GPT-5.5 Codex". */
+export function modelName(id: string): string {
+  let m = /^claude-([a-z]+)-(\d+)-(\d+)$/.exec(id);
+  if (m) return m[1]![0]!.toUpperCase() + m[1]!.slice(1) + " " + m[2] + "." + m[3];
+  m = /^gpt-([\d.]+)-([a-z]+)$/.exec(id);
+  if (m) return "GPT-" + m[1] + " " + m[2]![0]!.toUpperCase() + m[2]!.slice(1);
+  return id
+    .split("-")
+    .map((w) => (/^[a-z]/.test(w) ? w[0]!.toUpperCase() + w.slice(1) : w))
+    .join(" ");
+}
+
+export const HARNESS_NAMES: Record<string, string> = {
+  "claude-code": "Claude Code",
+  codex: "Codex",
+  grok: "Grok",
+  antigravity: "Antigravity",
+  opencode: "OpenCode",
+};
+
+/** The provider whose logo a model gets. */
+export const provider = (id: string): string | null =>
+  /^claude-/.test(id)
+    ? "anthropic"
+    : /^(gpt-|o\d)/.test(id)
+      ? "openai"
+      : /^grok-/.test(id)
+        ? "xai"
+        : /^gemini-/.test(id)
+          ? "google"
+          : null;
+
+export interface ShareInputOptions {
+  /** The headline harness's display name. */
+  harness?: string;
+  /** Unit words for fmtSpan. */
+  span?: SpanWords;
+  modelName?: (id: string) => string;
+  /** A provider's monochrome SVG, or null. */
+  logo?: (provider: string | null) => string | null;
+}
+
+/**
+ * The plain object mountShareModal takes, from Wrapped's data. The headline harness must exist; the rhythm and
+ * agent time are optional, and the Rhythm card draws what is there.
+ */
+export function shareInputFromWrapped(d: WrappedData, opt: ShareInputOptions = {}): ShareInput {
+  const name = opt.modelName || modelName;
+  const logo = opt.logo || ((k: string | null) => (k && d.icons && d.icons[k]) || null);
+  const HH = d.derived.headlineHarness!,
+    HD = d.derived.perHarness[HH]!;
+  const top = [...d.models].sort((a, b) => b.share - a.share)[0];
+  const act = Object.values(d.rhythm?.activeHoursPerDay ?? {});
+  const fav = HD.topUsedSkills && HD.topUsedSkills[0];
+  return {
+    days: d.window.days,
+    tokens: d.totals.tokens,
+    usd: d.dollars && d.dollars.usd > 0 ? d.dollars.usd : null,
+    topModel: top
+      ? { name: name(top.model), share: top.share, logo: logo(provider(top.model)) }
+      : null,
+    harness: opt.harness || HARNESS_NAMES[HH] || HH,
+    unusedSkills: HD.neverUsed.count,
+    installedSkills: d.skills.filter((s) => s.installed && s.harness === HH).length,
+    backPerChat: HD.contextBack.tokensPerChat,
+    favoriteSkill: fav ? { name: fav.name, uses: fav.uses } : null,
+    heat: d.rhythm?.requests ?? null,
+    hoursPerDay: act.length ? Math.round(act.reduce((a, b) => a + b, 0) / act.length) : null,
+    agentTime: d.agentTime && opt.span ? fmtSpan(d.agentTime.hours, opt.span) : null,
+  };
+}
