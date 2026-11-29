@@ -18,13 +18,12 @@ import SkillSunburst from "../components/SkillSunburst.vue";
 import SortHeader from "../components/SortHeader.vue";
 import StateBox from "../components/StateBox.vue";
 import TableBar from "../components/TableBar.vue";
-import TableHeat from "../components/TableHeat.vue";
 import TableSpark from "../components/TableSpark.vue";
 import { fmt, harnessName, plural } from "../lib/report";
 import { useLoadsheet } from "../lib/state";
 import { skillLinks } from "../lib/sunburst";
-import { LOW_SAMPLE, compareBy, spreadOf, useSort } from "../lib/table";
-import { SPARK_DAYS, usageDaily, usageRows, type UsageTableRow } from "../lib/usage";
+import { compareBy, useSort } from "../lib/table";
+import { SPARK_DAYS, usageDaily, usageRows } from "../lib/usage";
 
 /**
   Usage over the days the report holds, as `loadsheet usage` counts it, one question per tab: Projects (sessions,
@@ -116,12 +115,7 @@ const parts = computed(() =>
 );
 const maxOf = (pick: (row: UsageRow) => number) =>
   parts.value.reduce((max, row) => Math.max(max, pick(row)), 0);
-const allRate = computed(() => rate(totals.value.all));
-const rateSpread = computed(() =>
-  spreadOf(parts.value.filter((row) => row.sessions >= LOW_SAMPLE).map(rate), allRate.value),
-);
 const daily = computed(() => usageDaily(report.value.usage));
-const low = (r: UsageTableRow) => r.t !== "more" && r.key !== "all" && r.row.sessions < LOW_SAMPLE;
 
 function toggle(key: string) {
   if (open.has(key)) open.delete(key);
@@ -255,15 +249,8 @@ const threadsRest = computed(() => {
                           :label="fmt(r.row.sessions)"
                         />
                       </td>
-                      <TableHeat
-                        :label="`${rate(r.row)}%`"
-                        :value="rate(r.row)"
-                        :all="allRate"
-                        :spread="rateSpread"
-                        better="lower"
-                        unit="pt"
-                        :low="low(r)"
-                      />
+                      <!-- No tint: a session read only from Codex's state shows no compactions, observed or not. -->
+                      <td class="r num">{{ rate(r.row) }}%</td>
                       <td class="r">
                         <TableBar
                           :value="r.row.tokens"

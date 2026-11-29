@@ -77,17 +77,15 @@ describe("the usage page", () => {
     expect(await render("/report/usage")).not.toMatch(/aria-label="Harness"/);
   });
 
-  it("sorts by any count, and writes each rate's distance from the All row", async () => {
+  it("sorts by any count, and leaves the compaction rate untinted", async () => {
     const html = await render("/report/usage");
     const sorted = html
       .replace(/<!--.*?-->/g, "")
       .match(/<th[^>]*aria-sort="descending"[^>]*>.*?<\/th>/);
     expect(sorted?.[0]).toMatch(/class="on sh"/);
     expect(sorted?.[0]).toContain("Tokens");
-    // acme compacts 21% of its sessions against 18% for all, but has fewer than 30 sessions: no tint.
-    expect(html).not.toMatch(/class="r num heat (up|dn)"/);
-    // Only the rate is muted; acme's counts, bars and sparkline stay at full strength.
-    expect(html).toContain('class="r num heat low"');
+    // Compactions aren't observed for every session, so the compaction rate is a plain number.
+    expect(html).not.toContain("heat");
     expect(html).not.toMatch(/<tr[^>]*class="[^"]*\blow\b/);
   });
 

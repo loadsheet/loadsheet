@@ -76,6 +76,7 @@ Every table on the report pages is built from the same cells, in `components/` w
 - Never a bar and a tint in one cell. Say which way is better for each rate (`better="higher"` or `"lower"`); the full tint is the largest distance in the column (`spreadOf`).
 - The All row is last, under a 1px `--foreground` rule, with plain numbers.
 - Headers of number columns sort (`SortHeader`, `useSort`): heaviest first, pressed again to flip.
+- A rate gets a tint only when every row's numerator is observed for all of its denominator; otherwise it is a plain number. Compacted on Usage is plain: sessions read only from Codex's state database carry no compactions, observed or not, so a low rate there would read as "better" when it is only unseen.
 - A rate from fewer than `LOW_SAMPLE` (30) samples shows untinted, its number in `--muted-foreground`. The row's counts, bars and sparkline stay at full strength: a count is exact however small, only a rate from few samples is unreliable.
 - A list shows its top five, then one full-width "Show N more" row.
 - Under 760px the tracks, the sparklines and the written difference hide; the numbers and the tint stay.
