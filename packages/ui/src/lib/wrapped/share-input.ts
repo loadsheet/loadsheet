@@ -63,29 +63,33 @@ export interface ShareInputOptions {
 }
 
 /**
- * The plain object mountShareModal takes, from Wrapped's data. The headline harness must exist; the rhythm and
- * agent time are optional, and the Rhythm card draws what is there.
+ * The plain object mountShareModal takes, with optional figures for Setup and Rhythm.
  */
 export function shareInputFromWrapped(d: WrappedData, opt: ShareInputOptions = {}): ShareInput {
   const name = opt.modelName || modelName;
   const logo = opt.logo || ((k: string | null) => (k && d.icons && d.icons[k]) || null);
-  const HH = d.derived.headlineHarness!,
-    HD = d.derived.perHarness[HH]!;
+  const harness = d.derived.headlineHarness;
+  const setup = harness ? d.derived.perHarness[harness] : undefined;
   const top = [...d.models].sort((a, b) => b.share - a.share)[0];
   const act = Object.values(d.rhythm?.activeHoursPerDay ?? {});
-  const fav = HD.topUsedSkills && HD.topUsedSkills[0];
+  const favorite = setup?.topUsedSkills[0];
   return {
     days: d.window.days,
     tokens: d.totals.tokens,
-    usd: d.dollars && d.dollars.usd > 0 ? d.dollars.usd : null,
+    usd: d.dollars?.unpricedTokens === 0 && d.dollars.usd > 0 ? d.dollars.usd : null,
     topModel: top
       ? { name: name(top.model), share: top.share, logo: logo(provider(top.model)) }
       : null,
-    harness: opt.harness || HARNESS_NAMES[HH] || HH,
-    unusedSkills: HD.neverUsed.count,
-    installedSkills: d.skills.filter((s) => s.installed && s.harness === HH).length,
-    backPerChat: HD.contextBack.tokensPerChat,
-    favoriteSkill: fav ? { name: fav.name, uses: fav.uses } : null,
+    setup:
+      harness && setup?.contextBack
+        ? {
+            harness: opt.harness || HARNESS_NAMES[harness] || harness,
+            unusedSkills: setup.neverUsed.count,
+            installedSkills: setup.installed,
+            backPerChat: setup.contextBack.tokensPerChat,
+            favoriteSkill: favorite ? { name: favorite.name, uses: favorite.uses } : null,
+          }
+        : null,
     heat: d.rhythm?.requests ?? null,
     hoursPerDay: act.length ? Math.round(act.reduce((a, b) => a + b, 0) / act.length) : null,
     agentTime: d.agentTime && opt.span ? fmtSpan(d.agentTime.hours, opt.span) : null,

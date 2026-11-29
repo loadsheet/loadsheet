@@ -21,6 +21,8 @@ export const COPY = {
     dollars: {
       head: "at public\nAPI prices",
       body: "This is what your tokens would cost at {date} rates, not a bill.",
+      partial:
+        "Estimate for {priced} of {total} tokens at {date} rates. The rest have no known price.",
     },
     busiest: {
       side: "tokens on {weekday} {date}, your busiest day.",
@@ -95,6 +97,7 @@ export const COPY = {
       saves: " (saves {n} tokens per chat)",
       hide: "Hide {n} unused skills",
       shorten: "Shorten {n} long descriptions",
+      hideManual: "Hide {n} manual-only skills from the model",
       fitList: "Fit {n} skills cut from the list",
       keepYear: "Keep chats for a year",
     },

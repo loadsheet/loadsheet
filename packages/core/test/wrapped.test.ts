@@ -181,6 +181,53 @@ describe("wrappedData", () => {
     expect(data.agentTime).toEqual({ hours: 2, mainHours: 1, subHours: 1, days: 0.1 });
   });
 
+  it("omits rhythm for subagent requests and turns without main requests", () => {
+    const usage = {
+      ...report.usage!,
+      hours: report.usage!.hours!.map((cell, index) =>
+        index === 0 ? { ...cell, requests: 0 } : { ...cell, thread: "subagent" as const },
+      ),
+    };
+    expect(wrappedData({ ...report, usage })?.rhythm).toBeUndefined();
+  });
+
+  it("keeps description savings distinct from manual-only savings", () => {
+    expect(wrappedFixes(data)).toContainEqual({
+      kind: "shorten-descriptions",
+      count: 1,
+      saves: 110,
+    });
+    expect(wrappedFixes(data)).toContainEqual({ kind: "hide-manual-only", count: 1, saves: 47 });
+  });
+
+  it("omits informational retention findings without edits", () => {
+    expect(wrappedFixes(data, "codex").map((fix) => fix.kind)).not.toContain("keep-year");
+    expect(wrappedFixes(data).map((fix) => fix.kind)).not.toContain("fit-list");
+  });
+
+  it("offers a listing change only for the harness with the settings edit", () => {
+    const finding = report.findings.find((entry) => entry.rule === "invisible-skill")!;
+    const withEdit = wrappedData({
+      ...report,
+      findings: [
+        {
+          ...finding,
+          where: [...finding.where, { machine: "laptop", harness: "codex" }],
+          fixes: [
+            {
+              machine: "laptop",
+              action: "set",
+              path: "~/.claude/settings.json",
+              set: { key: "env.SLASH_COMMAND_TOOL_CHAR_BUDGET", value: "16000" },
+            },
+          ],
+        },
+      ],
+    })!;
+    expect(wrappedFixes(withEdit, "claude-code")).toContainEqual({ kind: "fit-list", count: 1 });
+    expect(wrappedFixes(withEdit, "codex")).toEqual([]);
+  });
+
   it("reads the skills and fixes of the harnesses with sessions, the one with most tokens first", () => {
     expect(data.derived.headlineHarness).toBe("claude-code");
     expect(Object.keys(data.derived.perHarness)).toEqual(["claude-code", "codex"]);

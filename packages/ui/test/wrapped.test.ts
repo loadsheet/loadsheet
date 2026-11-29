@@ -1,5 +1,5 @@
 import { wrappedData } from "@loadsheet/core";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { exampleReport } from "../src/index";
 import { COPY, fill, mergeCopy } from "../src/lib/wrapped/copy";
 import { ICONS } from "../src/lib/wrapped/icons";
@@ -9,6 +9,7 @@ import {
   provider,
   shareInputFromWrapped,
 } from "../src/lib/wrapped/share-input";
+import { mountShareModal } from "../src/lib/wrapped/share-modal";
 
 const span = COPY.slides.rhythm.span;
 
@@ -77,5 +78,72 @@ describe("the share card's input", () => {
     expect(input.heat).toBeNull();
     expect(input.hoursPerDay).toBeNull();
     expect(input.agentTime).toBeNull();
+  });
+
+  it("omits a partial API price", () => {
+    const input = shareInputFromWrapped({
+      ...data,
+      dollars: { ...data.dollars, usd: 4, pricedTokens: 1_000_000, unpricedTokens: 9_000_000 },
+    });
+    expect(input.usd).toBeNull();
+  });
+
+  it("never exports a stale prewarm after turning Days off", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("window", { setTimeout });
+    vi.stubGlobal("Path2D", class {});
+    vi.stubGlobal("document", {
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      fonts: { load: () => Promise.resolve(), ready: Promise.resolve() },
+    });
+    try {
+      const callbacks: BlobCallback[] = [];
+      const noop = () => {};
+      const context = new Proxy(
+        { measureText: () => ({ width: 10 }) },
+        {
+          get: (target, key) => Reflect.get(target, key) ?? noop,
+        },
+      );
+      const canvas = {
+        getContext: () => context,
+        setAttribute: noop,
+        toBlob: (callback: BlobCallback) => callbacks.push(callback),
+      };
+      const root = {
+        classList: { add: noop },
+        setAttribute: noop,
+        querySelector: (selector: string) => (selector === ".lss-canvas" ? canvas : {}),
+        querySelectorAll: () => [],
+        addEventListener: noop,
+        replaceChildren: noop,
+      } as unknown as HTMLElement;
+      const input = shareInputFromWrapped({
+        ...data,
+        derived: { perHarness: {} },
+        rhythm: undefined,
+        models: [],
+      });
+      expect(input.tokens).toBe(data.totals.tokens);
+      expect(input.setup).toBeNull();
+      const modal = mountShareModal(root, input, COPY.share);
+      expect(modal.templates).toEqual(["overview"]);
+      await modal.ready;
+      vi.advanceTimersByTime(120);
+      modal.state.show.days = false;
+      modal.draw();
+      const old = new Blob(["with days"]);
+      callbacks[0]!(old);
+      await Promise.resolve();
+      const exported = modal.png();
+      const current = new Blob(["without days"]);
+      callbacks[1]?.(current);
+      await expect(exported).resolves.toBe(current);
+      modal.destroy();
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
   });
 });

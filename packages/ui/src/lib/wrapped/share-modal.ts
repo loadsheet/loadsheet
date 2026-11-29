@@ -13,15 +13,14 @@ export interface ShareInput {
   usd: number | null;
   /** The top model; `logo` is monochrome SVG markup or null. */
   topModel: { name: string; share: number; logo: string | null } | null;
-  /** The headline harness's display name, e.g. "Claude Code". */
-  harness: string;
-  /** Skills installed in that harness and never used. */
-  unusedSkills: number;
-  /** Skills installed in that harness. */
-  installedSkills: number;
-  /** Tokens back in every chat after the safe fixes. */
-  backPerChat: number;
-  favoriteSkill: { name: string; uses: number } | null;
+  /** The headline harness's setup figures; null leaves out the Setup card. */
+  setup: {
+    harness: string;
+    unusedSkills: number;
+    installedSkills: number;
+    backPerChat: number;
+    favoriteSkill: { name: string; uses: number } | null;
+  } | null;
   /** Requests per weekday (Monday first) and hour, 7 arrays of 24; null leaves out the Rhythm card. */
   heat: number[][] | null;
   /** Mean hours a day the agents ran, or null. */
@@ -92,16 +91,16 @@ export function mountShareModal(root: HTMLElement, input: ShareInput, copy: any)
   /* ---------- templates and their items ---------- */
   const TEMPLATES: Record<string, string[]> = {
     overview: ["days", "usd", "model"],
-    setup: ["back", "favorite"],
   };
+  if (input.setup) TEMPLATES.setup = ["back", "favorite"];
   // no requests with a known hour: no heat map, so no Rhythm card
   if (input.heat) TEMPLATES.rhythm = ["hours", "agentTime"];
   const has: Record<string, boolean> = {
     days: true,
     usd: input.usd != null,
     model: !!input.topModel,
-    back: true,
-    favorite: !!input.favoriteSkill,
+    back: !!input.setup,
+    favorite: !!input.setup?.favoriteSkill,
     hours: input.hoursPerDay != null,
     agentTime: !!input.agentTime,
   };
@@ -469,15 +468,16 @@ export function mountShareModal(root: HTMLElement, input: ShareInput, copy: any)
       ]);
     },
     setup() {
+      const setup = input.setup!;
       hero(
-        String(input.unusedSkills),
+        String(setup.unusedSkills),
         P.dead,
         K.unused,
-        fill(K.unused2, { harness: input.harness }),
+        fill(K.unused2, { harness: setup.harness }),
         false,
       );
       // one square per installed skill, the unused ones hatched red
-      const n = input.installedSkills,
+      const n = setup.installedSkills,
         gw = LW,
         gh = 96,
         y0 = 404;
@@ -487,7 +487,7 @@ export function mountShareModal(root: HTMLElement, input: ShareInput, copy: any)
         for (let i = 0; i < n; i++) {
           const x = M + (i % cols) * cell,
             y = y0 + Math.floor(i / cols) * cell,
-            dead = i >= n - input.unusedSkills;
+            dead = i >= n - setup.unusedSkills;
           rect(x, y, cell - 3, cell - 3, dead ? P.dead2 : P.skill, 2);
         }
       }
@@ -497,7 +497,7 @@ export function mountShareModal(root: HTMLElement, input: ShareInput, copy: any)
           weight: 1.15,
           paint(x, y, w, h) {
             rect(x, y, w, h, P.ink);
-            const v = "+" + short(input.backPerChat),
+            const v = "+" + short(setup.backPerChat),
               s = fitSize(v, (z) => `400 ${z}px ${PIXEL}`, 88, w - 48);
             font(`400 ${s}px ${PIXEL}`);
             c.fillStyle = P.instr2;
@@ -505,7 +505,7 @@ export function mountShareModal(root: HTMLElement, input: ShareInput, copy: any)
             font(`600 22px ${SANS}`, -0.3);
             c.fillStyle = P.paper;
             c.fillText(K.back, x + 24, y + h - 54);
-            c.fillText(fill(K.back2, { harness: input.harness }), x + 24, y + h - 26);
+            c.fillText(fill(K.back2, { harness: setup.harness }), x + 24, y + h - 26);
           },
         },
         {
@@ -513,7 +513,7 @@ export function mountShareModal(root: HTMLElement, input: ShareInput, copy: any)
           weight: 1,
           paint(x, y, w, h) {
             rect(x, y, w, h, P.instr2);
-            const f = input.favoriteSkill!;
+            const f = setup.favoriteSkill!;
             font(`600 20px ${SANS}`, -0.3);
             c.fillStyle = P.ink;
             c.fillText(K.favorite, x + 24, y + 38);
@@ -587,7 +587,7 @@ export function mountShareModal(root: HTMLElement, input: ShareInput, copy: any)
     for (const [k, el] of Object.entries(thumbs)) paint(el, k, THUMB);
     paint(canvas, state.tpl, SCALE); // the full card last, so the last fillText calls are the card's
     canvas.setAttribute("aria-label", T.canvas + ": " + T.templates[state.tpl].name);
-    pngCache = null;
+    pending = null;
     scheduleBlob();
   }
   function select(tpl: string) {
@@ -600,8 +600,7 @@ export function mountShareModal(root: HTMLElement, input: ShareInput, copy: any)
   }
 
   /* ---------- PNG ---------- */
-  let pngCache: Blob | null = null,
-    pending: Promise<Blob> | null = null,
+  let pending: Promise<Blob> | null = null,
     blobTimer = 0;
   const makeBlob = () =>
     new Promise<Blob>((res, rej) =>
@@ -610,30 +609,31 @@ export function mountShareModal(root: HTMLElement, input: ShareInput, copy: any)
   function scheduleBlob() {
     clearTimeout(blobTimer);
     blobTimer = window.setTimeout(() => {
-      const p = (pending = makeBlob());
-      p.then((b) => {
-        if (pending === p) pngCache = b;
-      });
+      void png();
     }, 120);
   }
   // Returns a promise synchronously so ClipboardItem can take it inside the click (Safari).
   function png(): Promise<Blob> {
-    return pngCache
-      ? Promise.resolve(pngCache)
-      : (pending = makeBlob()).then((b) => (pngCache = b));
+    if (pending) return pending;
+    const encoding = (pending = makeBlob());
+    void encoding.catch(() => {
+      if (pending === encoding) pending = null;
+    });
+    return encoding;
   }
-  const file = () => `loadsheet-wrapped-${state.tpl}.png`;
+  const snapshot = () => ({ blob: png(), filename: `loadsheet-wrapped-${state.tpl}.png` });
+  type Snapshot = ReturnType<typeof snapshot>;
 
-  function copyImage() {
+  function copyImage({ blob }: Snapshot) {
     if (!navigator.clipboard || typeof ClipboardItem === "undefined")
       return Promise.reject(new Error("no clipboard"));
-    return navigator.clipboard.write([new ClipboardItem({ "image/png": png() })]);
+    return navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
   }
-  async function download() {
-    const url = URL.createObjectURL(await png());
+  async function download({ blob, filename }: Snapshot) {
+    const url = URL.createObjectURL(await blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = file();
+    a.download = filename;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -651,13 +651,14 @@ export function mountShareModal(root: HTMLElement, input: ShareInput, copy: any)
   // Copy before opening: a new tab steals focus and Chrome rejects clipboard writes from an unfocused page.
   async function postTo(net: "x" | "bluesky" | "linkedin") {
     const url = intents()[net];
+    const card = snapshot();
     if (net === "linkedin") {
-      await download();
+      await download(card);
       openTab(url);
       toast(T.attach);
       return;
     }
-    const copied = copyImage().then(
+    const copied = copyImage(card).then(
       () => true,
       () => false,
     );
@@ -668,7 +669,7 @@ export function mountShareModal(root: HTMLElement, input: ShareInput, copy: any)
     openTab(url);
     if (ok) toast(T.copied);
     else {
-      await download();
+      await download(card);
       toast(T.attach);
     }
   }
@@ -681,12 +682,13 @@ export function mountShareModal(root: HTMLElement, input: ShareInput, copy: any)
     const b = (e.target as Element).closest<HTMLElement>("[data-act]");
     if (!b) return;
     const act = b.dataset.act;
-    if (act === "copy")
-      copyImage().then(
+    if (act === "copy") {
+      const card = snapshot();
+      copyImage(card).then(
         () => toast(T.copied),
-        () => download().then(() => toast(T.copyFailed)),
+        () => download(card).then(() => toast(T.copyFailed)),
       );
-    else if (act === "download") void download().then(() => toast(T.downloaded));
+    } else if (act === "download") void download(snapshot()).then(() => toast(T.downloaded));
     else if (act === "x" || act === "bluesky" || act === "linkedin") void postTo(act);
     else if (act === "close") close();
   });
@@ -718,6 +720,7 @@ export function mountShareModal(root: HTMLElement, input: ShareInput, copy: any)
   document.addEventListener("keydown", onKey);
 
   let lastFocus: HTMLElement | null = null;
+  let destroyed = false;
   function open() {
     lastFocus = document.activeElement as HTMLElement | null;
     root.hidden = false;
@@ -732,6 +735,7 @@ export function mountShareModal(root: HTMLElement, input: ShareInput, copy: any)
   }
   /** Takes the dialog's document listener and timers away, for a page that unmounts it. */
   function destroy() {
+    destroyed = true;
     document.removeEventListener("keydown", onKey);
     clearTimeout(blobTimer);
     clearTimeout(toastTimer);
@@ -739,6 +743,7 @@ export function mountShareModal(root: HTMLElement, input: ShareInput, copy: any)
   }
 
   renderItems();
+  draw();
   const ready = Promise.all([
     document.fonts.load(`400 40px ${PIXEL}`),
     document.fonts.load(`700 40px ${SANS}`),
@@ -748,7 +753,9 @@ export function mountShareModal(root: HTMLElement, input: ShareInput, copy: any)
     logoReady,
   ])
     .then(() => document.fonts.ready)
-    .then(draw);
+    .then(() => {
+      if (!destroyed) draw();
+    });
 
   return {
     open,

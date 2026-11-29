@@ -35,7 +35,7 @@ onMounted(() => {
   }
   story = mountWrapped(host.value, data, {
     copy: mergeCopy(w.__COPY_OVERRIDE),
-    slide: Number(route.query.slide) || 1,
+    slide: typeof route.query.slide === "string" ? Number(route.query.slide) : 1,
     auto: route.query.auto === "1",
     share: route.hash === "#share",
     onSlide: (slide) =>

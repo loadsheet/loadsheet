@@ -3,7 +3,7 @@
  * transcription of the prototype's engine; it reads `document` and `window`, so it runs only in the browser, from a
  * view's onMounted. Everything it adds to the page, `destroy()` takes away again.
  */
-import type { WrappedData } from "@loadsheet/core";
+import { type WrappedData, wrappedFixes } from "@loadsheet/core";
 import { type WrappedCopy, fill } from "./copy.ts";
 import {
   HARNESS_NAMES as HARNESS,
@@ -297,7 +297,7 @@ export interface WrappedApi {
   prev: () => void;
   readonly slide: number;
   count: number;
-  share: ShareModal | null;
+  share: ShareModal;
   readonly fold: unknown;
 }
 
@@ -361,28 +361,18 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
   const BACK = HD?.contextBack;
   // the doctor's fix rows for the headline harness, biggest saving first, then settings; the same rows the local dashboard copies
   function fixRows() {
-    const C = COPY.slides.doctor,
-      rows: { title: string; saves?: number }[] = [];
-    if (!BACK) return rows;
-    const rm = BACK.removeUnused,
-      trimN = Math.max(0, (BACK.items || 0) - (rm ? rm.items : 0));
-    if (rm && rm.items) rows.push({ title: fill(C.hide, { n: rm.items }), saves: rm.tokens });
-    if (BACK.trimDescriptions && BACK.trimDescriptions.tokens && trimN)
-      rows.push({ title: fill(C.shorten, { n: trimN }), saves: BACK.trimDescriptions.tokens });
-    rows.sort((a, b) => b.saves! - a.saves!);
-    const set = ((D.doctor && D.doctor.settingsFixes) || []).filter(
-        (f) => !f.harness || f.harness === HH,
-      ),
-      by: Record<string, any[]> = {};
-    for (const f of set) (by[f.rule] = by[f.rule] || []).push(f);
-    if (by["invisible-skill"])
-      rows.push({
-        title: fill(C.fitList, {
-          n: by["invisible-skill"].reduce((a, f) => a + (f.count || 1), 0),
-        }),
-      });
-    if (by["short-history"]) rows.push({ title: C.keepYear });
-    return rows;
+    const C = COPY.slides.doctor;
+    const titles = {
+      "hide-unused": C.hide,
+      "shorten-descriptions": C.shorten,
+      "hide-manual-only": C.hideManual,
+      "fit-list": C.fitList,
+      "keep-year": C.keepYear,
+    };
+    return wrappedFixes(D, HH).map(({ kind, count, saves }) => ({
+      title: fill(titles[kind], { n: count ?? 0 }),
+      saves,
+    }));
   }
   const fixPrompt = () =>
     [
@@ -537,6 +527,19 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
           text: [
             { id: "h", k: "h", x: 0.8, y: 1.6, s: 104, t: fill(C.head, v), fit: 5.0 },
             { id: "hint", k: "m", x: 0.8, y: 6.5, t: fill(C.hint, v), o: 0.6 },
+            ...(!has.doctor
+              ? [
+                  {
+                    id: "s",
+                    k: "btn",
+                    x: 0.8,
+                    y: 5.3,
+                    solid: true,
+                    t: COPY.slides.doctor.share,
+                    act: "share",
+                  },
+                ]
+              : []),
           ],
           // the brand chip sits under the hint as a large credit, then travels to its footer corner on the next slide
           brand: "hint",
@@ -728,7 +731,11 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
             below: "h",
             gap: 40,
             w: 4.6,
-            t: fill(C.body, { date: shortDate(D.dollars.prices.fetched) }),
+            t: fill(D.dollars.unpricedTokens > 0 ? C.partial : C.body, {
+              date: shortDate(D.dollars.prices.fetched),
+              priced: D.dollars.pricedTokens.toLocaleString("en-US"),
+              total: (D.dollars.pricedTokens + D.dollars.unpricedTokens).toLocaleString("en-US"),
+            }),
           },
         );
         return {
@@ -2608,23 +2615,21 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
       { duration: 2400, easing: "linear" },
     );
   }
-  // the share dialog lives in #share, opened by the last slide's primary CTA or #share; it gets a plain object, not D
-  const SHARE = HH
-    ? mountShareModal(
-        shareEl,
-        shareInputFromWrapped(D, {
-          harness: HNAME,
-          span: COPY.slides.rhythm.span,
-          modelName,
-          logo: (k) => (k && ICON[k]) || null,
-        }),
-        COPY.share,
-      )
-    : null;
+  // The share dialog opens from the story's CTA or #share; it gets a plain object, not D.
+  const SHARE = mountShareModal(
+    shareEl,
+    shareInputFromWrapped(D, {
+      harness: HNAME,
+      span: COPY.slides.rhythm.span,
+      modelName,
+      logo: (k) => (k && ICON[k]) || null,
+    }),
+    COPY.share,
+  );
   shareEl.hidden = true;
   const shareOpen = () => !shareEl.hidden;
   function openShare(on: boolean) {
-    if (!SHARE || on === shareOpen()) return;
+    if (on === shareOpen()) return;
     if (!on) {
       SHARE.close();
       return;
@@ -2764,7 +2769,10 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
     },
   };
   (window as any).wrapped = api;
-  const startAt = clamp((opt.slide || 1) - 1, 0, slides.length - 1);
+  const requestedSlide = opt.slide ?? 1;
+  const startAt = Number.isInteger(requestedSlide)
+    ? clamp(requestedSlide - 1, 0, slides.length - 1)
+    : 0;
   setBgInstant(slides[startAt]!().bg);
   if (opt.share) openShare(true);
   // the faces the slides measure with must be loaded first, or the layout is measured in a fallback font
@@ -2791,7 +2799,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
       clearTimeout(holdTimer);
       segAnim?.cancel();
       for (const fn of cleanups) fn();
-      SHARE?.destroy();
+      SHARE.destroy();
       host.querySelectorAll("*").forEach((el) => el.getAnimations().forEach((a) => a.cancel()));
       host.replaceChildren();
       styleEl.remove();

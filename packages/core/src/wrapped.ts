@@ -229,7 +229,7 @@ export interface WrappedContextBack {
   pct200k: number;
   items: number;
   removeUnused: { items: number; tokens: number };
-  trimDescriptions: { tokens: number };
+  trimDescriptions: { items: number; tokens: number };
   withYourOk: { tokensPerChat: number; pct200k: number };
   contextWindow: number;
   startsWith?: number;
@@ -454,7 +454,9 @@ const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 /** Requests per local weekday and hour, and local hours at work per local day. */
 const rhythmOf = (report: Report, timeZone?: string): WrappedRhythm | undefined => {
-  const hours = report.usage?.hours ?? [];
+  const hours = (report.usage?.hours ?? []).filter(
+    (cell) => cell.thread === "main" && cell.requests > 0,
+  );
   if (!hours.length) return undefined;
   const format = new Intl.DateTimeFormat("en-US", {
     timeZone,
@@ -468,7 +470,6 @@ const rhythmOf = (report: Report, timeZone?: string): WrappedRhythm | undefined 
   const requests = WEEKDAYS.map(() => Array.from({ length: 24 }, () => 0));
   const worked = new Map<Day, Set<number>>();
   for (const cell of hours) {
-    if (cell.requests <= 0) continue;
     const parts = Object.fromEntries(
       format
         .formatToParts(Date.parse(`${cell.day}T${String(cell.hour).padStart(2, "0")}:00:00Z`))
@@ -778,12 +779,24 @@ export const wrappedData = (
     },
     settingsFixes: report.findings
       .filter((finding) => SETTINGS.has(finding.rule) || finding.rule === "invisible-skill")
-      .map((finding) => ({
-        rule: finding.rule,
-        harness: finding.where[0]?.harness ?? "",
-        evidence: finding.evidence,
-        set: finding.fixes.map((fix) => fix.set),
-      })),
+      .flatMap((finding) =>
+        [...new Set(finding.where.map((where) => where.harness))].flatMap((harness) => {
+          const machines = new Set(
+            finding.where
+              .filter((where) => where.harness === harness)
+              .map((where) => where.machine),
+          );
+          const set = fixesFor(finding, harness)
+            .filter(
+              (fix) =>
+                fix.action === "set" && (fix.machine === undefined || machines.has(fix.machine)),
+            )
+            .flatMap((fix) => (fix.set ? [fix.set] : []));
+          return set.length
+            ? [{ rule: finding.rule, harness, evidence: finding.evidence, set }]
+            : [];
+        }),
+      ),
   };
 
   // Derived: per harness, never summed across harnesses.
@@ -796,6 +809,7 @@ export const wrappedData = (
       .filter((skill) => skill.tokens > threshold)
       .sort((a, b) => b.tokens - a.tokens || a.name.localeCompare(b.name));
     const dead = doc.breakdown.find((row) => row.rule === "dead-skill") ?? { items: 0, tokens: 0 };
+    const trim = doc.breakdown.find((row) => row.rule === "expensive-description");
     const tokensOf = (list: WrappedSkill[]) => list.reduce((a, skill) => a + skill.tokens, 0);
     derivedHarness[doc.harness] = {
       installed: own.length,
@@ -815,7 +829,7 @@ export const wrappedData = (
         pct200k: doc.applyFixes.pct200k,
         items: doc.applyFixes.items,
         removeUnused: { items: dead.items, tokens: dead.tokens },
-        trimDescriptions: { tokens: doc.applyFixes.tokensPerChat - dead.tokens },
+        trimDescriptions: { items: trim?.items ?? 0, tokens: trim?.tokens ?? 0 },
         withYourOk: { tokensPerChat: doc.all.tokensPerChat, pct200k: doc.all.pct200k },
         contextWindow: doc.contextWindow,
         ...(doc.startsWith === undefined ? {} : { startsWith: doc.startsWith }),
@@ -906,7 +920,7 @@ export const shareableWrapped = (data: WrappedData): WrappedData => {
 
 /** One fix the Wrapped doctor lists, with the tokens per chat it saves when it saves any. */
 export interface WrappedFix {
-  kind: "hide-unused" | "shorten-descriptions" | "fit-list" | "keep-year";
+  kind: "hide-unused" | "shorten-descriptions" | "hide-manual-only" | "fit-list" | "keep-year";
   count?: number;
   saves?: number;
 }
@@ -920,10 +934,15 @@ export const wrappedFixes = (
   if (!harness || !back) return [];
   const rows: WrappedFix[] = [];
   const remove = back.removeUnused;
-  const trim = Math.max(0, back.items - remove.items);
+  const trim = back.trimDescriptions;
+  const manual = data.doctor.perHarness
+    .find((doc) => doc.harness === harness)
+    ?.breakdown.find((row) => row.rule === "manual-only");
   if (remove.items) rows.push({ kind: "hide-unused", count: remove.items, saves: remove.tokens });
-  if (back.trimDescriptions.tokens && trim)
-    rows.push({ kind: "shorten-descriptions", count: trim, saves: back.trimDescriptions.tokens });
+  if (trim.items)
+    rows.push({ kind: "shorten-descriptions", count: trim.items, saves: trim.tokens });
+  if (manual?.items)
+    rows.push({ kind: "hide-manual-only", count: manual.items, saves: manual.tokens });
   rows.sort((a, b) => (b.saves ?? 0) - (a.saves ?? 0));
   const settings = data.doctor.settingsFixes.filter((fix) => fix.harness === harness);
   const invisible = settings.filter((fix) => fix.rule === "invisible-skill").length;
@@ -945,6 +964,7 @@ const short = (n: number) =>
 const FIX_TITLE: Record<WrappedFix["kind"], (count: number) => string> = {
   "hide-unused": (n) => `Hide ${n} unused skills`,
   "shorten-descriptions": (n) => `Shorten ${n} long descriptions`,
+  "hide-manual-only": (n) => `Hide ${n} manual-only skills from the model`,
   "fit-list": (n) => `Fit ${n} skills cut from the list`,
   "keep-year": () => "Keep chats for a year",
 };
