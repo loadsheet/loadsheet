@@ -380,6 +380,18 @@ describe("wrappedData", () => {
           [codexHour(15, 3)],
         ),
       ).toBeUndefined();
+      // the same, with A ending at 12:29:59 and B a week and a second later
+      const oddA = resetA + 29 * 60 + 59;
+      expect(
+        limitsWith(
+          [
+            limit("2026-11-05", oddA, 40),
+            limit("2026-11-10", oddA, 45),
+            limit("2026-11-12", oddA + 7 * 86_400 + 1, 30),
+          ],
+          [codexHour(15, 3)],
+        ),
+      ).toBeUndefined();
       expect(limitsWith(straddle(), [])).toBeUndefined();
       expect(
         limitsWith([limit("2026-11-05", resetA, 5), limit("2026-11-12", resetB, 7)], []),

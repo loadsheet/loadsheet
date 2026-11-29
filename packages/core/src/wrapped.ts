@@ -815,12 +815,18 @@ const limitsOf = (
       cell.windowMinutes === WEEK_MINUTES &&
       cell.resetsAt !== undefined,
   );
-  // Readings of one window can name its reset a second apart.
-  const resetOf = (cell: UsageLimitCell) => Math.round(cell.resetsAt! / 3600) * 3600;
   // `unsure`: the highest reset-day peak that could be this window's.
   const weeks = new Map<number, { peakPct: number; usd: number; exact: boolean; unsure: number }>();
+  // Readings of one window can name its reset seconds apart, and so can a window and the next.
+  const near = (at: number) => [...weeks.keys()].find((key) => Math.abs(key - at) < 3600);
+  const resetOf = (cell: UsageLimitCell) => near(cell.resetsAt!) ?? cell.resetsAt!;
+  const weekNear = (at: number) => {
+    const key = near(at);
+    return key === undefined ? undefined : weeks.get(key);
+  };
   for (const cell of readings)
-    weeks.set(resetOf(cell), { peakPct: 0, usd: 0, exact: true, unsure: 0 });
+    if (near(cell.resetsAt!) === undefined)
+      weeks.set(cell.resetsAt!, { peakPct: 0, usd: 0, exact: true, unsure: 0 });
   const usdOn = new Map<Day, number>();
   for (const cell of cells)
     if (cell.harness === "codex") add(usdOn, cell.day, cellUsd(cell, prices) ?? 0);
@@ -849,13 +855,13 @@ const limitsOf = (
       if (!past) week.usd += usd;
       else {
         week.exact = false;
-        const next = weeks.get(resetsAt + WEEK_MINUTES * 60);
+        const next = weekNear(resetsAt + WEEK_MINUTES * 60);
         if (next) next.exact = false;
       }
       continue;
     }
     week.peakPct = Math.max(week.peakPct, latest);
-    const before = weeks.get(started);
+    const before = weekNear(started);
     // The latest reading is the new window's; the peak, even when it equals it, may be the old one's.
     if (peak > latest) week.unsure = Math.max(week.unsure, peak);
     if (before) before.unsure = Math.max(before.unsure, peak);
