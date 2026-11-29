@@ -282,6 +282,9 @@ const askFleet = async (): Promise<RunResult[] | undefined> => {
   const argv: [string, ...string[]] = [
     program!,
     ...args,
+    // A bounded `loadsheet usage` bounds each host's usage too, so the hosts vouch for a skill call
+    // with listings from the same days as this machine.
+    ...(config.usageWindow === undefined ? [] : ["usage"]),
     "--scan",
     "--days",
     String(config.window),

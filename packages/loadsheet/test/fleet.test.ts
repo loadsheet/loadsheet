@@ -82,13 +82,15 @@ process.exit(run.status ?? 1);
 /**
  * What LOADSHEET_FLEET_COMMAND runs on a host: loadsheet itself on `box`; on `extra` its Scan with
  * keys the schema does not name, holding the secret; and on the others something that is not a
- * Scan, or no answer in time.
+ * Scan, or no answer in time. With FLEET_ARGV set, each host logs the arguments it was given there.
  */
 const remoteScript = (file: string) =>
   writeFileSync(
     file,
     `import { spawnSync } from "node:child_process";
+import { appendFileSync } from "node:fs";
 const host = process.env.FLEET_HOST;
+if (process.env.FLEET_ARGV) appendFileSync(process.env.FLEET_ARGV, JSON.stringify(process.argv.slice(2)) + "\\n");
 if (host === "box") {
   const run = spawnSync(process.execPath, [${JSON.stringify(cli)}, ...process.argv.slice(2)], { stdio: "inherit" });
   process.exit(run.status ?? 1);
@@ -212,6 +214,24 @@ describe("loadsheet with a fleet", () => {
       expect(output).not.toContain(CANARY);
     }
   }, 30_000);
+
+  it("bounds the hosts' usage when loadsheet usage --days bounds this machine's", () => {
+    manifest(["box"]);
+    const argv = join(root, "argv.log");
+    const sent = (args: string[]) => {
+      rmSync(argv, { force: true });
+      const result = loadsheet(args, { FLEET_ARGV: argv });
+      expect(result.status, result.stderr).toBe(0);
+      return JSON.parse(readFileSync(argv, "utf8")) as string[];
+    };
+    expect(sent(["usage", "--fleet", "--json", "--days", "30"])).toEqual([
+      "usage",
+      "--scan",
+      "--days",
+      "30",
+    ]);
+    expect(sent(["usage", "--fleet", "--json"])).toEqual(["--scan", "--days", "3650"]);
+  });
 
   it("reports this machine alone, exit 0, when no other machine answers", () => {
     manifest(["gone"]);
