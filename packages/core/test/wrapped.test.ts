@@ -369,6 +369,17 @@ describe("wrappedData", () => {
           [codexHour(12, 3)],
         ),
       ).toBeUndefined();
+      // the reset day's last reading is A's, but a request at 15:00 left none and is past A's end
+      expect(
+        limitsWith(
+          [
+            limit("2026-11-05", resetA, 40),
+            limit("2026-11-10", resetA, 45),
+            limit("2026-11-12", resetB, 30),
+          ],
+          [codexHour(15, 3)],
+        ),
+      ).toBeUndefined();
       expect(limitsWith(straddle(), [])).toBeUndefined();
       expect(
         limitsWith([limit("2026-11-05", resetA, 5), limit("2026-11-12", resetB, 7)], []),

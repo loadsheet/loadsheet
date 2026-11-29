@@ -456,7 +456,7 @@ const EXTERNAL = /^(?:\s*<(external_[^>]*)>[\s\S]*?<\/\1>)+/u;
 
 /** The request the user wrote in a user message, or undefined for context Codex sent. */
 const requestOf = (text: string): string | undefined => {
-  const own = text.replace(EXTERNAL, "");
+  const own = text.replace(EXTERNAL, "").trimStart();
   const at = own.indexOf(REQUEST);
   const request = at === -1 ? own : own.slice(at + REQUEST.length);
   if (at === -1 && CONTEXT.test(own)) return undefined;

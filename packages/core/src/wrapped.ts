@@ -839,7 +839,19 @@ const limitsOf = (
     const ended = cell.resetsAt! - WEEK_MINUTES * 60;
     if (ended <= dayStart || ended >= dayStart + 86_400) {
       week.peakPct = Math.max(week.peakPct, peak);
-      week.usd += usd;
+      // A request can leave no reading, so one past this window's end may be the next window's.
+      let past = 0;
+      for (let hour = 0; hour < 24; hour += 1) {
+        if (dayStart + (hour + 1) * 3600 > cell.resetsAt!) {
+          past += requestsAt.get(`${cell.day} ${hour}`) ?? 0;
+        }
+      }
+      if (!past) week.usd += usd;
+      else {
+        week.exact = false;
+        const next = weeks.get(resetsAt + WEEK_MINUTES * 60);
+        if (next) next.exact = false;
+      }
       continue;
     }
     week.peakPct = Math.max(week.peakPct, latest);
