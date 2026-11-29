@@ -88,9 +88,11 @@ const rows = computed(() =>
 );
 /** Each number column's bars scale to its largest row. */
 const maxOf = (col: Col) => rows.value.reduce((max, row) => Math.max(max, value(row, col)), 0);
-const fold = (n: number) => n > ROWS + 1;
+/** Whether the grid folds after ROWS rows, or the move list after TOP; one more row is shown rather than folded. */
+const foldGrid = (n: number) => n > ROWS + 1;
+const foldMoves = (n: number) => n > TOP + 1;
 const rowsShown = computed(() =>
-  more.value || !fold(rows.value.length) ? rows.value : rows.value.slice(0, ROWS),
+  more.value || !foldGrid(rows.value.length) ? rows.value : rows.value.slice(0, ROWS),
 );
 
 const picked = computed(() => rows.value.find((r) => r.s === pick.value));
@@ -115,7 +117,7 @@ function onCell(e: MouseEvent, row: CoverageSkill, p: string) {
 }
 
 const moves = computed(() =>
-  moreMoves.value || !fold(cov.value.narrow.length)
+  moreMoves.value || !foldMoves(cov.value.narrow.length)
     ? cov.value.narrow
     : cov.value.narrow.slice(0, TOP),
 );
@@ -264,7 +266,7 @@ const chev = "M2.5 4.5 6 8l3.5-3.5";
               />
             </td>
           </tr>
-          <tr v-if="fold(rows.length)" class="more-row">
+          <tr v-if="foldGrid(rows.length)" class="more-row">
             <td :colspan="np + 4">
               <button type="button" class="more-b" :aria-expanded="more" @click="more = !more">
                 <span class="mi" :class="{ up: more }"
@@ -330,7 +332,7 @@ const chev = "M2.5 4.5 6 8l3.5-3.5";
                 </button>
               </td>
             </tr>
-            <tr v-if="fold(cov.narrow.length) && !moreMoves" class="more-row">
+            <tr v-if="foldMoves(cov.narrow.length) && !moreMoves" class="more-row">
               <td colspan="5">
                 <button type="button" class="more-b" @click="moreMoves = true">
                   <span class="mi"
