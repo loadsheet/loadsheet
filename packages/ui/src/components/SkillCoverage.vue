@@ -22,6 +22,8 @@ const props = defineProps<{
   harness: string | null;
   /** The report's coverage rows, which say which harnesses record skill calls. */
   readings: readonly Coverage[];
+  /** The report read only some harnesses, so it suggests no moves. */
+  partial: boolean;
   /** The usage's days as a phrase: "in the last 30 days", or "from … to …". */
   span: string;
 }>();
@@ -38,7 +40,9 @@ const col = ref<string | null>(null);
 const more = ref(false);
 const moreMoves = ref(false);
 
-const cov = computed(() => coverage(props.usage, props.sheets, props.harness, props.readings));
+const cov = computed(() =>
+  coverage(props.usage, props.sheets, props.harness, props.readings, props.partial),
+);
 const shade = (n: number) => ({ "--m": `${cov.value.level(n)}%` });
 const { sort, by } = useSort<Col>("projects");
 
@@ -311,7 +315,7 @@ const chev = "M2.5 4.5 6 8l3.5-3.5";
                   >{{ label(p) }}<span class="num muted">{{ fmt(n) }}</span></span
                 >
               </td>
-              <td class="r num hide">{{ fmt(row.calls) }}</td>
+              <td class="r num hide">{{ fmt(row.reach.reduce((a, [, n]) => a + n, 0)) }}</td>
               <td class="r num go">{{ fmt(row.saves) }}</td>
               <td class="r">
                 <button

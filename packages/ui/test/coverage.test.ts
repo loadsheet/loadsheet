@@ -183,6 +183,36 @@ describe("coverage", () => {
     expect(nuxt.narrow).toBe(false);
   });
 
+  it("does not suggest a move while a filled-in project's calls are unknown", () => {
+    // A store filled in Codex's o/b sessions on the 10th; the 20th's native sessions still save tokens.
+    const back = [reading("codex", true, ["2026-11-01", "2026-11-15"]), reading("claude-code")];
+    const filled = (p: string) => ({
+      ...usage,
+      sessions: [...usage.sessions, { ...ran("codex", p, 20), day: "2026-11-10" }],
+    });
+    const nuxt = (p: string) =>
+      coverage(filled(p), sheets, null, back).called.find((s) => s.s === "skill:nuxt")!;
+    expect(nuxt("o/b")).toMatchObject({ saves: (5 + 2) * 200, narrow: false });
+    // Filled-in sessions in a project the move puts it in leave nothing unknown.
+    expect(nuxt("o/a")).toMatchObject({ saves: (5 + 2) * 200, narrow: true });
+  });
+
+  it("does not suggest a move when the report read only some harnesses", () => {
+    // OpenCode shares the folder; a report read with `--harness codex` has no sheet or reading for it.
+    const shared = { ...line("skill:nuxt", 4, 200), path: "~/.agents/skills/nuxt" };
+    const whole = coverage(usage, [sheet("codex", [shared]), sheet("opencode", [shared])], null, [
+      ...readings,
+      reading("opencode", false),
+    ]);
+    const codexOnly = coverage(usage, [sheet("codex", [shared])], null, readings, true);
+    const nuxt = (c: typeof whole) => c.called.find((s) => s.s === "skill:nuxt")!;
+    expect(nuxt(whole).narrow).toBe(false);
+    expect(nuxt(codexOnly)).toMatchObject({ global: ["codex"], narrow: false });
+    expect(codexOnly.narrow).toEqual([]);
+    // The same report read whole would offer the move, so only the filter holds it back.
+    expect(nuxt(coverage(usage, [sheet("codex", [shared])], null, readings)).narrow).toBe(true);
+  });
+
   it("never moves Codex's bundled skills, but keeps their calls", () => {
     const bundled = { ...line("skill:imagegen", 1, 90), path: "~/.codex/skills/.system/imagegen" };
     const u = { ...usage, skills: [...usage.skills!, call("codex", "o/a", "skill:imagegen", 2)] };

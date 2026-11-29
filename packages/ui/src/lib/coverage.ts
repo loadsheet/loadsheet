@@ -31,7 +31,8 @@ export interface CoverageSkill {
   saves: number;
   /**
     Called in only one or two repositories by every harness holding a global copy, each of which records skill calls:
-    worth moving into them. A harness that records sessions but not calls could need it anywhere.
+    worth moving into them. A harness that records sessions but not calls could need it anywhere, and so could one
+    with sessions a store filled in, in another project, or one a report that read only some harnesses left out.
   */
   narrow: boolean;
 }
@@ -83,13 +84,15 @@ function telemetry(readings: readonly Reading[]) {
 /**
   Skill calls by project for one harness, or every harness when `harness` is null. The columns are every project
   with a skill call in any harness, ordered by every harness's sessions and calls, so they stay put when the harness
-  changes. `readings` are the report's coverage rows: what each harness could tell on each machine.
+  changes. `readings` are the report's coverage rows: what each harness could tell on each machine. `partial` is set
+  when the report read only some harnesses, so a global copy may have readers it doesn't show, and no move is offered.
 */
 export function coverage(
   usage: Usage | undefined,
   sheets: readonly Sheet[],
   harness: string | null,
   readings: readonly Reading[] = [],
+  partial = false,
 ): Coverage {
   const links = skillLinks(usage);
   const { observed, seen } = telemetry(readings);
@@ -100,12 +103,15 @@ export function coverage(
   const everySession = new Map<string, number>();
   /** Main sessions by harness and project that could have recorded a skill call: what a move's savings count. */
   const sessions = new Map<string, number>();
+  /** Projects by harness with sessions a store filled in, whose skill calls are unknown. */
+  const unknown = new Map<string, Set<string>>();
   for (const c of usage?.sessions ?? []) {
     if (c.thread !== "main" || !c.sessions) continue;
     const p = projectOf(c.project);
     add(everySession, p, c.sessions);
     if (onView(c.harness)) add(projectSessions, p, c.sessions);
     if (seen(c.harness, c.day)) add(sessions, key(c.harness, p), c.sessions);
+    else unknown.set(c.harness, (unknown.get(c.harness) ?? new Set()).add(p));
   }
   const everyCall = new Map<string, number>();
   for (const l of links) add(everyCall, l.p, l.n);
@@ -191,8 +197,11 @@ export function coverage(
       reach: [...reach].sort(byOrder),
       saves,
       narrow:
+        !partial &&
         copies.length > 0 &&
-        global.every(observed) &&
+        global.every(
+          (h) => observed(h) && [...(unknown.get(h) ?? [])].every((p) => reach.has(p)),
+        ) &&
         reach.size > 0 &&
         reach.size <= NARROW &&
         !reach.has(NO_REPOSITORY) &&

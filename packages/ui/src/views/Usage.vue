@@ -335,6 +335,7 @@ const threadsRest = computed(() => {
             :sheets="report.sheet"
             :harness="harness"
             :readings="report.coverage"
+            :partial="!!report.config.harnesses?.length"
             :span="span"
           />
         </TabsPanel>
