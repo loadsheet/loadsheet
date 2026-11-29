@@ -21,7 +21,9 @@ import { trimSlash } from "./inventory.ts";
 import { count, modelName, noTokens, projectOfCwd, utcDay } from "./store-facts.ts";
 import {
   codexCacheFile,
+  openScanCache,
   reduceScanCache,
+  type OpenedScanCache,
   standaloneCacheRows,
   t3ScanCachePath,
 } from "./t3-scan-cache.ts";
@@ -110,8 +112,13 @@ export const codexStateDb = (home: (place: Place) => string): SqliteStore => ({
     {
       param: "$scanCache",
       path: (place) => t3ScanCachePath(trimSlash(place.home)),
+      open: openScanCache,
       read: (document, native) =>
-        reduceScanCache(document, { provider: "codex", file: codexCacheFile, native }),
+        reduceScanCache(document as OpenedScanCache, {
+          provider: "codex",
+          file: codexCacheFile,
+          native,
+        }),
       fallback: (value, place, sinceMs) =>
         standaloneCacheRows(value, sinceMs).flatMap((row) => rowFacts(row, place)),
     },

@@ -265,6 +265,18 @@ describe("createProjectResolver", () => {
     expect(reads).toBe(first);
   });
 
+  it("reads a config that many folders share once", () => {
+    const read: string[] = [];
+    const fs: ProjectFs = {
+      kind: (path) => (path === "/h/repo/.git" ? "dir" : undefined),
+      read: (path) => (read.push(path), remotes({ origin: "git@github.com:acme/repo.git" })),
+    };
+    const resolve = createProjectResolver({ home: "/h", fs });
+    for (const key of ["~/repo", "~/repo/src", "~/repo/docs/guide"])
+      expect(resolve(key)).toBe("acme/repo");
+    expect(read).toEqual(["/h/repo/.git/config"]);
+  });
+
   it("moves on when the git config cannot be read", () => {
     const config = join(home, "code/locked/.git/config");
     write(config, remotes({ origin: "https://github.com/acme/locked" }));

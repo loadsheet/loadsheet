@@ -129,23 +129,33 @@ const MAX_SOURCE_FILE_BYTES = 64 * 1024 * 1024;
 
 /** A harness's sources as one Files; a source that is missing or unreadable is left out. */
 const sourceFiles = async (sources: readonly string[], home: string): Promise<Files> => {
-  const readers = new Map<string, () => Promise<string | undefined>>();
-  for (const source of sources) {
-    const info = await stat(source).catch(() => undefined);
-    const key = homeKey(source, home);
-    if (info?.isDirectory()) {
-      const files = await dirFiles(source).catch(() => undefined);
-      for (const path of files?.paths ?? []) {
-        readers.set(`${key}/${path}`, () => files!.text(path).catch(() => undefined));
+  // Every source is looked at once, and their files are keyed in the sources' order.
+  const found = await Promise.all(
+    sources.map(async (source): Promise<[string, () => Promise<string | undefined>][]> => {
+      const info = await stat(source).catch(() => undefined);
+      const key = homeKey(source, home);
+      if (info?.isDirectory()) {
+        const files = await dirFiles(source).catch(() => undefined);
+        return (files?.paths ?? []).map((path) => [
+          `${key}/${path}`,
+          () => files!.text(path).catch(() => undefined),
+        ]);
       }
-    } else if (info?.isFile()) {
-      readers.set(key, async () =>
-        info.size > MAX_SOURCE_FILE_BYTES
-          ? undefined
-          : readFile(source, "utf8").catch(() => undefined),
-      );
-    }
-  }
+      if (info?.isFile()) {
+        return [
+          [
+            key,
+            async () =>
+              info.size > MAX_SOURCE_FILE_BYTES
+                ? undefined
+                : readFile(source, "utf8").catch(() => undefined),
+          ],
+        ];
+      }
+      return [];
+    }),
+  );
+  const readers = new Map(found.flat());
   return { paths: [...readers.keys()].sort(), text: async (path) => readers.get(path)?.() };
 };
 
@@ -170,10 +180,9 @@ const exists = (path: string) =>
 
 /** Every transcript file under `roots` changed since `sinceMs`, each once. */
 const transcriptFiles = async (roots: readonly string[], sinceMs: number) => {
+  const listed = await Promise.all(roots.map((root) => listTranscriptFiles(root, sinceMs)));
   const files = new Map<string, TranscriptFile>();
-  for (const root of roots) {
-    for (const file of (await listTranscriptFiles(root, sinceMs)).files) files.set(file.path, file);
-  }
+  for (const { files: found } of listed) for (const file of found) files.set(file.path, file);
   return [...files.values()];
 };
 
@@ -249,39 +258,54 @@ const planTranscripts = async (
   harness: string,
   place: Place,
   since: { listMs: number; windowMs: number },
-  options: { tool: string; cacheDir: string | false },
+  options: { tool: string; cacheDir: string | false; concurrency: number },
 ): Promise<TranscriptPlan | undefined> => {
   const format = machine.transcripts;
   // An inventory-only harness: no transcripts to read, and no cache to open for it.
   if (!format || !machine.roots) return undefined;
-  const cache =
+  const [cache, files] = await Promise.all([
     options.cacheDir === false
       ? undefined
-      : await openCache(options.cacheDir, harness, options.tool, format);
-  const files = await transcriptFiles(machine.roots(place), since.listMs);
+      : openCache(options.cacheDir, harness, options.tool, format),
+    transcriptFiles(machine.roots(place), since.listMs),
+  ]);
   const kept = new Map<string, CachedFile>();
   const keptParents = new Map<string, ParentContext>();
+  // Every parent transcript's context, read at once: on a warm run most are a stat that matches
+  // the cache's.
+  const parents = new Map<string, ParentContext>();
+  if (format.parent) {
+    const parent = format.parent;
+    const sources = new Set<string>();
+    for (const file of files) {
+      const source = parent.path(file.path);
+      if (source) sources.add(source);
+    }
+    const contexts = new Map<string, { key?: string; context: ParentContext }>();
+    await eachLimited([...sources], options.concurrency, async (source) => {
+      const key = cache?.key(source);
+      const prior = key === undefined ? undefined : cache?.getParent(key);
+      const context = await readParentContext(source, parent, undefined, prior);
+      contexts.set(source, { ...(key === undefined ? {} : { key }), context });
+    });
+    // In the order the files name them, so the cache is written the same way every run.
+    for (const source of sources) {
+      const { key, context } = contexts.get(source)!;
+      parents.set(source, context);
+      if (key !== undefined && context.stamp !== undefined) keptParents.set(key, context);
+    }
+  }
   const fromCache: CachedFile[] = [];
   const fromCacheOld: CachedFile[] = [];
   const toRead: ToRead[] = [];
   const ids = new Set<string>();
   let cachedBytes = 0;
-  const parents = new Map<string, ParentContext>();
   for (const file of files) {
     const id = machine.sessionId?.(file.path);
     const old = file.mtimeMs < since.windowMs;
     const key = cache?.key(file.path);
     const source = format.parent?.path(file.path);
-    let parentContext = source ? parents.get(source) : undefined;
-    if (source && !parentContext && format.parent) {
-      const parentKey = cache?.key(source);
-      const prior = parentKey === undefined ? undefined : cache?.getParent(parentKey);
-      parentContext = await readParentContext(source, format.parent, undefined, prior);
-      parents.set(source, parentContext);
-      if (parentKey !== undefined && parentContext.stamp !== undefined) {
-        keptParents.set(parentKey, parentContext);
-      }
-    }
+    const parentContext = source ? parents.get(source) : undefined;
     const previous = key === undefined ? undefined : cache?.get(key);
     const cached =
       previous?.position.parentNamesHash === parentContext?.hash ? previous : undefined;
@@ -425,9 +449,9 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
       : scanWindow(now, options.usageDays);
   const since = { listMs: Math.min(sinceMs, usage.sinceMs), windowMs: sinceMs };
 
-  // Started once a listing shows enough to read, and grown by the next, so threads start while
-  // the next harness is listed. Starting them before any listing costs a small first run more
-  // than it saves a large one.
+  // Started once a listing shows enough to read, and grown by each next one, so threads start
+  // while other harnesses are listed. Starting them before any listing costs a small first run
+  // more than it saves a large one.
   let pool: TranscriptPool | undefined;
   let plannedFiles = 0;
   let plannedBytes = 0;
@@ -446,20 +470,54 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
   const parts: HarnessScan[] = [];
   const hints: ProjectHint[] = [];
   let stored: StoresRead = { unread: new Map(), backfill: new Map() };
+  let reaches = new Map<string, string[] | undefined>();
   try {
+    // What is installed for every harness is read at once, beside the listing and the reads: it
+    // waits on the disk, and once the stores are being read this thread is seldom free.
+    const inventoried = Promise.all(
+      machines.map(async ({ harness, machine }) => {
+        const installed = await exists(machine.home(place));
+        // An inventory-only harness that is not installed claims nothing, though it would find
+        // skills in a folder it shares with others, such as `~/.agents/skills`.
+        const files =
+          installed || machine.transcripts
+            ? await sourceFiles(machine.sources(place), place.home)
+            : undefined;
+        const [items, contextWindow, settings, projects] = files
+          ? await Promise.all([
+              machine.inventory(files, place),
+              machine.contextWindow?.(files),
+              machine.settings?.(files, place),
+              machine.projects?.(files, place),
+            ])
+          : [[], undefined, undefined, undefined];
+        return { harness, installed, items, contextWindow, settings, projects };
+      }),
+    );
+    inventoried.catch(() => {});
+    const concurrency = options.concurrency ?? 16;
+    // Every harness is listed at once. All settle before any failure is thrown, so no listing
+    // opens the pool after the `finally` below has closed it.
+    const planned = await Promise.allSettled(
+      machines.map(({ harness, machine }) =>
+        planTranscripts(machine, harness.id, place, since, {
+          tool: options.tool,
+          cacheDir,
+          concurrency,
+        }).then((plan) => {
+          if (plan) growPool(plan);
+          return plan;
+        }),
+      ),
+    );
     const plans = new Map<string, TranscriptPlan>();
-    for (const { harness, machine } of machines) {
-      const plan = await planTranscripts(machine, harness.id, place, since, {
-        tool: options.tool,
-        cacheDir,
-      });
-      if (!plan) continue;
-      plans.set(harness.id, plan);
-      growPool(plan);
+    for (const result of planned) {
+      if (result.status === "rejected") throw result.reason;
+      if (result.value) plans.set(result.value.harness, result.value);
     }
     // Every harness's transcripts are read at once, while this thread reads what is installed.
     const reading = readPlans([...plans.values()], {
-      concurrency: options.concurrency ?? 16,
+      concurrency,
       pool,
       place,
       ...(options.onProgress ? { onProgress: options.onProgress } : {}),
@@ -471,21 +529,23 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
     });
     storesRead.catch(() => {});
 
-    const inventories = [];
-    for (const { harness, machine } of machines) {
-      const installed = await exists(machine.home(place));
-      // An inventory-only harness that is not installed claims nothing, though it would find
-      // skills in a folder it shares with others, such as `~/.agents/skills`.
-      const files =
-        installed || machine.transcripts
-          ? await sourceFiles(machine.sources(place), place.home)
-          : undefined;
-      const items = files ? await machine.inventory(files, place) : [];
-      const contextWindow = files ? await machine.contextWindow?.(files) : undefined;
-      const settings = files ? await machine.settings?.(files, place) : undefined;
-      if (files) hints.push(...((await machine.projects?.(files, place)) ?? []));
-      inventories.push({ harness, installed, items, contextWindow, settings });
-    }
+    // The cache is saved while the stores are read.
+    const saved = reading.then(() =>
+      Promise.all(
+        [...plans.values()].flatMap(({ cache, kept, keptParents }) =>
+          cache ? [cache.save(kept, keptParents)] : [],
+        ),
+      ),
+    );
+    saved.catch(() => {});
+    const inventories = await inventoried;
+    for (const { projects } of inventories) hints.push(...(projects ?? []));
+    // What removing each Item reaches, across every harness's Items, since one harness's folder
+    // can hold or lead through another's. It is read while the stores are.
+    reaches = reachesOf(
+      inventories.flatMap(({ items }) => items.map((item) => item.path)),
+      place.home,
+    );
 
     stored = await storesRead;
     for (const { harness, installed, items, contextWindow, settings } of inventories) {
@@ -495,9 +555,6 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
         tallies.push(plan.cache.sum(plan.fromCache, window, usage.window));
       if (plan?.cache && plan.fromCacheOld.length)
         tallies.push(plan.cache.sum(plan.fromCacheOld, false, usage.window));
-      // Files no longer listed, deleted or older than the usage window, leave the cache with their
-      // counters.
-      await plan?.cache?.save(plan.kept, plan.keptParents);
       parts.push({
         harness: harness.id,
         installed,
@@ -510,6 +567,9 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
         ...(stored.backfill.has(harness.id) ? { backfill: stored.backfill.get(harness.id) } : {}),
       });
     }
+    // Files no longer listed, deleted or older than the usage window, leave the cache with their
+    // counters.
+    await saved;
     // A store no harness owns gets a row only to say it could not be read. It is not installed,
     // so no sheet is made for it.
     for (const [harness, unread] of stored.unread) {
@@ -526,13 +586,6 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
   } finally {
     await pool?.close();
   }
-
-  // What removing each Item reaches, across every harness's Items, since one harness's folder can
-  // hold or lead through another's.
-  const reaches = reachesOf(
-    parts.flatMap((part) => part.items.map((item) => item.path)),
-    place.home,
-  );
 
   const built = buildScan({
     tool: options.tool,

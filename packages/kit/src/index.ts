@@ -302,9 +302,9 @@ export interface VersionedFile {
 
 /**
  * A local JSON file whose contents a SQLite store's query reads through a bound parameter, such as
- * a cache another tool keeps of usage it read. kit reads and parses the file; `read` turns the
- * document into the value bound, as JSON, to `param`. A missing or unparsable file binds `[]`, so
- * the database alone still counts.
+ * a cache another tool keeps of usage it read. kit reads and parses the file, or hands its bytes
+ * to `open`; `read` turns the document into the value bound, as JSON, to `param`. A missing or
+ * unparsable file binds `[]`, so the database alone still counts.
  */
 export interface StoreInput {
   /** The parameter the query names it by, such as `$scanCache`. */
@@ -312,9 +312,15 @@ export interface StoreInput {
   /** The file, absolute, or the newest of the files a folder holds by version. */
   path(place: Place): string | VersionedFile;
   /**
-   * The value to bind, from the parsed document; pure, so it runs anywhere. `native` holds the ids
-   * kit binds as `$native`, for skipping what the transcripts count. Like `$native`, it may hold
-   * ids, which stay in memory and in the query. The document is shared by every store of the scan
+   * The document from the file's bytes, in place of `JSON.parse`: for a file too large to parse
+   * whole, whose `read` needs only part of it. kit runs it once per file in a scan, shared by every
+   * input with the same `open`; throwing counts as a file it cannot parse. Pure, like `read`.
+   */
+  readonly open?: (bytes: Uint8Array) => unknown;
+  /**
+   * The value to bind, from the parsed or opened document; pure, so it runs anywhere. `native`
+   * holds the ids kit binds as `$native`, for skipping what the transcripts count. Like
+   * `$native`, it may hold ids, which stay in memory and in the query. The document is shared by every store of the scan
    * that reads the file, so `read` leaves it as it is. A file that is not there binds `[]`; one
    * kit cannot read or parse, or that `read` throws on, such as a version it does not know, binds
    * `[]` and lists the store as unread.

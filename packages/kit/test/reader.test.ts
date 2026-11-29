@@ -517,4 +517,18 @@ describe("listTranscriptFiles", () => {
   it("counts a missing root as failed", async () => {
     expect((await listTranscriptFiles(NodePath.join(dir, "none"), 0)).failedPaths).toBe(1);
   });
+
+  it("preserves readdir order when more files are queued than can be stat'd at once", async () => {
+    await Promise.all(
+      Array.from({ length: 128 }, (_, index) =>
+        NodeFSP.writeFile(NodePath.join(dir, `session-${index}.jsonl`), ""),
+      ),
+    );
+    const expected = (await NodeFSP.readdir(dir, { withFileTypes: true })).map((entry) =>
+      NodePath.join(dir, entry.name),
+    );
+    const listed = await listTranscriptFiles(dir, 0);
+    expect(listed.files.map((file) => file.path)).toEqual(expected);
+    expect(listed.failedPaths).toBe(0);
+  });
 });

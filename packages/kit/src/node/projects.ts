@@ -96,23 +96,22 @@ const configOf = (dotGit: string, fs: ProjectFs): string | undefined => {
   return join(common ? resolve(dir, common) : dir, "config");
 };
 
-/** `owner/repo` of the repository holding `dir`, looking no higher than below `home`. */
-const repoOfDir = (dir: string, home: string, fs: ProjectFs): string | undefined => {
+/**
+ * `owner/repo` of the repository holding `dir`, looking no higher than below `home`, from the
+ * repository's config file by `repoOfConfig`.
+ */
+const repoOfDir = (
+  dir: string,
+  home: string,
+  fs: ProjectFs,
+  repoOfConfig: (config: string) => string | undefined,
+): string | undefined => {
   let current = dir;
   for (let level = 0; level < MAX_LEVELS; level += 1) {
     if (current === home || current === dirname(current)) return undefined;
     const config = configOf(join(current, ".git"), fs);
-    if (config) {
-      const text = fs.read(config);
-      if (text !== undefined) {
-        for (const url of remoteUrls(text)) {
-          const repo = repoOfRemote(url);
-          if (repo) return repo;
-        }
-      }
-      // The nearest repository decides: a folder inside one without a usable remote has none.
-      return undefined;
-    }
+    // The nearest repository decides: a folder inside one without a usable remote has none.
+    if (config) return repoOfConfig(config);
     current = dirname(current);
   }
   return undefined;
@@ -169,14 +168,24 @@ export const createProjectResolver = ({
   const memo = new Map<string, string>();
   const siblings = new Map<string, string | undefined>();
   const remotes = new Map<string, string | undefined>();
+  // Worktrees of one repository share its config, so each config is read and parsed once.
+  const configs = new Map<string, string | undefined>();
   let t3Names: readonly string[] | undefined;
+
+  /** `owner/repo` of the first remote in `config` that names one. */
+  const repoOfConfig = (config: string): string | undefined => {
+    if (configs.has(config)) return configs.get(config);
+    const text = fs.read(config);
+    const repo = text === undefined ? undefined : remoteUrls(text).map(repoOfRemote).find(Boolean);
+    configs.set(config, repo);
+    return repo;
+  };
 
   /** `owner/repo` of the repository whose checkout is `dir`, from its own `.git` only. */
   const remoteOf = (dir: string): string | undefined => {
     if (remotes.has(dir)) return remotes.get(dir);
     const config = configOf(join(dir, ".git"), fs);
-    const text = config === undefined ? undefined : fs.read(config);
-    const repo = text === undefined ? undefined : remoteUrls(text).map(repoOfRemote).find(Boolean);
+    const repo = config === undefined ? undefined : repoOfConfig(config);
     remotes.set(dir, repo);
     return repo;
   };
@@ -241,7 +250,7 @@ export const createProjectResolver = ({
       const normal = toKey(path);
       const folded = fold(normal);
       project =
-        repoOfDir(path, root, fs) ??
+        repoOfDir(path, root, fs, repoOfConfig) ??
         sorted.find((hint) => holds(hint.prefix, normal))?.project ??
         ofT3(folded, normal) ??
         folded;

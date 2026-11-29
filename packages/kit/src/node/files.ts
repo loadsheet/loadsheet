@@ -21,20 +21,24 @@ export const dirFiles = async (
   const walk = async (absolute: string, relative: string, ancestors: string[]): Promise<void> => {
     const real = await realpath(absolute);
     if (ancestors.includes(real)) return;
-    for (const entry of await readdir(absolute, { withFileTypes: true })) {
-      if (SKIPPED_DIRS.has(entry.name)) continue;
-      const child = join(absolute, entry.name);
-      const path = relative ? `${relative}/${entry.name}` : entry.name;
-      let isDir = entry.isDirectory();
-      let isFile = entry.isFile();
-      if (entry.isSymbolicLink()) {
-        const target = await stat(child).catch(() => undefined);
-        isDir = target?.isDirectory() ?? false;
-        isFile = target?.isFile() ?? false;
-      }
-      if (isDir) await walk(child, path, [...ancestors, real]);
-      else if (isFile) paths.push(path);
-    }
+    // Entries are looked at and folders walked at once; the paths are sorted after.
+    const entries = await readdir(absolute, { withFileTypes: true });
+    await Promise.all(
+      entries.map(async (entry) => {
+        if (SKIPPED_DIRS.has(entry.name)) return;
+        const child = join(absolute, entry.name);
+        const path = relative ? `${relative}/${entry.name}` : entry.name;
+        let isDir = entry.isDirectory();
+        let isFile = entry.isFile();
+        if (entry.isSymbolicLink()) {
+          const target = await stat(child).catch(() => undefined);
+          isDir = target?.isDirectory() ?? false;
+          isFile = target?.isFile() ?? false;
+        }
+        if (isDir) await walk(child, path, [...ancestors, real]);
+        else if (isFile) paths.push(path);
+      }),
+    );
   };
 
   if (!(await stat(root)).isDirectory()) throw new Error(`${dir} is not a directory`);
