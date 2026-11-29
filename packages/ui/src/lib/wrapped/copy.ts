@@ -61,6 +61,8 @@ export const COPY = {
     projects: {
       head: "projects\ntouched",
       body: "Your top project, {top}, used {topShare} of your tokens.",
+      // the popover on a hovered or focused cell
+      pop: { tokens: "tokens", sessions: "sessions", compactions: "compactions" },
     },
     models: {
       side: "of your tokens went to {model}. {second} came second with {secondShare}.",
@@ -146,7 +148,6 @@ export const COPY = {
       back2: "{harness} chat",
       favorite: "Favorite skill",
       favoriteUses: "{uses} uses",
-      privateName: "private project",
       hours: "hours a day",
       hours2: "your agents ran",
       agentTime: "of agent work, added up",
