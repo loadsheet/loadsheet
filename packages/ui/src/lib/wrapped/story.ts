@@ -109,15 +109,15 @@ const CSS = `
 #story .hit{position:absolute;pointer-events:auto;outline:none;border-radius:calc(var(--u)*4)}
 #story .hit::after{content:'';position:absolute;left:calc(var(--u)*-3);right:calc(var(--u)*-3);top:var(--bt,calc(var(--u)*-3));bottom:calc(var(--u)*-3);border-radius:calc(var(--u)*5);pointer-events:none}
 #story .hit:focus-visible::after{box-shadow:0 0 0 calc(var(--u)*2) var(--focus)}
-#story #pop{position:absolute;left:0;top:0;min-width:calc(var(--u)*220);padding:calc(var(--u)*12) calc(var(--u)*14);border-radius:calc(var(--u)*8);background:var(--paper);color:var(--ink);font-family:var(--mono);font-size:calc(var(--u)*13);line-height:1.25;font-variant-numeric:tabular-nums;box-shadow:0 0 0 calc(var(--u)*1) rgb(28 28 26/.16),0 calc(var(--u)*6) calc(var(--u)*24) rgb(0 0 0/.28);opacity:0;pointer-events:none;white-space:nowrap}
-#story #pop .pd{font-family:var(--sans);font-weight:600;font-size:calc(var(--u)*15);letter-spacing:-.01em;margin-bottom:calc(var(--u)*8)}
-#story #pop .prow{display:flex;justify-content:space-between;gap:calc(var(--u)*18)}
+#story #pop{position:absolute;left:0;top:0;min-width:calc(var(--u)*220);padding:max(8px,calc(var(--u)*12)) max(10px,calc(var(--u)*14));border-radius:max(6px,calc(var(--u)*8));background:var(--paper);color:var(--ink);font-family:var(--mono);font-size:max(12px,calc(var(--u)*13));line-height:1.25;max-width:calc(100% - 24px);font-variant-numeric:tabular-nums;box-shadow:0 0 0 calc(var(--u)*1) rgb(28 28 26/.16),0 calc(var(--u)*6) calc(var(--u)*24) rgb(0 0 0/.28);opacity:0;pointer-events:none;white-space:nowrap}
+#story #pop .pd{font-family:var(--sans);font-weight:600;font-size:max(13px,calc(var(--u)*15));white-space:normal;overflow-wrap:anywhere;letter-spacing:-.01em;margin-bottom:calc(var(--u)*8)}
+#story #pop .prow{display:flex;justify-content:space-between;gap:max(14px,calc(var(--u)*18))}
 #story #pop .prow+.prow{margin-top:calc(var(--u)*3)}
 #story #pop .prow span:first-child{opacity:.62}
 #story #pop .prow.mix span:first-child{opacity:1}
 #story #pop .ps{height:calc(var(--u)*1);background:currentColor;opacity:.14;margin:calc(var(--u)*8) 0}
-#story #cells{position:absolute;inset:0;z-index:0;pointer-events:none}
-#story #cells svg{position:absolute;left:0;top:0;width:100%;height:100%;overflow:visible}
+#story .cells{position:absolute;inset:0;z-index:0;pointer-events:none}
+#story .cells svg{position:absolute;left:0;top:0;width:100%;height:100%;overflow:visible}
 #story .cc .rim circle{fill:#d6d5cd;transition:fill .6s}
 #story .cc .mem circle{fill:#e9e8e1;transition:fill .6s}
 #story .cc.flood .rim circle,#story .cc.flood .mem circle{fill:${P.mcp2}}
@@ -292,7 +292,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
   styleEl.textContent = CSS;
   doc.head.append(styleEl);
   host.innerHTML = `<div id="story">
-  <div id="world"><div id="bg"></div><div id="cells"></div><div id="blocks"></div><div id="parts"></div><div id="text" aria-live="polite"></div><div id="hits"></div></div>
+  <div id="world"><div id="bg"></div><div id="cells" class="cells"></div><div id="blocks"></div><div id="parts"></div><div id="text" aria-live="polite"></div><div id="hits"></div></div>
   <div id="chrome">
     <div id="pop" role="tooltip" aria-hidden="true"></div>
     <div id="prog"></div>
@@ -1977,6 +1977,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
     setBgInstant(S.bg);
     c.swell(false, PAIR);
     later(() => c.tint(false), PAIR * 0.55);
+    c.size(0, true); // already whole, unless the cells were still growing when the flood began
     for (let i = 1; i < c.count; i++)
       later(() => c.size(i, true), PAIR * 0.25 + (1 - d[i]!) * PAIR * 0.4);
   }
@@ -2184,6 +2185,18 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
     },
     true,
   );
+  const hitHtml = new WeakMap<HTMLElement, string>();
+  // one line per popover row, its cells joined by spaces
+  function plainText(html: string) {
+    const t = doc.createElement("template");
+    t.innerHTML = html;
+    return [...t.content.children]
+      .filter((r) => !r.classList.contains("ps"))
+      .map((r) =>
+        r.children.length ? [...r.children].map((c) => c.textContent).join(" ") : r.textContent,
+      )
+      .join(", ");
+  }
   // a hit is a busiest-day column (`r`, a grid rect) or a project cell (`round`, a stage circle)
   function enterHits(S: any) {
     for (const h of S.hits || []) {
@@ -2219,18 +2232,14 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
         html = popHtml(d);
       }
       el.tabIndex = 0;
-      el.setAttribute(
-        "aria-label",
-        html
-          .replace(/<\/div>/g, ", ")
-          .replace(/<[^>]+>/g, "")
-          .replace(/(, )+$/, ""),
-      );
+      el.setAttribute("aria-label", plainText(html));
+      hitHtml.set(el, html);
       el.setAttribute("aria-describedby", "pop");
       el.addEventListener("pointermove", () => {
         if (realMove && popFor !== el) showPop(el, html);
       });
-      el.addEventListener("pointerleave", () => hidePop(el));
+      // a finger lifting off also leaves; touch closes the popover by tapping elsewhere
+      el.addEventListener("pointerleave", (e) => e.pointerType === "mouse" && hidePop(el));
       el.addEventListener("focus", () => showPop(el, html));
       el.addEventListener("blur", () => hidePop(el));
     }
@@ -2809,6 +2818,14 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
     if (e.type !== "pointerup") return;
     const dx = e.clientX - downX,
       dy = e.clientY - downY;
+    const hit =
+      e.pointerType !== "mouse" && Math.hypot(dx, dy) <= 12
+        ? (e.target as Element).closest<HTMLElement>("#hits .hit")
+        : null;
+    if (hit) {
+      showPop(hit, hitHtml.get(hit)!);
+      return;
+    }
     if (Math.hypot(dx, dy) > 40) {
       ((Math.abs(dx) >= Math.abs(dy) ? dx : dy) < 0 ? next : prev)();
       return;
