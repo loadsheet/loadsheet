@@ -4,6 +4,7 @@
  * view's onMounted. Everything it adds to the page, `destroy()` takes away again.
  */
 import { type WrappedData, wrappedFixes } from "@loadsheet/core";
+import { type Cells, type CellSpec, layoutCells, mountCells } from "./cells.ts";
 import { type WrappedCopy, fill } from "./copy.ts";
 import {
   HARNESS_NAMES as HARNESS,
@@ -115,6 +116,18 @@ const CSS = `
 #story #pop .prow span:first-child{opacity:.62}
 #story #pop .prow.mix span:first-child{opacity:1}
 #story #pop .ps{height:calc(var(--u)*1);background:currentColor;opacity:.14;margin:calc(var(--u)*8) 0}
+#story #cells{position:absolute;inset:0;z-index:0;pointer-events:none}
+#story #cells svg{position:absolute;left:0;top:0;width:100%;height:100%;overflow:visible}
+#story .cc .rim circle{fill:#d6d5cd;transition:fill .6s}
+#story .cc .mem circle{fill:#e9e8e1;transition:fill .6s}
+#story .cc.flood .rim circle,#story .cc.flood .mem circle{fill:${P.mcp2}}
+#story .cc .shape{stroke:transparent;stroke-width:2;transition:stroke .15s}
+#story .cc .cell.hl .shape{stroke:var(--ink)}
+#story .cc .chip{fill:var(--paper)}
+#story .cc .label{font:500 14px var(--mono);font-variant-numeric:tabular-nums;transition:opacity .2s}
+#story .cc .label .s{opacity:.66}
+#story .t.mid{transform:translate(-50%,-50%);text-align:center}
+#story .hit.round,#story .hit.round::after{border-radius:50%}
 `;
 
 const MARK_SVG = `<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M7 3h10v26H7a4 4 0 0 1-4-4V7a4 4 0 0 1 4-4Z" fill="currentColor"/><path d="M19 3h6a4 4 0 0 1 4 4v7H19Z" fill="${P.mcp}"/><rect x="19" y="16" width="4.5" height="13" fill="${P.instr}"/><path d="M25.5 16H29v9a4 4 0 0 1-3.5 4Z" fill="${P.skill}"/></svg>`;
@@ -214,6 +227,10 @@ const EZ_RE = bezier(0.2, 0.62, 0.25, 1); // retarget: leaves with velocity, no 
 const EZ_EXIT = bezier(0.3, 0, 0.1, 1); // a leaving block gets out of the way early
 const EZ_FLOOD = bezier(0.45, 0, 0.2, 1); // the flood starts growing sooner, so the stage never empties
 const EZ_RISE = bezier(0.5, 0, 0.12, 1); // a column climbing from the floor: slow start, long glide
+// projects <-> models, in one move: the top project's cell stretches into the top bar (across in EZ_X, its row in EZ_Y)
+const EZ_X = bezier(0.65, 0, 0.35, 1),
+  EZ_Y = bezier(0.2, 0.8, 0.2, 1),
+  PAIR = 850;
 const CSS_EZ = "cubic-bezier(.7,0,.2,1)";
 const T_IN = "cubic-bezier(.16,1,.3,1)",
   T_OUT = "cubic-bezier(.7,0,.84,0)";
@@ -234,61 +251,6 @@ const hash = (str: string) => {
   return (h >>> 0) / 4294967296;
 };
 
-/* ---------- squarify (for the project treemap) ---------- */
-function squarify(values: number[], [rx, ry, rw, rh]: number[], aspect: number): number[][] {
-  const total = values.reduce((a, b) => a + b, 0);
-  let x = rx! * aspect,
-    y = ry!,
-    w = rw! * aspect,
-    h = rh!;
-  const scale = (w * h) / total,
-    items = values.map((v, i) => ({ i, a: v * scale })),
-    out: number[][] = [];
-  type Item = (typeof items)[number];
-  const worst = (row: Item[], side: number) => {
-    const s = row.reduce((a, r) => a + r.a, 0);
-    let m = 0;
-    for (const r of row)
-      m = Math.max(m, (side * side * r.a) / (s * s), (s * s) / (side * side * r.a));
-    return m;
-  };
-  let row: Item[] = [];
-  const layout = (row: Item[]) => {
-    const s = row.reduce((a, r) => a + r.a, 0);
-    if (w >= h) {
-      const cw = s / h;
-      let cy = y;
-      for (const r of row) {
-        const ch = r.a / cw;
-        out[r.i] = [x, cy, cw, ch];
-        cy += ch;
-      }
-      x += cw;
-      w -= cw;
-    } else {
-      const ch = s / w;
-      let cx = x;
-      for (const r of row) {
-        const cw = r.a / ch;
-        out[r.i] = [cx, y, cw, ch];
-        cx += cw;
-      }
-      y += ch;
-      h -= ch;
-    }
-  };
-  for (const it of items) {
-    const side = Math.min(w, h);
-    if (!row.length || worst([...row, it], side) <= worst(row, side)) row.push(it);
-    else {
-      layout(row);
-      row = [it];
-    }
-  }
-  if (row.length) layout(row);
-  return out.map(([a, b, c, d]) => [a! / aspect, b!, c! / aspect, d!]);
-}
-
 /** What `window.wrapped` holds while the story is mounted, for the checks and the console. */
 export interface WrappedApi {
   fixPrompt: () => string;
@@ -298,7 +260,6 @@ export interface WrappedApi {
   readonly slide: number;
   count: number;
   share: ShareModal;
-  readonly fold: unknown;
 }
 
 /** Mounts the story into `host` and starts it. */
@@ -331,7 +292,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
   styleEl.textContent = CSS;
   doc.head.append(styleEl);
   host.innerHTML = `<div id="story">
-  <div id="world"><div id="bg"></div><div id="blocks"></div><div id="parts"></div><div id="text" aria-live="polite"></div><div id="hits"></div></div>
+  <div id="world"><div id="bg"></div><div id="cells"></div><div id="blocks"></div><div id="parts"></div><div id="text" aria-live="polite"></div><div id="hits"></div></div>
   <div id="chrome">
     <div id="pop" role="tooltip" aria-hidden="true"></div>
     <div id="prog"></div>
@@ -346,8 +307,6 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
   const ICON: Record<string, string> = D.icons || {};
   const logo = (k: string | null | undefined) =>
     k && ICON[k] ? `<span class="lg" aria-hidden="true">${ICON[k]}</span>` : "";
-  // the story runs on the user's own machine, so it names every project; only one marked not public stays unnamed
-  const projName = (p: any) => (p.public === false ? COPY.share.card.privateName : p.project);
 
   /* ---------- derived numbers (all from D) ---------- */
   const W0 = D.window,
@@ -382,7 +341,6 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
           `- ${r.title}${r.saves ? fill(COPY.slides.doctor.saves, { n: shortK(r.saves) }) : ""}`,
       ),
     ].join("\n");
-  let lastFold: unknown = null; // the projects slide's folded treemap, for the checks
 
   /* ---------- stage metrics: 12 x 8 grid over the whole viewport ---------- */
   let W = 0,
@@ -472,6 +430,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
   const has: Record<string, boolean> = {
     dollars: priced.length > 0,
     rhythm: !!D.rhythm,
+    projects: D.projects.length > 0,
     quadrant: !!HD && installed.length > 0 && installed.some((s) => s.tokens > 0),
     doctor: !!BACK && BACK.contextWindow > 0,
   };
@@ -947,7 +906,8 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
         };
       },
     ],
-    // 7 — projects treemap: re-pack; projects marked not public never by name; tiles too small for a label fold into "N more"
+    // 7 — projects as cells, one per project and named: the top one sits in the middle as a round block (it becomes
+    // the top Models bar), the rest are drawn by the cell layer; projects past the list share one "N more" cell
     [
       "projects",
       () => {
@@ -964,122 +924,122 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
             "instr2",
             "agent2",
             "pskill2",
-          ];
-        // full name if it fits, else the repo part after the slash; mono 14px is ~8.4px a character
-        const fits = (r: number[], n: number) =>
-          r[2]! > ((n + 5) * 8.6 * U) / CW + 0.24 && r[3]! > 0.5;
-        const layout = (keep: boolean[]) => {
-          const kept = ps.filter((_, i) => keep[i]),
-            more = D.projectCount - kept.length;
-          const items: any[] = [
-            ...kept.map((p) => ({
-              p,
-              name: projName(p),
-              share: p.share,
-              priv: p.public === false,
-            })),
-            {
-              name: fill(COPY.more, { n: more }),
-              share: 1 - kept.reduce((a, p) => a + p.share, 0),
-              rest: true,
-              more,
-            },
-          ].sort((x, y) => y.share - x.share);
-          const rects = squarify(
-            items.map((p) => p.share),
-            [4.55, 0, 7.45, 8],
-            CW / CH,
-          );
-          items.forEach((it, i) => {
-            const r = rects[i]!,
-              short = it.name.split("/").pop();
-            it.r = r;
-            it.label = fits(r, it.name.length)
-              ? it.name
-              : !it.priv && !it.rest && fits(r, short.length)
-                ? short
-                : null;
-          });
-          return items;
-        };
-        const keep = ps.map(() => true);
-        let items = layout(keep);
-        for (let guard = 0; guard < ps.length; guard++) {
-          const small = items.filter((it) => !it.rest && !it.label);
-          if (!small.length) break;
-          for (const it of small) keep[ps.indexOf(it.p)] = false;
-          items = layout(keep);
-        }
-        const blocks: Record<string, any> = {},
-          text: any[] = [];
+          ],
+          light = (c: string) =>
+            ["skill2", "mcp2", "h2", "paper", "instr2", "agent2", "pskill2"].includes(c);
         let pi = 0,
           qi = 0;
-        items.forEach((it, i) => {
-          const r = it.r,
-            id = IDS[i]!;
-          const c = it.rest ? "h2" : it.priv ? (qi++ % 2 ? "h" : "ink") : pub[pi++ % pub.length]!;
-          // a public project's own logo sits on a paper chip just above its name (clear of the progress bar); private projects and "N more" get none
-          const uri = !it.priv && !it.rest && it.label && D.favicons && D.favicons[it.name],
-            tw = r[2] * CW,
-            th = r[3] * CH;
-          const fpx = clamp((Math.min(tw, th) * 0.26) / U, 22, 40),
-            fs = fpx * U,
-            cy = (r[3] - 0.34) * CH - 12 * U - fs / 2;
-          const fav =
-            uri && cy - fs / 2 > 8 * U
-              ? {
-                  t: "fav",
-                  name: it.name,
-                  uri,
-                  c: "paper",
-                  px: fpx,
-                  at: [(0.12 * CW + fs / 2) / tw, cy / th],
-                }
-              : null;
-          blocks[id] = {
-            r,
-            c,
-            rad: 4,
-            z: 2,
-            acc: it.priv
-              ? { t: "hatch", c: c === "ink" ? "paper" : "ink", o: c === "ink" ? 0.22 : 0.25 }
-              : fav,
+        const items = ps.map((p) => {
+          const priv = p.public === false;
+          return {
+            name: p.project,
+            share: p.share,
+            tokens: p.tokens,
+            sessions: p.sessions as number | null,
+            compactions: p.compactions as number | null,
+            c: priv ? (qi++ % 2 ? "h" : "ink") : pub[pi++ % pub.length]!,
+            priv,
+            fav: priv ? null : (D.favicons?.[p.project] ?? null),
           };
-          if (it.label) {
-            const light = ["skill2", "mcp2", "h2", "paper", "instr2", "agent2", "pskill2"].includes(
-              c,
-            );
-            text.push({
-              k: "m",
-              x: r[0] + 0.12,
-              y: r[1] + r[3] - 0.34,
-              c: light ? "ink" : "paper",
-              html: `${it.rest ? esc(it.label) : nm(it.label)}<b>${fPct(it.share)}</b>`,
-            });
-          }
         });
-        const rest = items.find((it) => it.rest);
-        lastFold = {
-          tiles: items.length,
-          labels: items.filter((it) => it.label).length,
-          shown: items.length - 1,
-          more: rest.more,
-          restShare: rest.share,
+        const more = D.projectCount - ps.length;
+        if (more > 0)
+          items.push({
+            name: fill(COPY.more, { n: more }),
+            share: Math.max(0, 1 - ps.reduce((a, p) => a + p.share, 0)),
+            tokens: Math.max(0, D.totals.tokens - ps.reduce((a, p) => a + p.tokens, 0)),
+            sessions: null,
+            compactions: null,
+            c: "h2",
+            priv: false,
+            fav: null,
+          });
+        // beside the words on a wide screen, under them on a tall one
+        const layout = layoutCells(
+          items.map((it) => it.share),
+          W >= H
+            ? { x: (4.55 * CW) / U, y: 0, w: (7.45 * CW) / U, h: H / U }
+            : { x: 0, y: (3.3 * CH) / U, w: W / U, h: (4.7 * CH) / U },
+        );
+        const { cam } = layout,
+          k = U * cam.s,
+          onStage = (n: { x: number; y: number; r: number }) => ({
+            x: (cam.x + n.x * cam.s) * U,
+            y: (cam.y + n.y * cam.s) * U,
+            r: n.r * k,
+          });
+        const cells: CellSpec[] = items.map((it, i) => ({
+          fill: col(it.c),
+          ink: col(light(it.c) ? "ink" : "paper"),
+          hatch: it.priv ? (it.c === "ink" ? [P.paper!, 0.22] : [P.ink!, 0.25]) : null,
+          label: it.name,
+          share: fPct(it.share),
+          fav: it.fav,
+          ghost: i === 0,
+        }));
+        const top = items[0]!,
+          hero = onStage(layout.nodes[0]!);
+        // the top cell's favicon chip and name, where the cell layer draws them on every other cell
+        const blocks: Record<string, any> = {
+          a: {
+            dot: [hero.x / CW, hero.y / CH, (2 * hero.r) / U],
+            c: top.c,
+            z: 3,
+            acc: top.priv
+              ? {
+                  t: "hatch",
+                  c: top.c === "ink" ? "paper" : "ink",
+                  o: top.c === "ink" ? 0.22 : 0.25,
+                }
+              : top.fav && layout.nodes[0]!.r > 70
+                ? {
+                    t: "fav",
+                    name: top.name,
+                    uri: top.fav,
+                    c: "paper",
+                    px: 34 * cam.s,
+                    at: [0.5, (hero.r - 41 * k) / (2 * hero.r)],
+                  }
+                : null,
+          },
         };
-        const top = ps[0];
-        text.push(
+        const short = top.name.split("/").pop()!,
+          fitsHero = (t: string) => t.length * 8.4 * k <= hero.r * 1.65,
+          heroName = fitsHero(top.name) ? top.name : fitsHero(short) ? short : null;
+        const text: any[] = [
           { id: "n", k: "num", x: 0.8, y: 1.05, count: D.projectCount, fit: 3.5 },
           { id: "h", k: "h", x: 0.8, below: "n", gap: 6, t: C.head, fit: 3.5 },
-        );
-        if (top)
-          text.push({
+          {
             k: "p",
             x: 0.8,
             below: "h",
             gap: 40,
             w: 3.4,
-            html: fill(C.body, { top: nm(projName(top)), topShare: fPct(top.share) }),
-          });
+            html: fill(C.body, { top: nm(top.name), topShare: fPct(top.share) }),
+          },
+          {
+            k: "m",
+            cls: "mid stack",
+            x: hero.x / CW,
+            y: (hero.y + 4 * k) / CH,
+            s: 14 * cam.s,
+            c: light(top.c) ? "ink" : "paper",
+            wait: 260,
+            html: `${heroName ? nm(heroName) : ""}<b>${fPct(top.share)}</b>`,
+          },
+        ];
+        const pop = C.pop;
+        const hits = items.map((it, i) => ({
+          round: onStage(layout.nodes[i]!),
+          cell: i,
+          html:
+            `<div class="pd">${esc(it.name)}</div>` +
+            popRow(esc(pop.tokens), `${fTok(it.tokens)} · ${fPct(it.share)}`) +
+            (it.sessions != null
+              ? popRow(esc(pop.sessions), comma(it.sessions)) +
+                popRow(esc(pop.compactions), comma(it.compactions ?? 0))
+              : ""),
+        }));
         return {
           name: "projects",
           bg: "paper",
@@ -1088,10 +1048,12 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
           wipeFrom: "e",
           blocks,
           text,
+          hits,
+          cells: { layout, cells },
         };
       },
     ],
-    // 8 — models: the biggest project tile becomes the top row; the other rows grow out of the left edge, top to bottom
+    // 8 — models: the top project's cell becomes the top row; the other rows grow out of the left edge, top to bottom
     [
       "models",
       () => {
@@ -1586,6 +1548,12 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
   function sampleBlock(tr: any, p: number) {
     const e = tr.ez(p);
     const V = lerpV(tr.V0, tr.VT, e);
+    if (tr.lead) {
+      // the pair's hero finds its row in the first 70% of the move on the way out, in the last 70% on the way back
+      const ey = EZ_Y(clamp(tr.lead > 0 ? p / 0.7 : (p - 0.3) / 0.7, 0, 1));
+      V.y = lerp(tr.V0.y, tr.VT.y, ey);
+      V.h = lerp(tr.V0.h, tr.VT.h, ey);
+    }
     if (tr.exit) V.op = lerp(tr.V0.op, 0, clamp(e / 0.7, 0, 1)); // gone well before it reaches zero size
     if (tr.arc) {
       const dx = tr.VT.x + tr.VT.w / 2 - (tr.V0.x + tr.V0.w / 2),
@@ -1611,13 +1579,15 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
     f.style.background = col(c);
     B.color = c;
   }
-  function wipeFill(B: any, c: string, delay: number, dur: number) {
+  function wipeFill(B: any, c: string, delay: number, dur: number, fade = false) {
     const f = div("fill", B.fillsEl);
     f.style.background = col(c);
     B.color = c;
     const a = f.animate(
-      [{ clipPath: "inset(0px 100% 0px 0px)" }, { clipPath: "inset(0px 0% 0px 0px)" }],
-      { duration: dur, delay, easing: CSS_EZ, fill: "backwards" },
+      fade
+        ? [{ opacity: 0 }, { opacity: 1 }]
+        : [{ clipPath: "inset(0px 100% 0px 0px)" }, { clipPath: "inset(0px 0% 0px 0px)" }],
+      { duration: dur, delay, easing: fade ? T_SET : CSS_EZ, fill: "backwards" },
     );
     a.onfinish = () => {
       while (f.previousSibling) f.previousSibling.remove();
@@ -1720,7 +1690,10 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
     setLayout(B.el, L);
     B.el.style.zIndex = T.hidden ? 0 : (T.z ?? 1);
 
-    if (!T.hidden && B.color !== T.color) wipeFill(B, T.color, o.delay + o.dur * 0.18, o.dur * 0.7);
+    if (!T.hidden && B.color !== T.color) {
+      if (o.lead) wipeFill(B, T.color, o.delay + (o.lead > 0 ? 0 : o.dur * 0.4), o.dur * 0.6, true);
+      else wipeFill(B, T.color, o.delay + o.dur * 0.18, o.dur * 0.7);
+    }
 
     const tr: any = {
       V0,
@@ -1729,6 +1702,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
       dur: o.dur,
       ez: o.ez,
       arc: o.arc || 0,
+      lead: o.lead || 0,
       exit: !!T.hidden,
     };
     const kf: Keyframe[] = [];
@@ -1955,6 +1929,58 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
     };
   }
 
+  /* ---------- the projects' cells: an SVG layer under the blocks, cell 0 a ghost under hero block "a" ---------- */
+  const cellsEl = $("#cells");
+  let cells: Cells | null = null;
+  function showCells(C: { layout: any; cells: CellSpec[] }, start: "grown" | "empty" | "flooded") {
+    dropCells();
+    cells = mountCells(cellsEl, { ...C, unit: U, stage: { w: W, h: H }, start });
+    return cells;
+  }
+  function dropCells() {
+    cells?.destroy();
+    cells = null;
+  }
+  function leaveCells() {
+    if (!cells) return;
+    const c = cells;
+    cells = null;
+    c.svg.animate([{ opacity: 1 }, { opacity: 0 }], {
+      duration: 320,
+      easing: T_OUT,
+      fill: "forwards",
+    });
+    window.setTimeout(() => c.destroy(), 380);
+  }
+  // the cells come up from the hero outwards while it lands
+  function growCells(C: any, delay = 260) {
+    const c = showCells(C, "empty"),
+      d = c.distances(0);
+    for (let i = 0; i < c.count; i++) later(() => c.size(i, true), delay + d[i]! * 160);
+  }
+  // 7 → 8: the membrane turns orange and swells into slide 8's background while the other cells sink into it
+  function floodCells(S: any) {
+    const c = cells!,
+      d = c.distances(0);
+    c.tint(true);
+    c.swell(true, PAIR + 50, () => {
+      if (cells !== c) return;
+      setBgInstant(S.bg);
+      dropCells();
+    });
+    for (let i = 1; i < c.count; i++) later(() => c.size(i, false), d[i]! * PAIR * 0.35);
+  }
+  // 8 → 7: the orange drains back into the membrane and the cells come back up, the far ones last
+  function drainCells(S: any) {
+    const c = cells || showCells(S.cells, "flooded"),
+      d = c.distances(0);
+    setBgInstant(S.bg);
+    c.swell(false, PAIR);
+    later(() => c.tint(false), PAIR * 0.55);
+    for (let i = 1; i < c.count; i++)
+      later(() => c.size(i, true), PAIR * 0.25 + (1 - d[i]!) * PAIR * 0.4);
+  }
+
   /* ---------- text: never travels, only wipes ---------- */
   const OPEN = "inset(-25% -8% -35% -8%)",
     SHUT_R = "inset(-25% -8% -35% 108%)",
@@ -2072,10 +2098,11 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
   const fTok = (n: number) =>
     n >= 1e9 ? (n / 1e9).toFixed(2) + "B" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : comma(n);
   let popFor: HTMLElement | null = null;
+  const popRow = (k: string, v: string, mix?: boolean) =>
+    `<div class="prow${mix ? " mix" : ""}"><span>${k}</span><span>${v}</span></div>`;
   function popHtml(d: any) {
     const C = COPY.slides.busiest.pop,
-      row = (k: string, v: string, mix?: boolean) =>
-        `<div class="prow${mix ? " mix" : ""}"><span>${k}</span><span>${v}</span></div>`;
+      row = popRow;
     const h =
       `<div class="pd">${esc(fill(C.date, { weekday: weekday(d.day), date: longDate(d.day) }))}</div>` +
       row(esc(C.tokens), fTok(d.tokens)) +
@@ -2101,9 +2128,10 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
       }
     return h + groups.map((g) => '<div class="ps"></div>' + g).join("");
   }
-  function showPop(el: HTMLElement, d: any) {
+  function showPop(el: HTMLElement, html: string) {
     popFor = el;
-    popEl.innerHTML = popHtml(d);
+    popEl.innerHTML = html;
+    cells?.highlight(el.dataset.cell ? +el.dataset.cell : null);
     popEl.setAttribute("aria-hidden", "false");
     const r = el.dataset,
       pw = popEl.offsetWidth,
@@ -2116,7 +2144,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
     let x = clamp(+r.cx! - pw / 2, m, W - pw - m),
       y = +r.top! - ph - 12 * U;
     if (y < chartTop) {
-      const side = 16 * U;
+      const side = 16 * U + +(r.hw || 0);
       x = +r.cx! + side + pw <= W - m ? +r.cx! + side : +r.cx! - side - pw;
       y = clamp(+r.top!, chartTop, H - ph - m);
     }
@@ -2135,6 +2163,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
   function hidePop(el?: HTMLElement) {
     if (el && el !== popFor) return;
     popFor = null;
+    cells?.highlight(null);
     popEl.setAttribute("aria-hidden", "true");
     popEl.getAnimations().forEach((a) => a.cancel());
     popEl.style.opacity = "0";
@@ -2155,37 +2184,54 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
     },
     true,
   );
+  // a hit is a busiest-day column (`r`, a grid rect) or a project cell (`round`, a stage circle)
   function enterHits(S: any) {
     for (const h of S.hits || []) {
-      const bar = gridRect(h.r, h.gap * U),
-        minH = h.minH * U,
-        el = div("hit", hitsEl),
-        d = h.day;
-      const hh = Math.max(bar.h, minH),
-        top = bar.y + bar.h - hh;
-      el.style.left = bar.x + "px";
-      el.style.top = top + "px";
-      el.style.width = bar.w + "px";
-      el.style.height = hh + "px";
+      const el = div("hit", hitsEl);
+      let html: string;
+      if (h.round) {
+        const { x, y } = h.round,
+          r = h.round.r * 0.92;
+        el.classList.add("round");
+        el.style.left = x - r + "px";
+        el.style.top = y - r + "px";
+        el.style.width = el.style.height = 2 * r + "px";
+        el.dataset.cx = String(x);
+        el.dataset.hw = String(r);
+        el.dataset.top = String(y - r);
+        el.dataset.cell = String(h.cell);
+        html = h.html;
+      } else {
+        const bar = gridRect(h.r, h.gap * U),
+          minH = h.minH * U,
+          d = h.day;
+        const hh = Math.max(bar.h, minH),
+          top = bar.y + bar.h - hh;
+        el.style.left = bar.x + "px";
+        el.style.top = top + "px";
+        el.style.width = bar.w + "px";
+        el.style.height = hh + "px";
+        el.dataset.cx = String(bar.x + bar.w / 2);
+        el.dataset.top = String(bar.y);
+        el.dataset.day = d.day;
+        el.dataset.bar = h.id;
+        el.style.setProperty("--bt", bar.y - top - 3 * U + "px"); // the focus ring hugs the bar, even where the target is taller
+        html = popHtml(d);
+      }
       el.tabIndex = 0;
-      el.dataset.cx = String(bar.x + bar.w / 2);
-      el.dataset.top = String(bar.y);
-      el.dataset.day = d.day;
-      el.dataset.bar = h.id;
-      el.style.setProperty("--bt", bar.y - top - 3 * U + "px"); // the focus ring hugs the bar, even where the target is taller
       el.setAttribute(
         "aria-label",
-        popHtml(d)
+        html
           .replace(/<\/div>/g, ", ")
           .replace(/<[^>]+>/g, "")
           .replace(/(, )+$/, ""),
       );
       el.setAttribute("aria-describedby", "pop");
       el.addEventListener("pointermove", () => {
-        if (realMove && popFor !== el) showPop(el, d);
+        if (realMove && popFor !== el) showPop(el, html);
       });
       el.addEventListener("pointerleave", () => hidePop(el));
-      el.addEventListener("focus", () => showPop(el, d));
+      el.addEventListener("focus", () => showPop(el, html));
       el.addEventListener("blur", () => hidePop(el));
     }
   }
@@ -2251,7 +2297,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
     });
     const hasNum = plan.length > 0;
     items.forEach((it, i) => {
-      if (isLabel(it)) plan.push([i, at + 110 + li++ * 12]);
+      if (isLabel(it)) plan.push([i, at + 110 + li++ * 12 + (it.wait ?? 0)]);
       else if (it.k !== "num") plan.push([i, at + (mi++ + (hasNum ? 1 : 0)) * 70]);
     });
     for (const [i, delay] of plan) {
@@ -2376,7 +2422,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
     );
   }
 
-  function transition(S: any, T: Record<string, any>) {
+  function transition(S: any, T: Record<string, any>, from: string | null) {
     timers.forEach(clearTimeout);
     timers = [];
     // a flood keeps the old slide (text and leaving blocks) on stage until it is spreading over them
@@ -2387,8 +2433,21 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
     const V0s: Record<string, any> = {};
     for (const id of IDS) V0s[id] = visualNow(pool[id]);
     const interrupted = IDS.some((id) => isMoving(pool[id]));
+    // projects ↔ models is one move: hero "a" turns into the top row while the cells' membrane becomes the background
+    const pair =
+      from === "projects" && S.name === "models" && cells
+        ? 1
+        : from === "models" && S.name === "projects"
+          ? -1
+          : 0;
 
-    if (S.bgFrom) {
+    if (pair > 0) floodCells(S);
+    else if (pair < 0) drainCells(S);
+    else {
+      leaveCells();
+      if (S.cells) growCells(S.cells);
+    }
+    if (!pair && S.bgFrom) {
       const v = V0s[S.bgFrom];
       if (
         !pool[S.bgFrom].hidden &&
@@ -2402,7 +2461,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
     const src = S.wipeFrom && V0s[S.wipeFrom];
     const cx = S.wipeX != null ? S.wipeX * CW : src && src.w > 0 ? src.x + src.w / 2 : W / 2,
       cy = src && src.w > 0 ? src.y + src.h / 2 : H / 2;
-    wipeBg(S.bg, cx, cy, S.wipeAt ?? 60, S.wipeDur ?? 900, S.wipe);
+    if (!pair) wipeBg(S.bg, cx, cy, S.wipeAt ?? 60, S.wipeDur ?? 900, S.wipe);
 
     // leavers first and fast, underneath; then the blocks that stay or arrive, biggest first
     const active = IDS.filter((id) => !(T[id].hidden && pool[id].hidden));
@@ -2445,18 +2504,21 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
       const b = S.blocks[id],
         bd = !interrupted && b.dur ? b.dur : dur,
         bdl = delay + (!interrupted && b.delay ? b.delay : 0);
+      const hero = pair && id === "a" && !interrupted;
       moveBlock(
         pool[id],
         T[id],
-        {
-          delay: bdl,
-          dur: bd,
-          ez: b.dur && !interrupted ? EZ_RISE : ez,
-          arc: S.verb === "dots" && T[id].dot ? (i % 2 ? 1 : -1) : 0,
-        },
+        hero
+          ? { delay: 0, dur: PAIR, ez: EZ_X, lead: pair }
+          : {
+              delay: bdl,
+              dur: bd,
+              ez: b.dur && !interrupted ? EZ_RISE : ez,
+              arc: S.verb === "dots" && T[id].dot ? (i % 2 ? 1 : -1) : 0,
+            },
         V0s,
       );
-      land = Math.max(land, bdl + bd);
+      land = Math.max(land, hero ? PAIR : bdl + bd);
     });
     for (const id of IDS)
       if (T[id].absorb)
@@ -2485,7 +2547,17 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
       ghost = worldEl.cloneNode(true) as HTMLElement;
       ghost.id = "ghost";
       ghost.setAttribute("aria-hidden", "true");
-      ghost.querySelectorAll("[id]").forEach((n) => n.removeAttribute("id"));
+      // the cells' SVG keeps its ids under new names, so its filter and hatches still resolve in the copy
+      ghost.querySelectorAll("[id]").forEach((n) => {
+        if (n.closest(".cc")) n.id += "-ghost";
+        else n.removeAttribute("id");
+      });
+      ghost.querySelectorAll(".cc [filter], .cc [fill]").forEach((n) => {
+        for (const a of ["filter", "fill"]) {
+          const v = n.getAttribute(a);
+          if (v?.startsWith("url(#")) n.setAttribute(a, v.replace(/\)$/, "-ghost)"));
+        }
+      });
       worldEl.after(ghost);
     }
     storyEl.getAnimations({ subtree: true }).forEach((a) => {
@@ -2495,6 +2567,9 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
     exitText(true);
     exitParts(T, true);
     setBgInstant(S.bg);
+    dropCells();
+    cellsEl.replaceChildren();
+    if (S.cells) showCells(S.cells, "grown");
     for (const id of IDS) {
       const B = pool[id],
         t = T[id];
@@ -2577,6 +2652,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
     if (paused) segAnim.pause();
   }
 
+  let shown: string | null = null;
   function go(n: number, first?: boolean) {
     if (destroyed) return;
     n = clamp(n, 0, slides.length - 1);
@@ -2584,7 +2660,9 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
     cur = n;
     gen++;
     const S = slides[n]!(),
-      T = resolve(S);
+      T = resolve(S),
+      from = shown;
+    shown = S.name;
     const setChrome = () => {
       chromeEl.style.setProperty("--fg", col(S.fg));
       chromeEl.style.color = col(S.fg);
@@ -2596,7 +2674,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
       applyInstant(S, T, !first);
       setChrome();
     } else {
-      transition(S, T);
+      transition(S, T, from);
       later(setChrome, first ? 0 : 520);
     }
     placeBrand(S, first || RM.matches, 90);
@@ -2764,9 +2842,6 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
     },
     count: slides.length,
     share: SHARE,
-    get fold() {
-      return lastFold;
-    },
   };
   (window as any).wrapped = api;
   const requestedSlide = opt.slide ?? 1;
@@ -2798,6 +2873,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
       clearTimeout(rz);
       clearTimeout(holdTimer);
       segAnim?.cancel();
+      dropCells();
       for (const fn of cleanups) fn();
       SHARE.destroy();
       host.querySelectorAll("*").forEach((el) => el.getAnimations().forEach((a) => a.cancel()));

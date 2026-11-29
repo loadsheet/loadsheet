@@ -312,7 +312,7 @@ export interface WrappedData {
   perDay: WrappedDay[];
   busiestDay: { byTokens: WrappedDay; bySessions: WrappedDay };
   dayMix: Record<Day, WrappedDayMix>;
-  /** The 12 projects with the most tokens. */
+  /** The 36 projects with the most tokens. */
   projects: WrappedProject[];
   /** Projects with any tokens, every folder that is no repository counted as one. */
   projectCount: number;
@@ -342,7 +342,7 @@ export interface WrappedOptions {
   favicons?: Record<string, string>;
 }
 
-const PROJECTS = 12;
+const PROJECTS = 36;
 const TOP = 5;
 const BASE = 200_000;
 
