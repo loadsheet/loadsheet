@@ -24,9 +24,8 @@ Change nothing until I accept a fix.
      there. A fix with no `machine` (a pack's Report) goes to the pack's own files.
    - `path`: `~/` is my home directory. Any other path is absolute, or, in a pack's Report,
      relative to the pack's folder.
-   - `harnesses`, when present, lists the harnesses this particular edit applies to. Use it to
-     distinguish different copies of the same item. Older Reports and pack Reports can omit it;
-     identify the applicable harness from the target and installation when needed.
+   - `harnesses` lists which harnesses this edit applies to. If omitted (as in older or pack
+     Reports), identify the applicable harness from the target and installation when needed.
    - `run`: show me the exact command first, then run it. Never alter it.
    - `set`: write `key` = `value` into the file at `path`, keeping the value's JSON type (the
      string "24000" stays a string). `key` is a dotted path in the file's own format:
@@ -45,15 +44,13 @@ Change nothing until I accept a fix.
      the lines you changed, and nothing else from a file that holds keys or tokens.
    - `hide-from-model` carries a `set` (apply it as above): the model stops invoking the
      skill on its own, and I can still call it by name.
-   - `shorten`: rewrite the skill's `description` in that SKILL.md so it says when to use the
-     skill in fewer characters (the rule's limit is in `evidence.maxChars` or the Report's
-     `config.rules`). Before proposing a change, check who manages the actual target on that
-     machine. Use `sheet[].lines` only when the item, file or containing skill folder, machine,
-     and applicable harness match. If the Report does not identify who manages that copy, verify
-     locally or ask me; do not borrow `managedBy` from another copy. If the file is not managed by
-     `hand`, say who installed it (`pack` names its source when present) and suggest raising the
-     change with its author instead. In a pack's Report (`mode` is `pack`), the files are the pack's
-     own source, so this installer check does not apply. Show me the new text and wait for my approval.
+   - `shorten`: say when to use the skill in fewer characters in its SKILL.md `description`
+     (limit: `evidence.maxChars` or `config.rules`). Before proposing text, check `managedBy`
+     in `sheet[].lines` for the same item, exact file or containing skill folder, machine,
+     and applicable harness. If ownership is unclear, verify locally or ask me. For a copy
+     not managed by `hand`, name its installer (`pack` if present) and suggest asking its author
+     instead. Skip the installer check when `mode` is `pack`: those are the pack's source files.
+     Show me the new text and wait for my approval before editing.
    - `remove` with a `run`: before running it, look for links that point into `path` and for
      work in it that exists nowhere else (`git status`, unpushed commits). If you find either,
      stop and ask me.
