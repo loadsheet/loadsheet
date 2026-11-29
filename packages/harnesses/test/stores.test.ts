@@ -3,7 +3,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { findCanary } from "@loadsheet/fixtures";
-import type { Harness } from "@loadsheet/kit";
+import { threadHash, type Harness } from "@loadsheet/kit";
 import { scanMachine } from "@loadsheet/kit/node";
 import { parseScan, type Scan } from "@loadsheet/schema";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
@@ -286,7 +286,7 @@ describe("OpenCode's database", () => {
 const T3_SCHEMA = `
 CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY, title TEXT, workspace_root TEXT);
 CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY, project_id TEXT,
-  default_provider TEXT, created_at TEXT, payload_json TEXT);
+  default_provider TEXT, created_at TEXT, payload_json TEXT, title TEXT, updated_at TEXT);
 CREATE TABLE orchestration_v2_projection_provider_threads (provider_thread_id TEXT PRIMARY KEY,
   thread_id TEXT, provider TEXT, payload_json TEXT);
 CREATE TABLE orchestration_v2_projection_provider_turns (provider_turn_id TEXT PRIMARY KEY,
@@ -319,7 +319,9 @@ const makeT3 = async () => {
   const db = await sqlite(`${home}/.t3/userdata/statev2.sqlite`, T3_SCHEMA);
   const project = db.prepare("INSERT INTO projection_projects VALUES (?,?,?)");
   project.run("id-canary-p1", SECRET, `${home}/code/app`);
-  const thread = db.prepare("INSERT INTO orchestration_v2_projection_threads VALUES (?,?,?,?,?)");
+  const thread = db.prepare(
+    "INSERT INTO orchestration_v2_projection_threads (thread_id,project_id,default_provider,created_at,payload_json) VALUES (?,?,?,?,?)",
+  );
   const providerThread = db.prepare(
     "INSERT INTO orchestration_v2_projection_provider_threads VALUES (?,?,?,?)",
   );
@@ -447,6 +449,25 @@ const request = (
 ];
 
 describe("T3 Code's database", () => {
+  it("names a counted thread that was created before the usage window", async () => {
+    const { db, add } = await makeT3();
+    const id = "id-canary-old-t3";
+    add(id, "antigravity", OLD.toISOString(), {}, null, [[IN.toISOString(), usage(90, 0, 10, 0)]]);
+    db.prepare(
+      "UPDATE orchestration_v2_projection_threads SET title=?, updated_at=? WHERE thread_id=?",
+    ).run("Old T3 thread", OLD.toISOString(), id);
+    db.close();
+
+    const result = await scan([], sessionStores);
+
+    expect(result.usage?.threads).toContainEqual(
+      expect.objectContaining({ harness: "antigravity", id: threadHash(id), tokens: 100 }),
+    );
+    expect(result.usage?.titles).toEqual([
+      { harness: "antigravity", id: threadHash(id), title: "Old T3 thread" },
+    ]);
+  });
+
   it("counts the threads of the agents loadsheet does not read, per turn", async () => {
     // Open while read, as T3 keeps it: its newest rows are in the WAL.
     const { db } = await makeT3();
@@ -648,6 +669,67 @@ describe("T3 Code's database", () => {
     await write(transcript, '{"type":"summary"}\n');
     await NodeFSP.utimes(transcript, IN, IN);
   };
+
+  it.each([false, true])(
+    "groups a Claude child with its listed parent (cache: %s)",
+    async (cache) => {
+      const { db, add } = await makeT3();
+      const parent = "id-canary-parent";
+      const child = "id-canary-child";
+      const parentThread = "id-canary-t3-parent";
+      const at = IN.toISOString();
+      add(
+        parentThread,
+        "claudeAgent",
+        at,
+        {},
+        "id-canary-p1",
+        [[at, usage(500, 0, 0, 0)]],
+        claudeRef(parent),
+      );
+      add(
+        "id-canary-t3-child",
+        "claudeAgent",
+        at,
+        { lineage: { parentThreadId: parentThread } },
+        "id-canary-p1",
+        [[at, usage(cache ? 500 : 50, 0, 0, 0)]],
+        claudeRef(child),
+      );
+      db.close();
+      const app = `${home}/.claude/projects/${folderOf(`${home}/code/app`)}`;
+      const transcript = `${app}/${parent}.jsonl`;
+      await write(
+        transcript,
+        `${JSON.stringify({
+          type: "assistant",
+          timestamp: at,
+          sessionId: parent,
+          cwd: `${home}/code/app`,
+          entrypoint: "cli",
+          message: {
+            id: "id-canary-request",
+            model: "claude-x",
+            content: [],
+            usage: { input_tokens: 100, output_tokens: 0 },
+          },
+        })}\n`,
+      );
+      await NodeFSP.utimes(transcript, IN, IN);
+      if (cache) {
+        await scanCache({
+          [`${app}/${child}.jsonl`]: { r: [request(at, [50, 0, 0, 0], "id-canary-cache-key")] },
+        });
+      }
+
+      const result = await scan([claudeCode], sessionStores);
+
+      const threads =
+        result.usage?.threads?.filter(({ harness }) => harness === "claude-code") ?? [];
+      expect(threads.map(({ id }) => id)).toEqual([threadHash(parent), threadHash(parent)]);
+      expect(threads.reduce((sum, { tokens }) => sum + tokens, 0)).toBe(150);
+    },
+  );
 
   it("backfills a gone Claude session from T3's scan cache with its subagents", async () => {
     const { db, add } = await makeT3();
@@ -1234,6 +1316,31 @@ describe("Codex's state database", () => {
     threadSource: "subagent",
     originator: "codex_exec",
   };
+
+  it("names a counted rollout from a thread older than the usage window", async () => {
+    const id = "019a0000-0000-7000-8000-00000000c0de";
+    await codexRollout(id, IN.toISOString());
+    const { db, row } = await makeCodexState();
+    row(id, OLD, plain, 500, null);
+    db.exec(
+      "ALTER TABLE threads ADD COLUMN name TEXT; ALTER TABLE threads ADD COLUMN updated_at INTEGER; ALTER TABLE threads ADD COLUMN updated_at_ms INTEGER",
+    );
+    db.prepare("UPDATE threads SET name=?, updated_at=? WHERE id=?").run(
+      "Old Codex thread",
+      OLD.getTime() / 1000,
+      id,
+    );
+    db.close();
+
+    const result = await scan([codex]);
+
+    expect(result.usage?.threads).toContainEqual(
+      expect.objectContaining({ harness: "codex", id: threadHash(id), tokens: 110 }),
+    );
+    expect(result.usage?.titles).toEqual([
+      { harness: "codex", id: threadHash(id), title: "Old Codex thread" },
+    ]);
+  });
 
   it("counts state-only sessions without attributing their token snapshots as spend", async () => {
     const { db, row } = await makeCodexState();

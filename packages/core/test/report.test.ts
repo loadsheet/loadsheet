@@ -17,6 +17,7 @@ import {
   fixPrompt,
   harnessTokens,
   renderText,
+  renderUsage,
   setupTokens,
   wrappedData,
   wrappedFixes,
@@ -2631,10 +2632,30 @@ describe("Report threads", () => {
       { harness: "claude-code", id: `t${REPORT_THREADS + 1}`, title: "Heaviest" },
     ];
     const built = report([
-      scan("laptop", { usage: { sessions: [], tokens: [], threads, titles } }),
+      scan("laptop", {
+        usage: {
+          sessions: [
+            {
+              day: LAST,
+              harness: "claude-code",
+              via: "cli",
+              project: "acme/app",
+              thread: "main",
+              sessions: 1,
+              compacted: 0,
+              compactions: 0,
+              manualCompactions: 0,
+            },
+          ],
+          tokens: [],
+          threads,
+          titles,
+        },
+      }),
     ]);
     expect(built.usage?.threads).toHaveLength(REPORT_THREADS);
     expect(built.usage?.threads?.some((cell) => cell.id === "t0" || cell.id === "t1")).toBe(false);
     expect(built.usage?.titles).toEqual([titles[1]]);
+    expect(renderUsage(built)).toContain("+ 490 more threads in this report\n");
   });
 });

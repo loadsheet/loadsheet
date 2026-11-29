@@ -91,9 +91,18 @@ const THREAD = `json_extract(t.payload_json, '$.modelSelection.model') AS model,
   json_extract(t.payload_json, '$.lineage.parentThreadId') IS NOT NULL AS subagent`;
 const USAGE = (field: string) => `json_extract(pt.payload_json, '$.turnTokenUsage.${field}')`;
 
-const NATIVE_ID = "json_extract(pth.payload_json, '$.nativeThreadRef.nativeId')";
+const nativeId = (alias: string) =>
+  `json_extract(${alias}.payload_json, '$.nativeThreadRef.nativeId')`;
+const NATIVE_ID = nativeId("pth");
+const PARENT_ID = "json_extract(t.payload_json, '$.lineage.parentThreadId')";
 /** A T3 thread's id as a usage thread: a subagent's is its parent's. */
-const THREAD_ID = "coalesce(json_extract(t.payload_json, '$.lineage.parentThreadId'), t.thread_id)";
+const THREAD_ID = `coalesce(${PARENT_ID}, t.thread_id)`;
+const CLAUDE_THREAD_ID = `coalesce((SELECT ${nativeId("parent")}
+  FROM orchestration_v2_projection_provider_threads parent
+  WHERE parent.thread_id = ${PARENT_ID} AND parent.provider = '${CLAUDE}'
+    AND ${nativeId("parent")} IS NOT NULL
+  ORDER BY json_extract(parent.payload_json, '$.createdAt') DESC, parent.provider_thread_id DESC
+  LIMIT 1), ${NATIVE_ID})`;
 
 const CACHED = (field: string) => `json_extract(value, '$.${field}') AS ${field}`;
 /** How Claude Code names a project's folder under `projects/`: every other character is `-`. */
@@ -112,7 +121,7 @@ claude AS MATERIALIZED (SELECT ${NATIVE_ID} AS id, pth.provider_thread_id, pth.t
   CASE WHEN t.default_provider = pth.provider
     THEN json_extract(t.payload_json, '$.modelSelection.model') END AS model,
   coalesce(json_extract(t.payload_json, '$.worktreePath'), p.workspace_root) AS cwd,
-  json_extract(t.payload_json, '$.lineage.parentThreadId') IS NOT NULL AS subagent
+  ${PARENT_ID} IS NOT NULL AS subagent, ${CLAUDE_THREAD_ID} AS usageThreadId
 FROM orchestration_v2_projection_provider_threads pth
 JOIN orchestration_v2_projection_threads t ON t.thread_id = pth.thread_id
 LEFT JOIN projection_projects p ON p.project_id = t.project_id
@@ -125,6 +134,7 @@ gone_sessions AS (SELECT g.*,
       AND ti.provider_thread_id = g.provider_thread_id)) OVER (PARTITION BY id) AS compactions
 FROM claude g WHERE NOT g.has_main_cache),
 known AS MATERIALIZED (SELECT c.id, min(c.cwd) AS cwd, max(c.subagent) AS subagent,
+  min(CASE WHEN c.usageThreadId != c.id THEN c.usageThreadId END) AS parentNativeId,
   sum((SELECT count(*) FROM orchestration_v2_projection_turn_items ti
     WHERE ti.thread_id = c.thread_id AND ti.type = 'compaction'
       AND ti.provider_thread_id = c.provider_thread_id)) AS compactions
@@ -140,7 +150,8 @@ FROM (SELECT workspace_root AS root FROM projection_projects
 WHERE root IS NOT NULL GROUP BY 1),
 filled AS (SELECT x.*, k.id IS NOT NULL OR r.id IS NOT NULL AS t3,
   coalesce(k.cwd, r.cwd, f.cwd) AS cwd,
-  x.sub OR coalesce(k.subagent, 0) AS subagent, k.compactions
+  x.sub OR coalesce(k.subagent, 0) AS subagent, k.compactions,
+  coalesce(k.parentNativeId, x.s) AS usageThreadId
 FROM cached x LEFT JOIN known k ON k.id = x.s LEFT JOIN resumed r ON r.id = x.s
 LEFT JOIN folders f ON f.dir = x.dir
 WHERE x.day >= substr($since, 1, 10))`;
@@ -175,7 +186,7 @@ UNION ALL
 SELECT CASE WHEN g.has_main_cache THEN 'activity' ELSE 'turn' END,
   g.provider, coalesce(pt.completed_at, pt.started_at), g.model, g.cwd, g.subagent,
   ${["inputTokens", "cachedInputTokens", "cacheCreationTokens", "outputTokens", "reasoningTokens"].map((field) => `CASE WHEN NOT g.has_main_cache THEN ${USAGE(field)} END`).join(", ")},
-  NULL, NULL, NULL, NULL, 1, pt.started_at, pt.completed_at, pt.status, NULL, NULL, g.id
+  NULL, NULL, NULL, NULL, 1, pt.started_at, pt.completed_at, pt.status, NULL, NULL, g.usageThreadId
 FROM claude g
 CROSS JOIN orchestration_v2_projection_provider_turns pt ON pt.provider_thread_id = g.provider_thread_id
 WHERE coalesce(pt.completed_at, pt.started_at) >= $since
@@ -188,7 +199,7 @@ UNION ALL
 SELECT CASE WHEN start THEN 'thread' WHEN hour IS NOT NULL THEN 'hour' ELSE 'cached' END,
   '${CLAUDE}', day, model, cwd, subagent,
   u, c, w, o, r, CASE WHEN start AND NOT sub THEN compactions END, w1h, rw, n, t3, NULL, NULL, NULL, hour, a,
-  s
+  usageThreadId
 FROM filled`;
 
 /** A provider as a harness id: loadsheet's name for it, else its own, lowercased and hyphenated. */
@@ -394,7 +405,7 @@ export const t3Titles: SqliteStore & { readonly harness: string } = {
   titles: true,
   path: (place) => `${trimSlash(place.home)}/.t3/userdata/statev2.sqlite`,
   query: TITLES,
-  since: "iso",
+  since: "none",
   facts: (rows) =>
     rows.flatMap((row): StoreFact[] => {
       const harness = harnessOf(row.provider);

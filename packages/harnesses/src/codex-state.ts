@@ -124,7 +124,7 @@ export const codexNames = (home: (place: Place) => string): SqliteStore => ({
   titles: true,
   path: (place) => ({ dir: home(place), pattern: /^state_(\d+)\.sqlite$/ }),
   query: NAMES,
-  since: "ms",
+  since: "none",
   facts: (rows) =>
     rows.flatMap((row): StoreFact[] => {
       const title = threadTitle(row.name);

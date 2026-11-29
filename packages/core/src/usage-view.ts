@@ -4,7 +4,7 @@ import type { Format, Style } from "./summary.ts";
 import { promptCacheDays } from "./prompt-cache.ts";
 import { harnessName } from "./summary.ts";
 import { visible } from "./text.ts";
-import { threadTotals, type ThreadTotal } from "./usage.ts";
+import { REPORT_THREADS, threadTotals, type ThreadTotal } from "./usage.ts";
 
 /** The row every project without a repository counts under, by orgs and by projects alike. */
 export const NO_REPOSITORY = "no repository";
@@ -392,9 +392,10 @@ const threadsBlock = (report: Report, style: Style, all: number) => {
   if (!threads.length) return [];
   const out = ["", threadsHead(style)];
   for (const thread of threads.slice(0, TOP)) out.push(threadRow(style, thread, all));
-  const rest = threads.slice(TOP);
-  if (rest.length) {
-    out.push(`  ${style("dim", `+ ${plural(rest.length, "more thread")}`)}`);
+  const rest = threads.length - TOP;
+  if (rest > 0) {
+    const scope = threads.length >= REPORT_THREADS ? " in this report" : "";
+    out.push(`  ${style("dim", `+ ${plural(rest, "more thread")}${scope}`)}`);
   }
   return out;
 };

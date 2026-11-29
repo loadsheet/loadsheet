@@ -411,14 +411,14 @@ export interface SqliteStore {
   /** The database file, absolute, or the newest of the files a folder holds by version. */
   path(place: Place): string | VersionedFile;
   /**
-   * One SELECT. `$since` is bound to the usage window's first instant, as epoch milliseconds or as
-   * an ISO 8601 timestamp (`since`), and `$native`, when the store names a `native` harness, to a
+   * One SELECT. Unless `since` is `none`, `$since` is bound to the usage window's first instant,
+   * as epoch milliseconds or an ISO 8601 timestamp. When the store names a `native` harness, `$native` is bound to a
    * JSON array of ids for `json_each($native)`. It selects numbers, model names, folders, thread
    * ids and titles only: a message or payload stays in SQLite, so `json_extract` the one field
    * needed. `facts` hashes a thread id with `threadHash` and keeps a title through `threadTitle`.
    */
   readonly query: string;
-  readonly since: "ms" | "iso";
+  readonly since: "ms" | "iso" | "none";
   /**
    * The harness whose sessions the store also holds copies of. kit binds `$native` to the ids
    * (`MachineReader.sessionId`) of that harness's transcripts this scan read, so the query
