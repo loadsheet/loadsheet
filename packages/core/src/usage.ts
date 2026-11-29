@@ -8,6 +8,8 @@ import type {
   UsageLimitCell,
   UsageSessionCell,
   UsageSkillCell,
+  UsageThreadCell,
+  UsageTitle,
   UsageTokenCell,
   UsageToolCell,
   UsageTurnCell,
@@ -25,6 +27,9 @@ const hourKey = (cell: UsageHourCell) =>
 const toolKey = (cell: UsageToolCell) => [cell.day, cell.harness, cell.thread, cell.tool].join(SEP);
 const skillKey = (cell: UsageSkillCell) =>
   [cell.day, cell.harness, cell.via, cell.project, cell.thread, cell.item].join(SEP);
+const threadKey = (cell: UsageThreadCell) =>
+  [cell.day, cell.harness, cell.via, cell.project, cell.id].join(SEP);
+const titleKey = (cell: { harness: string; id: string }) => [cell.harness, cell.id].join(SEP);
 const limitKey = (cell: UsageLimitCell) =>
   [cell.day, cell.harness, String(cell.windowMinutes).padStart(9, "0")].join(SEP);
 
@@ -50,6 +55,7 @@ const TURN_COUNTS = [
 ] as const;
 const HOUR_COUNTS = ["requests", "turns"] as const;
 const SKILL_COUNTS = ["calls"] as const;
+const THREAD_COUNTS = ["requests", "tokens"] as const;
 
 const sorted = <T>(cells: Map<string, T>): T[] =>
   [...cells.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, cell]) => cell);
@@ -86,6 +92,8 @@ export const sumUsage = (
   const tools = new Map<string, UsageToolCell>();
   const skills = new Map<string, UsageSkillCell>();
   const limits = new Map<string, UsageLimitCell>();
+  const threads = new Map<string, UsageThreadCell>();
+  const titles = new Map<string, UsageTitle>();
   for (const usage of usages) {
     if (!usage) continue;
     sumInto(sessions, usage.sessions, sessionKey, SESSION_COUNTS, keep);
@@ -123,8 +131,13 @@ export const sumUsage = (
       if (known) mergeUsageLimit(known, cell);
       else limits.set(id, { ...cell });
     }
+    sumInto(threads, usage.threads, threadKey, THREAD_COUNTS, keep);
+    for (const title of usage.titles ?? []) titles.set(titleKey(title), { ...title });
   }
-  const parts = [sessions, tokens, turns, hours, tools, skills, limits];
+  // A title stays with its thread: one whose cells `keep` dropped goes too.
+  const counted = new Set([...threads.values()].map(titleKey));
+  for (const key of titles.keys()) if (!counted.has(key)) titles.delete(key);
+  const parts = [sessions, tokens, turns, hours, tools, skills, limits, threads];
   if (parts.every((part) => part.size === 0)) return undefined;
   return {
     sessions: sorted(sessions),
@@ -134,5 +147,83 @@ export const sumUsage = (
     ...(tools.size ? { tools: sorted(tools) } : {}),
     ...(skills.size ? { skills: sorted(skills) } : {}),
     ...(limits.size ? { limits: sorted(limits) } : {}),
+    ...(threads.size ? { threads: sorted(threads) } : {}),
+    ...(titles.size ? { titles: sorted(titles) } : {}),
+  };
+};
+
+/** One thread's cells summed over its days: what the Threads tables list. */
+export interface ThreadTotal {
+  harness: string;
+  id: string;
+  /** Its title; undefined when neither its harness nor T3 Code names it. */
+  title?: string;
+  /** The project of most of its tokens. */
+  project: string;
+  /** The first and last day it made requests on. */
+  firstDay: string;
+  lastDay: string;
+  requests: number;
+  tokens: number;
+}
+
+/** Each thread of `usage`, heaviest first, its cells summed over days, vias and projects. */
+export const threadTotals = (usage: Usage | undefined): ThreadTotal[] => {
+  const titles = new Map((usage?.titles ?? []).map((each) => [titleKey(each), each.title]));
+  const totals = new Map<string, ThreadTotal & { projects: Map<string, number> }>();
+  for (const cell of usage?.threads ?? []) {
+    const key = titleKey(cell);
+    let total = totals.get(key);
+    if (!total) {
+      const title = titles.get(key);
+      total = {
+        harness: cell.harness,
+        id: cell.id,
+        ...(title === undefined ? {} : { title }),
+        project: cell.project,
+        firstDay: cell.day,
+        lastDay: cell.day,
+        requests: 0,
+        tokens: 0,
+        projects: new Map(),
+      };
+      totals.set(key, total);
+    }
+    total.requests += cell.requests;
+    total.tokens += cell.tokens;
+    if (cell.day < total.firstDay) total.firstDay = cell.day;
+    if (cell.day > total.lastDay) total.lastDay = cell.day;
+    total.projects.set(cell.project, (total.projects.get(cell.project) ?? 0) + cell.tokens);
+  }
+  return [...totals.values()]
+    .map(({ projects, ...total }) => {
+      let project = total.project;
+      let most = -1;
+      for (const [name, tokens] of projects) {
+        if (tokens > most || (tokens === most && name < project)) [project, most] = [name, tokens];
+      }
+      return { ...total, project };
+    })
+    .sort(
+      (a, b) =>
+        b.tokens - a.tokens ||
+        b.requests - a.requests ||
+        (titleKey(a) < titleKey(b) ? -1 : +(titleKey(a) > titleKey(b))),
+    );
+};
+
+/** The most threads a Report keeps, heaviest first: enough for any table, small to inline. */
+export const REPORT_THREADS = 500;
+
+/** `usage` with the cells and titles of only its `limit` heaviest threads. */
+export const heaviestThreads = (usage: Usage, limit = REPORT_THREADS): Usage => {
+  if (!usage.threads) return usage;
+  const kept = new Set(threadTotals(usage).slice(0, limit).map(titleKey));
+  const { threads, titles, ...rest } = usage;
+  const keptTitles = (titles ?? []).filter((each) => kept.has(titleKey(each)));
+  return {
+    ...rest,
+    threads: threads.filter((cell) => kept.has(titleKey(cell))),
+    ...(keptTitles.length ? { titles: keptTitles } : {}),
   };
 };

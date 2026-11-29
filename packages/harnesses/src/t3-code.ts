@@ -26,18 +26,27 @@
 // thread's `tokenUsage` is the context's size at its last turn, which does not sum, and some
 // providers leave it out. `inputTokens` holds `cachedInputTokens` and `cacheCreationTokens`, and
 // `outputTokens` holds `reasoningTokens`. T3 records usage once per turn, so a turn counts as one
-// request. A thread with a parent in its lineage is a subagent's; its compactions are its
-// `compaction` turn items. Its project is its worktree, else its project's workspace root.
+// request. Subagents (including legacy parent-only lineage) count under their parent; forks
+// count separately. Compactions are `compaction` turn items. A thread's project is its worktree,
+// else its project's workspace root.
 //
 // Each provider turn is a turn, with or without usage, keyed by the day and hour it started; one
 // with both stamps is timed, and one whose status is `interrupted` was stopped by the user.
 //
-// Every value is picked out with `json_extract` in the query, so no message, title or id leaves
-// SQLite. The threads are filtered first: the turns' and items' indexes by thread keep the query
+// Every value is picked out with `json_extract` in the query, so no message or payload leaves
+// SQLite; a thread's id leaves it only to be hashed, as its tokens' thread. `t3Titles` reads the
+// threads' titles. The threads are filtered first: the turns' and items' indexes by thread keep the query
 // at about 50 ms on a 40 GB database. The Claude provider threads are filtered once, then reach
 // their turns through the index by provider thread: on that database, with ~2,700 listed ids and
 // ~750 sessions to backfill, about 1 s when its pages are cached and up to 20 s when they are not.
-import type { Place, SqliteStore, StoreFact, StoreRow } from "@loadsheet/kit";
+import {
+  threadHash,
+  threadTitle,
+  type Place,
+  type SqliteStore,
+  type StoreFact,
+  type StoreRow,
+} from "@loadsheet/kit";
 import { trimSlash } from "./inventory.ts";
 import {
   count,
@@ -78,12 +87,24 @@ const NATIVE = ["claudeAgent", "codex", "grok", "opencode"];
 const CLAUDE = "claudeAgent";
 const NATIVE_LIST = NATIVE.map((provider) => `'${provider}'`).join(", ");
 
+const SUBAGENT_PARENT_ID = `(CASE WHEN coalesce(json_extract(t.payload_json, '$.lineage.relationshipToParent'), 'subagent') = 'subagent'
+  THEN json_extract(t.payload_json, '$.lineage.parentThreadId') END)`;
 const THREAD = `json_extract(t.payload_json, '$.modelSelection.model') AS model,
   coalesce(json_extract(t.payload_json, '$.worktreePath'), p.workspace_root) AS cwd,
-  json_extract(t.payload_json, '$.lineage.parentThreadId') IS NOT NULL AS subagent`;
+  ${SUBAGENT_PARENT_ID} IS NOT NULL AS subagent`;
 const USAGE = (field: string) => `json_extract(pt.payload_json, '$.turnTokenUsage.${field}')`;
 
-const NATIVE_ID = "json_extract(pth.payload_json, '$.nativeThreadRef.nativeId')";
+const nativeId = (alias: string) =>
+  `json_extract(${alias}.payload_json, '$.nativeThreadRef.nativeId')`;
+const NATIVE_ID = nativeId("pth");
+/** A T3 thread's id as a usage thread: a subagent's is its parent's. */
+const THREAD_ID = `coalesce(${SUBAGENT_PARENT_ID}, t.thread_id)`;
+const CLAUDE_THREAD_ID = `coalesce((SELECT ${nativeId("parent")}
+  FROM orchestration_v2_projection_provider_threads parent
+  WHERE parent.thread_id = ${SUBAGENT_PARENT_ID} AND parent.provider = '${CLAUDE}'
+    AND ${nativeId("parent")} IS NOT NULL
+  ORDER BY json_extract(parent.payload_json, '$.createdAt') DESC, parent.provider_thread_id DESC
+  LIMIT 1), ${NATIVE_ID})`;
 
 const CACHED = (field: string) => `json_extract(value, '$.${field}') AS ${field}`;
 /** How Claude Code names a project's folder under `projects/`: every other character is `-`. */
@@ -102,7 +123,7 @@ claude AS MATERIALIZED (SELECT ${NATIVE_ID} AS id, pth.provider_thread_id, pth.t
   CASE WHEN t.default_provider = pth.provider
     THEN json_extract(t.payload_json, '$.modelSelection.model') END AS model,
   coalesce(json_extract(t.payload_json, '$.worktreePath'), p.workspace_root) AS cwd,
-  json_extract(t.payload_json, '$.lineage.parentThreadId') IS NOT NULL AS subagent
+  ${SUBAGENT_PARENT_ID} IS NOT NULL AS subagent, ${CLAUDE_THREAD_ID} AS usageThreadId
 FROM orchestration_v2_projection_provider_threads pth
 JOIN orchestration_v2_projection_threads t ON t.thread_id = pth.thread_id
 LEFT JOIN projection_projects p ON p.project_id = t.project_id
@@ -115,6 +136,7 @@ gone_sessions AS (SELECT g.*,
       AND ti.provider_thread_id = g.provider_thread_id)) OVER (PARTITION BY id) AS compactions
 FROM claude g WHERE NOT g.has_main_cache),
 known AS MATERIALIZED (SELECT c.id, min(c.cwd) AS cwd, max(c.subagent) AS subagent,
+  min(CASE WHEN c.usageThreadId != c.id THEN c.usageThreadId END) AS parentNativeId,
   sum((SELECT count(*) FROM orchestration_v2_projection_turn_items ti
     WHERE ti.thread_id = c.thread_id AND ti.type = 'compaction'
       AND ti.provider_thread_id = c.provider_thread_id)) AS compactions
@@ -130,7 +152,8 @@ FROM (SELECT workspace_root AS root FROM projection_projects
 WHERE root IS NOT NULL GROUP BY 1),
 filled AS (SELECT x.*, k.id IS NOT NULL OR r.id IS NOT NULL AS t3,
   coalesce(k.cwd, r.cwd, f.cwd) AS cwd,
-  x.sub OR coalesce(k.subagent, 0) AS subagent, k.compactions
+  x.sub OR coalesce(k.subagent, 0) AS subagent, k.compactions,
+  coalesce(k.parentNativeId, x.s) AS usageThreadId
 FROM cached x LEFT JOIN known k ON k.id = x.s LEFT JOIN resumed r ON r.id = x.s
 LEFT JOIN folders f ON f.dir = x.dir
 WHERE x.day >= substr($since, 1, 10))`;
@@ -145,7 +168,7 @@ SELECT 'turn' AS kind, pth.provider AS provider,
   ${USAGE("reasoningTokens")} AS reasoning, NULL AS compactions, NULL AS cacheWrite1h,
   NULL AS cacheRewrite, NULL AS requests, 1 AS t3,
   pt.started_at AS startedAt, pt.completed_at AS completedAt, pt.status AS status, NULL AS hour,
-  NULL AS active
+  NULL AS active, ${THREAD_ID} AS threadId
 FROM orchestration_v2_projection_threads t
 CROSS JOIN orchestration_v2_projection_provider_turns pt ON pt.thread_id = t.thread_id
 JOIN orchestration_v2_projection_provider_threads pth ON pth.provider_thread_id = pt.provider_thread_id
@@ -156,7 +179,8 @@ UNION ALL
 SELECT 'thread', t.default_provider, t.created_at, ${THREAD},
   NULL, NULL, NULL, NULL, NULL,
   (SELECT count(*) FROM orchestration_v2_projection_turn_items ti
-    WHERE ti.thread_id = t.thread_id AND ti.type = 'compaction'), NULL, NULL, NULL, 1, NULL, NULL, NULL, NULL, NULL
+    WHERE ti.thread_id = t.thread_id AND ti.type = 'compaction'), NULL, NULL, NULL, 1, NULL, NULL, NULL, NULL, NULL,
+  NULL
 FROM orchestration_v2_projection_threads t
 LEFT JOIN projection_projects p ON p.project_id = t.project_id
 WHERE t.default_provider NOT IN (${NATIVE_LIST}) AND t.created_at >= $since
@@ -164,19 +188,20 @@ UNION ALL
 SELECT CASE WHEN g.has_main_cache THEN 'activity' ELSE 'turn' END,
   g.provider, coalesce(pt.completed_at, pt.started_at), g.model, g.cwd, g.subagent,
   ${["inputTokens", "cachedInputTokens", "cacheCreationTokens", "outputTokens", "reasoningTokens"].map((field) => `CASE WHEN NOT g.has_main_cache THEN ${USAGE(field)} END`).join(", ")},
-  NULL, NULL, NULL, NULL, 1, pt.started_at, pt.completed_at, pt.status, NULL, NULL
+  NULL, NULL, NULL, NULL, 1, pt.started_at, pt.completed_at, pt.status, NULL, NULL, g.usageThreadId
 FROM claude g
 CROSS JOIN orchestration_v2_projection_provider_turns pt ON pt.provider_thread_id = g.provider_thread_id
 WHERE coalesce(pt.completed_at, pt.started_at) >= $since
 UNION ALL
 SELECT 'thread', g.provider, g.created, g.model, g.cwd, g.subagent, NULL, NULL, NULL, NULL, NULL,
-  g.compactions, NULL, NULL, NULL, 1, NULL, NULL, NULL, NULL, NULL
+  g.compactions, NULL, NULL, NULL, 1, NULL, NULL, NULL, NULL, NULL, NULL
 FROM gone_sessions g
 WHERE g.first_row = 1 AND g.created >= $since
 UNION ALL
 SELECT CASE WHEN start THEN 'thread' WHEN hour IS NOT NULL THEN 'hour' ELSE 'cached' END,
   '${CLAUDE}', day, model, cwd, subagent,
-  u, c, w, o, r, CASE WHEN start AND NOT sub THEN compactions END, w1h, rw, n, t3, NULL, NULL, NULL, hour, a
+  u, c, w, o, r, CASE WHEN start AND NOT sub THEN compactions END, w1h, rw, n, t3, NULL, NULL, NULL, hour, a,
+  usageThreadId
 FROM filled`;
 
 /** A provider as a harness id: loadsheet's name for it, else its own, lowercased and hyphenated. */
@@ -191,6 +216,10 @@ const harnessOf = (provider: unknown): string | undefined => {
     .replace(/^-+|-+$/gu, "");
   return /^[a-z][a-z0-9-]*$/u.test(id) ? id : undefined;
 };
+
+/** A row's thread, hashed, for its tokens to count in. */
+const threadOf = (row: StoreRow): { threadId?: string } =>
+  typeof row.threadId === "string" && row.threadId ? { threadId: threadHash(row.threadId) } : {};
 
 const rowFacts = (row: StoreRow, place: Place): StoreFact[] => {
   const harness = harnessOf(row.provider);
@@ -251,6 +280,7 @@ const rowFacts = (row: StoreRow, place: Place): StoreFact[] => {
         requests,
         ...tokens,
         ...(activeSeconds ? { activeSeconds } : {}),
+        ...threadOf(row),
       },
     ];
   }
@@ -271,6 +301,7 @@ const rowFacts = (row: StoreRow, place: Place): StoreFact[] => {
     model: modelName(row.model),
     requests: 1,
     ...tokens,
+    ...threadOf(row),
   });
   const at = instantOf(row.at);
   if (at) {
@@ -351,4 +382,38 @@ export const t3Code: SqliteStore & { readonly harness: string } = {
   query: QUERY,
   since: "iso",
   facts: (rows, place) => rows.flatMap((row) => rowFacts(row, place)),
+};
+
+// Each T3 thread's title, for the thread its harness keeps: a Claude Code or Codex provider thread
+// by the session id its transcript names, any other by T3's own thread id, as the usage above
+// keys it. A T3 thread holds several provider threads after a provider switch; each gets the
+// title. The latest thread updated wins where two name the same session.
+const TITLES = `SELECT pth.provider AS provider, ${NATIVE_ID} AS id, t.title AS title, t.updated_at AS at
+FROM orchestration_v2_projection_provider_threads pth
+JOIN orchestration_v2_projection_threads t ON t.thread_id = pth.thread_id
+WHERE pth.provider IN ('${CLAUDE}', 'codex') AND ${NATIVE_ID} IS NOT NULL AND t.title IS NOT NULL
+UNION ALL
+SELECT t.default_provider, t.thread_id, t.title, t.updated_at
+FROM orchestration_v2_projection_threads t
+WHERE t.default_provider NOT IN (${NATIVE_LIST}) AND t.title IS NOT NULL
+  AND ${SUBAGENT_PARENT_ID} IS NULL
+ORDER BY at, id`;
+
+/** T3 Code's thread titles, for the threads loadsheet counts from any source. */
+export const t3Titles: SqliteStore & { readonly harness: string } = {
+  kind: "sqlite",
+  harness: T3_CODE,
+  name: "statev2.sqlite-titles",
+  titles: true,
+  path: (place) => `${trimSlash(place.home)}/.t3/userdata/statev2.sqlite`,
+  query: TITLES,
+  since: "none",
+  facts: (rows) =>
+    rows.flatMap((row): StoreFact[] => {
+      const harness = harnessOf(row.provider);
+      const title = threadTitle(row.title);
+      return harness && title && typeof row.id === "string" && row.id
+        ? [{ type: "usage-title", harness, threadId: threadHash(row.id), title }]
+        : [];
+    }),
 };

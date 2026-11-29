@@ -11,6 +11,8 @@ import type {
   UsageLimitCell,
   UsageSessionCell,
   UsageSkillCell,
+  UsageThreadCell,
+  UsageTitle,
   UsageTokenCell,
   UsageToolCell,
   UsageTurnCell,
@@ -35,6 +37,9 @@ const usageToolKey = (cell: UsageToolCell) =>
   [cell.day, cell.harness, cell.thread, cell.tool].join(SEP);
 const usageSkillKey = (cell: UsageSkillCell) =>
   [cell.day, cell.harness, cell.via, cell.project, cell.thread, cell.item].join(SEP);
+const usageThreadKey = (cell: UsageThreadCell) =>
+  [cell.day, cell.harness, cell.via, cell.project, cell.id].join(SEP);
+const titleKey = (title: { harness: string; id: string }) => [title.harness, title.id].join(SEP);
 const usageLimitKey = (cell: UsageLimitCell) =>
   [cell.day, cell.harness, String(cell.windowMinutes).padStart(9, "0")].join(SEP);
 const versionKey = (seen: VersionSeen) => [seen.harness, seen.day, seen.version].join(SEP);
@@ -84,6 +89,9 @@ export class Accumulator {
   readonly #usageSkills = new Map<string, UsageSkillCell>();
   readonly #listedSkills = new Map<string, SkillListed>();
   readonly #usageLimits = new Map<string, UsageLimitCell>();
+  readonly #usageThreads = new Map<string, UsageThreadCell>();
+  /** Titles by harness and thread: the latest one set wins. */
+  readonly #titles = new Map<string, UsageTitle>();
 
   constructor(window?: Span | false, usageWindow?: Span) {
     this.keep = inSpan(window);
@@ -239,6 +247,23 @@ export class Accumulator {
     cellIn(this.#usageSkills, usageSkillKey(blank), blank).calls += calls;
   }
 
+  usageThread(key: {
+    day: Day;
+    harness: string;
+    via: string;
+    project: string;
+    id: string;
+  }): UsageThreadCell {
+    const { day, harness, via, project, id } = key;
+    const blank: UsageThreadCell = { day, harness, via, project, id, requests: 0, tokens: 0 };
+    return cellIn(this.#usageThreads, usageThreadKey(blank), blank);
+  }
+
+  title(title: UsageTitle): void {
+    const { harness, id } = title;
+    this.#titles.set(titleKey(title), { harness, id, title: title.title });
+  }
+
   /**
    * Merges a limit reading into its day's cell. A gauge: the later reading wins `usedPercent`,
    * `at` and `resetsAt` (on a tie, the higher share, so the order of merging never matters), the
@@ -300,6 +325,13 @@ export class Accumulator {
       if (this.keepUsage(from.day)) this.addUsageSkill(from, from.calls);
     }
     for (const from of usage.limits ?? []) if (this.keepUsage(from.day)) this.usageLimit(from);
+    for (const from of usage.threads ?? []) {
+      if (!this.keepUsage(from.day)) continue;
+      const cell = this.usageThread(from);
+      cell.requests += from.requests;
+      cell.tokens += from.tokens;
+    }
+    for (const title of usage.titles ?? []) this.title(title);
   }
 
   version(seen: VersionSeen): void {
@@ -369,6 +401,12 @@ export class Accumulator {
         // Written only when some are counted, so cells without any keep their shape.
         if (fact.unsplit) cell.unsplit = (cell.unsplit ?? 0) + fact.unsplit;
         if (fact.activeSeconds) cell.activeSeconds = (cell.activeSeconds ?? 0) + fact.activeSeconds;
+        if (fact.threadId) {
+          const thread = this.usageThread({ ...fact, harness, id: fact.threadId });
+          thread.requests += fact.requests ?? 1;
+          thread.tokens +=
+            fact.input + fact.output + fact.cacheRead + fact.cacheWrite + (fact.unsplit ?? 0);
+        }
         return;
       }
       case "usage-turn": {
@@ -404,7 +442,10 @@ export class Accumulator {
           ...(reading ? { usedPercent, at, peakUsedPercent: usedPercent } : {}),
           ...(reading && resetsAt !== undefined ? { resetsAt } : {}),
         });
+        return;
       }
+      case "usage-title":
+        this.title({ harness, id: fact.threadId, title: fact.title });
     }
   }
 
@@ -455,22 +496,30 @@ export class Accumulator {
     };
   }
 
-  /** The usage cells summed so far, sorted; undefined when there are none. */
-  usageResult(): Usage | undefined {
-    const parts = [
-      this.#usageTurns,
-      this.#usageHours,
-      this.#usageTools,
-      this.#usageSkills,
-      this.#usageLimits,
+  /**
+   * The usage cells summed so far, sorted; undefined when there are none. With
+   * `onlyCountedTitles`, it keeps only the titles of threads it has cells of.
+   */
+  usageResult(options: { onlyCountedTitles?: boolean } = {}): Usage | undefined {
+    const counted = options.onlyCountedTitles
+      ? new Set([...this.#usageThreads.values()].map(titleKey))
+      : undefined;
+    const titles = [...this.#titles.entries()]
+      .filter(([key]) => !counted || counted.has(key))
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([, title]) => title);
+    const sizes = [
+      this.#usageSessions.size,
+      this.#usageTokens.size,
+      this.#usageTurns.size,
+      this.#usageHours.size,
+      this.#usageTools.size,
+      this.#usageSkills.size,
+      this.#usageLimits.size,
+      this.#usageThreads.size,
+      titles.length,
     ];
-    if (
-      this.#usageSessions.size === 0 &&
-      this.#usageTokens.size === 0 &&
-      parts.every((part) => part.size === 0)
-    ) {
-      return undefined;
-    }
+    if (sizes.every((size) => size === 0)) return undefined;
     return {
       sessions: sortedBy(this.#usageSessions.values(), usageSessionKey),
       tokens: sortedBy(this.#usageTokens.values(), usageTokenKey),
@@ -489,6 +538,10 @@ export class Accumulator {
       ...(this.#usageLimits.size
         ? { limits: sortedBy(this.#usageLimits.values(), usageLimitKey) }
         : {}),
+      ...(this.#usageThreads.size
+        ? { threads: sortedBy(this.#usageThreads.values(), usageThreadKey) }
+        : {}),
+      ...(titles.length ? { titles } : {}),
     };
   }
 }

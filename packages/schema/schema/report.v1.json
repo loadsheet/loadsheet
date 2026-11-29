@@ -1426,6 +1426,78 @@
             "description": "One harness's rate-limit window on one day: the latest reading of how much of it is used, and how often the limit was hit. A gauge, not a sum: merging two keeps the later reading and the higher peak, and sums `reached`."
           },
           "description": "Rate-limit readings; absent when no harness read reports them."
+        },
+        "threads": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "day": {
+                "type": "string",
+                "format": "date",
+                "description": "The day of the requests."
+              },
+              "harness": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The harness id."
+              },
+              "via": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The entrypoint, as a session cell's."
+              },
+              "project": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The project, as a session cell's."
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "description": "A hash of the harness's id for the thread, never the id itself: the same for its subagents."
+              },
+              "requests": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Model requests made."
+              },
+              "tokens": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Input, output, cache read and cache write tokens, and those whose split is unknown."
+              }
+            },
+            "required": ["day", "harness", "via", "project", "id", "requests", "tokens"],
+            "description": "One thread's tokens on one day: a conversation with its subagents, as the harness keeps it apart."
+          },
+          "description": "Tokens by thread; absent when no harness read keeps its threads apart."
+        },
+        "titles": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "harness": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The harness id."
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The thread, as a thread cell's `id`."
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The title, on one line."
+              }
+            },
+            "required": ["harness", "id", "title"],
+            "description": "A thread's title, as its harness or T3 Code names it. It stays on the machines that read it."
+          },
+          "description": "The titles of the threads in `threads` that have one; absent when none has."
         }
       },
       "required": ["sessions", "tokens"],
@@ -1445,7 +1517,7 @@
     "findings",
     "skipped"
   ],
-  "description": "What loadsheet found: one sheet per harness and the findings, with no text.",
+  "description": "What loadsheet found: one sheet per harness and the findings, with no text but thread titles.",
   "if": {
     "properties": {
       "mode": {

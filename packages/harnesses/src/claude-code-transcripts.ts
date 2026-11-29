@@ -1,8 +1,11 @@
 // How Claude Code's JSONL transcript lines become Facts. Line shapes were read from Claude Code
 // 2.1 transcripts: `attachment` lines carry what a session listed, `assistant` lines the model's
-// tool calls and usage, `user` lines slash commands, `system` lines compactions.
+// tool calls and usage, `user` lines slash commands, `system` lines compactions, `custom-title`
+// and `ai-title` lines the conversation's title.
 import {
   activeGap,
+  threadHash,
+  threadTitle,
   toolName,
   type Fact,
   type LineBytes,
@@ -58,6 +61,8 @@ export interface ClaudeState {
   open?: Partial<Record<Thread, OpenTurn>>;
   /** A rate limit was hit and no request has gone through since. */
   limited?: boolean;
+  /** The user named the conversation, so the title Claude Code wrote for it no longer counts. */
+  named?: boolean;
 }
 
 /** A turn in progress: what its later lines add to. */
@@ -339,6 +344,11 @@ const userText = (message: unknown) => {
 
 /** The line types `parse` reads; it returns nothing for any other. */
 const READ = ["user", "assistant", "attachment", "system"];
+/** The title the user gave a conversation, and the one Claude Code wrote, which it overrides. */
+const CUSTOM_TITLE = "custom-title";
+const AI_TITLE = "ai-title";
+/** The line types `skip` tells apart by their head or tail: READ and the titles. */
+const HEAD_TYPES = [...READ, CUSTOM_TITLE, AI_TITLE];
 /** The attachment types `parse` reads; any other attachment is a no-op. */
 const LISTINGS = [
   "skill_listing",
@@ -433,7 +443,7 @@ const scalarEnd = (bytes: Uint8Array, at: number) => {
 };
 
 interface Head {
-  /** The top-level `type`, when a string: one of READ, or OTHER. */
+  /** The top-level `type`, when a string: one of HEAD_TYPES, or OTHER. */
   type?: string;
   /** Whether `isSidechain` is `true`. */
   side?: boolean;
@@ -506,7 +516,7 @@ const readHead = (bytes: Uint8Array): Head => {
       if (isToken(bytes, key, keyEnd, "type")) {
         const close = plainEnd(bytes, at);
         if (close === -1) return head;
-        head.type = tokenIn(bytes, at, close, READ);
+        head.type = tokenIn(bytes, at, close, HEAD_TYPES);
         at = close + 1;
       } else {
         const close = stringEnd(bytes, at);
@@ -553,7 +563,7 @@ const lastMembersType = (bytes: Uint8Array, key: number) => {
     const code = bytes[at];
     if (code === OPEN || code === CLOSE || code === 0x5b) return undefined;
   }
-  return tokenIn(bytes, value, valueEnd, READ);
+  return tokenIn(bytes, value, valueEnd, HEAD_TYPES);
 };
 
 /** The last `"type"` that starts at or before `from`; -1 when none does. */
@@ -586,6 +596,8 @@ const skip = (line: LineBytes, state: ClaudeState): boolean => {
   const { bytes } = line;
   const head = readHead(bytes.subarray(0, HEAD_BYTES));
   const type = head.type ?? tailType(bytes.subarray(Math.max(0, bytes.length - TAIL_BYTES)));
+  if (type === CUSTOM_TITLE) return false;
+  if (type === AI_TITLE) return state.named === true;
   if (type !== undefined && !READ.includes(type)) return true;
   if (state.day === undefined) return false;
   // Unknown counts as the main chain: every line that is a no-op there is one in a subagent's too.
@@ -646,6 +658,7 @@ const usageTokens = (
   time: number,
   state: ClaudeState,
   thread: Thread,
+  threadId: string | undefined,
 ): Fact => {
   const cacheWrite = count(usage.cache_creation_input_tokens);
   const split = isRecord(usage.cache_creation) ? usage.cache_creation : {};
@@ -686,6 +699,7 @@ const usageTokens = (
     cacheWrite1h: count(split.ephemeral_1h_input_tokens),
     cacheRewrite,
     ...(activeSeconds === undefined ? {} : { activeSeconds }),
+    ...(threadId === undefined ? {} : { threadId }),
   };
 };
 
@@ -704,8 +718,8 @@ type UsageTurnCounts = Omit<
  * request that failed on one: Claude Code says no window, so it counts under window 0.
  */
 export const claudeTranscripts: TranscriptFormat<ClaudeState> = {
-  // Every line loadsheet reads carries its entrypoint; request logs and titles do not.
-  markers: ['"entrypoint"'],
+  // Every line loadsheet reads carries its entrypoint, but titles; request logs do not.
+  markers: ['"entrypoint"', `"${CUSTOM_TITLE}"`, `"${AI_TITLE}"`],
   initial: () => ({ started: false, tokens: false, listed: {}, builtIn: {}, mcp: {}, project: {} }),
   parent,
   skip,
@@ -718,6 +732,17 @@ export const claudeTranscripts: TranscriptFormat<ClaudeState> = {
     }
     if (!isRecord(record)) return [];
     const { type } = record;
+    // A subagent's transcript has its session's id, so its requests count in its parent's thread.
+    const threadId =
+      typeof record.sessionId === "string" && record.sessionId
+        ? threadHash(record.sessionId)
+        : undefined;
+    if (type === CUSTOM_TITLE || (type === AI_TITLE && !state.named)) {
+      const title = threadTitle(type === CUSTOM_TITLE ? record.customTitle : record.aiTitle);
+      if (!title || !threadId) return [];
+      if (type === CUSTOM_TITLE) state.named = true;
+      return [{ type: "usage-title", threadId, title }];
+    }
     if (type !== "user" && type !== "assistant" && type !== "attachment" && type !== "system") {
       return [];
     }
@@ -969,7 +994,7 @@ export const claudeTranscripts: TranscriptFormat<ClaudeState> = {
           if (id === undefined) delete state.last;
           else state.last = id;
           delete state.limited;
-          facts.push(usageTokens(message.usage, message.model, time, state, thread));
+          facts.push(usageTokens(message.usage, message.model, time, state, thread, threadId));
           if (moment) facts.push({ type: "usage-hour", ...moment, thread, requests: 1 });
         }
       }

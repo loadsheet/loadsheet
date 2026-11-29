@@ -2030,7 +2030,7 @@
   margin-left: 8px;
 }
 @media (max-width: 640px) {
-  :where(.loadsheet) .ctable.ut :is(th, td):nth-child(3) {
+  :where(.loadsheet) .ctable:is(.ut, .tt) :is(th, td):nth-child(3) {
     display: table-cell;
   }
 }
@@ -2048,6 +2048,24 @@
   :where(.loadsheet) .ctable.ut .pc {
     margin-left: 0;
   }
+}
+
+/* ─── Usage: the heaviest threads by title ─── */
+:where(.loadsheet) .tt-card {
+  margin-top: 20px;
+}
+:where(.loadsheet) .ctable.tt td.num,
+:where(.loadsheet) .ctable.tt td.hn {
+  white-space: nowrap;
+}
+:where(.loadsheet) .ctable.tt td.hn {
+  color: var(--muted-foreground);
+}
+:where(.loadsheet) .ctable.tt tr.nt .nm {
+  color: var(--muted-foreground);
+}
+:where(.loadsheet) .ctable.tt .more-b {
+  padding-left: 10px;
 }
 
 /* ─── Fixes ─── */

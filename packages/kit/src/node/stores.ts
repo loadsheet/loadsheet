@@ -163,8 +163,10 @@ const readSqlite = async (
   native: readonly string[],
   documents: InputDocuments,
 ): Promise<StoreRead> => {
-  const since = store.since === "ms" ? sinceMs : new Date(sinceMs).toISOString();
-  const params: Record<string, string | number> = { $since: since };
+  const params: Record<string, string | number> = {};
+  if (store.since !== "none") {
+    params.$since = store.since === "ms" ? sinceMs : new Date(sinceMs).toISOString();
+  }
   if (store.native !== undefined) params.$native = JSON.stringify(native);
   const inputs = store.inputs ?? [];
   const ids = new Set(native);

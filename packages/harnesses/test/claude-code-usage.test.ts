@@ -32,7 +32,10 @@ const parseLines = (lines: readonly string[], place: Place | null = PLACE) => {
 
 type Totals = {
   -readonly [
-    Key in keyof Omit<UsageTokensFact, "type" | "via" | "project" | "thread" | "model" | "day">
+    Key in keyof Omit<
+      UsageTokensFact,
+      "type" | "via" | "project" | "thread" | "threadId" | "model" | "day"
+    >
   ]: UsageTokensFact[Key];
 };
 /** Each day's token Facts summed, with the number of requests. */
@@ -777,7 +780,12 @@ describe("Claude Code turns, hours, tools and limits", () => {
 
   it("counts requests and prompts by the UTC hour they happened in", () => {
     const hours = ofType(parseLines(SESSION, jo).facts, "usage-hour");
-    expect(summed(hours, (fact) => `${fact.day} ${(fact as { hour: number }).hour}`)).toEqual({
+    expect(
+      summed(hours, (fact) => {
+        const hour = fact as { day: string; hour: number };
+        return `${hour.day} ${hour.hour}`;
+      }),
+    ).toEqual({
       "2026-03-02 10": { turns: 1, requests: 3 },
       "2026-03-02 23": { turns: 1 },
       "2026-03-03 0": { requests: 2 },

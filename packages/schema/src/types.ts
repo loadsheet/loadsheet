@@ -347,7 +347,35 @@ export interface UsageLimitCell {
   reached: number;
 }
 
-/** A machine's or a Report's usage history: sessions, tokens, turns, hours, tools, skills and rate limits, as counters with no text. */
+/** One thread's tokens on one day: a conversation with its subagents, as the harness keeps it apart. */
+export interface UsageThreadCell {
+  /** The day of the requests. */
+  day: Day;
+  /** The harness id. */
+  harness: string;
+  /** The entrypoint, as a session cell's. */
+  via: string;
+  /** The project, as a session cell's. */
+  project: string;
+  /** A hash of the harness's id for the thread, never the id itself: the same for its subagents. */
+  id: string;
+  /** Model requests made. */
+  requests: number;
+  /** Input, output, cache read and cache write tokens, and those whose split is unknown. */
+  tokens: number;
+}
+
+/** A thread's title, as its harness or T3 Code names it. It stays on the machines that read it. */
+export interface UsageTitle {
+  /** The harness id. */
+  harness: string;
+  /** The thread, as a thread cell's `id`. */
+  id: string;
+  /** The title, on one line. */
+  title: string;
+}
+
+/** A machine's or a Report's usage history: sessions, tokens, turns, hours, tools, skills and rate limits as counters, and threads with their titles. */
 export interface Usage {
   /** Session counters. */
   sessions: UsageSessionCell[];
@@ -363,9 +391,13 @@ export interface Usage {
   skills?: UsageSkillCell[];
   /** Rate-limit readings; absent when no harness read reports them. */
   limits?: UsageLimitCell[];
+  /** Tokens by thread; absent when no harness read keeps its threads apart. */
+  threads?: UsageThreadCell[];
+  /** The titles of the threads in `threads` that have one; absent when none has. */
+  titles?: UsageTitle[];
 }
 
-/** One machine's counters for a window: what is installed and how it was used, with no text. Scans of the same machine merge by summing their counters; Scans of different machines stay separate, and a Report is built from the list. */
+/** One machine's counters for a window: what is installed and how it was used, with no text but thread titles. Scans of the same machine merge by summing their counters; Scans of different machines stay separate, and a Report is built from the list. */
 export interface Scan {
   /** The schema version, 1. */
   schema: 1;
@@ -655,7 +687,7 @@ export interface Machine {
   error?: string;
 }
 
-/** What loadsheet found: one sheet per harness and the findings, with no text. */
+/** What loadsheet found: one sheet per harness and the findings, with no text but thread titles. */
 export interface Report {
   /** The schema version, 1. */
   schema: 1;

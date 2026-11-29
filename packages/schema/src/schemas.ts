@@ -23,6 +23,8 @@ import type {
   UsageSessionCell,
   UsageTokenCell,
   UsageSkillCell,
+  UsageThreadCell,
+  UsageTitle,
   UsageToolCell,
   UsageTurnCell,
 } from "./types.ts";
@@ -684,6 +686,36 @@ const UsageLimitCellSchema = v.pipe(
   ),
 );
 
+const UsageThreadCellSchema = v.pipe(
+  v.looseObject({
+    day: day("The day of the requests."),
+    harness: nonEmpty("The harness id."),
+    via: nonEmpty("The entrypoint, as a session cell's."),
+    project: nonEmpty("The project, as a session cell's."),
+    id: nonEmpty(
+      "A hash of the harness's id for the thread, never the id itself: the same for its subagents.",
+    ),
+    requests: count("Model requests made."),
+    tokens: count(
+      "Input, output, cache read and cache write tokens, and those whose split is unknown.",
+    ),
+  }),
+  v.description(
+    "One thread's tokens on one day: a conversation with its subagents, as the harness keeps it apart.",
+  ),
+);
+
+const UsageTitleSchema = v.pipe(
+  v.looseObject({
+    harness: nonEmpty("The harness id."),
+    id: nonEmpty("The thread, as a thread cell's `id`."),
+    title: nonEmpty("The title, on one line."),
+  }),
+  v.description(
+    "A thread's title, as its harness or T3 Code names it. It stays on the machines that read it.",
+  ),
+);
+
 const UsageSchema = v.pipe(
   v.looseObject({
     sessions: describe(v.array(UsageSessionCellSchema), "Session counters."),
@@ -718,9 +750,21 @@ const UsageSchema = v.pipe(
         "Rate-limit readings; absent when no harness read reports them.",
       ),
     ),
+    threads: v.optional(
+      describe(
+        v.array(UsageThreadCellSchema),
+        "Tokens by thread; absent when no harness read keeps its threads apart.",
+      ),
+    ),
+    titles: v.optional(
+      describe(
+        v.array(UsageTitleSchema),
+        "The titles of the threads in `threads` that have one; absent when none has.",
+      ),
+    ),
   }),
   v.description(
-    "A machine's or a Report's usage history: sessions, tokens, turns, hours, tools, skills and rate limits, as counters with no text.",
+    "A machine's or a Report's usage history: sessions, tokens, turns, hours, tools, skills and rate limits as counters, and threads with their titles.",
   ),
 );
 
@@ -757,7 +801,7 @@ const scanSchema = v.pipe(
     ),
   }),
   v.description(
-    "One machine's counters for a window: what is installed and how it was used, with no text. Scans of the same machine merge by summing their counters; Scans of different machines stay separate, and a Report is built from the list.",
+    "One machine's counters for a window: what is installed and how it was used, with no text but thread titles. Scans of the same machine merge by summing their counters; Scans of different machines stay separate, and a Report is built from the list.",
   ),
 );
 
@@ -1227,7 +1271,9 @@ const reportSchema = v.pipe(
     ),
     ["findings"],
   ),
-  v.description("What loadsheet found: one sheet per harness and the findings, with no text."),
+  v.description(
+    "What loadsheet found: one sheet per harness and the findings, with no text but thread titles.",
+  ),
 );
 
 // Compile-time checks that each schema's output is exactly its type. Loose objects add a
@@ -1257,6 +1303,8 @@ export type SchemasMatchTypes = [
   Assert<Same<v.InferOutput<typeof UsageToolCellSchema>, UsageToolCell>>,
   Assert<Same<v.InferOutput<typeof UsageSkillCellSchema>, UsageSkillCell>>,
   Assert<Same<v.InferOutput<typeof UsageLimitCellSchema>, UsageLimitCell>>,
+  Assert<Same<v.InferOutput<typeof UsageThreadCellSchema>, UsageThreadCell>>,
+  Assert<Same<v.InferOutput<typeof UsageTitleSchema>, UsageTitle>>,
   Assert<Same<v.InferOutput<typeof LineSchema>, Line>>,
   Assert<Same<v.InferOutput<typeof ResolvedConfigSchema>, ResolvedConfig>>,
   Assert<Same<v.InferOutput<typeof configSchema>, Config>>,
