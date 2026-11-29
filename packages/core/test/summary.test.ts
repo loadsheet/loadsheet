@@ -338,6 +338,10 @@ describe("renderSummary for one harness", () => {
       tokens: "none",
       usage: "none",
       cacheTtl: "none",
+      turns: "none",
+      hours: "none",
+      tools: "none",
+      limits: "none",
     } as const;
     const at = (installed: boolean) => ({
       ...local(),
