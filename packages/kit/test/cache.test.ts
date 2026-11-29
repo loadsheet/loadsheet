@@ -128,7 +128,7 @@ const cachedFile = (seed: number): CachedFile => ({
     windows: [{ harness: "fake", day: "2026-11-23", tokens: 200_000 + seed }],
     usage: {
       sessions: [
-        usageSession("2026-11-22", "acme/web", "main", 1),
+        { ...usageSession("2026-11-22", "acme/web", "main", 1), spoke: 1, yelled: 1 },
         usageSession("2026-11-22", "acme/web", "subagent", 2 + seed),
         usageSession("2026-11-23", "~/scratch", "main", seed),
       ],
@@ -150,10 +150,23 @@ const cachedFile = (seed: number): CachedFile => ({
           durationMs: 61_000 * seed,
           toolCalls: 9,
           withSubagents: seed % 2,
+          longer: [2, 2, 1, 1, 0, 0, 0, 0, 0, 0],
+          spoke: 2,
+          yelled: 1,
+          shouted: 1,
+          thanked: 1 + seed,
         },
       ],
       hours: [
-        { day: "2026-11-22", harness: "fake", thread: "main", hour: 0, requests: seed, turns: 1 },
+        {
+          day: "2026-11-22",
+          harness: "fake",
+          thread: "main",
+          hour: 0,
+          requests: seed,
+          turns: 1,
+          activeSeconds: 300 + seed,
+        },
         { day: "2026-11-22", harness: "fake", thread: "subagent", hour: 23, requests: 4, turns: 0 },
       ],
       tools: [
@@ -166,6 +179,35 @@ const cachedFile = (seed: number): CachedFile => ({
           tool: "other",
           calls: 3,
           unattributedMcp: 2,
+        },
+      ],
+      skills: [
+        {
+          day: "2026-11-22",
+          harness: "fake",
+          via: "cli",
+          project: "acme/web",
+          thread: "main",
+          item: "skill:alpha",
+          calls: 1 + seed,
+        },
+        {
+          day: "2026-11-22",
+          harness: "fake",
+          via: "cli",
+          project: "acme/web",
+          thread: "subagent",
+          item: "skill:alpha",
+          calls: 2,
+        },
+        {
+          day: "2026-11-23",
+          harness: "fake",
+          via: "app",
+          project: "~/scratch",
+          thread: "main",
+          item: "skill:beta",
+          calls: seed,
         },
       ],
       threads: [
@@ -215,6 +257,10 @@ const cachedFile = (seed: number): CachedFile => ({
         },
       ],
     },
+    listedSkills: [
+      { day: "2026-11-22", item: "skill:alpha" },
+      { day: "2026-11-23", item: "skill:local" },
+    ],
   },
 });
 
@@ -364,7 +410,7 @@ describe("the scan cache file", () => {
   it("opens empty a file saved in another layout", async () => {
     await (await open()).save(new Map([["one", cachedFile(1)]]));
     const file = await readFile();
-    expect(file.layout).toBe(11);
+    expect(file.layout).toBe(13);
     // Layout 2 kept the document's fields beside its sum.
     await NodeFSP.writeFile(cacheFile(), JSON.stringify({ layout: 2, ...file.doc, sum: file.sum }));
     expect((await open()).get("one")).toBeUndefined();
@@ -372,7 +418,7 @@ describe("the scan cache file", () => {
     await NodeFSP.writeFile(cacheFile(), JSON.stringify(file));
     expect((await open()).get("one")).toEqual(cachedFile(1));
     const text = await NodeFSP.readFile(cacheFile(), "utf8");
-    await NodeFSP.writeFile(cacheFile(), text.replace('"layout":11', '"layout":10'));
+    await NodeFSP.writeFile(cacheFile(), text.replace('"layout":13', '"layout":12'));
     expect((await open()).get("one")).toBeUndefined();
   });
 

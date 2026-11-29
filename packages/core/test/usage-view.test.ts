@@ -3,16 +3,20 @@ import {
   parseReport,
   type Finding,
   type Report,
+  type UsagePullCell,
   type UsageSessionCell,
   type UsageThreadCell,
   type UsageTokenCell,
 } from "@loadsheet/schema";
 import { describe, expect, it } from "vite-plus/test";
 import {
+  pullRange,
+  pullTotals,
   renderUsage,
   sumUsage,
   threadTotals,
   unreadUsageStores,
+  usageRange,
   usageTotals,
 } from "../src/index.ts";
 
@@ -62,6 +66,118 @@ const withUsage = (usage: Report["usage"], findings: Finding[] = []): Report => 
   ...fleet,
   findings,
   ...(usage ? { usage } : { usage: undefined }),
+});
+
+const pulls = (
+  model: string,
+  counts: Partial<UsagePullCell>,
+  harness = "claude-code",
+): UsagePullCell => ({
+  day: "2026-11-20",
+  harness,
+  via: "t3-code",
+  project: "acme/app",
+  model,
+  pulls: 0,
+  merged: 0,
+  closed: 0,
+  open: 0,
+  stale: 0,
+  mergeSeconds: 0,
+  mergedIn1h: 0,
+  mergedIn1d: 0,
+  checked: 0,
+  checkedMerged: 0,
+  commits: 0,
+  commitsAfterOpen: 0,
+  oneShot: 0,
+  ...counts,
+});
+
+describe("pull requests", () => {
+  const usage = {
+    sessions: [sessions("acme/app", 3)],
+    tokens: [tokens("acme/app", 1000)],
+    pulls: [
+      pulls("claude-x", {
+        pulls: 10,
+        merged: 8,
+        open: 2,
+        mergedIn1d: 6,
+        checked: 10,
+        checkedMerged: 8,
+        commits: 30,
+        commitsAfterOpen: 5,
+        oneShot: 6,
+      }),
+      pulls("claude-x", {
+        day: "2026-11-21",
+        pulls: 2,
+        merged: 2,
+        mergedIn1d: 2,
+        checked: 2,
+        checkedMerged: 2,
+        commits: 4,
+        commitsAfterOpen: 1,
+        oneShot: 1,
+      }),
+      pulls("gpt-z", { pulls: 4, merged: 1, closed: 1, open: 2, stale: 2, mergedIn1d: 1 }, "codex"),
+    ],
+  };
+
+  it("sum by model and by harness, across days and machines", () => {
+    const totals = pullTotals(sumUsage([usage, usage]))!;
+    expect(totals.all).toMatchObject({ pulls: 32, merged: 22, stale: 4, oneShot: 14 });
+    expect(totals.models.map((row) => [row.name, row.pulls, row.harnesses])).toEqual([
+      ["claude-x", 24, ["claude-code"]],
+      ["gpt-z", 8, ["codex"]],
+    ]);
+    expect(totals.harnesses.map((row) => row.name)).toEqual(["claude-code", "codex"]);
+    expect(pullTotals({ sessions: [], tokens: [] })).toBeUndefined();
+  });
+
+  it("list each model's merges, follow-up commits and one-shot share, and how to check stale ones", () => {
+    const text = renderUsage(withUsage(usage));
+    const block = text.slice(text.indexOf("Pull requests"), text.indexOf("Settings"));
+    const lines = block.trimEnd().split("\n");
+    expect(lines[0]).toMatch(/^Pull requests +opened +merged +in a day +follow-ups +one-shot$/u);
+    expect(lines[1]).toMatch(/^  claude-x +12 +10 +83% +80% +0\.5 +70%$/u);
+    expect(lines[2]).toMatch(/^  gpt-z +4 +1 +25% +100% +– +–$/u);
+    expect(lines[3]).toMatch(/^  all +16 +11 +69% +82% +0\.5 +70%$/u);
+    expect(block).toContain(
+      "2 open PRs not seen in a week; run `loadsheet usage --github` to check.",
+    );
+    for (const line of text.split("\n")) expect(line.length).toBeLessThanOrEqual(80);
+  });
+
+  it("are dated by the days they were opened, apart from the sessions' days", () => {
+    const later = { ...usage, pulls: usage.pulls.map((cell) => ({ ...cell, day: "2026-12-02" })) };
+    expect(usageRange(later)).toBe("on 2026-11-20");
+    expect(pullRange(later)).toBe("on 2026-12-02");
+    expect(pullRange(usage)).toBe("2026-11-20 to 2026-11-21");
+    expect(pullRange({ sessions: [], tokens: [], pulls: [pulls("m", {})] })).toBeUndefined();
+  });
+
+  it("still list when no session or token falls in the days they were opened", () => {
+    const text = renderUsage(
+      withUsage({
+        sessions: [],
+        tokens: [],
+        pulls: usage.pulls.map((c) => ({ ...c, day: "2026-12-02" })),
+      }),
+    );
+    expect(text).toContain("Pull requests agents opened, on 2026-12-02,");
+    expect(text).toMatch(/^  claude-x +12 +10 /mu);
+    expect(text).not.toContain("nothing to count");
+    expect(text).not.toContain("Totals");
+    expect(text).not.toContain("undefined");
+    for (const line of text.split("\n")) expect(line.length).toBeLessThanOrEqual(80);
+  });
+
+  it("are left out of a Report without them", () => {
+    const text = renderUsage(withUsage({ sessions: usage.sessions, tokens: usage.tokens }));
+    expect(text).not.toContain("Pull requests");
+  });
 });
 
 describe("usageTotals", () => {
@@ -117,6 +233,60 @@ describe("usageTotals", () => {
     ]);
     // Summed over machines, the counter adds up like the others.
     expect(sumUsage([usage, usage])!.tokens.map((cell) => cell.unsplit)).toEqual([undefined, 1600]);
+  });
+
+  it("adds the length, tone and active-time counters across machines, a cell's array its own", () => {
+    const where = { day: "2026-11-20", harness: "codex", via: "cli", project: "acme/app" } as const;
+    const turn = {
+      ...where,
+      thread: "main" as const,
+      turns: 2,
+      interrupted: 0,
+      timed: 2,
+      durationMs: 90_000,
+      toolCalls: 0,
+      withSubagents: 0,
+      longer: [2, 1, 0, 0, 0, 0, 0, 0, 0, 0],
+      spoke: 2,
+      yelled: 1,
+    };
+    const usage = {
+      sessions: [
+        {
+          ...where,
+          thread: "main" as const,
+          sessions: 1,
+          compacted: 0,
+          compactions: 0,
+          manualCompactions: 0,
+          spoke: 1,
+          yelled: 1,
+        },
+      ],
+      tokens: [],
+      turns: [turn],
+      hours: [
+        {
+          day: where.day,
+          hour: 9,
+          harness: "codex",
+          thread: "main" as const,
+          requests: 1,
+          turns: 1,
+          activeSeconds: 60,
+        },
+      ],
+    };
+    const summed = sumUsage([usage, usage])!;
+    expect(summed.turns![0]).toMatchObject({
+      turns: 4,
+      longer: [4, 2, 0, 0, 0, 0, 0, 0, 0, 0],
+      spoke: 4,
+      yelled: 2,
+    });
+    expect(summed.sessions[0]).toMatchObject({ spoke: 2, yelled: 2 });
+    expect(summed.hours![0]!.activeSeconds).toBe(120);
+    expect(turn.longer).toEqual([2, 1, 0, 0, 0, 0, 0, 0, 0, 0]);
   });
 
   it("counts nothing for a Report without usage", () => {
@@ -269,13 +439,18 @@ describe("renderUsage", () => {
     report.config.via = { include: ["t3-code"], exclude: [] };
     expect(unreadUsageStores(report)).toEqual(["statev2.sqlite"]);
     report.config.via = { include: ["paseo"], exclude: [] };
-    expect(unreadUsageStores(report)).toEqual(["paseo-agents"]);
+    expect(unreadUsageStores(report)).toEqual(["opencode.db", "paseo-agents"]);
     report.config.via = { include: ["t3-code"], exclude: [] };
     report.config.via.exclude = ["t3-code"];
     expect(unreadUsageStores(report)).toEqual([]);
     expect(renderUsage(report)).toContain("nothing to count yet");
     report.coverage[1]!.unread!.push("unknown.sqlite");
     expect(unreadUsageStores(report)).toEqual(["unknown.sqlite"]);
+  });
+
+  it("renders an unrecognized harness that has a name inherited by ordinary objects", () => {
+    const session = { ...sessions("acme/app", 1), harness: "constructor", via: "paseo" };
+    expect(renderUsage(withUsage({ sessions: [session], tokens: [] }))).toContain("constructor");
   });
 });
 

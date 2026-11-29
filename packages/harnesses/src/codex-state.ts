@@ -50,19 +50,23 @@ const THREAD = `originator,
 // model, which take the state database's fields for their thread.
 const QUERY = `WITH cached AS MATERIALIZED (SELECT ${["s", "day", "start", "model", "u", "c", "w", "o", "r", "n", "a"].map(CACHED).join(", ")}
 FROM json_each($scanCache)),
+driven AS MATERIALIZED (
+  SELECT json_extract(value, '$.id') AS id, min(json_extract(value, '$.via')) AS via
+  FROM json_each($driven) GROUP BY json_extract(value, '$.id')
+),
 since AS (SELECT strftime('%Y-%m-%d', $since / 1000, 'unixepoch') AS day),
 unlisted AS MATERIALIZED (SELECT id, COALESCE(created_at_ms, created_at * 1000) AS at, ${THREAD}
 FROM threads
 WHERE id NOT IN (SELECT value FROM json_each($native)))
 SELECT 'thread' AS kind, at, originator, source, spawned, subagentSource, remote, cwd, NULL AS model,
   NULL AS input, NULL AS cacheRead, NULL AS cacheWrite, NULL AS output, NULL AS reasoning,
-  NULL AS requests, NULL AS active, NULL AS threadId
-FROM unlisted WHERE at >= $since
+  NULL AS requests, NULL AS active, NULL AS threadId, driven.via
+FROM unlisted LEFT JOIN driven USING (id) WHERE at >= $since
 UNION ALL
 SELECT CASE WHEN x.start THEN 'thread' ELSE 'cached' END, x.day, t.originator, t.source, t.spawned,
   t.subagentSource, t.remote, t.cwd, x.model, x.u, x.c, x.w, x.o, x.r, x.n, x.a,
-  coalesce(t.parent, x.s)
-FROM cached x LEFT JOIN unlisted t ON t.id = x.s
+  coalesce(t.parent, x.s), driven.via
+FROM cached x LEFT JOIN unlisted t ON t.id = x.s LEFT JOIN driven ON driven.id = x.s
 WHERE x.day >= (SELECT day FROM since) AND (x.start IS NULL OR t.id IS NULL)`;
 
 const rowFacts = (row: StoreRow, place: Place): StoreFact[] => {
@@ -73,7 +77,7 @@ const rowFacts = (row: StoreRow, place: Place): StoreFact[] => {
   const remote = typeof row.remote === "string" ? repoOfRemote(row.remote) : undefined;
   const base = {
     day,
-    via: codexVia(row.originator, row.source, spawned),
+    via: typeof row.via === "string" ? row.via : codexVia(row.originator, row.source, spawned),
     project: remote ?? projectOfCwd(row.cwd, place),
     thread: spawned || count(row.subagentSource) ? "subagent" : "main",
   } as const;
@@ -142,6 +146,7 @@ export const codexStateDb = (home: (place: Place) => string): SqliteStore => ({
   query: QUERY,
   since: "ms",
   native: "codex",
+  driven: "codex",
   supplies: ["codex"],
   inputs: [
     {

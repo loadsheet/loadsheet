@@ -20,8 +20,10 @@ import type {
   Usage,
   UsageHourCell,
   UsageLimitCell,
+  UsagePullCell,
   UsageSessionCell,
   UsageTokenCell,
+  UsageSkillCell,
   UsageThreadCell,
   UsageTitle,
   UsageToolCell,
@@ -503,8 +505,20 @@ const UsageSessionCellSchema = v.pipe(
     compacted: count("Of those sessions, how many compacted their context at least once."),
     compactions: count("Compactions in those sessions, automatic and manual."),
     manualCompactions: count("Of those compactions, how many the user asked for."),
+    spoke: v.optional(
+      count(
+        "Of those sessions, how many had at least one prompt the user wrote themselves, not one an agent wrote in their place, such as a brief to a delegated agent. Absent means 0.",
+      ),
+    ),
+    yelled: v.optional(
+      count(
+        "Of those sessions, how many had at least one prompt where the user yelled, as `yelled` on turn cells counts it. Absent means 0.",
+      ),
+    ),
   }),
   v.check((cell) => cell.compacted <= cell.compactions, "compacted must not exceed compactions"),
+  v.check((cell) => (cell.spoke ?? 0) <= cell.sessions, "spoke must not exceed sessions"),
+  v.check((cell) => (cell.yelled ?? 0) <= (cell.spoke ?? 0), "yelled must not exceed spoke"),
   v.check(
     (cell) => cell.manualCompactions <= cell.compactions,
     "manualCompactions must not exceed compactions",
@@ -563,6 +577,12 @@ const UsageTokenCellSchema = v.pipe(
   ),
 );
 
+/**
+ * The lengths a turn cell's `longer` counts turns past, in seconds: 0, 30 s, 1, 2, 5, 10, 20, 30
+ * and 60 minutes, and 2 hours.
+ */
+export const TURN_LENGTH_SECONDS = [0, 30, 60, 120, 300, 600, 1200, 1800, 3600, 7200] as const;
+
 const UsageTurnCellSchema = v.pipe(
   v.looseObject({
     day: day("The day the turns started."),
@@ -579,7 +599,49 @@ const UsageTurnCellSchema = v.pipe(
     durationMs: count("The summed duration of the timed turns, in milliseconds."),
     toolCalls: count("Tool calls the model made in those turns."),
     withSubagents: count("Of those turns, how many started at least one subagent."),
+    longer: v.optional(
+      v.pipe(
+        v.array(v.pipe(v.number(), v.integer(), v.minValue(0))),
+        v.length(TURN_LENGTH_SECONDS.length, `must have ${TURN_LENGTH_SECONDS.length} entries`),
+        v.check(
+          (counts) => counts.every((n, index) => index === 0 || n <= counts[index - 1]!),
+          "must never rise",
+        ),
+        v.description(
+          "Timed turns by length: entry i counts the turns that ran at least `TURN_LENGTH_SECONDS[i]` seconds (0, 30 s, 1, 2, 5, 10, 20, 30 and 60 minutes, 2 hours), so the first is every timed turn whose length was followed and the entries never rise. Absent when no turn's length was followed.",
+        ),
+      ),
+    ),
+    spoke: v.optional(
+      count(
+        "Of those turns, how many began with a prompt the user wrote themselves, not one an agent wrote in their place. Only these prompts have a tone. Absent means 0.",
+      ),
+    ),
+    yelled: v.optional(
+      count(
+        'Of those turns, how many began with a prompt where the user yelled: in capitals, with a swear word or insult, or with a word that says they are fed up, such as "wtf" or "bro". Absent means 0.',
+      ),
+    ),
+    shouted: v.optional(
+      count("Of the yelled prompts, how many were written mostly in capitals. Absent means 0."),
+    ),
+    swore: v.optional(
+      count("Of the yelled prompts, how many had a swear word or an insult. Absent means 0."),
+    ),
+    thanked: v.optional(
+      count(
+        "Of those turns, how many began with a prompt that said please or thanks. Absent means 0.",
+      ),
+    ),
   }),
+  v.check((cell) => (cell.longer?.[0] ?? 0) <= cell.timed, "longer[0] must not exceed timed"),
+  v.check((cell) => (cell.spoke ?? 0) <= cell.turns, "spoke must not exceed turns"),
+  v.check((cell) => (cell.yelled ?? 0) <= (cell.spoke ?? 0), "yelled must not exceed spoke"),
+  v.check(
+    (cell) => Math.max(cell.shouted ?? 0, cell.swore ?? 0) <= (cell.yelled ?? 0),
+    "shouted and swore must not exceed yelled",
+  ),
+  v.check((cell) => (cell.thanked ?? 0) <= cell.turns, "thanked must not exceed turns"),
   v.description(
     "Additive turn counters for one project, harness, day, entrypoint and thread. A turn is one prompt and the work the agent did for it.",
   ),
@@ -602,6 +664,11 @@ const UsageHourCellSchema = v.pipe(
     ),
     requests: count("Model requests made in that hour."),
     turns: count("Turns started in that hour."),
+    activeSeconds: v.optional(
+      count(
+        "Seconds of work in that hour, as token cells count `activeSeconds`; divided by 3,600, how many conversations ran at once on average. Absent means 0.",
+      ),
+    ),
   }),
   v.description("Additive activity counters for one harness, day, hour and thread."),
 );
@@ -628,6 +695,31 @@ const UsageToolCellSchema = v.pipe(
     unattributedMcp: v.optional(count("Calls to MCP tools whose server could not be verified.")),
   }),
   v.description("Additive tool-call counters for one harness, day, thread and tool."),
+);
+
+const UsageSkillCellSchema = v.pipe(
+  v.looseObject({
+    day: day("The day of the invocations."),
+    harness: nonEmpty("The harness id."),
+    via: nonEmpty("The entrypoint or originator that started the sessions."),
+    project: project(),
+    thread: describe(
+      ThreadSchema,
+      "Whether the invocations were in main conversations or subagents' conversations.",
+    ),
+    item: v.pipe(
+      v.string(),
+      v.regex(
+        new RegExp(String.raw`^skill:(?!\s*${HOME}).+$`),
+        "must be skill:name, where name is not an absolute home path",
+      ),
+      v.description("The skill invoked, `skill:<name>`."),
+    ),
+    calls: count("Invocations, by the model or the user."),
+  }),
+  v.description(
+    "Additive skill-invocation counters for one harness, day, via, project, thread and skill.",
+  ),
 );
 
 const gauge = (text: string) => v.optional(v.pipe(v.number(), v.minValue(0), v.description(text)));
@@ -690,6 +782,50 @@ const UsageTitleSchema = v.pipe(
   ),
 );
 
+const UsagePullCellSchema = v.pipe(
+  v.looseObject({
+    day: day(
+      "The day the pull requests were opened: GitHub's creation day when it was asked, else the day an agent first linked each one.",
+    ),
+    harness: nonEmpty("The harness of the agent that first linked them."),
+    via: nonEmpty("The app the agent ran in, such as `t3-code`."),
+    project: v.pipe(
+      v.string(),
+      v.regex(new RegExp(`^${REPO_KEY}$`), "must be owner/repo"),
+      v.description("The repository, `owner/repo`."),
+    ),
+    model: nonEmpty("The model of the agent that first linked them, as the harness names it."),
+    pulls: count("Pull requests counted."),
+    merged: count("Of those, how many were merged."),
+    closed: count("Of those, how many were closed without merging."),
+    open: count("Of those, how many are still open."),
+    stale: count(
+      "Of the open ones, how many were last seen open more than 7 days before the scan, with no answer from GitHub since: their state is likely out of date.",
+    ),
+    mergeSeconds: count("The summed time from opening to merging of the merged ones, in seconds."),
+    mergedIn1h: count("Of the merged ones, how many merged within an hour of opening."),
+    mergedIn1d: count(
+      "Of the merged ones, how many merged within a day of opening; includes mergedIn1h.",
+    ),
+    checked: count(
+      "Of the pull requests, how many GitHub answered for: the commit counters cover these only.",
+    ),
+    checkedMerged: count(
+      "Of the merged ones, how many GitHub answered for: the share of them that is oneShot.",
+    ),
+    commits: count("Commits in the checked pull requests."),
+    commitsAfterOpen: count(
+      "Of those commits, how many were written after the pull request was opened, by their author date.",
+    ),
+    oneShot: count(
+      "Of the checked pull requests that were merged, how many got no commit written after they were opened.",
+    ),
+  }),
+  v.description(
+    "Additive counters for the pull requests agents opened in one repository, harness, entrypoint, model and day, each counted once, under the agent that first linked it. States are as last known: GitHub's when it was asked, else the app's last copy.",
+  ),
+);
+
 const UsageSchema = v.pipe(
   v.looseObject({
     sessions: describe(v.array(UsageSessionCellSchema), "Session counters."),
@@ -712,6 +848,12 @@ const UsageSchema = v.pipe(
         "Tool calls by tool; absent when no harness read reports them.",
       ),
     ),
+    skills: v.optional(
+      describe(
+        v.array(UsageSkillCellSchema),
+        "Skill invocations by project; absent when no harness read reports them.",
+      ),
+    ),
     limits: v.optional(
       describe(
         v.array(UsageLimitCellSchema),
@@ -730,9 +872,15 @@ const UsageSchema = v.pipe(
         "The titles of the threads in `threads` that have one; absent when none has.",
       ),
     ),
+    pulls: v.optional(
+      describe(
+        v.array(UsagePullCellSchema),
+        "Pull requests agents opened; absent when no app read reports them.",
+      ),
+    ),
   }),
   v.description(
-    "A machine's or a Report's usage history: sessions, tokens, turns, hours, tools and rate limits as counters, and threads with their titles.",
+    "A machine's or a Report's usage history: sessions, tokens, turns, hours, tools, skills, rate limits and pull requests as counters, and threads with their titles.",
   ),
 );
 
@@ -1269,9 +1417,11 @@ export type SchemasMatchTypes = [
   Assert<Same<v.InferOutput<typeof UsageTurnCellSchema>, UsageTurnCell>>,
   Assert<Same<v.InferOutput<typeof UsageHourCellSchema>, UsageHourCell>>,
   Assert<Same<v.InferOutput<typeof UsageToolCellSchema>, UsageToolCell>>,
+  Assert<Same<v.InferOutput<typeof UsageSkillCellSchema>, UsageSkillCell>>,
   Assert<Same<v.InferOutput<typeof UsageLimitCellSchema>, UsageLimitCell>>,
   Assert<Same<v.InferOutput<typeof UsageThreadCellSchema>, UsageThreadCell>>,
   Assert<Same<v.InferOutput<typeof UsageTitleSchema>, UsageTitle>>,
+  Assert<Same<v.InferOutput<typeof UsagePullCellSchema>, UsagePullCell>>,
   Assert<Same<v.InferOutput<typeof LineSchema>, Line>>,
   Assert<Same<v.InferOutput<typeof ResolvedConfigSchema>, ResolvedConfig>>,
   Assert<Same<v.InferOutput<typeof configSchema>, Config>>,

@@ -358,3 +358,122 @@ describe("renderSummary for one harness", () => {
     );
   });
 });
+
+describe("renderSummary with the web page linked", () => {
+  const pagePath = "~/.cache/loadsheet/reports/example.html";
+  it("is a line per harness and what a chat can drop", () => {
+    const text = renderSummary(local(), { pagePath });
+    expect(text).toMatch(
+      /^loadsheet 1\.2\.3\n\nClaude Code {2}[\d.]+k tokens · \d+% context window\n\nYou can save [\d.]+k tokens per chat\.\n\nTo apply them, paste this into Claude Code:\n/u,
+    );
+    expect(text).toContain(`in ${JSON.stringify(pagePath)} as data; do not rescan.`);
+  });
+
+  it("gives each harness's chat its own saving", () => {
+    const text = renderSummary(fleet, { pagePath });
+    expect(text).toMatch(
+      /\nYou can save [\d.]+k? tokens per Claude Code chat and [\d.]+k? per Codex chat\.\n/u,
+    );
+    expect(text).not.toContain("Breakdown");
+  });
+
+  it("says when there is nothing to cut", () => {
+    const clean = { ...local(), findings: [] };
+    expect(renderSummary(clean, { pagePath })).toMatch(
+      /\n\nNothing to cut: the checks found nothing unused or oversized\.\n$/u,
+    );
+  });
+
+  it("points decision-only findings to the harness breakdown", () => {
+    const report = {
+      ...fleet,
+      findings: fleet.findings.filter(({ pack }) => pack === "data-toolkit"),
+    };
+    expect(report.findings.length).toBeGreaterThan(0);
+    const text = renderSummary(report, { pagePath });
+    expect(text).toContain(
+      "Some findings need your decision. See the breakdown: npx loadsheet claude-code --fleet.",
+    );
+    expect(text).not.toContain("Nothing to cut");
+    expect(text).not.toContain("paste this");
+  });
+
+  it("does not double-count hidden listings or reuse another harness's shortening estimate", () => {
+    const report = local();
+    const claude = line("shared", 200, 0);
+    const codex = { ...line("shared", 100, 0), path: "~/.codex/skills/shared" };
+    report.sheet[0]!.lines = [claude];
+    report.sheet[1] = { ...report.sheet[1]!, sessions: 40, lines: [codex] };
+    report.findings = [
+      { ...report.findings[0]!, item: claude.item, fixes: [hide("shared")] },
+      {
+        id: "expensive-description:skill:shared",
+        rule: "expensive-description",
+        level: "fix",
+        item: claude.item,
+        where: ["claude-code", "codex"].map((harness) => ({ machine: "desk", harness })),
+        evidence: { maxChars: 300, listedChars: 800 },
+        savesTokens: { value: 125, basis: "estimated" },
+        fixes: [claude, codex].map(({ path }) => ({
+          machine: "desk",
+          action: "shorten",
+          path: `${path}/SKILL.md`,
+        })),
+      },
+    ];
+    expect(renderSummary(report, { pagePath })).toContain(
+      "You can save 0.2k tokens per Claude Code chat and 25 per Codex chat.",
+    );
+  });
+
+  it("credits removal once when exact edits cover the measured listing on every machine", () => {
+    const report = local();
+    report.mode = "fleet";
+    report.machines.push({ name: "laptop", reachable: true });
+    const listing = {
+      ...line("shared", 200, 0),
+      path: "~/.codex/skills/shared",
+      machines: ["desk", "laptop"],
+    };
+    report.sheet = [{ harness: "codex", sessions: 40, lines: [listing] }];
+    const hideOn = (machine: string, path = listing.path): Fix => ({
+      machine,
+      action: "hide-from-model",
+      path: `${path}/agents/openai.yaml`,
+      set: { key: "policy.allow_implicit_invocation", value: false },
+    });
+    const laptop = hideOn("laptop");
+    report.findings = [
+      {
+        ...report.findings[0]!,
+        item: listing.item,
+        rule: "manual-only",
+        where: listing.machines.map((machine) => ({ machine, harness: "codex" })),
+        fixes: [laptop],
+      },
+    ];
+
+    expect(renderSummary(report, { pagePath })).toContain(
+      "Exact fixes are available, with no estimated token savings here.",
+    );
+
+    const finding = report.findings[0]!;
+    finding.fixes = [laptop, hideOn("desk", "~/.agents/skills/shared")];
+    expect(renderSummary(report, { pagePath })).toContain(
+      "Exact fixes are available, with no estimated token savings here.",
+    );
+
+    finding.fixes = [laptop, hideOn("desk")];
+    expect(renderSummary(report, { pagePath })).toContain("You can save 0.2k tokens per chat.");
+
+    finding.fixes = [laptop];
+    listing.machines = ["laptop"];
+    listing.path = "~/.agents/skills/shared";
+    expect(renderSummary(report, { pagePath })).toContain(
+      "Exact fixes are available, with no estimated token savings here.",
+    );
+
+    listing.path = "~/.codex/skills/shared";
+    expect(renderSummary(report, { pagePath })).toContain("You can save 0.2k tokens per chat.");
+  });
+});

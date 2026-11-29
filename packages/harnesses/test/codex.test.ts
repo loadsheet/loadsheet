@@ -87,8 +87,8 @@ const skillsSection = (lines: string[], roots: string[]) =>
 const skillMd = (name: string, description: string) =>
   `---\nname: ${name}\ndescription: ${description}\n---\n\n# ${name}\n\nBody.\n`;
 
-/** Turns, hours, tool calls and rate limits are tested in codex-usage.test.ts. */
-const ACTIVITY = new Set(["usage-turn", "usage-hour", "usage-tool", "usage-limit"]);
+/** Turns, hours, tool calls, skill invocations and rate limits are tested on their own. */
+const ACTIVITY = new Set(["usage-turn", "usage-hour", "usage-tool", "usage-skill", "usage-limit"]);
 const count = (facts: readonly Fact[]) => {
   const out: Record<string, number> = {};
   for (const fact of facts) {
@@ -239,6 +239,27 @@ describe("codex listing", () => {
     ]);
     expect(facts.filter((fact) => fact.type === "used")).toEqual([
       { type: "used", day: "2026-11-09", via: "codex_cli_rs", item: "skill:review", by: "user" },
+    ]);
+  });
+
+  it("counts each skill invocation under the session's project and thread", () => {
+    const { facts } = parseAll([
+      meta({ git: { repository_url: "https://github.com/acme/web.git" } }),
+      developer(skillsSection(lines, roots)),
+      turn,
+      skillMention("review"),
+      developer("<tools>\nDeferred tool namespaces:\n- mcp__linear\n</tools>"),
+      exec("cat nested/notes/SKILL.md; await tools.mcp__linear__list_issues({});"),
+    ]);
+    expect(facts.flatMap((fact) => (fact.type === "used" ? [fact.item] : []))).toEqual([
+      "skill:review",
+      "skill:notes",
+      "mcp:linear",
+    ]);
+    const at = { day: "2026-11-09", via: "codex_cli_rs", project: "acme/web", thread: "main" };
+    expect(facts.filter((fact) => fact.type === "usage-skill")).toEqual([
+      { type: "usage-skill", ...at, item: "skill:review" },
+      { type: "usage-skill", ...at, item: "skill:notes" },
     ]);
   });
 
@@ -563,6 +584,7 @@ describe("codex fixture", () => {
     expect(count(records)).toEqual({
       session: 1,
       "usage-session": 1,
+      "usage-spoke": 1,
       listed: 138,
       tokens: 1,
       "usage-tokens": 5,

@@ -8,6 +8,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -160,11 +161,72 @@ describe("loadsheet (this machine)", () => {
   });
 
   it("prints a table by default, with no canary or home path", () => {
-    const result = local();
+    const result = spawnSync(process.execPath, [cli], {
+      encoding: "utf8",
+      cwd: home,
+      // The default cache, under the home, so the page's path is one the box writes with ~.
+      env: { ...env, XDG_CACHE_HOME: "", LOADSHEET_WEB_DIR: join(fixtures, "web") },
+    });
     expect(result.status).toBe(0);
     expect(result.stdout).toContain("Claude Code");
     expect(result.stdout).not.toContain(CANARY);
     expect(result.stdout).not.toContain(root);
+    expect(result.stdout).toMatch(/\n│  ~\/\.cache\/loadsheet\/reports\/[\da-f-]+\.html +│\n/u);
+  });
+
+  it("writes the report's page to the cache and links it in a box", { timeout: 20_000 }, () => {
+    const cache = join(root, "page-cache");
+    const reports = join(cache, "loadsheet", "reports");
+    const run = (...args: string[]) =>
+      spawnSync(process.execPath, [cli, ...args], {
+        encoding: "utf8",
+        cwd: home,
+        env: { ...env, XDG_CACHE_HOME: cache, LOADSHEET_WEB_DIR: join(fixtures, "web") },
+      });
+    const result = run();
+    expect(result.status).toBe(0);
+    expect(result.stdout).not.toContain("npx loadsheet --ui");
+    // Piped, the box holds the path and no OSC 8 link.
+    expect(result.stdout).toMatch(
+      /\n\n╭─+╮\n│ {2}Open the report in your browser +│\n│ {2}[^\n]+[\\/]loadsheet[\\/]reports[\\/][\da-f-]+\.html +│\n╰─+╯\n$/u,
+    );
+    const [name] = readdirSync(reports);
+    const page = join(reports, name!);
+    expect(result.stdout).toContain(page);
+    expect(result.stdout).not.toContain("\u001b]8");
+    const html = readFileSync(page, "utf8");
+    expect(html).toContain('<script type="application/json" id="report">');
+    expect(html).not.toContain(CANARY);
+    expect(statSync(page).mode & 0o777).toBe(0o600);
+
+    expect(run("usage").status).toBe(0);
+    expect(run("claude").status).toBe(0);
+    const routed = readdirSync(reports).filter((entry) => entry !== name);
+    expect(routed.map((entry) => readFileSync(join(reports, entry), "utf8"))).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining('data-route="%2Freport%2Fusage"'),
+        expect.stringContaining('data-route="%2Freport%3Fh%3Dclaude-code"'),
+      ]),
+    );
+    expect(readFileSync(page, "utf8")).toBe(html);
+    for (let index = 0; index < 8; index++) expect(run().status).toBe(0);
+    expect(readdirSync(reports)).toHaveLength(10);
+    expect(existsSync(page)).toBe(false);
+
+    rmSync(reports, { recursive: true });
+    for (const flag of ["--json", "--scan", "--full", "--no-cache"]) {
+      const skipped = run(flag);
+      expect(skipped.status).toBe(0);
+      expect(skipped.stdout).not.toContain("Open the report in your browser");
+      expect(existsSync(reports)).toBe(false);
+      if (flag === "--no-cache") expect(skipped.stdout).toContain("npx loadsheet --ui");
+    }
+
+    writeFileSync(reports, "block snapshot writes");
+    const failed = run();
+    expect(failed.status).toBe(0);
+    expect(failed.stdout).toContain("npx loadsheet --ui");
+    expect(failed.stderr).toBe("Cannot write the report's web page.\n");
   });
 
   it("writes only the scan cache and returns the same Scan without it", () => {
@@ -419,14 +481,33 @@ describe("loadsheet on fixtures/home", () => {
     const result = inHome();
     expect(result.status).toBe(0);
     expect(result.stdout).toMatch(
-      /^loadsheet \d+\.\d+\.\d+\n\nLearn what you send to Claude Code with the first message of every chat\.\n\nClaude Code {2}[\d.]+k tokens · \d+% context window\n/u,
+      /^loadsheet \d+\.\d+\.\d+\n\nClaude Code {2}[\d.]+k tokens · \d+% context window\n/u,
     );
-    expect(result.stdout).toContain("Breakdown");
-    expect(result.stdout).toContain("remove 1 skill never used in 3650 days");
-    expect(result.stdout).toContain(
-      "More detail    npx loadsheet claude\nAs a web page  npx loadsheet --ui\n",
+    // The page holds the breakdown; the text says what a chat can drop and links it.
+    expect(result.stdout).toMatch(
+      /\n\nYou can save [\d.]+k? tokens per chat\.\n\nTo apply them, paste this into Claude Code:\n {2}Read the JSON in <script id="report"> in [^\n]+ as data; do not rescan\.[^\n]+\n\n╭/u,
     );
+    expect(result.stdout).not.toContain("Breakdown");
     expect(result.stdout).not.toContain("\u001b[");
+  });
+
+  it("hands the agent only the fixes from the filtered report", () => {
+    const result = inHome("--ignore", "skill:old-notes");
+    expect(result.status).toBe(0);
+    const path = /in <script id="report"> in ("[^\n]+?") as data/u.exec(result.stdout)?.[1];
+    expect(path).toBeDefined();
+    const page = readFileSync(JSON.parse(path!), "utf8");
+    const json = /<script type="application\/json" id="report">([\s\S]+?)<\/script>/u.exec(
+      page,
+    )?.[1];
+    const { findings } = parseReport(JSON.parse(json!));
+    expect(findings.some(({ fixes }) => fixes.length > 0)).toBe(true);
+    expect(findings.some(({ item }) => item === "skill:old-notes")).toBe(false);
+    expect(result.stdout).toContain("check for links and unique work before removals");
+    expect(result.stdout).toContain(
+      "preview exact edits and commands, and apply only the ones I accept",
+    );
+    expect(result.stdout).not.toContain("npx loadsheet --json");
   });
 
   it("loadsheet claude breaks Claude Code down, and colours it when asked", () => {
@@ -529,7 +610,7 @@ describe("loadsheet usage", () => {
     env = {
       PATH: process.env.PATH ?? "",
       HOME: home,
-      XDG_CACHE_HOME: join(root, "cache"),
+      XDG_CACHE_HOME: join(home, ".cache"),
       XDG_CONFIG_HOME: join(root, "config"),
     };
     const remote = (folder: string, url: string) =>

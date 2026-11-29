@@ -2,6 +2,7 @@ import {
   parseReport,
   resolveConfig,
   RULES,
+  shareableReport,
   type Cell,
   type Config,
   type Coverage,
@@ -147,6 +148,31 @@ const report = (scans: Scan[], config: Config = {}, usageWindow?: number) => {
 /** Only the rule under test runs, so its findings and skips are all that is left. */
 const only = (rule: string): Config => ({
   rules: Object.fromEntries(RULES.filter((id) => id !== rule).map((id) => [id, false])),
+});
+
+it("keeps unread attribution sources in Paseo reports even with a harness filter", () => {
+  const machine = "test-machine";
+  const input = scan(machine, {
+    sessions: [],
+    coverage: [
+      coverage(machine, "opencode", { unread: ["opencode.db"] }),
+      coverage(machine, "paseo", {
+        installed: false,
+        sessions: 0,
+        signals: Object.fromEntries(Object.keys(EXACT).map((signal) => [signal, "none"])) as Record<
+          Signal,
+          Grade
+        >,
+        unread: ["paseo-agents"],
+      }),
+    ],
+  });
+  for (const harnesses of [undefined, ["opencode"]]) {
+    const text = renderUsage(report([input], { harnesses, via: { include: ["paseo"] } }));
+    expect(text).toContain("Usage is incomplete");
+    expect(text).toContain("opencode.db");
+    expect(text).toContain("paseo-agents");
+  }
 });
 
 const findingsOf = (scans: Scan[], rule: string, config: Config = {}) => {
@@ -1228,6 +1254,30 @@ describe("harness-mismatch", () => {
     const result = findingsOf([both(codex, { items })], "harness-mismatch");
     expect(result.items).toEqual(expected);
     expect(result.skipped).toEqual([]);
+  });
+
+  it("checks split skill listings on the same machine even when their loader is filtered out", () => {
+    const claude = skill("manual-display", { path: "~/.claude/skills/manual" });
+    const windsurf = skill("manual", {
+      path: claude.path,
+      harnesses: ["windsurf"],
+      modelInvocable: false,
+      chars: { listed: 0, body: claude.chars.body },
+    });
+    const laptop = scan("laptop", {
+      coverage: [
+        coverage("laptop", "claude-code", { sessions: 0 }),
+        coverage("laptop", "windsurf", { sessions: 0, signals: { ...EXACT, listing: "none" } }),
+      ],
+      sessions: [],
+      items: [claude, windsurf, skill("claude-only")],
+    });
+    const server = scan("server", { sessions: [], items: [claude] });
+    const result = findingsOf([laptop, server], "harness-mismatch", { harnesses: ["claude-code"] });
+    expect(result.findings).toMatchObject([
+      { item: "skill:claude-only", where: [{ machine: "laptop", harness: "claude-code" }] },
+      { item: claude.id, where: [{ machine: "server", harness: "claude-code" }] },
+    ]);
   });
 
   it("removes it through the dead skill's guard, on the machines where it is unused", () => {
@@ -2316,6 +2366,48 @@ describe("buildReport", () => {
     expect(filtered.tools!.map((cell) => cell.calls)).toEqual([5]);
     expect(filtered).not.toHaveProperty("limits");
     expect(report(scans, { harnesses: ["opencode"] })).not.toHaveProperty("usage");
+  });
+
+  it("sums skill invocations by project, filtered by harness, entrypoint and usage window", () => {
+    const skill = (day: string, harness: string, via: string, project: string, calls: number) => ({
+      day,
+      harness,
+      via,
+      project,
+      thread: "main" as const,
+      item: "skill:review",
+      calls,
+    });
+    const usageOf = (n: number): Scan["usage"] => ({
+      sessions: [],
+      tokens: [],
+      skills: [
+        skill("2026-11-20", "claude-code", "cli", "acme/web", n),
+        skill("2026-11-20", "claude-code", "cli", "acme/api", 1),
+        skill("2026-11-20", "claude-code", "sdk-ts", "acme/web", n),
+        skill("2026-11-20", "codex", "cli", "acme/web", n),
+        skill("2026-09-01", "claude-code", "cli", "acme/web", n),
+      ],
+    });
+    const scans = [scan("laptop", { usage: usageOf(2) }), scan("server", { usage: usageOf(3) })];
+    expect(report(scans).usage!.skills?.[0]?.day).toBe("2026-09-01");
+    expect(report(scans, {}, 7).usage!.skills).toEqual([
+      skill("2026-11-20", "claude-code", "cli", "acme/api", 2),
+      skill("2026-11-20", "claude-code", "cli", "acme/web", 5),
+      skill("2026-11-20", "claude-code", "sdk-ts", "acme/web", 5),
+      skill("2026-11-20", "codex", "cli", "acme/web", 5),
+    ]);
+    const filtered = report(
+      scans,
+      { harnesses: ["claude-code"], via: { include: ["cli"] } },
+      7,
+    ).usage!;
+    expect(filtered.skills!.map((cell) => [cell.project, cell.calls])).toEqual([
+      ["acme/api", 2],
+      ["acme/web", 5],
+    ]);
+    expect(report(scans, { harnesses: ["opencode"] })).not.toHaveProperty("usage");
+    expect(shareableReport(report(scans))).not.toHaveProperty("usage");
   });
 
   it("throws on two Scans of the same machine", () => {

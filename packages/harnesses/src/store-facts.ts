@@ -88,7 +88,7 @@ export const harnessOf = (
   aliases: Readonly<Record<string, string>>,
 ): string | undefined => {
   if (typeof provider !== "string" || !provider) return undefined;
-  const known = aliases[provider];
+  const known = Object.hasOwn(aliases, provider) ? aliases[provider] : undefined;
   if (known) return known;
   const id = provider
     .replace(/([a-z0-9])([A-Z])/gu, "$1-$2")

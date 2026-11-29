@@ -114,12 +114,6 @@ function tokenFocus(e: FocusEvent) {
         :to="{ name: 'fixes', query: { h: route.query.h, r: route.query.r }, hash: route.hash }"
         >{{ plural(h.fixes.value.length, "fix", "fixes") }}</RouterLink
       >
-      <RouterLink
-        v-if="report.usage"
-        class="fixl"
-        :to="{ name: 'usage', query: { h: route.query.h, r: route.query.r }, hash: route.hash }"
-        >Usage</RouterLink
-      >
       <div v-if="table" class="ctools">
         <input
           v-model="st.q"

@@ -15,18 +15,22 @@ const dataDir = (place: Place) =>
   `${envDir(place, "XDG_DATA_HOME") ?? `${trimSlash(place.home)}/.local/share`}/opencode`;
 
 // `model` is JSON, `{"id","providerID",...}`, in current versions and a plain name in older ones.
-const QUERY = `SELECT time_created AS at,
+const QUERY = `WITH RECURSIVE driven(id, via) AS (
+  SELECT json_extract(value, '$.id'), json_extract(value, '$.via') FROM json_each($driven)
+  UNION
+  SELECT child.id, driven.via FROM driven JOIN session child ON child.parent_id = driven.id
+), attribution AS (
+  SELECT id, min(via) AS via FROM driven GROUP BY id
+)
+SELECT time_created AS at,
   CASE WHEN json_valid(model) THEN json_extract(model, '$.id') ELSE model END AS model,
   directory AS cwd,
-  coalesce(
-    (SELECT json_extract(value, '$.via') FROM json_each($driven)
-      WHERE json_extract(value, '$.id') IN (session.id, session.parent_id)),
-    'cli') AS via,
+  coalesce(attribution.via, 'cli') AS via,
   parent_id IS NOT NULL AS subagent,
   time_compacting IS NOT NULL AS compacted,
   tokens_input AS input, tokens_output AS output, tokens_reasoning AS reasoning,
   tokens_cache_read AS cacheRead, tokens_cache_write AS cacheWrite
-FROM session WHERE time_created >= $since`;
+FROM session LEFT JOIN attribution ON session.id = attribution.id WHERE time_created >= $since`;
 
 const rowFacts = (row: StoreRow, place: Place): StoreFact[] => {
   const day = utcDay(row.at);

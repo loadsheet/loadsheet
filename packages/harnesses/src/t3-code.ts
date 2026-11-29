@@ -50,7 +50,7 @@ import {
 import { trimSlash } from "./inventory.ts";
 import {
   count,
-  harnessOf,
+  harnessOf as providerHarness,
   instantOf,
   modelName,
   noTokens,
@@ -205,12 +205,16 @@ SELECT CASE WHEN start THEN 'thread' WHEN hour IS NOT NULL THEN 'hour' ELSE 'cac
   usageThreadId
 FROM filled`;
 
+/** A provider as a harness id: loadsheet's name for it, else its own, lowercased and hyphenated. */
+export const harnessOf = (provider: unknown): string | undefined =>
+  providerHarness(provider, HARNESS_OF);
+
 /** A row's thread, hashed, for its tokens to count in. */
 const threadOf = (row: StoreRow): { threadId?: string } =>
   typeof row.threadId === "string" && row.threadId ? { threadId: threadHash(row.threadId) } : {};
 
 const rowFacts = (row: StoreRow, place: Place): StoreFact[] => {
-  const harness = harnessOf(row.provider, HARNESS_OF);
+  const harness = harnessOf(row.provider);
   const day = utcDay(row.at);
   if (!harness || !day) return [];
   const base = {
@@ -398,7 +402,7 @@ export const t3Titles: SqliteStore & { readonly harness: string } = {
   since: "none",
   facts: (rows) =>
     rows.flatMap((row): StoreFact[] => {
-      const harness = harnessOf(row.provider, HARNESS_OF);
+      const harness = harnessOf(row.provider);
       const title = threadTitle(row.title);
       return harness && title && typeof row.id === "string" && row.id
         ? [{ type: "usage-title", harness, threadId: threadHash(row.id), title }]

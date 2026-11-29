@@ -1,6 +1,6 @@
 // Counters summed by key: what folding Facts, summing tallies and merging Scans share. Kept out of
 // kit's exports; the scan cache sums its encoded tallies into it without building a Tally first.
-import { mergeUsageLimit } from "@loadsheet/schema";
+import { mergeUsageLimit, TURN_LENGTH_SECONDS } from "@loadsheet/schema";
 import type {
   Cell,
   Day,
@@ -9,7 +9,9 @@ import type {
   Usage,
   UsageHourCell,
   UsageLimitCell,
+  UsagePullCell,
   UsageSessionCell,
+  UsageSkillCell,
   UsageThreadCell,
   UsageTitle,
   UsageTokenCell,
@@ -17,7 +19,7 @@ import type {
   UsageTurnCell,
 } from "@loadsheet/schema";
 import type { Fact } from "./index.ts";
-import type { Tally, VersionSeen, WindowSeen } from "./fold.ts";
+import type { SkillListed, Tally, VersionSeen, WindowSeen } from "./fold.ts";
 
 export const SEP = "\u0000";
 const sessionKey = (cell: { day: Day; harness: string; via: string }) =>
@@ -34,11 +36,15 @@ const usageHourKey = (cell: UsageHourCell) =>
   [cell.day, cell.harness, cell.thread, String(cell.hour).padStart(2, "0")].join(SEP);
 const usageToolKey = (cell: UsageToolCell) =>
   [cell.day, cell.harness, cell.thread, cell.tool].join(SEP);
+const usageSkillKey = (cell: UsageSkillCell) =>
+  [cell.day, cell.harness, cell.via, cell.project, cell.thread, cell.item].join(SEP);
 const usageThreadKey = (cell: UsageThreadCell) =>
   [cell.day, cell.harness, cell.via, cell.project, cell.id].join(SEP);
 const titleKey = (title: { harness: string; id: string }) => [title.harness, title.id].join(SEP);
 const usageLimitKey = (cell: UsageLimitCell) =>
   [cell.day, cell.harness, String(cell.windowMinutes).padStart(9, "0")].join(SEP);
+const usagePullKey = (cell: UsagePullCell) =>
+  [cell.day, cell.harness, cell.via, cell.project, cell.model].join(SEP);
 const versionKey = (seen: VersionSeen) => [seen.harness, seen.day, seen.version].join(SEP);
 const windowKey = (seen: WindowSeen) =>
   [seen.harness, seen.day, String(seen.tokens).padStart(12, "0")].join(SEP);
@@ -83,10 +89,13 @@ export class Accumulator {
   readonly #usageTurns = new Map<string, UsageTurnCell>();
   readonly #usageHours = new Map<string, UsageHourCell>();
   readonly #usageTools = new Map<string, UsageToolCell>();
+  readonly #usageSkills = new Map<string, UsageSkillCell>();
+  readonly #listedSkills = new Map<string, SkillListed>();
   readonly #usageLimits = new Map<string, UsageLimitCell>();
   readonly #usageThreads = new Map<string, UsageThreadCell>();
   /** Titles by harness and thread: the latest one set wins. */
   readonly #titles = new Map<string, UsageTitle>();
+  readonly #usagePulls = new Map<string, UsagePullCell>();
 
   constructor(window?: Span | false, usageWindow?: Span) {
     this.keep = inSpan(window);
@@ -228,6 +237,20 @@ export class Accumulator {
     if (unattributedMcp) cell.unattributedMcp = (cell.unattributedMcp ?? 0) + unattributedMcp;
   }
 
+  /** Notes a skill some session listed, which vouches for calls of it by that name. */
+  listedSkill(day: Day, item: string): void {
+    if (this.keepUsage(day)) this.#listedSkills.set([day, item].join(SEP), { day, item });
+  }
+
+  addUsageSkill(
+    key: { day: Day; harness: string; via: string; project: string; thread: Thread; item: string },
+    calls: number,
+  ): void {
+    const { day, harness, via, project, thread, item } = key;
+    const blank: UsageSkillCell = { day, harness, via, project, thread, item, calls: 0 };
+    cellIn(this.#usageSkills, usageSkillKey(blank), blank).calls += calls;
+  }
+
   usageThread(key: {
     day: Day;
     harness: string;
@@ -257,6 +280,37 @@ export class Accumulator {
     mergeUsageLimit(cell, from);
   }
 
+  usagePull(key: {
+    day: Day;
+    harness: string;
+    via: string;
+    project: string;
+    model: string;
+  }): UsagePullCell {
+    const { day, harness, via, project, model } = key;
+    const blank: UsagePullCell = {
+      day,
+      harness,
+      via,
+      project,
+      model,
+      pulls: 0,
+      merged: 0,
+      closed: 0,
+      open: 0,
+      stale: 0,
+      mergeSeconds: 0,
+      mergedIn1h: 0,
+      mergedIn1d: 0,
+      checked: 0,
+      checkedMerged: 0,
+      commits: 0,
+      commitsAfterOpen: 0,
+      oneShot: 0,
+    };
+    return cellIn(this.#usagePulls, usagePullKey(blank), blank);
+  }
+
   /** Adds a Usage's cells inside the usage window. */
   usage(usage: Usage): void {
     for (const from of usage.sessions) {
@@ -266,6 +320,8 @@ export class Accumulator {
       cell.compacted += from.compacted;
       cell.compactions += from.compactions;
       cell.manualCompactions += from.manualCompactions;
+      if (from.spoke) cell.spoke = (cell.spoke ?? 0) + from.spoke;
+      if (from.yelled) cell.yelled = (cell.yelled ?? 0) + from.yelled;
     }
     for (const from of usage.tokens) {
       if (!this.keepUsage(from.day)) continue;
@@ -291,16 +347,21 @@ export class Accumulator {
       cell.durationMs += from.durationMs;
       cell.toolCalls += from.toolCalls;
       cell.withSubagents += from.withSubagents;
+      addTurnExtras(cell, from);
     }
     for (const from of usage.hours ?? []) {
       if (!this.keepUsage(from.day)) continue;
       const cell = this.usageHour(from);
       cell.requests += from.requests;
       cell.turns += from.turns;
+      if (from.activeSeconds) cell.activeSeconds = (cell.activeSeconds ?? 0) + from.activeSeconds;
     }
     for (const from of usage.tools ?? []) {
       if (!this.keepUsage(from.day)) continue;
       this.addUsageTool(from, from.calls, from.unattributedMcp);
+    }
+    for (const from of usage.skills ?? []) {
+      if (this.keepUsage(from.day)) this.addUsageSkill(from, from.calls);
     }
     for (const from of usage.limits ?? []) if (this.keepUsage(from.day)) this.usageLimit(from);
     for (const from of usage.threads ?? []) {
@@ -310,6 +371,11 @@ export class Accumulator {
       cell.tokens += from.tokens;
     }
     for (const title of usage.titles ?? []) this.title(title);
+    for (const from of usage.pulls ?? []) {
+      if (!this.keepUsage(from.day)) continue;
+      const cell = this.usagePull(from);
+      for (const counter of PULL_COUNTERS) cell[counter] += from[counter];
+    }
   }
 
   version(seen: VersionSeen): void {
@@ -340,6 +406,7 @@ export class Accumulator {
         this.window({ harness, day: fact.day, tokens: fact.tokens });
         return;
       case "listed": {
+        if (fact.item.startsWith("skill:")) this.listedSkill(fact.day, fact.item);
         const cell = this.cell(fact.day, harness, fact.via, fact.item);
         cell.sessions += 1;
         cell.chars += fact.chars;
@@ -360,6 +427,16 @@ export class Accumulator {
         cell.compactions += 1;
         if (fact.first) cell.compacted += 1;
         if (fact.manual) cell.manualCompactions += 1;
+        return;
+      }
+      case "usage-spoke": {
+        const cell = this.usageSession({ ...fact, harness });
+        cell.spoke = (cell.spoke ?? 0) + 1;
+        return;
+      }
+      case "usage-yelled": {
+        const cell = this.usageSession({ ...fact, harness });
+        cell.yelled = (cell.yelled ?? 0) + 1;
         return;
       }
       case "usage-tokens": {
@@ -394,16 +471,25 @@ export class Accumulator {
         cell.durationMs += fact.durationMs ?? 0;
         cell.toolCalls += fact.toolCalls ?? 0;
         cell.withSubagents += fact.withSubagents ?? 0;
+        if (fact.longer?.length) {
+          const longer = (cell.longer ??= TURN_LENGTH_SECONDS.map(() => 0));
+          for (const index of fact.longer) longer[index]! += 1;
+        }
+        addTone(cell, fact);
         return;
       }
       case "usage-hour": {
         const cell = this.usageHour({ ...fact, harness });
         cell.requests += fact.requests ?? 0;
         cell.turns += fact.turns ?? 0;
+        if (fact.activeSeconds) cell.activeSeconds = (cell.activeSeconds ?? 0) + fact.activeSeconds;
         return;
       }
       case "usage-tool":
         this.addUsageTool({ ...fact, harness }, fact.calls ?? 1, fact.unattributedMcp);
+        return;
+      case "usage-skill":
+        this.addUsageSkill({ ...fact, harness }, fact.calls ?? 1);
         return;
       case "usage-limit": {
         const { day, windowMinutes, usedPercent, at, resetsAt } = fact;
@@ -416,6 +502,29 @@ export class Accumulator {
           ...(reading ? { usedPercent, at, peakUsedPercent: usedPercent } : {}),
           ...(reading && resetsAt !== undefined ? { resetsAt } : {}),
         });
+        return;
+      }
+      case "usage-pull": {
+        const cell = this.usagePull({ ...fact, harness });
+        cell.pulls += 1;
+        cell[fact.state] += 1;
+        if (fact.state === "open" && fact.stale) cell.stale += 1;
+        const merge = fact.state === "merged" ? Math.max(0, Math.round(fact.mergeSeconds ?? 0)) : 0;
+        if (fact.state === "merged") {
+          cell.mergeSeconds += merge;
+          if (merge <= 3600) cell.mergedIn1h += 1;
+          if (merge <= 86_400) cell.mergedIn1d += 1;
+        }
+        if (fact.commits !== undefined) {
+          const after = Math.min(fact.commitsAfterOpen ?? 0, fact.commits);
+          cell.checked += 1;
+          cell.commits += fact.commits;
+          cell.commitsAfterOpen += after;
+          if (fact.state === "merged") {
+            cell.checkedMerged += 1;
+            if (after === 0) cell.oneShot += 1;
+          }
+        }
         return;
       }
       case "usage-title":
@@ -444,6 +553,7 @@ export class Accumulator {
     for (const seen of tally.versions) if (keep(seen.day)) this.version(seen);
     for (const seen of tally.windows ?? []) if (keep(seen.day)) this.window(seen);
     if (tally.usage) this.usage(tally.usage);
+    for (const { day, item } of tally.listedSkills ?? []) this.listedSkill(day, item);
   }
 
   result(): Tally {
@@ -459,6 +569,13 @@ export class Accumulator {
       ...tally,
       ...(this.#windows.size === 0 ? {} : { windows: sortedBy(this.#windows.values(), windowKey) }),
       ...(usage ? { usage } : {}),
+      ...(this.#listedSkills.size
+        ? {
+            listedSkills: sortedBy(this.#listedSkills.values(), (listed) =>
+              [listed.day, listed.item].join(SEP),
+            ),
+          }
+        : {}),
     };
   }
 
@@ -480,8 +597,10 @@ export class Accumulator {
       this.#usageTurns.size,
       this.#usageHours.size,
       this.#usageTools.size,
+      this.#usageSkills.size,
       this.#usageLimits.size,
       this.#usageThreads.size,
+      this.#usagePulls.size,
       titles.length,
     ];
     if (sizes.every((size) => size === 0)) return undefined;
@@ -497,6 +616,9 @@ export class Accumulator {
       ...(this.#usageTools.size
         ? { tools: sortedBy(this.#usageTools.values(), usageToolKey) }
         : {}),
+      ...(this.#usageSkills.size
+        ? { skills: sortedBy(this.#usageSkills.values(), usageSkillKey) }
+        : {}),
       ...(this.#usageLimits.size
         ? { limits: sortedBy(this.#usageLimits.values(), usageLimitKey) }
         : {}),
@@ -504,9 +626,47 @@ export class Accumulator {
         ? { threads: sortedBy(this.#usageThreads.values(), usageThreadKey) }
         : {}),
       ...(titles.length ? { titles } : {}),
+      ...(this.#usagePulls.size
+        ? { pulls: sortedBy(this.#usagePulls.values(), usagePullKey) }
+        : {}),
     };
   }
 }
+
+const TONE = ["spoke", "yelled", "shouted", "swore", "thanked"] as const;
+
+type Tone = { readonly [K in (typeof TONE)[number]]?: number };
+
+/** Adds tone counters into `cell`, each written only when some are counted, so cells without them keep their shape. */
+const addTone = (cell: UsageTurnCell, from: Tone): void => {
+  for (const key of TONE) if (from[key]) cell[key] = (cell[key] ?? 0) + from[key];
+};
+
+/** Adds a turn cell's optional counters into `cell`: its lengths and its tone. */
+export const addTurnExtras = (cell: UsageTurnCell, from: UsageTurnCell): void => {
+  if (from.longer) {
+    const longer = (cell.longer ??= TURN_LENGTH_SECONDS.map(() => 0));
+    from.longer.forEach((n, index) => (longer[index]! += n));
+  }
+  addTone(cell, from);
+};
+
+/** The counters of a pull-request cell, which sum. */
+export const PULL_COUNTERS = [
+  "pulls",
+  "merged",
+  "closed",
+  "open",
+  "stale",
+  "mergeSeconds",
+  "mergedIn1h",
+  "mergedIn1d",
+  "checked",
+  "checkedMerged",
+  "commits",
+  "commitsAfterOpen",
+  "oneShot",
+] as const satisfies readonly (keyof UsagePullCell)[];
 
 /** The cell at `key`, set to `blank` when there is none yet. */
 const cellIn = <T>(cells: Map<string, T>, key: string, blank: T): T => {

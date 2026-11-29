@@ -7,6 +7,7 @@ import {
   foldFacts,
   mergeScans,
   relabelTally,
+  requestHours,
   sumTallies,
   type Fact,
   type HarnessScan,
@@ -129,6 +130,17 @@ const activity: Fact[] = [
   },
   { type: "usage-limit", day: "2026-11-20", windowMinutes: 0, reached: 1 },
   { type: "usage-turn", day: "2026-11-21", ...web, thread: "main", turns: 1 },
+  { type: "usage-skill", day: "2026-11-20", ...web, thread: "main", item: "skill:alpha" },
+  { type: "usage-skill", day: "2026-11-20", ...web, thread: "subagent", item: "skill:alpha" },
+  { type: "usage-skill", day: "2026-11-20", ...web, thread: "main", item: "skill:alpha", calls: 2 },
+  {
+    type: "usage-skill",
+    day: "2026-11-21",
+    via: "app",
+    project: "~/notes",
+    thread: "main",
+    item: "skill:beta",
+  },
 ];
 
 const all = [...facts, ...usage, ...activity];
@@ -273,7 +285,7 @@ describe("foldFacts", () => {
     expect(foldFacts("h", facts).usage).toBeUndefined();
   });
 
-  it("sums turns, hours and tool calls, and keeps the latest and highest limit reading", () => {
+  it("sums turns, hours, tool calls and skill invocations, and keeps the latest and highest limit reading", () => {
     const tally = foldFacts("h", activity);
     const cell = { harness: "h", ...web, thread: "main" } as const;
     const none = { turns: 0, interrupted: 0, timed: 0, durationMs: 0, toolCalls: 0 };
@@ -312,8 +324,64 @@ describe("foldFacts", () => {
         reached: 1,
       },
     ]);
+    expect(tally.usage!.skills).toEqual([
+      { day: "2026-11-20", ...cell, item: "skill:alpha", calls: 3 },
+      { day: "2026-11-20", ...cell, thread: "subagent", item: "skill:alpha", calls: 1 },
+      {
+        day: "2026-11-21",
+        harness: "h",
+        via: "app",
+        project: "~/notes",
+        thread: "main",
+        item: "skill:beta",
+        calls: 1,
+      },
+    ]);
     // A Tally of only these Facts has no sessions or tokens, and still has usage.
     expect(tally.usage!.sessions).toEqual([]);
+  });
+
+  it("sums pull requests by state, merge time and commits written after they opened", () => {
+    const pull = {
+      type: "usage-pull",
+      day: "2026-11-20",
+      via: "t3-code",
+      project: "acme/app",
+      model: "m",
+    } as const;
+    const tally = foldFacts("h", [
+      { ...pull, state: "merged", mergeSeconds: 600, commits: 2, commitsAfterOpen: 0 },
+      { ...pull, state: "merged", mergeSeconds: 7200, commits: 4, commitsAfterOpen: 3 },
+      { ...pull, state: "merged", mergeSeconds: 200_000 },
+      { ...pull, state: "open", stale: true },
+      { ...pull, state: "closed", commits: 1, commitsAfterOpen: 5 },
+    ]);
+    expect(tally.usage!.pulls).toEqual([
+      {
+        day: "2026-11-20",
+        harness: "h",
+        via: "t3-code",
+        project: "acme/app",
+        model: "m",
+        pulls: 5,
+        merged: 3,
+        closed: 1,
+        open: 1,
+        stale: 1,
+        mergeSeconds: 207_800,
+        mergedIn1h: 1,
+        mergedIn1d: 2,
+        checked: 3,
+        checkedMerged: 2,
+        commits: 7,
+        // Held to the pull request's commits.
+        commitsAfterOpen: 4,
+        oneShot: 1,
+      },
+    ]);
+    const twice = sumTallies([tally, tally]);
+    expect(twice.usage!.pulls![0]!.pulls).toBe(10);
+    expect(twice.usage!.pulls![0]!.oneShot).toBe(2);
   });
 
   it("merges limit readings in any order to the same cell", () => {
@@ -371,6 +439,37 @@ describe("foldFacts", () => {
     expect(activeGap(0, 300_000)).toBe(300);
     expect(activeGap(0, 300_001)).toBe(0);
     expect(activeGap(5_000, 1_000)).toBe(0);
+  });
+
+  it("gives each hour a gap of work spans its own part, the request staying in its hour", () => {
+    expect(requestHours(Date.parse("2026-11-10T11:00:30Z"), "main", 300)).toEqual([
+      {
+        type: "usage-hour",
+        day: "2026-11-10",
+        hour: 11,
+        thread: "main",
+        requests: 1,
+        activeSeconds: 30,
+      },
+      { type: "usage-hour", day: "2026-11-10", hour: 10, thread: "main", activeSeconds: 270 },
+    ]);
+    expect(requestHours(Date.parse("2026-11-11T00:01:00Z"), "subagent", 120)).toEqual([
+      {
+        type: "usage-hour",
+        day: "2026-11-11",
+        hour: 0,
+        thread: "subagent",
+        requests: 1,
+        activeSeconds: 60,
+      },
+      { type: "usage-hour", day: "2026-11-10", hour: 23, thread: "subagent", activeSeconds: 60 },
+    ]);
+    // a request on the hour worked only in the hour before it
+    expect(requestHours(Date.parse("2026-11-10T11:00:00Z"), "main", 60)).toEqual([
+      { type: "usage-hour", day: "2026-11-10", hour: 11, thread: "main", requests: 1 },
+      { type: "usage-hour", day: "2026-11-10", hour: 10, thread: "main", activeSeconds: 60 },
+    ]);
+    expect(requestHours(Date.parse("2026-11-10T11:30:00Z"), "main")).toHaveLength(1);
   });
 
   it("sums unsplit tokens on their own, and leaves cells without any as they were", () => {
@@ -433,13 +532,26 @@ describe("foldFacts", () => {
   });
 
   it("relabels every via, sums the cells that then share a key and keeps every counter", () => {
-    const tally = relabelTally(foldFacts("h", all), "driver");
+    const inputs: Fact[] = [
+      ...all,
+      ...["cli", "app"].map((via) => ({
+        type: "usage-pull" as const,
+        day: "2026-11-20",
+        via,
+        project: "acme/app",
+        model: "m",
+        state: "open" as const,
+      })),
+    ];
+    const tally = relabelTally(foldFacts("h", inputs), "driver");
     const vias = [
       ...tally.sessions,
       ...tally.cells,
       ...tally.usage!.sessions,
       ...tally.usage!.tokens,
       ...tally.usage!.turns!,
+      ...tally.usage!.skills!,
+      ...tally.usage!.pulls!,
     ].map((cell) => cell.via);
     expect(new Set(vias)).toEqual(new Set(["driver"]));
     // The 20th's cli sessions and the 21st's app one keep their days; nothing else changes.
@@ -449,7 +561,7 @@ describe("foldFacts", () => {
     ]);
     const relabeled = foldFacts(
       "h",
-      all.map((fact) => ("via" in fact ? { ...fact, via: "driver" } : fact)),
+      inputs.map((fact) => ("via" in fact ? { ...fact, via: "driver" } : fact)),
     );
     expect(tally).toEqual(relabeled);
     expect(relabelTally(relabeled, "driver")).toEqual(relabeled);
@@ -550,6 +662,79 @@ describe("buildScan", () => {
       { harness: "g", facts: [listed] },
     ]);
     expect(items(scan)).toEqual(["skill:a", "skill:g", "skill:listed-by-g"]);
+  });
+
+  it("keeps a skill's calls by project only when some harness installed or listed it", () => {
+    const call = (item: string): Fact => ({
+      type: "usage-skill",
+      day: "2026-11-20",
+      via: "cli",
+      project: "a/x",
+      thread: "main",
+      item,
+    });
+    const scan = scanOf([
+      { harness: "h", facts: [call("skill:unknown"), call("skill:a"), call("skill:listed-by-g")] },
+      { harness: "g", facts: [listed] },
+    ]);
+    expect(scan.usage!.skills!.map((cell) => cell.item)).toEqual(["skill:a", "skill:listed-by-g"]);
+    expect(
+      scanOf([{ harness: "h", facts: [call("skill:unknown")] }]).usage?.skills,
+    ).toBeUndefined();
+  });
+
+  it("keeps the calls of a skill only an old session listed, as long as usage keeps that session", () => {
+    const old = (fact: Record<string, unknown>) =>
+      ({ day: "2026-10-15", via: "cli", ...fact }) as Fact;
+    const session = foldFacts("h", [
+      old({ type: "listed", item: "skill:local", chars: 3, bare: true }),
+      old({ type: "usage-skill", project: "a/x", thread: "main", item: "skill:local" }),
+      old({ type: "usage-skill", project: "a/x", thread: "main", item: "skill:made-up" }),
+    ]);
+    // The scan sums a session last changed before the window for its usage alone.
+    const tally = sumTallies([session], false, ["2026-09-01", "2026-11-24"]);
+    const scan = buildScan({
+      tool: "loadsheet@0.0.0",
+      machine: "m",
+      scannedAt: "2026-11-24T00:00:00.000Z",
+      window: ["2026-11-10", "2026-11-24"],
+      harnesses: [{ harness: "h", installed: true, signals, items: [], tally }],
+    });
+    expect(scan.cells).toEqual([]);
+    expect(scan.usage!.skills!.map((cell) => cell.item)).toEqual(["skill:local"]);
+    expect(JSON.stringify(scan)).not.toContain("listedSkills");
+  });
+
+  it("vouches for a skill call only with a listing inside the usage window", () => {
+    const session = foldFacts("h", [
+      { type: "listed", day: "2026-10-15", via: "cli", item: "skill:local", chars: 3, bare: true },
+      {
+        type: "usage-skill",
+        day: "2026-11-23",
+        via: "cli",
+        project: "a/x",
+        thread: "main",
+        item: "skill:local",
+      },
+    ]);
+    const skillsWithin = (usageWindow: readonly [string, string]) =>
+      buildScan({
+        tool: "loadsheet@0.0.0",
+        machine: "m",
+        scannedAt: "2026-11-24T00:00:00.000Z",
+        window: ["2026-11-10", "2026-11-24"],
+        harnesses: [
+          {
+            harness: "h",
+            installed: true,
+            signals,
+            items: [],
+            tally: sumTallies([session], ["2026-11-10", "2026-11-24"], usageWindow),
+          },
+        ],
+      }).usage?.skills;
+    expect(skillsWithin(["2026-09-01", "2026-11-24"])).toHaveLength(1);
+    expect(skillsWithin(["2026-10-25", "2026-11-24"])).toBeUndefined();
   });
 
   it("drops a cell whose item a harness listed only outside the window", () => {

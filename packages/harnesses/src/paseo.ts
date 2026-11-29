@@ -80,6 +80,7 @@ export const paseo: SessionDriver = {
   harness: "paseo",
   root: (place) => `${paseoHome(place)}/agents`,
   depth: 1,
+  includeRoot: true,
   input: {
     path: (place) => `${paseoHome(place)}/config.json`,
     read: extendsOf,
