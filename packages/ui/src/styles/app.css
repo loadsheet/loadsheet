@@ -2346,6 +2346,9 @@
 :where(.loadsheet) .sbt tr.sb-dead td:last-child {
   white-space: nowrap;
 }
+:where(.loadsheet) .sbt tr.sb-dead .sb-dh-h {
+  white-space: nowrap;
+}
 :where(.loadsheet) .sbt tr.sb-dead .sb-dot {
   display: inline-block;
   width: 8px;
@@ -2358,6 +2361,9 @@
   color: var(--k-dead);
 }
 @media (max-width: 760px) {
+  :where(.loadsheet) .sbt tr.sb-dead td:last-child {
+    white-space: normal;
+  }
   :where(.loadsheet) .sb-head {
     flex-direction: column;
     align-items: flex-start;

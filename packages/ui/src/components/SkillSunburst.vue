@@ -83,11 +83,15 @@ const focus = computed(() => findNode(root.value, to.value));
 let frame = 0;
 /** The arc keyboard focus goes back to once a zoom out settles, the one the zoom left. */
 let refocus: string | null = null;
+/** The control the zoom out was pressed on; focus is left alone once the user has moved it on. */
+let pressed: Element | null = null;
 function settle() {
   const key = refocus;
   refocus = null;
   if (key === null) return;
   void nextTick(() => {
+    const now = document.activeElement;
+    if (now && now !== pressed && now !== document.body) return;
     const arc = [...(arcsEl.value?.querySelectorAll<SVGPathElement>("path") ?? [])].find(
       (p) => p.dataset.key === key,
     );
@@ -104,6 +108,7 @@ function zoom(node: SunNode, byKey = false) {
   moreSkills.value = false;
   deadFor.value = null;
   refocus = null;
+  pressed = document.activeElement;
   if (byKey) {
     const out = pathTo(left).includes(node) || !node.depth;
     if (out && left.depth) refocus = pathTo(left)[node.depth]!.key;
@@ -503,9 +508,9 @@ const deadTokens = computed(() =>
               <td class="r num">0</td>
               <td class="r muted">—</td>
               <td class="muted">
-                <template v-if="!deadHarness"
+                <span v-if="!deadHarness" class="sb-dh-h"
                   ><i class="sb-dot" :style="{ background: hc(s.h) }" />{{ harnessName(s.h) }} ·
-                </template>
+                </span>
                 {{ s.tokens ? `${fmt(s.tokens)} tokens a session` : "not loaded" }}
               </td>
             </tr>
