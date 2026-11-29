@@ -4,7 +4,8 @@ import { createSSRApp, h } from "vue";
 import { RouterView, createMemoryHistory, createRouter } from "vue-router";
 import { renderToString } from "vue/server-renderer";
 import { describe, expect, it } from "vite-plus/test";
-import { usageRows } from "../src/lib/usage";
+import { heatOf } from "../src/lib/table";
+import { usageDaily, usageRows } from "../src/lib/usage";
 import {
   Fixes,
   Report,
@@ -44,6 +45,16 @@ async function render(url: string, report: ReportData = exampleReport, shared = 
 
 const names = (html: string) =>
   [...html.matchAll(/<span class="nm">([^<]*)<\/span>/g)].map((match) => match[1]);
+/** The text of each cell in the table row whose name is `name`. */
+const cells = (html: string, name: string) => {
+  const row = html
+    .replace(/<!--.*?-->/g, "")
+    .split("<tr")
+    .find((each) => each.includes(`<span class="nm">${name}</span>`));
+  return [...(row ?? "").matchAll(/<td[^>]*>(.*?)<\/td>/g)].map((match) =>
+    match[1]!.replace(/<[^>]+>/g, "").trim(),
+  );
+};
 const labels = (rows: ReturnType<typeof usageRows>) =>
   rows.map((row) => (row.t === "more" ? `+${row.n}` : row.label));
 
@@ -52,12 +63,11 @@ describe("the usage page", () => {
     const html = await render("/report/usage");
     expect(html).toContain("22 sessions, 69.1M tokens");
     expect(html).toContain("By org and project, 2026-11-20 to 2026-11-22, on 2 of 3 machines.");
-    expect(names(html)).toEqual(["All harnesses", "acme", "no repository"]);
+    expect(names(html)).toEqual(["acme", "no repository", "All harnesses"]);
     expect(html).toContain("plus 22 subagent sessions");
-    // acme: 14 + 5 sessions, 3 + 1 compacted, 68.6M of 69.1M tokens.
-    expect(html.replace(/<!--.*?-->/g, "")).toMatch(
-      /acme<\/span><\/td><td class="r num">19<\/td><td class="r num"><span class="cn">4<\/span><span class="pc muted">21%<\/span><\/td><td class="r num">68.6M<\/td><td class="r num muted">99%<\/td>/,
-    );
+    // acme: 14 + 5 sessions, 3 + 1 compacted, 68.6M of 69.1M tokens; no share column.
+    expect(cells(html, "acme").slice(0, 4)).toEqual(["acme", "19", "21%", "68.6M"]);
+    expect(html).not.toContain(">Share<");
     // Rows that open say whether they are; "no repository" holds no projects to open onto.
     expect(html.match(/aria-expanded="false"/g)).toHaveLength(2);
   });
@@ -65,6 +75,47 @@ describe("the usage page", () => {
   it("leaves the harness switch out of its header, since it counts every harness", async () => {
     expect(await render("/report")).toMatch(/aria-label="Harness"/);
     expect(await render("/report/usage")).not.toMatch(/aria-label="Harness"/);
+  });
+
+  it("sorts by any count, and writes each rate's distance from the All row", async () => {
+    const html = await render("/report/usage");
+    const sorted = html
+      .replace(/<!--.*?-->/g, "")
+      .match(/<th[^>]*aria-sort="descending"[^>]*>.*?<\/th>/);
+    expect(sorted?.[0]).toMatch(/class="on sh"/);
+    expect(sorted?.[0]).toContain("Tokens");
+    // acme compacts 21% of its sessions against 18% for all, but has fewer than 30 sessions: no tint.
+    expect(html).not.toMatch(/class="r num heat (up|dn)"/);
+  });
+
+  it("asks one question per tab and keeps the tab in the address", async () => {
+    // The example report keeps no threads apart, so its page has one tab and no tab list.
+    expect(await render("/report/usage")).not.toContain('aria-label="Usage"');
+    const usage = exampleReport.usage!;
+    const thread = (id: string, tokens: number) => ({
+      day: "2026-11-22",
+      harness: "claude-code",
+      via: "cli",
+      project: "acme/web",
+      id,
+      requests: 3,
+      tokens,
+    });
+    const withThreads: ReportData = {
+      ...exampleReport,
+      usage: {
+        ...usage,
+        threads: [thread("a", 2_000_000), thread("b", 500_000)],
+        titles: [{ harness: "claude-code", id: "a", title: "Fix the login form" }],
+      },
+    };
+    const projects = await render("/report/usage", withThreads);
+    expect(projects).toContain('aria-label="Usage"');
+    expect(projects).toContain("22 sessions, 69.1M tokens");
+    const threads = await render("/report/usage?tab=threads", withThreads);
+    expect(threads).toContain("2 threads, 2.5M tokens");
+    expect(threads).toContain("By thread,");
+    expect(threads).toContain("Fix the login form");
   });
 
   it("tells a shared report that usage stays on the user's machines", async () => {
@@ -82,11 +133,15 @@ describe("the usage page", () => {
     expect(html).toContain("Nothing to count yet");
   });
 
-  it("is linked from the report only when the report has usage", async () => {
-    expect(await render("/report")).toContain('href="/report/usage"');
+  it("is linked from the header only when the report has usage", async () => {
+    const own = await render("/report");
+    expect(own).toMatch(/<nav class="pages" aria-label="Report pages">/);
+    expect(own).toContain('href="/report/usage"');
+    expect(own).toContain("See your </span>Wrapped");
     const shared = await render("/report", shareableReport(exampleReport), true);
     expect(shared).toContain("5 fixes");
     expect(shared).not.toContain('href="/report/usage"');
+    expect(shared).not.toContain("Wrapped");
   });
 });
 
@@ -96,18 +151,18 @@ describe("the usage table's rows", () => {
   it("open an org onto its projects and close it again", () => {
     const open = new Set<string>();
     expect(labels(usageRows(totals, open, new Set()))).toEqual([
-      "All harnesses",
       "acme",
       "no repository",
+      "All harnesses",
     ]);
     open.add("org:acme");
     const rows = usageRows(totals, open, new Set());
     expect(labels(rows)).toEqual([
-      "All harnesses",
       "acme",
       "acme/web",
       "acme/api",
       "no repository",
+      "All harnesses",
     ]);
     expect(rows.find((row) => row.key === "org:acme")).toMatchObject({ open: true });
     open.delete("org:acme");
@@ -116,11 +171,11 @@ describe("the usage table's rows", () => {
 
   it("open the total onto each harness", () => {
     expect(labels(usageRows(totals, new Set(["all"]), new Set()))).toEqual([
+      "acme",
+      "no repository",
       "All harnesses",
       "Claude Code",
       "Codex",
-      "acme",
-      "no repository",
     ]);
   });
 
@@ -130,7 +185,7 @@ describe("the usage table's rows", () => {
       sessions: exampleReport.usage!.sessions.filter((cell) => cell.harness === "claude-code"),
       tokens: exampleReport.usage!.tokens.filter((cell) => cell.harness === "claude-code"),
     });
-    expect(usageRows(one, new Set(["all"]), new Set())[0]).toMatchObject({
+    expect(usageRows(one, new Set(["all"]), new Set()).at(-1)).toMatchObject({
       label: "Claude Code",
       canOpen: false,
       open: false,
@@ -152,7 +207,7 @@ describe("the usage table's rows", () => {
     const many = usageTotals(usage);
     const open = new Set(["org:acme"]);
     const folded = usageRows(many, open, new Set());
-    expect(labels(folded).slice(1)).toEqual([
+    expect(labels(folded).slice(0, -1)).toEqual([
       "acme",
       "acme/p0",
       "acme/p1",
@@ -161,7 +216,61 @@ describe("the usage table's rows", () => {
       "acme/p4",
       "+3",
     ]);
-    expect(folded.at(-1)).toMatchObject({ t: "more", tokens: 6000 });
+    expect(folded.at(-2)).toMatchObject({ t: "more", tokens: 6000 });
     expect(usageRows(many, open, new Set(["org:acme"]))).toHaveLength(10);
+  });
+
+  it("sort each list by the column picked, and fold orgs past the top five", () => {
+    const usage: Usage = {
+      sessions: Array.from({ length: 8 }, (_, index) => ({
+        ...exampleReport.usage!.sessions.find((cell) => cell.thread === "main")!,
+        project: `org${index}/repo`,
+        sessions: index + 1,
+      })),
+      tokens: Array.from({ length: 8 }, (_, index) => ({
+        ...exampleReport.usage!.tokens[0]!,
+        project: `org${index}/repo`,
+        input: 1000 * (8 - index),
+        output: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+      })),
+    };
+    const many = usageTotals(usage);
+    const rows = usageRows(many, new Set(), new Set());
+    expect(labels(rows)).toEqual([
+      "org0",
+      "org1",
+      "org2",
+      "org3",
+      "org4",
+      "+3",
+      expect.any(String),
+    ]);
+    const bySessions = usageRows(
+      many,
+      new Set(),
+      new Set(["orgs"]),
+      (a, b) => b.sessions - a.sessions,
+    );
+    expect(labels(bySessions).slice(0, 3)).toEqual(["org7", "org6", "org5"]);
+  });
+});
+
+describe("the usage table's cells", () => {
+  it("sum each row's tokens per day over the last 30 days", () => {
+    const daily = usageDaily(exampleReport.usage);
+    const all = daily.get("all")!;
+    expect(all).toHaveLength(30);
+    expect(all.reduce((a, b) => a + b, 0)).toBe(usageTotals(exampleReport.usage).all.tokens);
+    expect(daily.get("org:acme")!.reduce((a, b) => a + b, 0)).toBeGreaterThan(0);
+    expect(daily.get("org:acme:acme/web")).toBeDefined();
+  });
+
+  it("tint a rate by its distance from the All row, in the direction that is better", () => {
+    expect(heatOf(41, 18, 23, "lower", 0, "pt")).toEqual({ level: 1, tone: "dn", delta: "+23 pt" });
+    expect(heatOf(50, 25, 50, "higher", 0, "pt")).toMatchObject({ level: 0.5, tone: "up" });
+    expect(heatOf(1.8, 4.4, 2.6, "lower", 1)).toMatchObject({ tone: "up", delta: "−2.6" });
+    expect(heatOf(18.2, 18, 5, "lower")).toEqual({ level: 0, delta: "" });
   });
 });

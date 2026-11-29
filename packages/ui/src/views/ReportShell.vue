@@ -20,12 +20,25 @@ import { copied, copy } from "../lib/ui";
 
 const h = useHarness();
 const route = useRoute();
-// The usage page counts every harness at once, so the switch would change nothing there.
+// The switch changes Setup and its fixes; the usage page counts every harness at once.
 const shown = computed(() =>
-  route.name === "usage" ? [] : h.all.value.filter((x) => x.hasReport || x.id === h.current.value),
+  route.name !== "report" && route.name !== "fixes"
+    ? []
+    : h.all.value.filter((x) => x.hasReport || x.id === h.current.value),
 );
 const pickReport = usePickReport();
-const { report, linkError, shareBase, shareForm } = useLoadsheet();
+const { report, shared, linkError, shareBase, shareForm } = useLoadsheet();
+/** The report's pages. Setup is the report and its fixes; Usage is there only when the report holds usage. */
+const pages = computed(() => {
+  const keep = { query: { h: route.query.h, r: route.query.r }, hash: route.hash };
+  return [
+    { label: "Setup", to: { name: "report", ...keep }, on: route.name !== "usage" },
+    ...(report.value.usage
+      ? [{ label: "Usage", to: { name: "usage", ...keep }, on: route.name === "usage" }]
+      : []),
+  ];
+});
+const wrapped = computed(() => !shared.value && !!report.value.usage?.tokens?.length);
 async function share() {
   copy(
     await shareLink(
@@ -43,9 +56,20 @@ async function share() {
 
 <template>
   <header class="bar">
-    <RouterLink :to="{ name: 'home' }" class="home-link" aria-label="loadsheet home"
-      ><Logo :size="19" word
-    /></RouterLink>
+    <div class="left">
+      <RouterLink :to="{ name: 'home' }" class="home-link" aria-label="loadsheet home"
+        ><Logo :size="19" word
+      /></RouterLink>
+      <nav v-if="pages.length > 1" class="pages" aria-label="Report pages">
+        <RouterLink
+          v-for="p in pages"
+          :key="p.label"
+          :to="p.to"
+          :aria-current="p.on ? 'page' : undefined"
+          >{{ p.label }}</RouterLink
+        >
+      </nav>
+    </div>
     <SegmentedControl
       v-if="shown.length > 1"
       class="harness"
@@ -55,10 +79,15 @@ async function share() {
     >
       <SegmentedControlIndicator />
       <SegmentedControlItem v-for="x in shown" :key="x.id" :value="x.id"
-        ><HarnessMark :id="x.id" />{{ harnessName(x.id) }}</SegmentedControlItem
+        ><HarnessMark :id="x.id" /><span class="hl">{{
+          harnessName(x.id)
+        }}</span></SegmentedControlItem
       >
     </SegmentedControl>
     <div class="right">
+      <RouterLink v-if="wrapped" data-slot="button" data-size="sm" :to="{ name: 'wrapped' }"
+        ><span><span class="wl">See your </span>Wrapped</span></RouterLink
+      >
       <button type="button" data-slot="button" data-size="sm" class="share" @click="share">
         <CopyIcon v-if="copied.key === 'share'" done />Share
       </button>

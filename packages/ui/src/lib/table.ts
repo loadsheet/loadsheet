@@ -1,0 +1,68 @@
+import { reactive } from "vue";
+
+/**
+  The shared parts of every usage table: which column it sorts by, how far a rate sits from the All row's, and when a
+  row has too few samples to read a rate from. DESIGN.md, "Tables and charts", says which cell takes which part.
+*/
+
+/** Rows with fewer samples than this show their numbers dimmed, and their rates get no tint. */
+export const LOW_SAMPLE = 30;
+
+/** Whether a rate is better above the All row's or below it. */
+export type Better = "higher" | "lower";
+
+export interface Sort<K extends string = string> {
+  key: K;
+  dir: "desc" | "asc";
+}
+
+/** A table's sort, heaviest first; picking the column it sorts by again flips the direction. */
+export function useSort<K extends string>(key: K) {
+  const sort = reactive({ key, dir: "desc" }) as Sort<K>;
+  const by = (next: K) => {
+    if (sort.key === next) sort.dir = sort.dir === "desc" ? "asc" : "desc";
+    else Object.assign(sort, { key: next, dir: "desc" });
+  };
+  return { sort, by };
+}
+
+/** Compares two rows by a number in the sort's direction; ties keep their order. */
+export const compareBy =
+  <T>(value: (row: T) => number, dir: Sort["dir"]) =>
+  (a: T, b: T) =>
+    dir === "desc" ? value(b) - value(a) : value(a) - value(b);
+
+/** The largest distance any of `values` sits from `all`, which a heat cell's full tint stands for. */
+export const spreadOf = (values: readonly number[], all: number) =>
+  values.reduce((max, value) => Math.max(max, Math.abs(value - all)), 0);
+
+export interface Heat {
+  /** 0 to 1: how much of the spread the value sits from the All row's. */
+  level: number;
+  /** Which way: better or worse than the All row; undefined when it rounds to the same. */
+  tone?: "up" | "dn";
+  /** The difference written out, "+23 pt" or "−1.2"; empty when it rounds to nothing. */
+  delta: string;
+}
+
+/**
+  A rate against the All row's: how strong a tint it takes and which way, and the difference as it reads after
+  rounding to `digits`. `unit` follows the number ("pt" for a percent).
+*/
+export function heatOf(
+  value: number,
+  all: number,
+  spread: number,
+  better: Better,
+  digits = 0,
+  unit = "",
+): Heat {
+  const diff = Number((value - all).toFixed(digits));
+  if (!diff || !spread) return { level: 0, delta: "" };
+  const good = better === "higher" ? diff > 0 : diff < 0;
+  return {
+    level: Math.min(1, Math.abs(value - all) / spread),
+    tone: good ? "up" : "dn",
+    delta: `${diff > 0 ? "+" : "−"}${Math.abs(diff).toFixed(digits)}${unit ? ` ${unit}` : ""}`,
+  };
+}
