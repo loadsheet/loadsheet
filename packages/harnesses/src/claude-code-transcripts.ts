@@ -789,8 +789,12 @@ export const claudeTranscripts: TranscriptFormat<ClaudeState> = {
       state.listed[item] = true;
       facts.push({ type: "listed", day, via, item, chars, bare });
     };
-    const used = (item: Id, by: "model" | "user") =>
+    const used = (item: Id, by: "model" | "user") => {
       facts.push({ type: "used", day, via, item, by });
+      if (item.startsWith("skill:")) {
+        facts.push({ type: "usage-skill", day, via, project, thread, item });
+      }
+    };
     // The model or the user wrote this name, so one with a space counts only when the session
     // listed that skill.
     const skillNamed = (name: string) =>

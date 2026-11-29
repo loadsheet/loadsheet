@@ -7,6 +7,7 @@ import type {
   UsageHourCell,
   UsageLimitCell,
   UsageSessionCell,
+  UsageSkillCell,
   UsageThreadCell,
   UsageTitle,
   UsageTokenCell,
@@ -24,6 +25,8 @@ const turnKey = (cell: UsageTurnCell) =>
 const hourKey = (cell: UsageHourCell) =>
   [cell.day, cell.harness, cell.thread, String(cell.hour).padStart(2, "0")].join(SEP);
 const toolKey = (cell: UsageToolCell) => [cell.day, cell.harness, cell.thread, cell.tool].join(SEP);
+const skillKey = (cell: UsageSkillCell) =>
+  [cell.day, cell.harness, cell.via, cell.project, cell.thread, cell.item].join(SEP);
 const threadKey = (cell: UsageThreadCell) =>
   [cell.day, cell.harness, cell.via, cell.project, cell.id].join(SEP);
 const titleKey = (cell: { harness: string; id: string }) => [cell.harness, cell.id].join(SEP);
@@ -51,6 +54,7 @@ const TURN_COUNTS = [
   "withSubagents",
 ] as const;
 const HOUR_COUNTS = ["requests", "turns"] as const;
+const SKILL_COUNTS = ["calls"] as const;
 const THREAD_COUNTS = ["requests", "tokens"] as const;
 
 const sorted = <T>(cells: Map<string, T>): T[] =>
@@ -86,6 +90,7 @@ export const sumUsage = (
   const turns = new Map<string, UsageTurnCell>();
   const hours = new Map<string, UsageHourCell>();
   const tools = new Map<string, UsageToolCell>();
+  const skills = new Map<string, UsageSkillCell>();
   const limits = new Map<string, UsageLimitCell>();
   const threads = new Map<string, UsageThreadCell>();
   const titles = new Map<string, UsageTitle>();
@@ -118,6 +123,7 @@ export const sumUsage = (
         }
       }
     }
+    sumInto(skills, usage.skills, skillKey, SKILL_COUNTS, keep);
     for (const cell of usage.limits ?? []) {
       if (!keep(cell)) continue;
       const id = limitKey(cell);
@@ -131,7 +137,7 @@ export const sumUsage = (
   // A title stays with its thread: one whose cells `keep` dropped goes too.
   const counted = new Set([...threads.values()].map(titleKey));
   for (const key of titles.keys()) if (!counted.has(key)) titles.delete(key);
-  const parts = [sessions, tokens, turns, hours, tools, limits, threads];
+  const parts = [sessions, tokens, turns, hours, tools, skills, limits, threads];
   if (parts.every((part) => part.size === 0)) return undefined;
   return {
     sessions: sorted(sessions),
@@ -139,6 +145,7 @@ export const sumUsage = (
     ...(turns.size ? { turns: sorted(turns) } : {}),
     ...(hours.size ? { hours: sorted(hours) } : {}),
     ...(tools.size ? { tools: sorted(tools) } : {}),
+    ...(skills.size ? { skills: sorted(skills) } : {}),
     ...(limits.size ? { limits: sorted(limits) } : {}),
     ...(threads.size ? { threads: sorted(threads) } : {}),
     ...(titles.size ? { titles: sorted(titles) } : {}),

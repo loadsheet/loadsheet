@@ -2,6 +2,7 @@ import {
   parseReport,
   resolveConfig,
   RULES,
+  shareableReport,
   type Cell,
   type Config,
   type Coverage,
@@ -2316,6 +2317,48 @@ describe("buildReport", () => {
     expect(filtered.tools!.map((cell) => cell.calls)).toEqual([5]);
     expect(filtered).not.toHaveProperty("limits");
     expect(report(scans, { harnesses: ["opencode"] })).not.toHaveProperty("usage");
+  });
+
+  it("sums skill invocations by project, filtered by harness, entrypoint and usage window", () => {
+    const skill = (day: string, harness: string, via: string, project: string, calls: number) => ({
+      day,
+      harness,
+      via,
+      project,
+      thread: "main" as const,
+      item: "skill:review",
+      calls,
+    });
+    const usageOf = (n: number): Scan["usage"] => ({
+      sessions: [],
+      tokens: [],
+      skills: [
+        skill("2026-11-20", "claude-code", "cli", "acme/web", n),
+        skill("2026-11-20", "claude-code", "cli", "acme/api", 1),
+        skill("2026-11-20", "claude-code", "sdk-ts", "acme/web", n),
+        skill("2026-11-20", "codex", "cli", "acme/web", n),
+        skill("2026-09-01", "claude-code", "cli", "acme/web", n),
+      ],
+    });
+    const scans = [scan("laptop", { usage: usageOf(2) }), scan("server", { usage: usageOf(3) })];
+    expect(report(scans).usage!.skills?.[0]?.day).toBe("2026-09-01");
+    expect(report(scans, {}, 7).usage!.skills).toEqual([
+      skill("2026-11-20", "claude-code", "cli", "acme/api", 2),
+      skill("2026-11-20", "claude-code", "cli", "acme/web", 5),
+      skill("2026-11-20", "claude-code", "sdk-ts", "acme/web", 5),
+      skill("2026-11-20", "codex", "cli", "acme/web", 5),
+    ]);
+    const filtered = report(
+      scans,
+      { harnesses: ["claude-code"], via: { include: ["cli"] } },
+      7,
+    ).usage!;
+    expect(filtered.skills!.map((cell) => [cell.project, cell.calls])).toEqual([
+      ["acme/api", 2],
+      ["acme/web", 5],
+    ]);
+    expect(report(scans, { harnesses: ["opencode"] })).not.toHaveProperty("usage");
+    expect(shareableReport(report(scans))).not.toHaveProperty("usage");
   });
 
   it("throws on two Scans of the same machine", () => {

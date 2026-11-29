@@ -22,6 +22,7 @@ import type {
   UsageLimitCell,
   UsageSessionCell,
   UsageTokenCell,
+  UsageSkillCell,
   UsageThreadCell,
   UsageTitle,
   UsageToolCell,
@@ -630,6 +631,31 @@ const UsageToolCellSchema = v.pipe(
   v.description("Additive tool-call counters for one harness, day, thread and tool."),
 );
 
+const UsageSkillCellSchema = v.pipe(
+  v.looseObject({
+    day: day("The day of the invocations."),
+    harness: nonEmpty("The harness id."),
+    via: nonEmpty("The entrypoint or originator that started the sessions."),
+    project: project(),
+    thread: describe(
+      ThreadSchema,
+      "Whether the invocations were in main conversations or subagents' conversations.",
+    ),
+    item: v.pipe(
+      v.string(),
+      v.regex(
+        new RegExp(String.raw`^skill:(?!\s*${HOME}).+$`),
+        "must be skill:name, where name is not an absolute home path",
+      ),
+      v.description("The skill invoked, `skill:<name>`."),
+    ),
+    calls: count("Invocations, by the model or the user."),
+  }),
+  v.description(
+    "Additive skill-invocation counters for one harness, day, via, project, thread and skill.",
+  ),
+);
+
 const gauge = (text: string) => v.optional(v.pipe(v.number(), v.minValue(0), v.description(text)));
 const epoch = (text: string) =>
   v.optional(v.pipe(v.number(), v.integer(), v.minValue(0), v.description(text)));
@@ -712,6 +738,12 @@ const UsageSchema = v.pipe(
         "Tool calls by tool; absent when no harness read reports them.",
       ),
     ),
+    skills: v.optional(
+      describe(
+        v.array(UsageSkillCellSchema),
+        "Skill invocations by project; absent when no harness read reports them.",
+      ),
+    ),
     limits: v.optional(
       describe(
         v.array(UsageLimitCellSchema),
@@ -732,7 +764,7 @@ const UsageSchema = v.pipe(
     ),
   }),
   v.description(
-    "A machine's or a Report's usage history: sessions, tokens, turns, hours, tools and rate limits as counters, and threads with their titles.",
+    "A machine's or a Report's usage history: sessions, tokens, turns, hours, tools, skills and rate limits as counters, and threads with their titles.",
   ),
 );
 
@@ -1269,6 +1301,7 @@ export type SchemasMatchTypes = [
   Assert<Same<v.InferOutput<typeof UsageTurnCellSchema>, UsageTurnCell>>,
   Assert<Same<v.InferOutput<typeof UsageHourCellSchema>, UsageHourCell>>,
   Assert<Same<v.InferOutput<typeof UsageToolCellSchema>, UsageToolCell>>,
+  Assert<Same<v.InferOutput<typeof UsageSkillCellSchema>, UsageSkillCell>>,
   Assert<Same<v.InferOutput<typeof UsageLimitCellSchema>, UsageLimitCell>>,
   Assert<Same<v.InferOutput<typeof UsageThreadCellSchema>, UsageThreadCell>>,
   Assert<Same<v.InferOutput<typeof UsageTitleSchema>, UsageTitle>>,

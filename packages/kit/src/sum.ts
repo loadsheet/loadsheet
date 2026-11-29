@@ -10,6 +10,7 @@ import type {
   UsageHourCell,
   UsageLimitCell,
   UsageSessionCell,
+  UsageSkillCell,
   UsageThreadCell,
   UsageTitle,
   UsageTokenCell,
@@ -17,7 +18,7 @@ import type {
   UsageTurnCell,
 } from "@loadsheet/schema";
 import type { Fact } from "./index.ts";
-import type { Tally, VersionSeen, WindowSeen } from "./fold.ts";
+import type { SkillListed, Tally, VersionSeen, WindowSeen } from "./fold.ts";
 
 export const SEP = "\u0000";
 const sessionKey = (cell: { day: Day; harness: string; via: string }) =>
@@ -34,6 +35,8 @@ const usageHourKey = (cell: UsageHourCell) =>
   [cell.day, cell.harness, cell.thread, String(cell.hour).padStart(2, "0")].join(SEP);
 const usageToolKey = (cell: UsageToolCell) =>
   [cell.day, cell.harness, cell.thread, cell.tool].join(SEP);
+const usageSkillKey = (cell: UsageSkillCell) =>
+  [cell.day, cell.harness, cell.via, cell.project, cell.thread, cell.item].join(SEP);
 const usageThreadKey = (cell: UsageThreadCell) =>
   [cell.day, cell.harness, cell.via, cell.project, cell.id].join(SEP);
 const titleKey = (title: { harness: string; id: string }) => [title.harness, title.id].join(SEP);
@@ -83,6 +86,8 @@ export class Accumulator {
   readonly #usageTurns = new Map<string, UsageTurnCell>();
   readonly #usageHours = new Map<string, UsageHourCell>();
   readonly #usageTools = new Map<string, UsageToolCell>();
+  readonly #usageSkills = new Map<string, UsageSkillCell>();
+  readonly #listedSkills = new Map<string, SkillListed>();
   readonly #usageLimits = new Map<string, UsageLimitCell>();
   readonly #usageThreads = new Map<string, UsageThreadCell>();
   /** Titles by harness and thread: the latest one set wins. */
@@ -228,6 +233,20 @@ export class Accumulator {
     if (unattributedMcp) cell.unattributedMcp = (cell.unattributedMcp ?? 0) + unattributedMcp;
   }
 
+  /** Notes a skill some session listed, which vouches for calls of it by that name. */
+  listedSkill(day: Day, item: string): void {
+    if (this.keepUsage(day)) this.#listedSkills.set([day, item].join(SEP), { day, item });
+  }
+
+  addUsageSkill(
+    key: { day: Day; harness: string; via: string; project: string; thread: Thread; item: string },
+    calls: number,
+  ): void {
+    const { day, harness, via, project, thread, item } = key;
+    const blank: UsageSkillCell = { day, harness, via, project, thread, item, calls: 0 };
+    cellIn(this.#usageSkills, usageSkillKey(blank), blank).calls += calls;
+  }
+
   usageThread(key: {
     day: Day;
     harness: string;
@@ -302,6 +321,9 @@ export class Accumulator {
       if (!this.keepUsage(from.day)) continue;
       this.addUsageTool(from, from.calls, from.unattributedMcp);
     }
+    for (const from of usage.skills ?? []) {
+      if (this.keepUsage(from.day)) this.addUsageSkill(from, from.calls);
+    }
     for (const from of usage.limits ?? []) if (this.keepUsage(from.day)) this.usageLimit(from);
     for (const from of usage.threads ?? []) {
       if (!this.keepUsage(from.day)) continue;
@@ -340,6 +362,7 @@ export class Accumulator {
         this.window({ harness, day: fact.day, tokens: fact.tokens });
         return;
       case "listed": {
+        if (fact.item.startsWith("skill:")) this.listedSkill(fact.day, fact.item);
         const cell = this.cell(fact.day, harness, fact.via, fact.item);
         cell.sessions += 1;
         cell.chars += fact.chars;
@@ -405,6 +428,9 @@ export class Accumulator {
       case "usage-tool":
         this.addUsageTool({ ...fact, harness }, fact.calls ?? 1, fact.unattributedMcp);
         return;
+      case "usage-skill":
+        this.addUsageSkill({ ...fact, harness }, fact.calls ?? 1);
+        return;
       case "usage-limit": {
         const { day, windowMinutes, usedPercent, at, resetsAt } = fact;
         const reading = usedPercent !== undefined && at !== undefined;
@@ -444,6 +470,7 @@ export class Accumulator {
     for (const seen of tally.versions) if (keep(seen.day)) this.version(seen);
     for (const seen of tally.windows ?? []) if (keep(seen.day)) this.window(seen);
     if (tally.usage) this.usage(tally.usage);
+    for (const { day, item } of tally.listedSkills ?? []) this.listedSkill(day, item);
   }
 
   result(): Tally {
@@ -459,6 +486,13 @@ export class Accumulator {
       ...tally,
       ...(this.#windows.size === 0 ? {} : { windows: sortedBy(this.#windows.values(), windowKey) }),
       ...(usage ? { usage } : {}),
+      ...(this.#listedSkills.size
+        ? {
+            listedSkills: sortedBy(this.#listedSkills.values(), (listed) =>
+              [listed.day, listed.item].join(SEP),
+            ),
+          }
+        : {}),
     };
   }
 
@@ -480,6 +514,7 @@ export class Accumulator {
       this.#usageTurns.size,
       this.#usageHours.size,
       this.#usageTools.size,
+      this.#usageSkills.size,
       this.#usageLimits.size,
       this.#usageThreads.size,
       titles.length,
@@ -496,6 +531,9 @@ export class Accumulator {
         : {}),
       ...(this.#usageTools.size
         ? { tools: sortedBy(this.#usageTools.values(), usageToolKey) }
+        : {}),
+      ...(this.#usageSkills.size
+        ? { skills: sortedBy(this.#usageSkills.values(), usageSkillKey) }
         : {}),
       ...(this.#usageLimits.size
         ? { limits: sortedBy(this.#usageLimits.values(), usageLimitKey) }

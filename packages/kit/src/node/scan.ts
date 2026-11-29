@@ -225,6 +225,7 @@ const usageOnly = (tally: Tally): Tally => ({
   cells: [],
   versions: [],
   ...(tally.usage ? { usage: tally.usage } : {}),
+  ...(tally.listedSkills ? { listedSkills: tally.listedSkills } : {}),
 });
 
 /** One harness's transcript files: the cache, what it holds unchanged, and what to read. */
@@ -709,12 +710,15 @@ export const resolveProjects = (scan: Scan, hints: readonly ProjectHint[], place
   if (!scan.usage) return scan;
   const resolve = createProjectResolver({ home: place.home, hints });
   const counters = new Accumulator();
-  const { sessions, tokens, turns, threads, ...rest } = scan.usage;
+  const { sessions, tokens, turns, skills, threads, ...rest } = scan.usage;
   counters.usage({
     ...rest,
     sessions: sessions.map((cell) => ({ ...cell, project: resolve(cell.project) })),
     tokens: tokens.map((cell) => ({ ...cell, project: resolve(cell.project) })),
     ...(turns ? { turns: turns.map((cell) => ({ ...cell, project: resolve(cell.project) })) } : {}),
+    ...(skills
+      ? { skills: skills.map((cell) => ({ ...cell, project: resolve(cell.project) })) }
+      : {}),
     ...(threads
       ? { threads: threads.map((cell) => ({ ...cell, project: resolve(cell.project) })) }
       : {}),

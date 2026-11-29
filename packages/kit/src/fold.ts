@@ -34,6 +34,12 @@ export interface WindowSeen {
  * Counters folded from Facts, keyed by day so a window can be cut from them later. Plain JSON,
  * sorted, with one entry per key: the cache keeps one per transcript file.
  */
+/** A skill a session listed on a day. */
+export interface SkillListed {
+  readonly day: Day;
+  readonly item: string;
+}
+
 export interface Tally {
   readonly sessions: SessionCell[];
   readonly cells: Cell[];
@@ -42,6 +48,12 @@ export interface Tally {
   readonly windows?: WindowSeen[];
   /** Sessions and tokens per project; absent when no Fact said any. */
   readonly usage?: Usage;
+  /**
+   * The skills its sessions listed, by day: what a skill call's name is checked against. They are
+   * kept by the usage window, not the window, so a call stays in the usage as long as its session
+   * does. Never in a Scan.
+   */
+  readonly listedSkills?: SkillListed[];
 }
 
 /**
@@ -214,8 +226,32 @@ export const buildScan = (input: {
     ),
     sessions: total.sessions,
     cells: total.cells.filter((cell) => named.has(cell.item)),
-    ...(total.usage ? { usage: total.usage } : {}),
+    ...(total.usage
+      ? {
+          usage: namedUsage(
+            total.usage,
+            new Set([
+              ...named,
+              ...input.harnesses.flatMap((part) =>
+                (part.tally.listedSkills ?? []).map((listed) => listed.item),
+              ),
+            ]),
+          ),
+        }
+      : {}),
   };
+};
+
+/**
+ * The usage with only the calls of named skills. A call's name comes from transcript text, as a
+ * use's does, so it needs an Item or a listing too; but the listing may be on any day its session
+ * kept usage for, since usage reaches further back than the window.
+ */
+const namedUsage = (usage: Usage, named: ReadonlySet<string>): Usage => {
+  if (!usage.skills) return usage;
+  const { skills, ...rest } = usage;
+  const kept = skills.filter((cell) => named.has(cell.item));
+  return kept.length ? { ...rest, skills: kept } : rest;
 };
 
 /**

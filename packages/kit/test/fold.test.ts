@@ -128,6 +128,17 @@ const activity: Fact[] = [
   },
   { type: "usage-limit", day: "2026-11-20", windowMinutes: 0, reached: 1 },
   { type: "usage-turn", day: "2026-11-21", ...web, thread: "main", turns: 1 },
+  { type: "usage-skill", day: "2026-11-20", ...web, thread: "main", item: "skill:alpha" },
+  { type: "usage-skill", day: "2026-11-20", ...web, thread: "subagent", item: "skill:alpha" },
+  { type: "usage-skill", day: "2026-11-20", ...web, thread: "main", item: "skill:alpha", calls: 2 },
+  {
+    type: "usage-skill",
+    day: "2026-11-21",
+    via: "app",
+    project: "~/notes",
+    thread: "main",
+    item: "skill:beta",
+  },
 ];
 
 const all = [...facts, ...usage, ...activity];
@@ -272,7 +283,7 @@ describe("foldFacts", () => {
     expect(foldFacts("h", facts).usage).toBeUndefined();
   });
 
-  it("sums turns, hours and tool calls, and keeps the latest and highest limit reading", () => {
+  it("sums turns, hours, tool calls and skill invocations, and keeps the latest and highest limit reading", () => {
     const tally = foldFacts("h", activity);
     const cell = { harness: "h", ...web, thread: "main" } as const;
     const none = { turns: 0, interrupted: 0, timed: 0, durationMs: 0, toolCalls: 0 };
@@ -309,6 +320,19 @@ describe("foldFacts", () => {
         resetsAt: 600,
         peakUsedPercent: 90,
         reached: 1,
+      },
+    ]);
+    expect(tally.usage!.skills).toEqual([
+      { day: "2026-11-20", ...cell, item: "skill:alpha", calls: 3 },
+      { day: "2026-11-20", ...cell, thread: "subagent", item: "skill:alpha", calls: 1 },
+      {
+        day: "2026-11-21",
+        harness: "h",
+        via: "app",
+        project: "~/notes",
+        thread: "main",
+        item: "skill:beta",
+        calls: 1,
       },
     ]);
     // A Tally of only these Facts has no sessions or tokens, and still has usage.
@@ -526,6 +550,79 @@ describe("buildScan", () => {
       { harness: "g", facts: [listed] },
     ]);
     expect(items(scan)).toEqual(["skill:a", "skill:g", "skill:listed-by-g"]);
+  });
+
+  it("keeps a skill's calls by project only when some harness installed or listed it", () => {
+    const call = (item: string): Fact => ({
+      type: "usage-skill",
+      day: "2026-11-20",
+      via: "cli",
+      project: "a/x",
+      thread: "main",
+      item,
+    });
+    const scan = scanOf([
+      { harness: "h", facts: [call("skill:unknown"), call("skill:a"), call("skill:listed-by-g")] },
+      { harness: "g", facts: [listed] },
+    ]);
+    expect(scan.usage!.skills!.map((cell) => cell.item)).toEqual(["skill:a", "skill:listed-by-g"]);
+    expect(
+      scanOf([{ harness: "h", facts: [call("skill:unknown")] }]).usage?.skills,
+    ).toBeUndefined();
+  });
+
+  it("keeps the calls of a skill only an old session listed, as long as usage keeps that session", () => {
+    const old = (fact: Record<string, unknown>) =>
+      ({ day: "2026-10-15", via: "cli", ...fact }) as Fact;
+    const session = foldFacts("h", [
+      old({ type: "listed", item: "skill:local", chars: 3, bare: true }),
+      old({ type: "usage-skill", project: "a/x", thread: "main", item: "skill:local" }),
+      old({ type: "usage-skill", project: "a/x", thread: "main", item: "skill:made-up" }),
+    ]);
+    // The scan sums a session last changed before the window for its usage alone.
+    const tally = sumTallies([session], false, ["2026-09-01", "2026-11-24"]);
+    const scan = buildScan({
+      tool: "loadsheet@0.0.0",
+      machine: "m",
+      scannedAt: "2026-11-24T00:00:00.000Z",
+      window: ["2026-11-10", "2026-11-24"],
+      harnesses: [{ harness: "h", installed: true, signals, items: [], tally }],
+    });
+    expect(scan.cells).toEqual([]);
+    expect(scan.usage!.skills!.map((cell) => cell.item)).toEqual(["skill:local"]);
+    expect(JSON.stringify(scan)).not.toContain("listedSkills");
+  });
+
+  it("vouches for a skill call only with a listing inside the usage window", () => {
+    const session = foldFacts("h", [
+      { type: "listed", day: "2026-10-15", via: "cli", item: "skill:local", chars: 3, bare: true },
+      {
+        type: "usage-skill",
+        day: "2026-11-23",
+        via: "cli",
+        project: "a/x",
+        thread: "main",
+        item: "skill:local",
+      },
+    ]);
+    const skillsWithin = (usageWindow: readonly [string, string]) =>
+      buildScan({
+        tool: "loadsheet@0.0.0",
+        machine: "m",
+        scannedAt: "2026-11-24T00:00:00.000Z",
+        window: ["2026-11-10", "2026-11-24"],
+        harnesses: [
+          {
+            harness: "h",
+            installed: true,
+            signals,
+            items: [],
+            tally: sumTallies([session], ["2026-11-10", "2026-11-24"], usageWindow),
+          },
+        ],
+      }).usage?.skills;
+    expect(skillsWithin(["2026-09-01", "2026-11-24"])).toHaveLength(1);
+    expect(skillsWithin(["2026-10-25", "2026-11-24"])).toBeUndefined();
   });
 
   it("drops a cell whose item a harness listed only outside the window", () => {
