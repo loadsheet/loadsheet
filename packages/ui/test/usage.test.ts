@@ -90,9 +90,11 @@ describe("the usage page", () => {
   });
 
   it("asks one question per tab and keeps the tab in the address", async () => {
-    // The example report keeps no threads apart, so its page has one tab and no tab list.
-    expect(await render("/report/usage")).not.toContain('aria-label="Usage"');
-    const usage = exampleReport.usage!;
+    // With no threads kept apart and no pull requests, the page has one tab and no tab list.
+    const { pulls: _, ...usage } = exampleReport.usage!;
+    expect(await render("/report/usage", { ...exampleReport, usage })).not.toContain(
+      'aria-label="Usage"',
+    );
     const thread = (id: string, tokens: number) => ({
       day: "2026-11-22",
       harness: "claude-code",
@@ -148,6 +150,24 @@ describe("the usage page", () => {
     expect(html).toContain('class="tcell"');
     // A skill unused in two harnesses reads as two rows: each names its harness, not just a dot.
     expect(html).toMatch(/class="sb-dh-n">(Claude Code|Codex)</);
+  });
+
+  it("shows what each model's pull requests became, and places the models with enough of them", async () => {
+    const html = (await render("/report/usage?tab=pulls")).replace(/<!--.*?-->/g, "");
+    // 92 opened, 70 merged.
+    expect(html).toContain("92 pull requests, 76% merged");
+    expect(html).toContain("What do the columns count?");
+    // The scatter places Opus (46) and Codex (34); Sonnet has 12, under 30, and is left out.
+    const scatter = html.match(/<figure class="psc"[^>]*aria-label="([^"]*)"/)?.[1] ?? "";
+    expect(scatter).toContain("claude-opus-4-5, 63% one-shot, 0.9 follow-ups");
+    expect(scatter).toContain("gpt-5.1-codex, 41% one-shot, 1.7 follow-ups");
+    expect(scatter).not.toContain("claude-sonnet-4-5");
+    // Sonnet keeps its counts and only its rates go untinted; against all models' 74%, Opus merges 82% in a day and Codex 55%.
+    expect(cells(html, "claude-sonnet-4-5")[0]).toBe("claude-sonnet-4-5");
+    expect(html).toMatch(/<tr><td><span class="nm">claude-sonnet-4-5.*?class="r num heat low"/);
+    expect(html).toMatch(/class="r num heat up"[^>]*>\s*82%<span class="dl">\+8 pt/);
+    expect(html).toMatch(/class="r num heat dn"[^>]*>\s*55%<span class="dl">−19 pt/);
+    expect(html).toMatch(/<tr class="all"><td><span class="nm">All models/);
   });
 
   it("tells a shared report that usage stays on the user's machines", async () => {

@@ -2,37 +2,43 @@
 import {
   NO_REPOSITORY,
   REPORT_THREADS,
+  pullTotals,
   threadName,
   threadTotals,
   unreadUsageStores,
   usageRange,
   usageTokens,
   usageTotals,
+  type PullRow,
   type UsageRow,
 } from "@loadsheet/core";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/vue/tabs";
-import { computed, reactive, ref } from "vue";
+import { computed, reactive, ref, useId } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import CopyButton from "../components/CopyButton.vue";
+import PullScatter from "../components/PullScatter.vue";
 import SkillCoverage from "../components/SkillCoverage.vue";
 import SkillSunburst from "../components/SkillSunburst.vue";
 import SortHeader from "../components/SortHeader.vue";
 import StateBox from "../components/StateBox.vue";
 import TableBar from "../components/TableBar.vue";
+import TableHeat from "../components/TableHeat.vue";
 import TableSpark from "../components/TableSpark.vue";
+import TableSplit from "../components/TableSplit.vue";
 import { partialBy } from "../lib/coverage";
 import { fmt, harnessName, plural } from "../lib/report";
 import { useLoadsheet } from "../lib/state";
 import { skillLinks } from "../lib/sunburst";
-import { compareBy, useSort } from "../lib/table";
+import { LOW_SAMPLE, compareBy, spreadOf, useSort } from "../lib/table";
+import { esc, hideTip, showTip } from "../lib/ui";
 import { SPARK_DAYS, usageDaily, usageRows } from "../lib/usage";
 
 /**
   Usage over the days the report holds, as `loadsheet usage` counts it, one question per tab: Projects (sessions,
   compactions and tokens by org, opening onto each project, every harness summed last), Threads (the heaviest
-  threads by title) and Skill calls (the sunburst, the skills it holds, and
-  which projects call each skill). `?tab=` holds the tab; a tab shows only
-  when it has rows. A shared report carries no usage.
+  threads by title), Skill calls (the sunburst, the skills it holds, and which projects call each skill) and Pull
+  requests (what each model's pull requests became). `?tab=` holds the tab; a tab shows only when it has rows. A
+  shared report carries no usage.
 */
 const { report, shared } = useLoadsheet();
 const route = useRoute();
@@ -44,12 +50,14 @@ const counted = computed(
 );
 const threads = computed(() => threadTotals(report.value.usage));
 const skillCalls = computed(() => skillLinks(report.value.usage).reduce((n, l) => n + l.n, 0));
+const pulls = computed(() => pullTotals(report.value.usage));
 
 const tabs = computed(() =>
   [
     { id: "projects", label: "Projects", has: true },
     { id: "threads", label: "Threads", has: threads.value.length > 0 },
     { id: "skills", label: "Skill calls", has: skillCalls.value > 0 },
+    { id: "pulls", label: "Pull requests", has: !!pulls.value },
   ].filter((t) => t.has),
 );
 /** One tab is no tab list: Projects renders on its own, with no tabpanel naming a tab that isn't there. */
@@ -88,6 +96,13 @@ const head = computed(() => {
       title: plural(skillCalls.value, "skill call"),
       sub: `By harness, project and skill, ${range}.`,
     };
+  if (tab.value === "pulls" && pulls.value) {
+    const all = pulls.value.all;
+    return {
+      title: `${plural(all.pulls, "pull request")}, ${percentOf(all.merged, all.pulls)}% merged`,
+      sub: `By the model of the agent that opened them, ${range}.`,
+    };
+  }
   return {
     title: `${plural(totals.value.all.sessions, "session")}, ${usageTokens(totals.value.all.tokens)} tokens`,
     sub: `By org and project, ${range}.`,
@@ -153,6 +168,93 @@ const threadsRest = computed(() => {
     tokens: rest.reduce((n, each) => n + each.tokens, 0),
   };
 });
+
+// Pull requests.
+/** `part` as a whole percent of `whole`. */
+function percentOf(part: number, whole: number) {
+  return whole ? Math.round((part / whole) * 100) : 0;
+}
+/**
+  A model's rates; undefined where it has nothing to read one from: no merged pull request for the time to merge,
+  none GitHub answered for (`loadsheet usage --github`) for follow-ups and one-shot.
+*/
+const pullRates = (row: PullRow) => ({
+  inDay: row.merged ? percentOf(row.mergedIn1d, row.merged) : undefined,
+  toMerge: row.merged ? row.mergeSeconds / row.merged / 3600 : undefined,
+  followUps: row.checked ? row.commitsAfterOpen / row.checked : undefined,
+  oneShot: row.checkedMerged ? percentOf(row.oneShot, row.checkedMerged) : undefined,
+});
+type Rate = keyof ReturnType<typeof pullRates>;
+type PullCol = "pulls" | "merged" | Rate;
+/** The mean time from opening to merging, in minutes, hours or days. */
+const hoursLabel = (hours: number | undefined) => {
+  if (hours === undefined) return "–";
+  if (hours < 1.5) return `${Math.round(hours * 60)} min`;
+  return hours < 36 ? `${hours.toFixed(1)} h` : `${(hours / 24).toFixed(1)} d`;
+};
+const RATES: Record<Rate, { better: "higher" | "lower"; digits: number; unit: string }> = {
+  inDay: { better: "higher", digits: 0, unit: "pt" },
+  toMerge: { better: "lower", digits: 1, unit: "h" },
+  followUps: { better: "lower", digits: 1, unit: "" },
+  oneShot: { better: "higher", digits: 0, unit: "pt" },
+};
+const rateLabel = (key: Rate, value: number | undefined) =>
+  value === undefined
+    ? "–"
+    : key === "toMerge"
+      ? hoursLabel(value)
+      : key === "followUps"
+        ? value.toFixed(1)
+        : `${value}%`;
+const pullSort = useSort<PullCol>("pulls");
+const pullValue = (row: PullRow) => {
+  const key = pullSort.sort.key;
+  if (key === "pulls" || key === "merged") return row[key];
+  // A model with nothing to read the rate from sorts last whichever way.
+  return pullRates(row)[key] ?? (pullSort.sort.dir === "desc" ? -Infinity : Infinity);
+};
+const models = computed(() =>
+  [...(pulls.value?.models ?? [])].sort(compareBy(pullValue, pullSort.sort.dir)),
+);
+const pullMax = computed(() => models.value.reduce((max, row) => Math.max(max, row.pulls), 0));
+const pullLow = (row: PullRow) => row.pulls < LOW_SAMPLE;
+const pullAll = computed(() => (pulls.value ? pullRates(pulls.value.all) : undefined));
+const pullSpread = computed(() => {
+  const read = models.value.filter((row) => !pullLow(row)).map(pullRates);
+  const out = {} as Record<Rate, number>;
+  for (const key of Object.keys(RATES) as Rate[]) {
+    const all = pullAll.value?.[key];
+    const values = read.flatMap((r) => (r[key] === undefined ? [] : [r[key]!]));
+    out[key] = all === undefined ? 0 : spreadOf(values, all);
+  }
+  return out;
+});
+/** Models with enough pull requests to place, when at least two have. */
+const scatter = computed(() => {
+  const points = (pulls.value?.models ?? []).flatMap((row) => {
+    const r = pullRates(row);
+    return !pullLow(row) && r.followUps !== undefined && r.oneShot !== undefined
+      ? [{ name: row.name, followUps: r.followUps, oneShot: r.oneShot, pulls: row.pulls }]
+      : [];
+  });
+  return points.length > 1 ? points : [];
+});
+const pullNote = computed(() => {
+  const all = pulls.value?.all;
+  if (!all) return "";
+  const terms =
+    "In a day: merged within 24 hours of opening. Follow-ups: commits written after a pull request opened, per pull request. One-shot: merged with none.";
+  if (!all.checked)
+    return `${terms} Run loadsheet usage --github to ask GitHub for the commits these need.`;
+  if (all.stale)
+    return `${terms} ${plural(all.stale, "open pull request")} not seen in a week; loadsheet usage --github checks them.`;
+  return terms;
+});
+const pullHelpId = useId();
+function pullHelpFocus(e: FocusEvent) {
+  const r = (e.target as HTMLElement).getBoundingClientRect();
+  showTip({ clientX: r.right, clientY: r.bottom } as MouseEvent, esc(pullNote.value));
+}
 </script>
 
 <template>
@@ -164,7 +266,25 @@ const threadsRest = computed(() => {
       <div class="ph">
         <div>
           <h1 class="px">{{ head.title }}</h1>
-          <p class="sub">{{ head.sub }}</p>
+          <p class="sub">
+            {{ head.sub
+            }}<template v-if="tab === 'pulls'"
+              ><button
+                type="button"
+                class="dhelp"
+                aria-label="What do the columns count?"
+                :aria-describedby="pullHelpId"
+                @mouseenter="showTip($event, esc(pullNote))"
+                @mousemove="showTip($event, esc(pullNote))"
+                @mouseleave="hideTip"
+                @focus="pullHelpFocus"
+                @blur="hideTip"
+                @keydown.esc="hideTip"
+              >
+                ?</button
+              ><span :id="pullHelpId" hidden>{{ pullNote }}</span></template
+            >
+          </p>
         </div>
       </div>
       <component :is="multi ? Tabs : 'div'" v-bind="tabsRoot" class="utabs">
@@ -339,6 +459,88 @@ const threadsRest = computed(() => {
             :partial="partialBy(report.config).length > 0"
             :span="span"
           />
+        </TabsPanel>
+        <TabsPanel v-if="pulls" value="pulls">
+          <PullScatter v-if="scatter.length" :points="scatter" />
+          <div class="ccard">
+            <table class="ctable pt">
+              <thead>
+                <tr>
+                  <th>Model</th>
+                  <SortHeader col="pulls" :sort="pullSort.sort" right @sort="pullSort.by('pulls')"
+                    >Opened</SortHeader
+                  >
+                  <SortHeader col="merged" :sort="pullSort.sort" right @sort="pullSort.by('merged')"
+                    >Merged</SortHeader
+                  >
+                  <SortHeader col="inDay" :sort="pullSort.sort" right @sort="pullSort.by('inDay')"
+                    >In a day</SortHeader
+                  >
+                  <SortHeader
+                    col="toMerge"
+                    :sort="pullSort.sort"
+                    right
+                    @sort="pullSort.by('toMerge')"
+                    >To merge</SortHeader
+                  >
+                  <SortHeader
+                    col="followUps"
+                    :sort="pullSort.sort"
+                    right
+                    @sort="pullSort.by('followUps')"
+                    >Follow-ups</SortHeader
+                  >
+                  <SortHeader
+                    col="oneShot"
+                    :sort="pullSort.sort"
+                    right
+                    @sort="pullSort.by('oneShot')"
+                    >One-shot</SortHeader
+                  >
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in models" :key="row.name">
+                  <td>
+                    <span class="nm">{{ row.name }}</span>
+                  </td>
+                  <td class="r">
+                    <TableBar :value="row.pulls" :max="pullMax" :label="fmt(row.pulls)" />
+                  </td>
+                  <td class="r">
+                    <TableSplit
+                      :parts="[row.merged, row.closed, row.open]"
+                      :label="fmt(row.merged)"
+                    />
+                  </td>
+                  <TableHeat
+                    v-for="(spec, key) in RATES"
+                    :key="key"
+                    :label="rateLabel(key, pullRates(row)[key])"
+                    :value="pullRates(row)[key] ?? 0"
+                    :all="pullAll?.[key] ?? 0"
+                    :spread="pullSpread[key]"
+                    :better="spec.better"
+                    :digits="spec.digits"
+                    :unit="spec.unit"
+                    :low="
+                      pullLow(row) ||
+                      pullRates(row)[key] === undefined ||
+                      pullAll?.[key] === undefined
+                    "
+                  />
+                </tr>
+                <tr v-if="pulls.models.length > 1" class="all">
+                  <td><span class="nm">All models</span></td>
+                  <td class="r num">{{ fmt(pulls.all.pulls) }}</td>
+                  <td class="r num">{{ fmt(pulls.all.merged) }}</td>
+                  <td v-for="(_, key) in RATES" :key="key" class="r num">
+                    {{ rateLabel(key, pullAll?.[key]) }}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </TabsPanel>
       </component>
     </template>
