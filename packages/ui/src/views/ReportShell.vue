@@ -71,7 +71,8 @@ function clear(el: HTMLElement) {
 function fit() {
   const el = bar.value;
   if (!el) return;
-  if (!el.querySelector(".pages")) {
+  // A shared report has no pages, but its harness switch can still crowd the buttons.
+  if (!el.querySelector(".pages, .harness")) {
     el.dataset.fit = "row";
     return;
   }

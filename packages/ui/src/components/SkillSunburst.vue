@@ -529,11 +529,12 @@ const deadTokens = computed(() =>
             </tr>
             <tr v-for="s in deadShown" :key="`${s.h}:${s.item}`" class="sb-dead">
               <td class="mono">
-                <template v-if="!deadHarness"
-                  ><i class="sb-dot" :style="{ background: hc(s.h) }" /><span class="sr"
-                    >{{ harnessName(s.h) }}:
-                  </span></template
-                >{{ itemName(s.item) }}
+                <span class="sb-dn"
+                  ><i v-if="!deadHarness" class="sb-dot" :style="{ background: hc(s.h) }" /><span
+                    class="sb-dk"
+                    >{{ itemName(s.item) }}</span
+                  ><span v-if="!deadHarness" class="sb-dh-n">{{ harnessName(s.h) }}</span></span
+                >
               </td>
               <td class="r num">0</td>
               <td class="r muted">—</td>
