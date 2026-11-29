@@ -233,10 +233,6 @@ describe("renderSummary", () => {
     expect(text).toContain("\nNothing to cut: the checks found nothing unused or oversized.\n");
     expect(text).not.toContain("Apply fixes");
     expect(text).toMatch(/\nAs a web page {2}npx loadsheet --ui\n$/u);
-    // The CLI links the page it wrote below the summary, so the footer leaves out --ui.
-    expect(renderSummary(clean, { pageLinked: true })).toMatch(
-      /\nMore detail {4}npx loadsheet claude\n$/u,
-    );
   });
 
   it("leaves out harnesses without chats, and says when no harness had one", () => {
@@ -359,6 +355,29 @@ describe("renderSummary for one harness", () => {
     );
     expect(renderSummary(at(false), { harness: "pi" })).toBe(
       "loadsheet 1.2.3\n\nloadsheet doesn't read Pi chats, and finds no Pi install to list.\n",
+    );
+  });
+});
+
+describe("renderSummary with the web page linked", () => {
+  it("is a line per harness and what a chat can drop", () => {
+    expect(renderSummary(local(), { pageLinked: true })).toMatch(
+      /^loadsheet 1\.2\.3\n\nClaude Code {2}[\d.]+k tokens · \d+% context window\n\nYou can save [\d.]+k tokens per chat\.\n$/u,
+    );
+  });
+
+  it("gives each harness's chat its own saving", () => {
+    const text = renderSummary(fleet, { pageLinked: true });
+    expect(text).toMatch(
+      /\nYou can save [\d.]+k? tokens per Claude Code chat and [\d.]+k? per Codex chat\.\n$/u,
+    );
+    expect(text).not.toContain("Breakdown");
+  });
+
+  it("says when there is nothing to cut", () => {
+    const clean = { ...local(), findings: [] };
+    expect(renderSummary(clean, { pageLinked: true })).toMatch(
+      /\n\nNothing to cut: the checks found nothing unused or oversized\.\n$/u,
     );
   });
 });

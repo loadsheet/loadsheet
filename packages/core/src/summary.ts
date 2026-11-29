@@ -24,7 +24,10 @@ export interface SummaryOptions {
   harness?: string;
   /** In the breakdown, lists every skill instead of the heaviest. */
   all?: boolean;
-  /** The caller links the page it wrote, so the footer leaves out `--ui`. */
+  /**
+   * The caller links the web page it wrote below the text, so the overview is a line per harness and
+   * what a chat can drop, and the page shows the rest.
+   */
   pageLinked?: boolean;
 }
 
@@ -431,7 +434,7 @@ const savingsLine = (
   return `  ${cell(style, nameFormat, name, width)}${text}${" ".repeat(gap)}${saves ? style(["green", "bold"], saves) : ""}`.trimEnd();
 };
 
-const overview = (report: Report, sheets: Sheet[], style: Style, pageLinked: boolean) => {
+const overview = (report: Report, sheets: Sheet[], style: Style) => {
   const out: string[] = [];
   const scale = Math.max(...sheets.map(totalOf), 1);
   for (const sheet of sheets) out.push("", ...harnessBlock(style, sheet, scale));
@@ -479,11 +482,51 @@ const overview = (report: Report, sheets: Sheet[], style: Style, pageLinked: boo
     .map((sheet) => style("cyan", command(report, shortId(sheet.harness))))
     .join("   ");
   out.push(`${cell(style, "dim", "More detail", NAME + 2)}${commands}`);
-  if (!pageLinked)
-    out.push(
-      `${cell(style, "dim", "As a web page", NAME + 2)}${style("cyan", command(report, "--ui"))}`,
-    );
+  out.push(
+    `${cell(style, "dim", "As a web page", NAME + 2)}${style("cyan", command(report, "--ui"))}`,
+  );
   if (hasEdits) out.push(applyLine(report, style));
+  return out;
+};
+
+/**
+ * The overview when the caller links the web page: a line per harness and one sentence on what a
+ * chat can drop. The page holds the parts, the fixes and the items.
+ */
+const brief = (report: Report, sheets: Sheet[], style: Style) => {
+  const out = [""];
+  for (const sheet of sheets) {
+    const used = Math.round((totalOf(sheet) / windowOf(sheet)) * 100);
+    const unknown =
+      sheet.fixedTokens === undefined ? style("dim", "; the harness's own is unknown") : "";
+    out.push(
+      `${cell(style, undefined, harnessName(sheet.harness), NAME)}${style("bold", k(totalOf(sheet)))} tokens · ${used}% context window${unknown}`,
+    );
+  }
+  const saves = sheets
+    .map((sheet) => ({
+      sheet,
+      saves: fixRows(report, sheet).reduce((total, row) => total + row.saves, 0),
+    }))
+    .filter(({ saves }) => saves > 0);
+  out.push("");
+  if (!saves.length) {
+    const hasEdits = report.findings.some((finding) => finding.fixes.length > 0);
+    out.push(
+      hasEdits
+        ? "Exact fixes are available, with no estimated token savings here."
+        : nothingToCut(sheets),
+    );
+  } else if (saves.length === 1 && sheets.length === 1) {
+    out.push(`You can save ${style("bold", k(saves[0]!.saves))} tokens per chat.`);
+  } else {
+    // Each harness's chat drops its own tokens: a sum across harnesses would be no chat's figure.
+    const parts = saves.map(
+      ({ sheet, saves }, index) =>
+        `${style("bold", k(saves))}${index ? "" : " tokens"} per ${harnessName(sheet.harness)} chat`,
+    );
+    out.push(`You can save ${listOf(parts)}.`);
+  }
   return out;
 };
 
@@ -702,11 +745,9 @@ export const renderSummary = (report: Report, options: SummaryOptions = {}): str
     return `${out.join("\n")}\n`;
   }
   const sheets = report.sheet.filter((sheet) => sheet.sessions > 0);
-  const out = header(
-    report,
-    sheets.map((sheet) => sheet.harness),
-  );
+  const out = header(report, options.pageLinked ? undefined : sheets.map((sheet) => sheet.harness));
   if (!sheets.length) out.push("", ...nothingYet(report));
-  else out.push(...overview(report, sheets, style, options.pageLinked ?? false));
+  else if (options.pageLinked) out.push(...brief(report, sheets, style));
+  else out.push(...overview(report, sheets, style));
   return `${out.join("\n")}\n`;
 };

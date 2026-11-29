@@ -456,11 +456,11 @@ describe("loadsheet on fixtures/home", () => {
     const result = inHome();
     expect(result.status).toBe(0);
     expect(result.stdout).toMatch(
-      /^loadsheet \d+\.\d+\.\d+\n\nLearn what you send to Claude Code with the first message of every chat\.\n\nClaude Code {2}[\d.]+k tokens · \d+% context window\n/u,
+      /^loadsheet \d+\.\d+\.\d+\n\nClaude Code {2}[\d.]+k tokens · \d+% context window\n/u,
     );
-    expect(result.stdout).toContain("Breakdown");
-    expect(result.stdout).toContain("remove 1 skill never used in 3650 days");
-    expect(result.stdout).toContain("More detail    npx loadsheet claude\nApply fixes");
+    // The page holds the breakdown; the text says what a chat can drop and links it.
+    expect(result.stdout).toMatch(/\n\nYou can save [\d.]+k? tokens per chat\.\n\n╭/u);
+    expect(result.stdout).not.toContain("Breakdown");
     expect(result.stdout).not.toContain("\u001b[");
   });
 
