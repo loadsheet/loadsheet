@@ -4,10 +4,10 @@ import {
   SegmentedControlIndicator,
   SegmentedControlItem,
 } from "@ui-sdk/vue/segmented-control";
-import { computed } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import CopyIcon from "../components/CopyIcon.vue";
-import HarnessMark from "../components/HarnessMark.vue";
+import HarnessMark, { hasMark } from "../components/HarnessMark.vue";
 import Logo from "../components/Logo.vue";
 import StateBox from "../components/StateBox.vue";
 import ThemeToggle from "../components/ThemeToggle.vue";
@@ -27,7 +27,8 @@ const shown = computed(() =>
     : h.all.value.filter((x) => x.hasReport || x.id === h.current.value),
 );
 const pickReport = usePickReport();
-const { report, shared, linkError, shareBase, shareForm } = useLoadsheet();
+
+const { report, shared, isExample, linkError, shareBase, shareForm } = useLoadsheet();
 /** The report's pages. Setup is the report and its fixes; Usage is there only when the report holds usage. */
 const pages = computed(() => {
   const keep = { query: { h: route.query.h, r: route.query.r }, hash: route.hash };
@@ -38,7 +39,65 @@ const pages = computed(() => {
       : []),
   ];
 });
-const wrapped = computed(() => !shared.value && !!report.value.usage?.tokens?.length);
+/** Wrapped is your own: a shared link or the bundled example only shows the command, as Wrapped.vue does. */
+const wrapped = computed(
+  () => !shared.value && !isExample.value && !!report.value.usage?.tokens?.length,
+);
+
+/**
+  How the bar fits its width, measured, since how wide the harness switch is depends on which harnesses there are:
+  one row while the pages, the switch (centred) and the buttons fit side by side; else two rows, the pages and the
+  switch under the logo and the buttons; else the switch shows only its marks, where a harness with no mark of its
+  own keeps its name; else the switch takes a row of its own. Until it has measured, as on a server, a narrow
+  screen stacks (app.css).
+*/
+const bar = ref<HTMLElement>();
+const FITS = ["row", "stack", "marks", "wrap"] as const;
+/** Space kept between two of the bar's parts on one row. */
+const GAP = 8;
+/** Whether the bar's parts sit inside its width, each at least `GAP` clear of the next on its row. */
+function clear(el: HTMLElement) {
+  if (el.scrollWidth > el.clientWidth + 0.5) return false;
+  // The links, not the nav: they spill out of its grid area rather than shrink.
+  const groups = [".home-link", ".pages a", ".harness", ".right"].map((sel) =>
+    [...el.querySelectorAll(sel)].map((part) => part.getBoundingClientRect()),
+  );
+  const apart = (a: DOMRect, b: DOMRect) =>
+    a.bottom <= b.top || b.bottom <= a.top || a.right + GAP <= b.left || b.right + GAP <= a.left;
+  return groups.every((one, i) =>
+    groups.slice(i + 1).every((other) => one.every((a) => other.every((b) => apart(a, b)))),
+  );
+}
+function fit() {
+  const el = bar.value;
+  if (!el) return;
+  if (!el.querySelector(".pages")) {
+    el.dataset.fit = "row";
+    return;
+  }
+  for (const each of FITS) {
+    el.dataset.fit = each;
+    if (clear(el)) return;
+  }
+}
+let watching: ResizeObserver | undefined;
+let width = 0;
+onMounted(() => {
+  fit();
+  watching = new ResizeObserver(([entry]) => {
+    if (entry && entry.contentRect.width !== width) {
+      width = entry.contentRect.width;
+      fit();
+    }
+  });
+  watching.observe(bar.value!);
+  void document.fonts?.ready.then(fit);
+});
+onBeforeUnmount(() => watching?.disconnect());
+watch(
+  () => [shown.value.map((x) => x.id).join(), pages.value.length, wrapped.value],
+  () => void nextTick(fit),
+);
 async function share() {
   copy(
     await shareLink(
@@ -55,7 +114,7 @@ async function share() {
 </script>
 
 <template>
-  <header class="bar">
+  <header ref="bar" class="bar">
     <div class="left">
       <RouterLink :to="{ name: 'home' }" class="home-link" aria-label="loadsheet home"
         ><Logo :size="19" word
@@ -79,7 +138,7 @@ async function share() {
     >
       <SegmentedControlIndicator />
       <SegmentedControlItem v-for="x in shown" :key="x.id" :value="x.id"
-        ><HarnessMark :id="x.id" /><span class="hl">{{
+        ><HarnessMark :id="x.id" /><span class="hl" :class="{ keep: !hasMark(x.id) }">{{
           harnessName(x.id)
         }}</span></SegmentedControlItem
       >

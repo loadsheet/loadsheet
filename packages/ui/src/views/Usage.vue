@@ -14,6 +14,7 @@ import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/vue/tabs";
 import { computed, reactive, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import CopyButton from "../components/CopyButton.vue";
+import SkillSunburst from "../components/SkillSunburst.vue";
 import SortHeader from "../components/SortHeader.vue";
 import StateBox from "../components/StateBox.vue";
 import TableBar from "../components/TableBar.vue";
@@ -21,13 +22,15 @@ import TableHeat from "../components/TableHeat.vue";
 import TableSpark from "../components/TableSpark.vue";
 import { fmt, harnessName, plural } from "../lib/report";
 import { useLoadsheet } from "../lib/state";
+import { skillLinks } from "../lib/sunburst";
 import { LOW_SAMPLE, compareBy, spreadOf, useSort } from "../lib/table";
 import { SPARK_DAYS, usageDaily, usageRows, type UsageTableRow } from "../lib/usage";
 
 /**
   Usage over the days the report holds, as `loadsheet usage` counts it, one question per tab: Projects (sessions,
-  compactions and tokens by org, opening onto each project, every harness summed last) and Threads (the heaviest
-  threads by title). `?tab=` holds the tab; a tab shows only when it has rows. A shared report carries no usage.
+  compactions and tokens by org, opening onto each project, every harness summed last), Threads (the heaviest
+  threads by title) and Skill calls (the sunburst and the skills it holds). `?tab=` holds the tab; a tab shows only
+  when it has rows. A shared report carries no usage.
 */
 const { report, shared } = useLoadsheet();
 const route = useRoute();
@@ -38,12 +41,19 @@ const counted = computed(
   () => !!(totals.value.all.sessions || totals.value.all.tokens || totals.value.subagentSessions),
 );
 const threads = computed(() => threadTotals(report.value.usage));
+const skillCalls = computed(() => skillLinks(report.value.usage).reduce((n, l) => n + l.n, 0));
 
 const tabs = computed(() =>
   [
     { id: "projects", label: "Projects", has: true },
     { id: "threads", label: "Threads", has: threads.value.length > 0 },
+    { id: "skills", label: "Skill calls", has: skillCalls.value > 0 },
   ].filter((t) => t.has),
+);
+/** One tab is no tab list: Projects renders on its own, with no tabpanel naming a tab that isn't there. */
+const multi = computed(() => tabs.value.length > 1);
+const tabsRoot = computed(() =>
+  multi.value ? { value: tab.value, "onUpdate:value": (id: string) => (tab.value = id) } : {},
 );
 const tab = computed({
   get: () => tabs.value.find((t) => t.id === route.query.tab)?.id ?? tabs.value[0]!.id,
@@ -64,17 +74,23 @@ const where = computed(() => {
   return r.machines.length > 1 ? `on ${machines}` : "on this machine";
 });
 const threadTokens = computed(() => threads.value.reduce((n, t) => n + t.tokens, 0));
-const head = computed(() =>
-  tab.value === "threads"
-    ? {
-        title: `${threads.value.length >= REPORT_THREADS ? `${fmt(threads.value.length)} heaviest threads` : plural(threads.value.length, "thread")}, ${usageTokens(threadTokens.value)} tokens`,
-        sub: `By thread, ${usageRange(report.value.usage)}, ${where.value}.`,
-      }
-    : {
-        title: `${plural(totals.value.all.sessions, "session")}, ${usageTokens(totals.value.all.tokens)} tokens`,
-        sub: `By org and project, ${usageRange(report.value.usage)}, ${where.value}.`,
-      },
-);
+const head = computed(() => {
+  const range = `${usageRange(report.value.usage)}, ${where.value}`;
+  if (tab.value === "threads")
+    return {
+      title: `${threads.value.length >= REPORT_THREADS ? `${fmt(threads.value.length)} heaviest threads` : plural(threads.value.length, "thread")}, ${usageTokens(threadTokens.value)} tokens`,
+      sub: `By thread, ${range}.`,
+    };
+  if (tab.value === "skills")
+    return {
+      title: plural(skillCalls.value, "skill call"),
+      sub: `By harness, project and skill, ${range}.`,
+    };
+  return {
+    title: `${plural(totals.value.all.sessions, "session")}, ${usageTokens(totals.value.all.tokens)} tokens`,
+    sub: `By org and project, ${range}.`,
+  };
+});
 
 /** The days `loadsheet usage --days` bounded the usage to; empty when it holds every day. */
 const bound = computed(() => {
@@ -144,11 +160,11 @@ const threadsRest = computed(() => {
           <p class="sub">{{ head.sub }}</p>
         </div>
       </div>
-      <Tabs v-model:value="tab" class="utabs">
-        <TabsList v-if="tabs.length > 1" aria-label="Usage">
+      <component :is="multi ? Tabs : 'div'" v-bind="tabsRoot" class="utabs">
+        <TabsList v-if="multi" aria-label="Usage">
           <TabsTab v-for="t in tabs" :key="t.id" :value="t.id">{{ t.label }}</TabsTab>
         </TabsList>
-        <TabsPanel value="projects">
+        <component :is="multi ? TabsPanel : 'div'" v-bind="multi ? { value: 'projects' } : {}">
           <div class="ccard">
             <table class="ctable ut">
               <thead>
@@ -264,7 +280,7 @@ const threadsRest = computed(() => {
               </tbody>
             </table>
           </div>
-        </TabsPanel>
+        </component>
         <TabsPanel v-if="threads.length" value="threads">
           <div class="ccard">
             <table class="ctable tt">
@@ -313,7 +329,10 @@ const threadsRest = computed(() => {
             </table>
           </div>
         </TabsPanel>
-      </Tabs>
+        <TabsPanel v-if="skillCalls" value="skills">
+          <SkillSunburst :usage="report.usage" :sheets="report.sheet" />
+        </TabsPanel>
+      </component>
     </template>
     <StateBox v-else-if="shared" title="Usage stays on your machines">
       A shared link leaves out your projects and their sessions and tokens. Run this where your

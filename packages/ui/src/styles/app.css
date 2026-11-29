@@ -845,6 +845,109 @@
 :where(.loadsheet) .bar .harness [data-slot="segmented-control-indicator"] {
   border-radius: 7px;
 }
+/*
+  When one row can't hold them, ReportShell.vue sets `data-fit`: "stack" puts the pages and the harness switch on a
+  second row under the logo and the buttons; "marks" also leaves the switch its marks, the names kept for screen
+  readers and for a harness with no mark of its own; "wrap" gives the switch a third row. Until it has measured, a
+  narrow screen stacks.
+*/
+:where(.loadsheet) .bar:is([data-fit="stack"], [data-fit="marks"], [data-fit="wrap"]) {
+  grid-template-columns: auto 1fr auto;
+  grid-template-areas: "home . right" "pages pages harness";
+  grid-template-rows: var(--bar) auto;
+  row-gap: 0;
+  height: auto;
+  background:
+    linear-gradient(var(--border), var(--border)) 0 var(--bar) / 100% 1px no-repeat,
+    var(--card);
+}
+:where(.loadsheet) .bar:is([data-fit="stack"], [data-fit="marks"], [data-fit="wrap"]) .left {
+  display: contents;
+}
+:where(.loadsheet) .bar:is([data-fit="stack"], [data-fit="marks"], [data-fit="wrap"]) .home-link {
+  grid-area: home;
+}
+:where(.loadsheet) .bar:is([data-fit="stack"], [data-fit="marks"], [data-fit="wrap"]) .harness {
+  grid-area: harness;
+  justify-self: end;
+  margin: 5px 0;
+}
+:where(.loadsheet) .bar:is([data-fit="stack"], [data-fit="marks"], [data-fit="wrap"]) .right {
+  grid-area: right;
+}
+:where(.loadsheet) .bar:is([data-fit="stack"], [data-fit="marks"], [data-fit="wrap"]) .pages {
+  grid-area: pages;
+  margin-left: -9px;
+  padding: 5px 0;
+}
+:where(.loadsheet) .bar:is([data-fit="marks"], [data-fit="wrap"]) .harness .hl:not(.keep) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+:where(.loadsheet)
+  .bar:is([data-fit="marks"], [data-fit="wrap"])
+  .harness
+  [data-slot="segmented-control-item"] {
+  gap: 5px;
+  padding: 0 9px;
+}
+:where(.loadsheet) .bar[data-fit="wrap"] {
+  grid-template-areas: "home . right" "pages pages pages" "harness harness harness";
+  grid-template-rows: var(--bar) auto auto;
+}
+:where(.loadsheet) .bar[data-fit="wrap"] .harness {
+  justify-self: start;
+  max-width: 100%;
+  margin-top: 0;
+}
+@media (max-width: 420px) {
+  :where(.loadsheet) .bar:not([data-fit]) .harness .hl:not(.keep) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  :where(.loadsheet) .bar:not([data-fit]) .harness [data-slot="segmented-control-item"] {
+    gap: 5px;
+    padding: 0 9px;
+  }
+}
+@media (max-width: 760px) {
+  :where(.loadsheet) .bar:not([data-fit]):has(.pages) {
+    grid-template-areas: "home . right" "pages pages harness";
+    grid-template-rows: var(--bar) auto;
+    row-gap: 0;
+    height: auto;
+    background:
+      linear-gradient(var(--border), var(--border)) 0 var(--bar) / 100% 1px no-repeat,
+      var(--card);
+  }
+  :where(.loadsheet) .bar:not([data-fit]):has(.pages) .left {
+    display: contents;
+  }
+  :where(.loadsheet) .bar:not([data-fit]):has(.pages) .home-link {
+    grid-area: home;
+  }
+  :where(.loadsheet) .bar:not([data-fit]):has(.pages) .harness {
+    grid-area: harness;
+    justify-self: end;
+    margin: 5px 0;
+  }
+  :where(.loadsheet) .bar:not([data-fit]):has(.pages) .right {
+    grid-area: right;
+  }
+  :where(.loadsheet) .bar:not([data-fit]) .pages {
+    grid-area: pages;
+    margin-left: -9px;
+    padding: 5px 0;
+  }
+}
 :where(.loadsheet) .hmark {
   flex: none;
 }
@@ -2194,20 +2297,6 @@
     display: table-cell;
   }
 }
-@media (max-width: 420px) {
-  /* The harness switch keeps its marks; the names stay for screen readers. */
-  :where(.loadsheet) .bar .harness .hl {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-  :where(.loadsheet) .bar .harness [data-slot="segmented-control-item"] {
-    padding: 0 9px;
-  }
-}
 @media (max-width: 560px) {
   :where(.loadsheet) .ctable.ut :is(th, td) {
     padding-right: 6px;
@@ -2347,35 +2436,6 @@
     grid-template-columns: auto 1fr auto;
     padding: 0 10px 0 16px;
   }
-  /* The pages and the harness switch take a second row under the logo and the buttons. */
-  :where(.loadsheet) .bar:has(.pages) {
-    grid-template-areas: "home . right" "pages pages harness";
-    grid-template-rows: var(--bar) auto;
-    row-gap: 0;
-    height: auto;
-    background:
-      linear-gradient(var(--border), var(--border)) 0 var(--bar) / 100% 1px no-repeat,
-      var(--card);
-  }
-  :where(.loadsheet) .bar:has(.pages) .left {
-    display: contents;
-  }
-  :where(.loadsheet) .bar:has(.pages) .home-link {
-    grid-area: home;
-  }
-  :where(.loadsheet) .bar:has(.pages) .harness {
-    grid-area: harness;
-    justify-self: end;
-    margin: 5px 0;
-  }
-  :where(.loadsheet) .bar:has(.pages) .right {
-    grid-area: right;
-  }
-  :where(.loadsheet) .bar .pages {
-    grid-area: pages;
-    margin-left: -9px;
-    padding: 5px 0;
-  }
   :where(.loadsheet) .bar .wl {
     display: none;
   }
@@ -2423,17 +2483,12 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
-  margin-top: 40px;
 }
 :where(.loadsheet) .sb-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-}
-:where(.loadsheet) .sb-head h2 {
-  font-size: 15px;
-  font-weight: 600;
 }
 :where(.loadsheet) .sb-crumbs {
   display: flex;
@@ -2562,11 +2617,8 @@
   margin-left: 8px;
   font-weight: 400;
 }
-:where(.loadsheet) .sbt tr.sb-dead td:last-child {
-  white-space: nowrap;
-}
-:where(.loadsheet) .sbt tr.sb-dead .sb-dh-h {
-  white-space: nowrap;
+:where(.loadsheet) .sbt tr.sb-dead .trk i {
+  background: var(--k-dead);
 }
 :where(.loadsheet) .sbt tr.sb-dead .sb-dot {
   display: inline-block;
@@ -2580,13 +2632,6 @@
   color: var(--k-dead);
 }
 @media (max-width: 760px) {
-  :where(.loadsheet) .sbt tr.sb-dead td:last-child {
-    white-space: normal;
-  }
-  :where(.loadsheet) .sb-head {
-    flex-direction: column;
-    align-items: flex-start;
-  }
   :where(.loadsheet) .sbt :is(th, td):nth-child(3) {
     display: none;
   }

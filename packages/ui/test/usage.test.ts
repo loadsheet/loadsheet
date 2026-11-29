@@ -121,6 +121,35 @@ describe("the usage page", () => {
     expect(threads).toContain("Fix the login form");
   });
 
+  it("puts the skill calls in a tab of their own, the sunburst over the shared cells", async () => {
+    const skill = (project: string, item: string, calls: number) => ({
+      day: "2026-11-22",
+      harness: "claude-code",
+      via: "cli",
+      project,
+      thread: "main" as const,
+      item,
+      calls,
+    });
+    const withSkills: ReportData = {
+      ...exampleReport,
+      usage: {
+        ...exampleReport.usage!,
+        skills: [skill("acme/web", "skill:review", 30), skill("acme/app", "skill:deploy", 12)],
+      },
+    };
+    expect(await render("/report/usage")).not.toContain("Skill calls");
+    const projects = await render("/report/usage", withSkills);
+    expect(projects).toContain(">Skill calls<");
+    expect(projects).not.toContain('class="sb"');
+    const html = await render("/report/usage?tab=skills", withSkills);
+    expect(html).toContain("42 skill calls");
+    expect(html).toContain("By harness, project and skill,");
+    expect(html).toContain('class="sb-chart"');
+    expect(html).toMatch(/aria-sort="descending"><button[^>]*class="on sh"[^>]*><!--\[-->Calls/);
+    expect(html).toContain('class="tcell"');
+  });
+
   it("tells a shared report that usage stays on the user's machines", async () => {
     const html = await render("/report/usage", shareableReport(exampleReport), true);
     expect(html).toContain("Usage stays on your machines");
