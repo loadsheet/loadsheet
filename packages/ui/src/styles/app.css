@@ -2652,6 +2652,16 @@
   :where(.loadsheet) .sbt :is(th, td):nth-child(3) {
     display: none;
   }
+  /* A skill name wraps rather than losing its end, which is often what tells two skills apart. */
+  /* A shorter harness bar leaves the wrapping skill name room for whole words. */
+  :where(.loadsheet) .sbt .mini.split {
+    width: 64px;
+  }
+  :where(.loadsheet) .sbt td.mono:first-child {
+    text-overflow: clip;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
   /* Too narrow for both on one line: the harness goes under the skill, in line with its name. */
   :where(.loadsheet) .sbt .sb-dn {
     flex-wrap: wrap;
@@ -2659,10 +2669,15 @@
   }
   :where(.loadsheet) .sbt .sb-dk {
     flex: 1;
+    text-overflow: clip;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   :where(.loadsheet) .sbt .sb-dh-n {
     flex-basis: 100%;
     padding-left: 14px;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 }
 
