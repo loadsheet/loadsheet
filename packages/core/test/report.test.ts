@@ -495,6 +495,59 @@ describe("manual-only", () => {
 });
 
 describe("expensive-description", () => {
+  it("uses the selected harness's listing size for Wrapped shortening savings", () => {
+    const built = report(
+      [
+        scan("laptop", {
+          coverage: [coverage("laptop", "claude-code"), coverage("laptop", "codex")],
+          sessions: [...sessions(30), ...sessions(30, {}, "codex")],
+          items: [
+            skill("long", { chars: { listed: 800, body: 0 } }),
+            skill("long", {
+              harnesses: ["codex"],
+              path: "~/.agents/skills/long",
+              chars: { listed: 400, body: 0 },
+            }),
+          ],
+          usage: {
+            sessions: [],
+            tokens: [
+              {
+                day: "2026-11-20",
+                harness: "codex",
+                via: "cli",
+                project: "acme/web",
+                thread: "main",
+                model: "gpt-6-sol",
+                requests: 3,
+                input: 1,
+                output: 0,
+                reasoning: 0,
+                cacheRead: 0,
+                cacheWrite: 0,
+                cacheWrite5m: 0,
+                cacheWrite1h: 0,
+                cacheRewrite: 0,
+              },
+            ],
+          },
+        }),
+      ],
+      only("expensive-description"),
+    );
+    expect(built.findings.map(({ rule }) => rule)).toEqual(["expensive-description"]);
+    const data = wrappedData(built)!;
+    expect(data.derived.headlineHarness).toBe("codex");
+    expect(data.derived.perHarness.codex?.contextBack).toMatchObject({
+      tokensPerChat: 25,
+      trimDescriptions: { items: 1, tokens: 25 },
+      perRequestTokens: 75,
+      withYourOk: { tokensPerChat: 25 },
+    });
+    expect(data.derived.perHarness["claude-code"]?.contextBack.tokensPerChat).toBe(125);
+    expect(fixPrompt(data)).toContain("25 tokens per chat");
+  });
+
   it.each(["none", "desktop", "codex"])(
     "only shortens listings that survive the recommended hides (second install: %s)",
     (secondInstall) => {
@@ -565,13 +618,18 @@ describe("expensive-description", () => {
           : ["hide-manual-only"],
       );
       const prompt = fixPrompt(data);
-      if (secondInstall === "desktop") expect(prompt).toContain("Shorten 1 long descriptions");
-      else expect(prompt).not.toContain("Shorten");
+      if (secondInstall === "desktop") {
+        expect(prompt).toContain("Shorten 1 long descriptions");
+        expect(data.derived.perHarness["claude-code"]?.contextBack.trimDescriptions).toEqual({
+          items: 1,
+          tokens: 0,
+        });
+      } else expect(prompt).not.toContain("Shorten");
       expect(prompt).not.toContain("125 tokens per chat");
       if (secondInstall === "codex") {
         expect(data.derived.perHarness.codex?.contextBack.trimDescriptions).toEqual({
           items: 1,
-          tokens: 0,
+          tokens: 25,
         });
       }
     },

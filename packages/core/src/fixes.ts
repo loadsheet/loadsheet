@@ -14,7 +14,7 @@ const shellPath = (path: string) =>
 const baseName = (path: string) => path.replace(/\/+$/u, "").split("/").pop() ?? path;
 
 /** A skill's SKILL.md: its path when that is a file, else the file in its folder. */
-const skillFile = (path: string) => (path.endsWith(".md") ? path : `${path}/SKILL.md`);
+export const skillFile = (path: string) => (path.endsWith(".md") ? path : `${path}/SKILL.md`);
 
 /** The change that keeps one install from the model, without a machine. */
 type Change = Omit<Fix, "machine">;

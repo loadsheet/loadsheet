@@ -7,7 +7,8 @@ import type {
   UsageSessionCell,
   UsageTokenCell,
 } from "@loadsheet/schema";
-import { claudeSettingsPath } from "./fixes.ts";
+import { claudeSettingsPath, skillFile } from "./fixes.ts";
+import { estimateTokens } from "./rules/rule.ts";
 import { concerns, fixesFor, harnessName, linesOf, REMOVES, SETTINGS, tally } from "./summary.ts";
 import { NO_REPOSITORY } from "./usage-view.ts";
 
@@ -474,9 +475,10 @@ const removesListing = (edit: Fix, shorten: Fix, item: string | undefined) => {
   }
 };
 
-/** Keep shortening only for surviving installs, without reusing a partially covered maximum. */
-const survivingDescriptions = (findings: Finding[], edits: Fix[], harness: string) =>
+/** Scope shortening to surviving installs and use the sheet's size only for its own file. */
+const survivingDescriptions = (findings: Finding[], edits: Fix[], sheet: Sheet) =>
   findings.flatMap((finding) => {
+    const { harness } = sheet;
     const machines = new Set(
       finding.where.filter((where) => where.harness === harness).map((where) => where.machine),
     );
@@ -487,9 +489,26 @@ const survivingDescriptions = (findings: Finding[], edits: Fix[], harness: strin
       (target) => !edits.some((edit) => removesListing(edit, target, finding.item)),
     );
     if (!remaining.length) return [];
-    return remaining.length === finding.fixes.length
-      ? [finding]
-      : [{ ...finding, savesTokens: undefined }];
+    if (
+      remaining.length === finding.fixes.length &&
+      finding.where.every((where) => where.harness === harness)
+    )
+      return [finding];
+
+    const [line] = linesOf(finding, sheet);
+    const { maxChars } = finding.evidence;
+    const canEstimate =
+      line?.path !== undefined &&
+      line.machines.length === 1 &&
+      remaining.length === 1 &&
+      remaining[0]!.machine === line.machines[0] &&
+      remaining[0]!.path === skillFile(line.path) &&
+      typeof maxChars === "number" &&
+      line.chars.listed > maxChars;
+    const savesTokens = canEstimate
+      ? { value: estimateTokens(line.chars.listed - maxChars), basis: "estimated" as const }
+      : undefined;
+    return [{ ...finding, savesTokens }];
   });
 
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -765,27 +784,33 @@ export const wrappedData = (
     const harness = sheet.harness;
     const found = report.findings.filter((finding) => concerns(finding, sheet));
     const fix = found.filter((finding) => fixesFor(finding, harness).length);
-    const ask = found.filter((finding) => !fixesFor(finding, harness).length);
+    const ask = found
+      .filter((finding) => !fixesFor(finding, harness).length)
+      .map((finding) =>
+        finding.rule === "expensive-description" ? { ...finding, savesTokens: undefined } : finding,
+      );
     const rows = groupBy(fix, (finding) =>
       finding.rule === "dead-pack" ? "dead-skill" : finding.rule,
     );
     const hides = [...(rows.get("dead-skill") ?? []), ...(rows.get("manual-only") ?? [])].flatMap(
       (finding) => fixesFor(finding, harness),
     );
+    if (rows.has("expensive-description")) {
+      rows.set(
+        "expensive-description",
+        survivingDescriptions(rows.get("expensive-description")!, hides, sheet),
+      );
+    }
     const breakdown = [...rows]
       .map(([rule, findings]) => {
-        const { count, saves } = tally(
-          rule === "expensive-description"
-            ? survivingDescriptions(findings, hides, harness)
-            : findings,
-          sheet,
-        );
+        const { count, saves } = tally(findings, sheet);
         return { rule, items: count, tokens: saves };
       })
       .filter((row) => row.tokens > 0 || (row.rule === "expensive-description" && row.items > 0))
       .sort((a, b) => b.tokens - a.tokens);
-    const applied = union(fix, sheet);
-    const all = union(found, sheet);
+    const applicable = [...rows.values()].flat();
+    const applied = union(applicable, sheet);
+    const all = union([...applicable, ...ask], sheet);
     const contextWindow = sheet.contextWindow ?? BASE;
     const read = readTokens.get(harness) ?? 0;
     const price = read ? readUsd.get(harness)! / read : 0;
