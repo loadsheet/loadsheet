@@ -55,10 +55,16 @@ const isFile = (path: string) =>
     () => false,
   );
 
+/** No file there: the path does not exist, or one of its folders is a file. */
+const isMissing = (error: unknown) => {
+  const code = (error as NodeJS.ErrnoException).code;
+  return code === "ENOENT" || code === "ENOTDIR";
+};
+
 /** The file with the highest version in the folder; undefined when none matches. */
 const newestFile = async ({ dir, pattern }: VersionedFile): Promise<string | undefined> => {
-  const names = await readdir(dir).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT") return [];
+  const names = await readdir(dir).catch((error: unknown) => {
+    if (isMissing(error)) return [];
     throw error;
   });
   let newest: { name: string; version: number } | undefined;
@@ -76,8 +82,8 @@ const pathOf = async (where: string | VersionedFile): Promise<string | undefined
 
 const parse = async (path: string, open: StoreInput["open"]): Promise<Parsed> => {
   const contents = await (open ? readFile(path) : readFile(path, "utf8")).catch(
-    (error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return undefined;
+    (error: unknown) => {
+      if (isMissing(error)) return undefined;
       throw error;
     },
   );
@@ -133,7 +139,7 @@ export const querySqlite = async (
   try {
     if (!(await stat(path)).isFile()) return "unread";
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "ENOENT" ? "missing" : "unread";
+    return isMissing(error) ? "missing" : "unread";
   }
   const module = await loadSqlite();
   if (!module) return "unread";

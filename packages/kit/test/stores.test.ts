@@ -244,6 +244,15 @@ describe("readStore on SQLite", () => {
 
     // A file that is not there is no failure.
     expect(await read()).toEqual({ unread: false, input: [100, 20] });
+    // Nor is a folder on its path that is a file, as when the cache folder can't be made.
+    const underFile = sqliteStore({
+      query: `SELECT at, cwd, input + (SELECT count(*) FROM json_each($extra)) AS input, output
+        FROM sessions WHERE at >= $since ORDER BY at`,
+      inputs: [
+        { param: "$extra", path: (at) => `${at.home}/.db/sessions.db/extra.json`, read: rows },
+      ],
+    });
+    expect(await read(underFile)).toEqual({ unread: false, input: [100, 20] });
     await NodeFSP.writeFile(`${home}/.db/extra.json`, '{"rows":[1,2]}');
     expect(await read()).toEqual({ unread: false, input: [102, 22] });
     // One `read` refuses, as for a version it does not know.

@@ -1231,6 +1231,8 @@ describe("T3 Code's database", () => {
             state: "open",
             syncedAt: "2026-11-01T10:00:00.000Z",
           }),
+          // Opened before this thread started: an agent took it over.
+          pr(8, "2026-11-21T12:00:00.000Z", { state: "open", syncedAt: now }),
         ],
       },
       null,
@@ -1257,6 +1259,13 @@ describe("T3 Code's database", () => {
           checkedAt: now,
         },
         "acme/app#7": { gone: true, checkedAt: now },
+        "acme/app#8": {
+          state: "open",
+          createdAt: "2026-11-01T10:00:00Z",
+          commits: 9,
+          after: 4,
+          checkedAt: now,
+        },
       },
     });
 

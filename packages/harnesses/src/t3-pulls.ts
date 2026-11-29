@@ -5,7 +5,8 @@
 //
 // Only the machine's own pull requests count: those whose author is the one most of them name, so
 // a pull request an agent was only pointed at is left out, as is one first linked after it was
-// merged or closed. The author's login stays in SQLite.
+// merged or closed, or one GitHub says was opened before the thread that linked it started, as
+// when an agent takes over an old pull request. The author's login stays in SQLite.
 //
 // T3 stops syncing a pull request's state some time after it is linked, so an open one whose copy
 // is more than 7 days old is `stale`, as is one T3 has no copy of, which counts as open.
@@ -100,7 +101,7 @@ const FIELD = (name: string, path: string) => `json_extract(pr.value, '$.${path}
 // Every link of a pull request to a thread; the first link and the latest copy of each; the author
 // most of them name; and the filter that keeps the machine's own, opened before they were linked.
 const LINKS = `WITH links AS MATERIALIZED (SELECT t.default_provider AS provider,
-  json_extract(t.payload_json, '$.modelSelection.model') AS model,
+  json_extract(t.payload_json, '$.modelSelection.model') AS model, t.created_at AS started,
   ${[
     ["host", "host"],
     ["repo", "repository"],
@@ -137,7 +138,8 @@ SELECT f.provider, f.model, f.repo, coalesce(g.c, f.linked) AS opened,
   g.commits, g.after
 FROM first f JOIN latest l ON ${LATEST}
 LEFT JOIN github g ON f.host = 'github.com' AND g.k = f.repo || '#' || f.number
-WHERE ${OWN} AND f.linked >= $since`;
+WHERE ${OWN} AND f.linked >= $since
+  AND (g.c IS NULL OR julianday(g.c) >= julianday(f.started))`;
 
 /**
  * The GitHub pull requests the store counts, as `owner/repo`, number and T3's last state, for
