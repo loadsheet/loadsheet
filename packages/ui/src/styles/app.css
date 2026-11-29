@@ -2346,6 +2346,14 @@
 :where(.loadsheet) .sbt tr.sb-dead td:last-child {
   white-space: nowrap;
 }
+:where(.loadsheet) .sbt tr.sb-dead .sb-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 2px;
+  vertical-align: 0;
+}
 :where(.loadsheet) .sbt tr.sb-dead td:is(:first-child, :nth-child(2)) {
   color: var(--k-dead);
 }

@@ -6,9 +6,12 @@ import {
   arcIn,
   descendants,
   findNode,
+  keyOf,
   labelOf,
   neverCalled,
+  pathTo,
   radiusAt,
+  ringLabel,
   sectorPath,
   skillLinks,
   stopsFor,
@@ -75,7 +78,7 @@ describe("sunTree", () => {
     expect(claude!.x1 - claude!.x0).toBeCloseTo((TAU * 8) / 12);
     expect(codex!.x0).toBeCloseTo(claude!.x1);
     expect(codex!.x1).toBeCloseTo(TAU);
-    expect(findNode(root, "claude-code|a/x|skill:vue").value).toBe(6);
+    expect(findNode(root, keyOf(["claude-code", "a/x", "skill:vue"])).value).toBe(6);
     expect(descendants(root)).toHaveLength(2 + 3 + 3);
   });
 
@@ -84,17 +87,36 @@ describe("sunTree", () => {
     const vue = root.children[0]!;
     expect(vue.id).toBe("skill:vue");
     expect(vue.harness).toBe("claude-code");
-    expect(findNode(root, "skill:vue|a/x|codex").harness).toBe("codex");
+    expect(findNode(root, keyOf(["skill:vue", "a/x", "codex"])).harness).toBe("codex");
   });
 
   it("spreads a focused arc over the whole turn", () => {
     const root = sunTree(links, ["h", "p", "s"]);
     const codex = findNode(root, "codex");
     expect(arcIn(codex, codex)).toEqual({ x0: 0, x1: TAU, y0: 0, y1: 1 });
-    const under = arcIn(findNode(root, "codex|a/x"), codex);
+    const under = arcIn(findNode(root, keyOf(["codex", "a/x"])), codex);
     expect(under.x1 - under.x0).toBeCloseTo(TAU);
     expect(under.y0).toBe(1);
     expect(arcIn(findNode(root, "claude-code"), codex).x1).toBe(0);
+  });
+
+  it("keeps any character of a name inside one node", () => {
+    const root = sunTree(
+      [
+        { h: "codex", p: "a/x", s: "skill:debug|trace", n: 3 },
+        { h: "codex", p: "a/x|skill:debug", s: "trace", n: 1 },
+      ],
+      ["h", "p", "s"],
+    );
+    const debug = findNode(root, keyOf(["codex", "a/x", "skill:debug|trace"]));
+    expect(debug.value).toBe(3);
+    expect(pathTo(debug).map((n) => n.id)).toEqual(["codex", "a/x", "skill:debug|trace"]);
+    expect(descendants(root)).toHaveLength(1 + 2 + 2);
+  });
+
+  it("names a project by its repo, or in full by owner and repo", () => {
+    expect(ringLabel("p", "alpha/web", String)).toBe("web");
+    expect(ringLabel("p", "alpha/web", String, true)).toBe("alpha/web");
   });
 });
 

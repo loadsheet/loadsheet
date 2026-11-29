@@ -5,7 +5,7 @@ import {
   SegmentedControlIndicator,
   SegmentedControlItem,
 } from "@ui-sdk/vue/segmented-control";
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { fmt, harnessName, itemName, plural } from "../lib/report";
 import {
   arcIn,
@@ -14,6 +14,7 @@ import {
   labelOf,
   lerpArc,
   neverCalled,
+  pathTo,
   radiusAt,
   ringLabel,
   sectorPath,
@@ -60,6 +61,8 @@ const shown = computed(() => links.value.filter((l) => !hf.value || l.h === hf.v
 const root = computed(() => sunTree(shown.value, order.value));
 const nodes = computed(() => descendants(root.value));
 const name = (n: SunNode) => (n.depth ? ringLabel(n.ring, n.id, harnessName) : "");
+/** The name where there is room for it in full: the breadcrumb, the hub and screen readers. */
+const fullName = (n: SunNode) => (n.depth ? ringLabel(n.ring, n.id, harnessName, true) : "");
 
 // The zoom: `from` and `to` are the focused nodes' keys, `t` runs 0 to 1 between them.
 const from = ref<string | null>(null);
@@ -73,23 +76,50 @@ const moreSkills = ref(false);
 const moreDead = ref(false);
 const deadFor = ref<string | null>(null);
 const deadHead = ref<HTMLElement | null>(null);
+const hubEl = ref<SVGGElement | null>(null);
+const arcsEl = ref<SVGGElement | null>(null);
 
 const focus = computed(() => findNode(root.value, to.value));
 let frame = 0;
-function zoom(node: SunNode) {
+/** The arc keyboard focus goes back to once a zoom out settles, the one the zoom left. */
+let refocus: string | null = null;
+function settle() {
+  const key = refocus;
+  refocus = null;
+  if (key === null) return;
+  void nextTick(() => {
+    const arc = [...(arcsEl.value?.querySelectorAll<SVGPathElement>("path") ?? [])].find(
+      (p) => p.dataset.key === key,
+    );
+    (arc ?? hubEl.value)?.focus();
+  });
+}
+/** Zoom into `node`. From the keyboard, focus follows: in to the hub, out to the arc it left. */
+function zoom(node: SunNode, byKey = false) {
   cancelAnimationFrame(frame);
+  const left = focus.value;
   from.value = to.value;
   to.value = node.depth ? node.key : null;
   sel.value = null;
   moreSkills.value = false;
   deadFor.value = null;
+  refocus = null;
+  if (byKey) {
+    const out = pathTo(left).includes(node) || !node.depth;
+    if (out && left.depth) refocus = pathTo(left)[node.depth]!.key;
+    else void nextTick(() => hubEl.value?.focus());
+  }
   const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  if (still) return void (t.value = 1);
+  if (still) {
+    t.value = 1;
+    return settle();
+  }
   const start = performance.now();
   t.value = 0;
   const step = (now: number) => {
     t.value = Math.min(1, (now - start) / 650);
     if (t.value < 1) frame = requestAnimationFrame(step);
+    else settle();
   };
   frame = requestAnimationFrame(step);
 }
@@ -182,19 +212,27 @@ const hub = computed(() => {
   const f = focus.value;
   if (hover.value) {
     const share = f.value ? Math.round((hover.value.value / f.value) * 100) : 0;
-    return { a: fmt(hover.value.value), b: cut(`${name(hover.value)} · ${share}%`), dead: false };
+    return {
+      a: fmt(hover.value.value),
+      b: cut(`${fullName(hover.value)} · ${share}%`),
+      dead: false,
+    };
   }
-  return { a: fmt(f.value), b: cut(f.depth ? `calls · ${name(f)}` : "skill calls"), dead: false };
+  return {
+    a: fmt(f.value),
+    b: cut(f.depth ? `calls · ${fullName(f)}` : "skill calls"),
+    dead: false,
+  };
 });
 
-function onArc(n: SunNode) {
-  if (n === focus.value) return n.parent && zoom(n.parent);
-  if (n.children.length) return zoom(n);
+function onArc(n: SunNode, byKey = false) {
+  if (n === focus.value) return n.parent && zoom(n.parent, byKey);
+  if (n.children.length) return zoom(n, byKey);
   sel.value = sel.value === n.key ? null : n.key;
 }
-function onHub() {
+function onHub(byKey = false) {
   const p = focus.value.parent;
-  if (p) zoom(p);
+  if (p) zoom(p, byKey);
 }
 function onKey(e: KeyboardEvent, go: () => void) {
   if (e.key !== "Enter" && e.key !== " ") return;
@@ -226,19 +264,13 @@ function onRim(h: string) {
 }
 
 // The breadcrumb and the table follow the selected leaf, else the focused arc.
-const at = computed(() => sel.value ?? to.value);
-const parts = computed(() => (at.value ? at.value.split("|") : []));
-const crumbs = computed(() =>
-  parts.value.map((id, i) => ({
-    key: parts.value.slice(0, i + 1).join("|"),
-    label: ringLabel(order.value[i]!, id, harnessName),
-  })),
-);
+const atNode = computed(() => findNode(root.value, sel.value ?? to.value));
+const chain = computed(() => pathTo(atNode.value));
+const crumbs = computed(() => chain.value.map((n) => ({ key: n.key, label: fullName(n) })));
 function go(key: string | null) {
   const n = findNode(root.value, key);
   zoom(n.children.length ? n : (n.parent ?? root.value));
 }
-const atNode = computed(() => findNode(root.value, at.value));
 
 const rows = computed(() => {
   const by = new Map<
@@ -246,7 +278,7 @@ const rows = computed(() => {
     { s: string; n: number; projects: Set<string>; by: Map<string, number> }
   >();
   for (const l of shown.value) {
-    if (!parts.value.every((v, i) => l[order.value[i]!] === v)) continue;
+    if (!chain.value.every((n) => l[n.ring] === n.id)) continue;
     const row = by.get(l.s) ?? { s: l.s, n: 0, projects: new Set(), by: new Map() };
     row.n += l.n;
     row.projects.add(l.p);
@@ -261,15 +293,15 @@ const rowsShown = computed(() =>
 );
 
 const deadHarness = computed(
-  () => deadFor.value ?? hf.value ?? (!flip.value && parts.value[0] ? parts.value[0] : null),
+  () => deadFor.value ?? hf.value ?? (!flip.value ? (chain.value[0]?.id ?? null) : null),
 );
+/** One row per harness and skill: a skill never called in one harness may be called in another. */
 const deadList = computed(() => {
   const h = deadHarness.value;
-  if (h) return dead.value.get(h)?.skills ?? [];
-  const by = new Map<string, number>();
-  for (const d of dead.value.values())
-    for (const s of d.skills) by.set(s.item, Math.max(by.get(s.item) ?? 0, s.tokens));
-  return [...by].map(([item, tokens]) => ({ item, tokens })).sort((a, b) => b.tokens - a.tokens);
+  const of = h ? [dead.value.get(h)].filter((d) => d !== undefined) : [...dead.value.values()];
+  return of
+    .flatMap((d) => d.skills.map((s) => ({ ...s, h: d.harness })))
+    .sort((a, b) => b.tokens - a.tokens || (a.item < b.item ? -1 : +(a.item > b.item)));
 });
 const deadShown = computed(() =>
   moreDead.value || !fold(deadList.value.length) ? deadList.value : deadList.value.slice(0, TOP),
@@ -308,7 +340,7 @@ const deadTokens = computed(() =>
       </button>
     </div>
     <nav class="sb-crumbs" aria-label="Zoom">
-      <button v-if="parts.length" type="button" @click="go(null)">
+      <button v-if="chain.length" type="button" @click="go(null)">
         {{ hf ? harnessName(hf) : "All harnesses" }}
       </button>
       <b v-else>{{ hf ? harnessName(hf) : "All harnesses" }}</b>
@@ -339,34 +371,36 @@ const deadTokens = computed(() =>
       </defs>
       <g
         class="sb-hub"
+        ref="hubEl"
         :class="{ up: focus.depth > 0 }"
         :tabindex="focus.depth ? 0 : undefined"
         :role="focus.depth ? 'button' : undefined"
         :aria-label="focus.depth ? 'Zoom out' : undefined"
-        @click="onHub"
-        @keydown="onKey($event, onHub)"
+        @click="onHub()"
+        @keydown="onKey($event, () => onHub(true))"
       >
         <circle :r="hubR" />
         <text class="num a" :class="{ dead: hub.dead }" y="-4">{{ hub.a }}</text>
         <text class="b" y="18">{{ hub.b }}</text>
       </g>
-      <g class="sb-arcs">
+      <g ref="arcsEl" class="sb-arcs">
         <path
           v-for="{ n, c } in arcs"
           v-show="shows(c)"
           :key="n.key"
+          :data-key="n.key"
           :d="pathOf(c)"
           :style="{ fill: fill(n) }"
           :class="{ dim: !lit(n) }"
           tabindex="0"
           role="button"
-          :aria-label="`${name(n)}, ${plural(n.value, 'call')}`"
+          :aria-label="`${fullName(n)}, ${plural(n.value, 'call')}`"
           @mouseenter="hover = n"
           @mouseleave="hover = null"
           @focus="hover = n"
           @blur="hover = null"
           @click="onArc(n)"
-          @keydown="onKey($event, () => onArc(n))"
+          @keydown="onKey($event, () => onArc(n, true))"
         />
       </g>
       <g class="sb-labels" :class="{ moving }" aria-hidden="true">
@@ -464,11 +498,14 @@ const deadTokens = computed(() =>
                 >
               </td>
             </tr>
-            <tr v-for="s in deadShown" :key="s.item" class="sb-dead">
+            <tr v-for="s in deadShown" :key="`${s.h}:${s.item}`" class="sb-dead">
               <td class="mono">{{ itemName(s.item) }}</td>
               <td class="r num">0</td>
               <td class="r muted">—</td>
               <td class="muted">
+                <template v-if="!deadHarness"
+                  ><i class="sb-dot" :style="{ background: hc(s.h) }" />{{ harnessName(s.h) }} ·
+                </template>
                 {{ s.tokens ? `${fmt(s.tokens)} tokens a session` : "not loaded" }}
               </td>
             </tr>

@@ -23,7 +23,7 @@ export interface Arc {
 }
 
 export interface SunNode extends Arc {
-  /** The ids of its path from the centre, joined by `|`; empty for the root. */
+  /** The ids of its path from the centre, joined by `keyOf`; empty for the root. Opaque: names may hold any character. */
   key: string;
   ring: Ring;
   id: string;
@@ -56,9 +56,20 @@ export function skillLinks(usage: Usage | undefined): SkillLink[] {
   return [...by.values()];
 }
 
-/** What an arc reads as: the harness's name is set by the caller, a project by its repo, a skill by its name. */
-export const ringLabel = (ring: Ring, id: string, harnessName: (h: string) => string) =>
-  ring === "h" ? harnessName(id) : ring === "p" ? id.split("/").pop()! : itemName(id);
+/** A node's key from the ids of its path. */
+export const keyOf = (ids: readonly string[]) => ids.join("\u0000");
+
+/**
+  What an arc reads as: the harness's name is set by the caller, a skill by its name, a project by its repo, or by
+  its full `owner/repo` when `full` (two owners can have a repo of the same name).
+*/
+export const ringLabel = (
+  ring: Ring,
+  id: string,
+  harnessName: (h: string) => string,
+  full = false,
+) =>
+  ring === "h" ? harnessName(id) : ring === "p" ? (full ? id : id.split("/").pop()!) : itemName(id);
 
 /**
   The links as a partitioned tree, rings in `order` from the centre out: each node's arc spans its share of its
@@ -86,7 +97,7 @@ export function sunTree(links: readonly SkillLink[], order: readonly Ring[]): Su
       let child = node.children.find((c) => c.id === id);
       if (!child) {
         child = {
-          key: node.key ? `${node.key}|${id}` : id,
+          key: node.key ? keyOf([node.key, id]) : id,
           ring,
           id,
           depth: depth + 1,
@@ -143,6 +154,13 @@ export const descendants = (root: SunNode): SunNode[] => {
     }
   };
   walk(root);
+  return out;
+};
+
+/** The nodes from the centre out to `node`, the root left out. */
+export const pathTo = (node: SunNode): SunNode[] => {
+  const out: SunNode[] = [];
+  for (let n: SunNode | undefined = node; n?.depth; n = n.parent) out.unshift(n);
   return out;
 };
 
