@@ -11,6 +11,12 @@ export interface PackListing {
   description(skill: SkillMd): string | undefined;
   /** Characters the harness's listing spends on an entry of this kind, name and frontmatter. */
   listedChars(name: string, skill: SkillMd, kind: Kind): number;
+  /** Override the identity and listing of a SKILL.md without changing plugin commands or agents. */
+  skillEntry?(
+    folder: string,
+    skill: SkillMd,
+    source: string,
+  ): { name: string; listed: number; modelInvocable: boolean };
 }
 
 const PLUGIN_MANIFEST = ".claude-plugin/plugin.json";
@@ -72,11 +78,14 @@ export const packInventory = async (
     const source = await files.text(file);
     if (source === undefined) continue;
     const skill = readSkillMd(source);
+    const entry =
+      baseOf(file) === "SKILL.md" ? listing.skillEntry?.(fallback, skill, source) : undefined;
     // Commands are named after their file; skills and subagents by their frontmatter name, and by
     // their folder or file when that name is not one Claude Code takes.
     const named = skill.name !== undefined && SKILL_NAME.test(skill.name);
-    const name = qualify(named && !file.startsWith("commands/") ? skill.name! : fallback);
-    const listed = listing.listedChars(name, skill, kind);
+    const name =
+      entry?.name ?? qualify(named && !file.startsWith("commands/") ? skill.name! : fallback);
+    const listed = entry?.listed ?? listing.listedChars(name, skill, kind);
     const item: Item = {
       id: `${kind}:${name}`,
       ref: { kind, name },
@@ -86,7 +95,7 @@ export const packInventory = async (
       path,
       digest: await sha256(source),
       chars: { listed, body: skill.bodyChars },
-      modelInvocable: !skill.disableModelInvocation,
+      modelInvocable: entry?.modelInvocable ?? !skill.disableModelInvocation,
     };
     if (pack) item.pack = pack;
     const description = listing.description(skill);

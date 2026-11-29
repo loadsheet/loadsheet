@@ -41,7 +41,7 @@ npx loadsheet mcp <url | file> [options]        # check an MCP server's tools
 | `-v`, `--version`          | Print the version.                                                                                         |
 | `-h`, `--help`             | Print the help.                                                                                            |
 
-The harness ids are `claude-code`, `codex`, `grok`, `pi`, `opencode`, `cursor`, `gemini`, `kiro` and `windsurf`.
+The harness ids are `claude-code`, `codex`, `grok`, `pi`, `opencode`, `cursor`, `gemini`, `kiro` and `windsurf` (legacy Cascade inventory only, not Devin Local).
 
 Flags override the config file. `--ignore` adds to the file's list; every other flag replaces the file's value.
 

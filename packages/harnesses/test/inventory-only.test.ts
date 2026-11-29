@@ -636,7 +636,7 @@ describe("Windsurf", () => {
       hand("windsurf", `instructions:${rulesPath}`, rulesPath, rules.length),
       mcp("windsurf", "kettle", "~/.codeium/windsurf/mcp_config.json"),
       mcp("windsurf", "remote", "~/.codeium/windsurf/mcp_config.json"),
-      hand("windsurf", "skill:Lint", "~/.codeium/windsurf/skills/lint", plain("lint", "Lints."), 5),
+      hand("windsurf", "skill:lint", "~/.codeium/windsurf/skills/lint", plain("lint", "Lints."), 5),
       {
         ...hand(
           "windsurf",
@@ -672,6 +672,29 @@ describe("Windsurf", () => {
       ),
     ).toBe(true);
   });
+
+  it("weighs pack skills by folder and preserves user-only triggers and body size", async () => {
+    const items = await windsurf.inventory(
+      memoryFiles({
+        "skills/lint/SKILL.md": skillMd(
+          { name: "Same Display", description: "Checks." },
+          "Check.\n",
+        ),
+        "skills/release/SKILL.md": skillMd(
+          { name: "Same Display", description: "Releases.", triggers: "[user]" },
+          "Tag it.\n",
+        ),
+      }),
+    );
+    expect(items).toMatchObject([
+      {
+        id: "skill:lint",
+        modelInvocable: true,
+        chars: { listed: plain("lint", "Checks."), body: 7 },
+      },
+      { id: "skill:release", modelInvocable: false, chars: { listed: 0, body: 8 } },
+    ]);
+  });
 });
 
 describe("an inventory-only scan of a machine", () => {
@@ -688,6 +711,44 @@ describe("an inventory-only scan of a machine", () => {
     await NodeFSP.mkdir(NodePath.dirname(file), { recursive: true });
     await NodeFSP.writeFile(file, text);
   };
+
+  it("keeps Windsurf's separate listing and shared path in an all-harness scan", async () => {
+    const manual = { name: "manual", description: "Only on request.", triggers: "[user]" };
+    await write(".claude/skills/manual/SKILL.md", skillMd(manual, "Use it.\n"));
+    for (const folder of ["format", "lint"]) {
+      await write(
+        `.codeium/windsurf/skills/${folder}/SKILL.md`,
+        skillMd({ name: "Same Display", description: "Checks." }, "Check.\n"),
+      );
+    }
+    await write(".codeium/windsurf/global_workflows/deploy.md", "Deploy.\n");
+    await write(".config/devin/mcp_config.json", '{"mcpServers":{"native":{}}}');
+    const scan = await scanMachine({
+      harnesses: harnesses as readonly Harness[],
+      days: 1,
+      tool: "loadsheet@0.0.0-test",
+      machine: "test-machine",
+      place: { home, env: {} },
+      cacheDir: false,
+    });
+    const shared = scan.items.filter((item) => item.path === "~/.claude/skills/manual");
+    expect(shared).toEqual([
+      expect.objectContaining({ harnesses: ["claude-code"], modelInvocable: true, reaches: [] }),
+      expect.objectContaining({
+        harnesses: ["windsurf"],
+        modelInvocable: false,
+        chars: { listed: 0, body: 8 },
+        reaches: [],
+      }),
+    ]);
+    const legacy = scan.items.filter((item) => item.harnesses.includes("windsurf"));
+    expect(legacy.map(({ id, chars }) => [id, chars.listed])).toEqual([
+      ["instructions:~/.codeium/windsurf/global_workflows/deploy.md", 0],
+      ["skill:format", plain("format", "Checks.")],
+      ["skill:lint", plain("lint", "Checks.")],
+      ["skill:manual", 0],
+    ]);
+  });
 
   it("covers Pi with no sessions and every signal none, and counts a shared folder once", async () => {
     await write(".agents/skills/shared-skill/SKILL.md", SHARED[SHARED_PATH]);

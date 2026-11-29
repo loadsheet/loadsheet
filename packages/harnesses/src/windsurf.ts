@@ -1,5 +1,5 @@
-// Windsurf (Cognition's IDE, now shipped as "Devin", and its Cascade agent): what is installed for
-// the user. loadsheet reads none of its conversations, so it declares every usage signal `none`.
+// Legacy Windsurf/Cascade configuration, not the native inventory of Devin Local. loadsheet reads
+// none of its conversations, so it declares every usage signal `none`.
 //
 // Source: Windsurf 3.15.14's Linux bundle (product 1.141.2). The workbench
 // (`out/vs/workbench/workbench.desktop.main.js`) keeps Windsurf's files in `~/.codeium/windsurf`
@@ -26,10 +26,9 @@
 // text is private; plugins, which come from a Devin Cloud account or `devin plugins install`;
 // Devin Local's own `~/.config/devin` and `~/.devin` config and what it imports from other tools,
 // which the standalone CLI loads too; the `windsurf-next`, `windsurf-insiders` and airgap folders,
-// which separate builds read. Devin Local loads no workflow until `devin migrate workflows` turns
-// it into a skill, so a global workflow counts only when it is called. How Cascade words its skill
-// listing is not documented, so a skill's listed size is the plain `- name: description` form, and
-// every folder counts.
+// which separate builds read. The workflow entries belong to legacy Cascade only; Devin Local
+// cannot call them without migration. How Cascade words its skill listing is not documented, so a
+// skill's listed size is the plain `- name: description` form, and every folder counts.
 import { defineHarness, type Files, type Place } from "@loadsheet/kit";
 import type { Item } from "@loadsheet/schema";
 import {
@@ -45,11 +44,10 @@ import {
   readJsonc,
   skillItem,
   trimSlash,
-  type FoundSkill,
 } from "./inventory.ts";
 import { skillsLockPath } from "./managed.ts";
 import { packInventory } from "./pack.ts";
-import { splitFrontmatter } from "./skill-md.ts";
+import { splitFrontmatter, type SkillMd } from "./skill-md.ts";
 
 const HARNESS = "windsurf";
 
@@ -74,11 +72,20 @@ const readsClaudeSkills = async (files: Files, place: Place) => {
 };
 
 /** Whether the model may call a skill: `triggers` defaults to `[user, model]`. */
-const modelTriggered = (found: FoundSkill) => {
-  const { triggers } = splitFrontmatter(found.source).data;
+const modelTriggered = (source: string) => {
+  const { triggers } = splitFrontmatter(source).data;
   if (triggers === undefined) return true;
   const list = Array.isArray(triggers) ? triggers : [triggers];
   return list.some((trigger) => String(trigger).trim() === "model");
+};
+
+const skillEntry = (folder: string, skill: SkillMd, source: string) => {
+  const modelInvocable = modelTriggered(source);
+  return {
+    name: folder,
+    listed: modelInvocable ? plainListedChars(folder, skill.description) : 0,
+    modelInvocable,
+  };
 };
 
 const machineInventory = async (files: Files, given?: Place): Promise<Item[]> => {
@@ -97,9 +104,8 @@ const machineInventory = async (files: Files, given?: Place): Promise<Item[]> =>
   ];
   for (const root of roots) {
     for (const skill of await findSkills(files, root)) {
-      const invocable = modelTriggered(skill);
-      const listed = invocable ? plainListedChars(skill.folder, skill.skill.description) : 0;
-      items.push(await skillItem(HARNESS, skill, { listed, modelInvocable: invocable }));
+      const entry = skillEntry(skill.folder, skill.skill, skill.source);
+      items.push(await skillItem(HARNESS, { ...skill, name: entry.name }, entry));
     }
   }
 
@@ -136,7 +142,7 @@ const machineInventory = async (files: Files, given?: Place): Promise<Item[]> =>
   return items;
 };
 
-/** Windsurf: what it has installed for the user; inventory only. */
+/** Legacy Windsurf/Cascade configuration; inventory only. */
 export const windsurf = defineHarness({
   id: HARNESS,
   signals: NO_USAGE,
@@ -145,6 +151,7 @@ export const windsurf = defineHarness({
       harness: HARNESS,
       description: (skill) => skill.description,
       listedChars: (name, skill) => plainListedChars(name, skill.description),
+      skillEntry,
     }),
   machine: {
     home: windsurfHome,

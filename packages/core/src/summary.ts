@@ -36,7 +36,7 @@ const NAMES: Record<string, string> = {
   antigravity: "Antigravity",
   kiro: "Kiro",
   pi: "Pi",
-  windsurf: "Windsurf",
+  windsurf: "Windsurf (legacy Cascade)",
 };
 
 /** A harness's name as people write it. */

@@ -78,7 +78,7 @@ const HARNESS: Record<string, string> = {
   antigravity: "Antigravity",
   kiro: "Kiro",
   pi: "Pi",
-  windsurf: "Windsurf",
+  windsurf: "Windsurf (legacy Cascade)",
 };
 export const harnessName = (h: string) => HARNESS[h] ?? h;
 

@@ -21,7 +21,7 @@ It then lists what to cut or fix, with the exact change for each. It never edits
 | MCP servers       | Tokens of their tool list, and how often a session called them                                   |
 | Subagents         | Tokens of their listing entry, and how often they ran                                            |
 
-It reads Claude Code, Codex, Grok, Pi, OpenCode, Cursor, Gemini, Kiro and Windsurf. Each harness writes different transcripts, so each report says what it could see for each harness. See [Read the report](/docs/guide/reading).
+It reads Claude Code, Codex, Grok, Pi, OpenCode, Cursor, Gemini, Kiro and legacy Windsurf/Cascade. Each report says what it could see for each harness. The Windsurf sheet is inventory-only: it covers legacy global configuration, including Cascade workflows, not the native configuration of Devin Local. See [Read the report](/docs/guide/reading).
 
 ## Start
 
