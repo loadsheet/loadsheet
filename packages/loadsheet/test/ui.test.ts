@@ -20,6 +20,7 @@ import { fileURLToPath } from "node:url";
 import { parseReport, type Report } from "@loadsheet/schema";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import pkg from "../package.json" with { type: "json" };
+import { MAX_FILES, readSkillFolder } from "../src/skill-files.ts";
 import { injectReport, MARKER, writeBuild } from "../src/ui.ts";
 
 // Runs the built CLI, so `pnpm build` comes first. The web UI is a stub with one module script and
@@ -46,11 +47,14 @@ const snapshot = (dir: string) =>
 
 let root: string;
 let env: Record<string, string>;
-const run = (args: string[], options: { cwd?: string; web?: string; timeout?: number } = {}) =>
+const run = (
+  args: string[],
+  options: { cwd?: string; web?: string; timeout?: number; home?: string } = {},
+) =>
   spawnSync(process.execPath, [cli, ...args], {
     encoding: "utf8",
     cwd: options.cwd ?? root,
-    env: { ...env, LOADSHEET_WEB_DIR: options.web ?? stub },
+    env: { ...env, LOADSHEET_WEB_DIR: options.web ?? stub, HOME: options.home ?? env.HOME! },
     timeout: options.timeout,
   });
 
@@ -371,29 +375,43 @@ describe("loadsheet build", () => {
 });
 
 /** A raw GET, so a path such as `/../x` reaches the server as written. */
-const get = (port: number, path: string, host = `127.0.0.1:${port}`) =>
+const get = (
+  port: number,
+  path: string,
+  host = `127.0.0.1:${port}`,
+  headers: Record<string, string> = {},
+) =>
   new Promise<{ status: number; type: string; body: string }>((done, failed) => {
-    const req = request({ host: "127.0.0.1", port, path, headers: { host } }, (response) => {
-      let body = "";
-      response.setEncoding("utf8");
-      response.on("data", (chunk: string) => (body += chunk));
-      response.on("end", () =>
-        done({
-          status: response.statusCode ?? 0,
-          type: response.headers["content-type"] ?? "",
-          body,
-        }),
-      );
-    });
+    const req = request(
+      { host: "127.0.0.1", port, path, headers: { ...headers, host } },
+      (response) => {
+        let body = "";
+        response.setEncoding("utf8");
+        response.on("data", (chunk: string) => (body += chunk));
+        response.on("end", () =>
+          done({
+            status: response.statusCode ?? 0,
+            type: response.headers["content-type"] ?? "",
+            body,
+          }),
+        );
+      },
+    );
     req.on("error", failed);
     req.end();
   });
 
 /** Starts `loadsheet --ui` and resolves with its port once it prints the URL. */
-const startUi = (args: string[], cwd: string, word = "--ui") => {
+const startUi = (
+  args: string[],
+  cwd: string,
+  word = "--ui",
+  home = env.HOME!,
+  extra: Record<string, string> = {},
+) => {
   const child = spawn(process.execPath, [cli, word, ...args], {
     cwd,
-    env: { ...env, LOADSHEET_WEB_DIR: stub },
+    env: { ...env, LOADSHEET_WEB_DIR: stub, HOME: home, ...extra },
   });
   let out = "";
   const port = new Promise<number>((done, failed) => {
@@ -459,6 +477,179 @@ describe("loadsheet --ui", () => {
     expect(readdirSync(cwd)).toEqual([]);
   });
 
+  it("sends a skill's files from disk to its own page only, and no other output carries them", async () => {
+    const home = join(root, "skill-home");
+    const skill = join(home, ".claude", "skills", "brew-kit");
+    mkdirSync(join(skill, "references"), { recursive: true });
+    mkdirSync(join(skill, "node_modules", "x"), { recursive: true });
+    const body = "Steep the leaves for four minutes.";
+    writeFileSync(
+      join(skill, "SKILL.md"),
+      "---\nname: brew-kit\ndescription: Use when tea comes up.\n---\n\nSee [steeping](references/steep.md).\n",
+    );
+    writeFileSync(join(skill, "references", "steep.md"), `${body}\n`);
+    writeFileSync(join(skill, "logo.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 0]));
+    writeFileSync(join(skill, "big.txt"), "x".repeat(300 * 1024));
+    writeFileSync(join(skill, ".env"), "TOKEN=1\n");
+    writeFileSync(join(skill, "node_modules", "x", "index.js"), "1\n");
+    writeFileSync(join(home, "outside.md"), "outside\n");
+    symlinkSync(join(home, "outside.md"), join(skill, "out.md"));
+
+    const cwd = mkdtempSync(join(root, "files-"));
+    const { child, port: started, exited } = startUi([], cwd, "--ui", home);
+    const port = await started;
+    // First every skill's SKILL.md, for search; a folder's other files only when its row opens.
+    const index = await get(port, "/skill-files.json");
+    expect(index).toMatchObject({ status: 200, type: "application/json; charset=utf-8" });
+    const mains = JSON.parse(index.body) as Record<string, string>;
+    const at = Object.keys(mains).find((path) => path.endsWith("/brew-kit"))!;
+    expect(mains[at]).toContain("See [steeping]");
+    expect(index.body).not.toContain(body);
+    const sent = await get(port, `/skill-files.json?path=${encodeURIComponent(at)}`);
+    expect(sent).toMatchObject({ status: 200, type: "application/json; charset=utf-8" });
+    type Sent = { path: string; size: number; text?: string; binary?: true };
+    const folder = JSON.parse(sent.body) as { files: Sent[]; more: number };
+    // Only a path the Report lists as a skill is read.
+    for (const path of [join(home, "outside.md"), `${at}/references`, "~/.claude"])
+      expect(
+        await get(port, `/skill-files.json?path=${encodeURIComponent(path)}`),
+        path,
+      ).toMatchObject({ status: 404 });
+    // Hidden names, node_modules and a link out of the folder stay out.
+    expect(folder.files.map((f) => f.path)).toEqual([
+      "SKILL.md",
+      "big.txt",
+      "logo.png",
+      "references/steep.md",
+    ]);
+    const by = new Map(folder.files.map((f) => [f.path, f]));
+    expect(by.get("references/steep.md")?.text).toBe(`${body}\n`);
+    expect(by.get("logo.png")).toEqual({ path: "logo.png", size: 8, binary: true });
+    expect(by.get("big.txt")).toEqual({ path: "big.txt", size: 300 * 1024 });
+    expect(folder.more).toBe(0);
+    // The page the server sends carries no file, and a page on another site can't read them.
+    expect((await get(port, "/")).body).not.toContain(body);
+    for (const site of ["same-origin", "none"])
+      expect(
+        (await get(port, "/skill-files.json", undefined, { "sec-fetch-site": site })).status,
+      ).toBe(200);
+    for (const site of ["cross-site", "same-site"])
+      expect(
+        await get(port, "/skill-files.json", undefined, { "sec-fetch-site": site }),
+        site,
+      ).toMatchObject({ status: 403, body: "Forbidden\n" });
+    child.kill("SIGINT");
+    expect(await exited).toBe(0);
+
+    const printed = run(["--json"], { cwd, home });
+    expect(printed.status).toBe(0);
+    expect(printed.stdout).toContain("brew-kit");
+    expect(printed.stdout).not.toContain(body);
+    const out = join(root, "files-site");
+    expect(run(["build", "--out", out], { cwd, home }).status).toBe(0);
+    expect(readdirSync(out)).not.toContain("skill-files.json");
+    expect(snapshot(out).join("\n")).not.toContain(body);
+    if (existsSync(join(root, "cache")))
+      expect(snapshot(join(root, "cache")).join("\n")).not.toContain(body);
+  });
+
+  it("with --fleet reads only the skills this machine's scan finds, not a path only another machine lists", async () => {
+    const home = join(root, "fleet-home");
+    const box = join(root, "fleet-box");
+    const secret = "LOCAL-ONLY-SECRET";
+    const skill = (at: string, name: string) => {
+      mkdirSync(at, { recursive: true });
+      writeFileSync(
+        join(at, "SKILL.md"),
+        `---\nname: ${name}\ndescription: Use when ${name} comes up.\n---\n\n${name} body.\n`,
+      );
+    };
+    skill(join(home, ".claude", "skills", "desk-kit"), "desk-kit");
+    skill(join(box, ".claude", "skills", "box-kit"), "box-kit");
+    // Here, at the paths the other machine sends as its skills, are a folder and a file no harness
+    // of this machine reads as a skill.
+    skill(join(home, "private"), "private");
+    writeFileSync(join(home, "private", "key.txt"), `${secret}\n`);
+    writeFileSync(join(home, "notes.md"), `${secret}\n`);
+
+    // A fake ssh that runs the command as host `box`, whose loadsheet sends its Scan with its skill
+    // moved to `~/private` and a flat one at `~/notes.md`.
+    const bin = join(root, "fleet-bin");
+    mkdirSync(bin);
+    writeFileSync(
+      join(bin, "ssh"),
+      `#!${process.execPath}
+import { spawnSync } from "node:child_process";
+const args = process.argv.slice(2);
+while (args[0] === "-o") args.splice(0, 2);
+if (args[0] === "--") args.shift();
+const [host, command] = args;
+if (host !== "box") process.exit(255);
+const run = spawnSync("sh", ["-c", command.replaceAll(/fleetrc-run-\\w+/g, "fleetrc-run-elsewhere")], {
+  stdio: "inherit",
+  env: { ...process.env, HOME: ${JSON.stringify(box)}, XDG_CACHE_HOME: ${JSON.stringify(join(box, ".cache"))} },
+});
+process.exit(run.status ?? 1);
+`,
+      { mode: 0o755 },
+    );
+    const remote = join(root, "fleet-remote.mjs");
+    writeFileSync(
+      remote,
+      `import { spawnSync } from "node:child_process";
+const run = spawnSync(process.execPath, [${JSON.stringify(cli)}, ...process.argv.slice(2)], { encoding: "utf8" });
+const scan = JSON.parse(run.stdout);
+const item = scan.items.find((item) => item.id === "skill:box-kit");
+item.path = "~/private";
+scan.items.push({ ...item, id: "skill:box-notes", ref: { kind: "skill", name: "box-notes" }, path: "~/notes.md" });
+process.stdout.write(JSON.stringify(scan));
+`,
+    );
+    const config = join(root, "fleet-config");
+    const manifest = join(root, "fleet-manifest", ".fleetrc", "manifest.json");
+    mkdirSync(join(root, "fleet-manifest", ".fleetrc"), { recursive: true });
+    writeFileSync(
+      manifest,
+      JSON.stringify({ agents: ["claude-code"], sources: [], fleet: ["box"] }),
+    );
+    mkdirSync(join(config, "fleetrc"), { recursive: true });
+    writeFileSync(join(config, "fleetrc", "config.json"), JSON.stringify({ manifest }));
+
+    const cwd = mkdtempSync(join(root, "fleet-cwd-"));
+    const {
+      child,
+      port: started,
+      exited,
+    } = startUi(["--fleet"], cwd, "--ui", home, {
+      PATH: `${bin}:${env.PATH}`,
+      XDG_CONFIG_HOME: config,
+      LOADSHEET_FLEET_COMMAND: `${process.execPath} ${remote}`,
+    });
+    const port = await started;
+    const report = reportIn((await get(port, "/")).body).report;
+    expect(report.mode).toBe("fleet");
+    const paths = report.sheet.flatMap((sheet) => sheet.lines.map((line) => line.path));
+    expect(paths).toEqual(expect.arrayContaining(["~/private", "~/notes.md"]));
+
+    const index = await get(port, "/skill-files.json");
+    const mains = JSON.parse(index.body) as Record<string, string>;
+    expect(Object.keys(mains)).toEqual(["~/.claude/skills/desk-kit"]);
+    expect(index.body).not.toContain("private body");
+    for (const at of ["~/private", "~/notes.md"])
+      expect(await get(port, `/skill-files.json?path=${encodeURIComponent(at)}`), at).toMatchObject(
+        { status: 404 },
+      );
+    const desk = await get(
+      port,
+      `/skill-files.json?path=${encodeURIComponent("~/.claude/skills/desk-kit")}`,
+    );
+    expect(desk.status).toBe(200);
+    expect(desk.body).toContain("desk-kit body.");
+    expect(desk.body).not.toContain(secret);
+    child.kill("SIGINT");
+    expect(await exited).toBe(0);
+  });
+
   it("wrapped serves the same page and prints its #/wrapped address", async () => {
     const { child, port, exited, output } = startUi([join(root, "pack")], root, "wrapped");
     const bound = await port;
@@ -479,5 +670,50 @@ describe("loadsheet --ui", () => {
     expect(await port).toBe(free);
     child.kill("SIGINT");
     expect(await exited).toBe(0);
+  });
+});
+
+describe("a skill's folder", () => {
+  /** A Report that lists one skill at `~/kit`, and this machine's scan that found a folder there. */
+  const kit = (dir: string) => ({
+    report: {
+      mode: "local",
+      sheet: [{ lines: [{ ref: { kind: "skill", name: "kit" }, scope: "user", path: "~/kit" }] }],
+    } as unknown as Report,
+    local: new Map([["~/kit", { path: dir, folder: true }]]),
+  });
+
+  it("walks each real folder once, so a link back to a real ancestor ends", () => {
+    const dir = mkdtempSync(join(root, "loop-"));
+    mkdirSync(join(dir, "b"));
+    writeFileSync(join(dir, "SKILL.md"), "kit\n");
+    writeFileSync(join(dir, "b", "x.md"), "x\n");
+    // `c` leads to `b`, and from inside it each link leads back up: shown under `c`, `b` is not
+    // the folder that holds them, which a check on the shown path misses.
+    symlinkSync(join(dir, "b"), join(dir, "c"));
+    for (const name of ["self", "self2"]) symlinkSync(join(dir, "b"), join(dir, "b", name));
+    symlinkSync(dir, join(dir, "b", "up"));
+    const { report, local } = kit(dir);
+    expect(readSkillFolder(report, local, "~/kit")).toEqual({
+      files: [
+        { path: "SKILL.md", size: 4, text: "kit\n" },
+        { path: "b/x.md", size: 2, text: "x\n" },
+      ],
+      more: 0,
+    });
+  });
+
+  it("stops at MAX_FILES and walks no folder past it", () => {
+    const dir = mkdtempSync(join(root, "many-"));
+    const name = (n: number) => `f${String(n).padStart(4, "0")}.md`;
+    for (let n = 0; n < MAX_FILES + 10; n += 1) writeFileSync(join(dir, name(n)), "");
+    // After the cap in path order: a folder whose files are never counted.
+    mkdirSync(join(dir, "zz"));
+    for (let n = 0; n < 50; n += 1) writeFileSync(join(dir, "zz", name(n)), "");
+    const { report, local } = kit(dir);
+    const folder = readSkillFolder(report, local, "~/kit")!;
+    expect(folder.files).toHaveLength(MAX_FILES);
+    expect(folder.files.at(-1)!.path).toBe(name(MAX_FILES - 1));
+    expect(folder.more).toBe(10);
   });
 });

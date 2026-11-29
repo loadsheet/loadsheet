@@ -13,6 +13,7 @@ import { heatOf, niceAxis } from "../src/lib/table";
 import { usageDaily, usageRows } from "../src/lib/usage";
 import {
   Fixes,
+  MySkills,
   Report,
   ReportShell,
   Usage as UsageView,
@@ -34,6 +35,7 @@ async function render(url: string, report: ReportData = exampleReport, shared = 
           { path: "", name: "report", component: Report },
           { path: "fixes", name: "fixes", component: Fixes },
           { path: "usage", name: "usage", component: UsageView },
+          { path: "skills", name: "my-skills", component: MySkills },
         ],
       },
     ],

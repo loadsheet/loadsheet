@@ -2,7 +2,7 @@
 
 The web UI shows what an agent loads before you type, against its context window. Every block is sized by its tokens and coloured by its kind. Everything else (type, chrome, copy) stays quiet so the map carries the page.
 
-Its views, components and styles live in `@loadsheet/ui` (`packages/ui`); the paths below are under `packages/ui/src`. Two apps mount them. `apps/site` is loadsheet.dev, a Nuxt app on ViteHub that registers the views under its own path routes. `apps/page` is the single HTML file the CLI writes: `src/main.ts` reads an inlined report, installs `createLoadsheet()` (`lib/state.ts`, where the report on screen lives, given to views through provide/inject) and mounts the hash router in `src/routes.ts`. Views link by route name (`home`, `report`, `fixes`, `pack`, and on the site `mcp`, `skills`, `skill-pack`, `skill-compare`), so a Nuxt app can mount them under its own routes.
+Its views, components and styles live in `@loadsheet/ui` (`packages/ui`); the paths below are under `packages/ui/src`. Two apps mount them. `apps/site` is loadsheet.dev, a Nuxt app on ViteHub that registers the views under its own path routes. `apps/page` is the single HTML file the CLI writes: `src/main.ts` reads an inlined report, installs `createLoadsheet()` (`lib/state.ts`, where the report on screen lives, given to views through provide/inject) and mounts the hash router in `src/routes.ts`. Views link by route name (`home`, `report`, `fixes`, `usage`, `my-skills`, `pack`, and on the site `mcp`, `skills`, `skill-pack`, `skill-compare`), so a Nuxt app can mount them under its own routes.
 
 ## Tokens
 
@@ -89,12 +89,25 @@ The URL form sits at 820px, with three servers to try. The answer uses the page'
 
 ## The skill pack reviews (`views/Skills.vue`, `SkillPack.vue`, `SkillCompare.vue`)
 
-loadsheet.dev reviews a few public skill packs at `/skills`: a sortable table, one page per pack, and a comparison per job. `apps/site/scripts/skill-packs.ts` measures each pack at a pinned commit into `apps/site/app/skills/packs.json` and one file list per pack; the review text is `copy.json`. Only file lists are committed: the pack page's file tree (the kit's `Tree`, `components/SkillFiles.vue`) fetches a file's text from raw.githubusercontent.com at that commit when it opens.
+loadsheet.dev reviews a few public skill packs at `/skills`: a sortable table, one page per pack, and a comparison per job. `apps/site/scripts/skill-packs.ts` measures each pack at a pinned commit into `apps/site/app/skills/packs.json` and one file list per pack; the review text is `copy.json`. Only file lists are committed: the pack page's file tree (the kit's `Tree`, `components/SkillFiles.vue`, given `packSource()` from `lib/skills.ts`) fetches a file's text from raw.githubusercontent.com at that commit when it opens.
 
 - Every bar and share is drawn against the setup budget, `setupBudget()` in `@loadsheet/core`: 5% of the window, 10,000 tokens of 200k, with 10% as too heavy. Never draw against the largest pack.
 - Those bars estimate the full Claude Code skill listing, not the installed pack's runtime cost. The `SKILL.md` body metric excludes front matter and supporting files.
 - `components/SkillBlocks.vue` puts one block per listed skill on a track that is the whole budget, so the empty part is what's left.
 - Their styles are in `styles/skills.css`, every class `sk-`.
+
+## The Skills page (`views/MySkills.vue`)
+
+`/report/skills` lists every installed skill of the current harness so the user can read each one. It is the skill pack table on loadsheet.dev, over the user's own skills: the same markup and `skills.css` classes, and the same file browser.
+
+- One `.sk-t` table: Skill | Source | Uses | Last used | Tokens every session | Tokens when it runs. Source, Last used and Tokens when it runs hide at 860px and under. No KPI strip: the headline says how many skills there are and, when the harness reports calls, how many went unused in the report's window.
+- "Never used" needs the harness's coverage to grade both `modelUse` and `userUse` above none; without it, Uses shows "–", the headline counts no unused skills and the use filter is hidden. A skill used in no session it loaded in shows `.chip.no` "never".
+- A skill with 0 tokens every session gets `.chip` "slash-only", as on the pack pages.
+- Search ranks a name over a description over SKILL.md text. A hit in a description is set in `--foreground` at weight 500, with no fill and no accent colour.
+- Source and use filters are `fchip`s in `.sk-tools`. Sorting is the column headers (`.sk-sort`, `aria-sort`) only. Rows past the first 40 sit behind a full-width "Show more" row.
+- A row opens in place to `components/SkillFiles.vue`, the pack page's file browser, given `folderSource()` from `lib/folders.ts`: the kit's `Tree` of the folder beside the picked file as raw text, front matter in `.sk-fm`. In the row it has no border of its own and is at most 640px tall.
+- The files come only from `loadsheet --ui` (`skill-files.json`); a built or shared page lists the skills and says to run it. A folder that fails to load says so until its row is opened again.
+- Its few rules of its own are in `styles/skills.css`, every class `sk-`.
 
 ## The treemap (`components/Treemap.vue`)
 

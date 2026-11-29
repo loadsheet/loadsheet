@@ -439,3 +439,49 @@
 :where(.loadsheet) .sk-table-wrap {
   overflow-x: auto;
 }
+
+/* the local Skills page (views/MySkills.vue): the index table over the user's skills, rows opening to the file browser */
+:where(.loadsheet) .sk-tools-l {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+:where(.loadsheet) .sk-nm > button {
+  font-weight: 500;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+:where(.loadsheet) .sk-nm > .chip {
+  margin-left: 8px;
+}
+:where(.loadsheet) .sk-mine tbody tr:not(.sk-open, .sk-more) {
+  cursor: pointer;
+}
+:where(.loadsheet) .sk-hit {
+  color: var(--foreground);
+  font-weight: 500;
+}
+:where(.loadsheet) .sk-t .sk-open > td,
+:where(.loadsheet) .sk-t .sk-more > td {
+  padding: 0;
+}
+:where(.loadsheet) .sk-open .sk-fb {
+  height: min(640px, 80vh);
+  border: 0;
+  border-radius: 0;
+}
+@media (hover: hover) and (pointer: fine) {
+  :where(.loadsheet) .sk-t tbody tr:is(.sk-open, .sk-more):hover {
+    background: none;
+  }
+}
+@media (max-width: 860px) {
+  :where(.loadsheet) .sk-wide {
+    display: none;
+  }
+}
+@media (max-width: 760px) {
+  :where(.loadsheet) .sk-open .sk-fb {
+    grid-template-rows: 200px minmax(0, 1fr);
+    height: min(640px, 85vh);
+  }
+}

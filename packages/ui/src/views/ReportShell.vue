@@ -20,22 +20,38 @@ import { copied, copy } from "../lib/ui";
 
 const h = useHarness();
 const route = useRoute();
-// The switch changes Setup and its fixes; the usage page counts every harness at once.
+// The switch changes Setup, its fixes and Skills; the usage page counts every harness at once.
 const shown = computed(() =>
-  route.name !== "report" && route.name !== "fixes"
+  route.name !== "report" && route.name !== "fixes" && route.name !== "my-skills"
     ? []
     : h.all.value.filter((x) => x.hasReport || x.id === h.current.value),
 );
 const pickReport = usePickReport();
 
 const { report, shared, isExample, linkError, shareBase, shareForm } = useLoadsheet();
-/** The report's pages. Setup is the report and its fixes; Usage is there only when the report holds usage. */
+/** Whether any harness lists an installed skill, which the Skills page needs. */
+const hasSkills = computed(() =>
+  report.value.sheet.some((sheet) =>
+    sheet.lines.some((l) => l.ref.kind === "skill" && l.scope),
+  ),
+);
+/**
+  The report's pages. Setup is the report and its fixes; Usage is there only when the report holds usage, Skills
+  only when it lists installed skills.
+*/
 const pages = computed(() => {
   const keep = { query: { h: route.query.h, r: route.query.r }, hash: route.hash };
   return [
-    { label: "Setup", to: { name: "report", ...keep }, on: route.name !== "usage" },
+    {
+      label: "Setup",
+      to: { name: "report", ...keep },
+      on: route.name !== "usage" && route.name !== "my-skills",
+    },
     ...(report.value.usage
       ? [{ label: "Usage", to: { name: "usage", ...keep }, on: route.name === "usage" }]
+      : []),
+    ...(hasSkills.value
+      ? [{ label: "Skills", to: { name: "my-skills", ...keep }, on: route.name === "my-skills" }]
       : []),
   ];
 });
