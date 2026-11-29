@@ -1,10 +1,15 @@
 import { usageTotals } from "@loadsheet/core";
-import { shareableReport, type Report as ReportData, type Usage } from "@loadsheet/schema";
+import {
+  shareableReport,
+  type Report as ReportData,
+  type Usage,
+  type UsagePullCell,
+} from "@loadsheet/schema";
 import { createSSRApp, h } from "vue";
 import { RouterView, createMemoryHistory, createRouter } from "vue-router";
 import { renderToString } from "vue/server-renderer";
 import { describe, expect, it } from "vite-plus/test";
-import { heatOf } from "../src/lib/table";
+import { heatOf, niceAxis } from "../src/lib/table";
 import { usageDaily, usageRows } from "../src/lib/usage";
 import {
   Fixes,
@@ -55,6 +60,46 @@ const cells = (html: string, name: string) => {
     match[1]!.replace(/<[^>]+>/g, "").trim(),
   );
 };
+/** One day's pull requests for one model, every counter 0 but `counts`. */
+const pullCell = (
+  model: string,
+  counts: Partial<UsagePullCell>,
+  day = "2026-11-20",
+): UsagePullCell => ({
+  day,
+  harness: "claude-code",
+  via: "t3-code",
+  project: "acme/app",
+  model,
+  pulls: 0,
+  merged: 0,
+  closed: 0,
+  open: 0,
+  stale: 0,
+  mergeSeconds: 0,
+  mergedIn1h: 0,
+  mergedIn1d: 0,
+  checked: 0,
+  checkedMerged: 0,
+  commits: 0,
+  commitsAfterOpen: 0,
+  oneShot: 0,
+  ...counts,
+});
+/** The example report with its pull requests replaced, and its sessions and tokens when given. */
+const withPulls = (pulls: UsagePullCell[], usage: Partial<Usage> = {}): ReportData => ({
+  ...exampleReport,
+  usage: { ...exampleReport.usage!, ...usage, pulls },
+});
+/** The heat cells of the pull request row named `name`, as their class lists. */
+const heats = (html: string, name: string) =>
+  [
+    ...(html
+      .split("<tr")
+      .find((each) => each.includes(`<span class="nm">${name}</span>`))
+      ?.matchAll(/class="(r num heat[^"]*)"/g) ?? []),
+  ].map((match) => match[1]);
+
 const labels = (rows: ReturnType<typeof usageRows>) =>
   rows.map((row) => (row.t === "more" ? `+${row.n}` : row.label));
 
@@ -157,17 +202,85 @@ describe("the usage page", () => {
     // 92 opened, 70 merged.
     expect(html).toContain("92 pull requests, 76% merged");
     expect(html).toContain("What do the columns count?");
-    // The scatter places Opus (46) and Codex (34); Sonnet has 12, under 30, and is left out.
-    const scatter = html.match(/<figure class="psc"[^>]*aria-label="([^"]*)"/)?.[1] ?? "";
-    expect(scatter).toContain("claude-opus-4-5, 63% one-shot, 0.9 follow-ups");
-    expect(scatter).toContain("gpt-5.1-codex, 41% one-shot, 1.7 follow-ups");
-    expect(scatter).not.toContain("claude-sonnet-4-5");
-    // Sonnet keeps its counts and only its rates go untinted; against all models' 74%, Opus merges 82% in a day and Codex 55%.
+    // Only Opus has 30 one-shot samples (38 checked and merged; Codex has 22), and one model is no scatter.
+    expect(html).not.toContain('class="psc"');
+    // Sonnet keeps its counts and only its rates go untinted; against all models' 74%, Opus merges 82% in a day.
     expect(cells(html, "claude-sonnet-4-5")[0]).toBe("claude-sonnet-4-5");
-    expect(html).toMatch(/<tr><td><span class="nm">claude-sonnet-4-5.*?class="r num heat low"/);
+    expect(heats(html, "claude-sonnet-4-5")).toEqual(Array(4).fill("r num heat low"));
     expect(html).toMatch(/class="r num heat up"[^>]*>\s*82%<span class="dl">\+8 pt/);
-    expect(html).toMatch(/class="r num heat dn"[^>]*>\s*55%<span class="dl">−19 pt/);
+    // Codex's 34 opened read follow-ups; its 22 merged are too few for the other three rates.
+    expect(heats(html, "gpt-5.1-codex")).toEqual([
+      "r num heat low",
+      "r num heat low",
+      "r num heat dn",
+      "r num heat low",
+    ]);
     expect(html).toMatch(/<tr class="all"><td><span class="nm">All models/);
+  });
+
+  it("reads each pull request rate from its own count, and places a model only when both of its rates have enough", async () => {
+    const enough = { pulls: 40, merged: 32, mergedIn1d: 20, checked: 40, checkedMerged: 32 };
+    const html = await render(
+      "/report/usage?tab=pulls",
+      withPulls([
+        // 50 opened, all asked about, one merged: its one-shot of 100% rests on one pull request.
+        pullCell("solo", {
+          pulls: 50,
+          merged: 1,
+          open: 49,
+          checked: 50,
+          checkedMerged: 1,
+          oneShot: 1,
+        }),
+        pullCell("steady", { ...enough, commitsAfterOpen: 20, oneShot: 16 }),
+        pullCell("busy", { ...enough, commitsAfterOpen: 60, oneShot: 8 }),
+      ]),
+    );
+    // In a day, to merge and one-shot are muted; follow-ups, from 50 asked about, keep their tint.
+    expect(heats(html, "solo")).toEqual([
+      "r num heat low",
+      "r num heat low",
+      "r num heat up",
+      "r num heat low",
+    ]);
+    expect(cells(html, "solo")[1]).toBe("50");
+    const scatter = html.match(/<figure class="psc"[^>]*aria-label="([^"]*)"/)?.[1] ?? "";
+    expect(scatter).toContain("steady, 50% one-shot, 0.5 follow-ups");
+    expect(scatter).toContain("busy, 25% one-shot, 1.5 follow-ups");
+    expect(scatter).not.toContain("solo");
+  });
+
+  it("dates the pull requests by the days they were opened, not the days the sessions ran", async () => {
+    const html = await render(
+      "/report/usage?tab=pulls",
+      withPulls([
+        pullCell("m", { pulls: 2, merged: 1 }, "2026-10-01"),
+        pullCell("m", { pulls: 1 }, "2026-10-03"),
+      ]),
+    );
+    expect(html).toContain("By the model of the agent that opened them, 2026-10-01 to 2026-10-03,");
+    const projects = await render("/report/usage");
+    expect(projects).toContain("By org and project, 2026-11-20 to 2026-11-22,");
+  });
+
+  it("shows only the pull requests when the report holds no session or token from the days they were opened", async () => {
+    const html = (
+      await render(
+        "/report/usage",
+        withPulls([pullCell("m", { pulls: 3, merged: 2 }, "2026-11-25")], {
+          sessions: [],
+          tokens: [],
+          threads: [],
+        }),
+      )
+    ).replace(/<!--.*?-->/g, "");
+    expect(html).toContain("3 pull requests, 67% merged");
+    expect(html).toContain("By the model of the agent that opened them, on 2026-11-25,");
+    expect(html).toContain('class="ctable pt"');
+    expect(html).not.toContain('class="ctable ut"');
+    expect(html).not.toContain('role="tablist"');
+    expect(html).not.toContain("undefined");
+    expect(html).not.toContain("Nothing to count yet");
   });
 
   it("tells a shared report that usage stays on the user's machines", async () => {
@@ -317,6 +430,19 @@ describe("the usage table's cells", () => {
     expect(all.reduce((a, b) => a + b, 0)).toBe(usageTotals(exampleReport.usage).all.tokens);
     expect(daily.get("org:acme")!.reduce((a, b) => a + b, 0)).toBeGreaterThan(0);
     expect(daily.get("org:acme:acme/web")).toBeDefined();
+  });
+
+  it("step a chart axis by 1, 2 or 5 × 10ⁿ, so its labels stay few however far it runs", () => {
+    expect(niceAxis(1.035)).toEqual({ end: 1.5, ticks: [0, 0.5, 1, 1.5] });
+    expect(niceAxis(0.5)).toEqual({ end: 0.5, ticks: [0, 0.1, 0.2, 0.3, 0.4, 0.5] });
+    // An average of 39 follow-ups, with room: six labels, not 46.
+    expect(niceAxis(39 * 1.15)).toEqual({ end: 50, ticks: [0, 10, 20, 30, 40, 50] });
+    for (const max of [0.7, 3.4, 12, 87, 260, 4100]) {
+      const { end, ticks } = niceAxis(max);
+      expect(end).toBeGreaterThanOrEqual(max);
+      expect(ticks.length).toBeGreaterThanOrEqual(3);
+      expect(ticks.length).toBeLessThanOrEqual(6);
+    }
   });
 
   it("tint a rate by its distance from the All row, in the direction that is better", () => {

@@ -10,11 +10,13 @@ import {
 } from "@loadsheet/schema";
 import { describe, expect, it } from "vite-plus/test";
 import {
+  pullRange,
   pullTotals,
   renderUsage,
   sumUsage,
   threadTotals,
   unreadUsageStores,
+  usageRange,
   usageTotals,
 } from "../src/index.ts";
 
@@ -145,6 +147,30 @@ describe("pull requests", () => {
     expect(block).toContain(
       "2 open PRs not seen in a week; run `loadsheet usage --github` to check.",
     );
+    for (const line of text.split("\n")) expect(line.length).toBeLessThanOrEqual(80);
+  });
+
+  it("are dated by the days they were opened, apart from the sessions' days", () => {
+    const later = { ...usage, pulls: usage.pulls.map((cell) => ({ ...cell, day: "2026-12-02" })) };
+    expect(usageRange(later)).toBe("on 2026-11-20");
+    expect(pullRange(later)).toBe("on 2026-12-02");
+    expect(pullRange(usage)).toBe("2026-11-20 to 2026-11-21");
+    expect(pullRange({ sessions: [], tokens: [], pulls: [pulls("m", {})] })).toBeUndefined();
+  });
+
+  it("still list when no session or token falls in the days they were opened", () => {
+    const text = renderUsage(
+      withUsage({
+        sessions: [],
+        tokens: [],
+        pulls: usage.pulls.map((c) => ({ ...c, day: "2026-12-02" })),
+      }),
+    );
+    expect(text).toContain("Pull requests agents opened, on 2026-12-02,");
+    expect(text).toMatch(/^  claude-x +12 +10 /mu);
+    expect(text).not.toContain("nothing to count");
+    expect(text).not.toContain("Totals");
+    expect(text).not.toContain("undefined");
     for (const line of text.split("\n")) expect(line.length).toBeLessThanOrEqual(80);
   });
 

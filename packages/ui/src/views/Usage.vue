@@ -2,6 +2,7 @@
 import {
   NO_REPOSITORY,
   REPORT_THREADS,
+  pullRange,
   pullTotals,
   threadName,
   threadTotals,
@@ -37,8 +38,9 @@ import { SPARK_DAYS, usageDaily, usageRows } from "../lib/usage";
   Usage over the days the report holds, as `loadsheet usage` counts it, one question per tab: Projects (sessions,
   compactions and tokens by org, opening onto each project, every harness summed last), Threads (the heaviest
   threads by title), Skill calls (the sunburst, the skills it holds, and which projects call each skill) and Pull
-  requests (what each model's pull requests became). `?tab=` holds the tab; a tab shows only when it has rows. A
-  shared report carries no usage.
+  requests (what each model's pull requests became). `?tab=` holds the tab; a tab shows only when it has rows, so a
+  report holding only pull requests (opened inside `--days` from threads whose usage fell before it) shows only
+  theirs. A shared report carries no usage.
 */
 const { report, shared } = useLoadsheet();
 const route = useRoute();
@@ -54,9 +56,9 @@ const pulls = computed(() => pullTotals(report.value.usage));
 
 const tabs = computed(() =>
   [
-    { id: "projects", label: "Projects", has: true },
-    { id: "threads", label: "Threads", has: threads.value.length > 0 },
-    { id: "skills", label: "Skill calls", has: skillCalls.value > 0 },
+    { id: "projects", label: "Projects", has: counted.value },
+    { id: "threads", label: "Threads", has: counted.value && threads.value.length > 0 },
+    { id: "skills", label: "Skill calls", has: counted.value && skillCalls.value > 0 },
     { id: "pulls", label: "Pull requests", has: !!pulls.value },
   ].filter((t) => t.has),
 );
@@ -66,13 +68,17 @@ const tabsRoot = computed(() =>
   multi.value ? { value: tab.value, "onUpdate:value": (id: string) => (tab.value = id) } : {},
 );
 const tab = computed({
-  get: () => tabs.value.find((t) => t.id === route.query.tab)?.id ?? tabs.value[0]!.id,
+  get: () => tabs.value.find((t) => t.id === route.query.tab)?.id ?? tabs.value[0]?.id,
   set: (id: string) =>
     void router.replace({
-      query: { ...route.query, tab: id === tabs.value[0]!.id ? undefined : id },
+      query: { ...route.query, tab: id === tabs.value[0]?.id ? undefined : id },
       hash: route.hash,
     }),
 });
+/** A tab's panel: a tabpanel among several, else a plain block for the one tab there is. */
+const panel = computed(() => (multi.value ? TabsPanel : "div"));
+const panelOf = (id: string) => (multi.value ? { value: id } : {});
+const has = (id: string) => tabs.value.some((t) => t.id === id);
 
 const where = computed(() => {
   const r = report.value;
@@ -98,9 +104,10 @@ const head = computed(() => {
     };
   if (tab.value === "pulls" && pulls.value) {
     const all = pulls.value.all;
+    // The days they were opened on, which needn't be the days the sessions ran.
     return {
       title: `${plural(all.pulls, "pull request")}, ${percentOf(all.merged, all.pulls)}% merged`,
-      sub: `By the model of the agent that opened them, ${range}.`,
+      sub: `By the model of the agent that opened them, ${pullRange(report.value.usage)}, ${where.value}.`,
     };
   }
   return {
@@ -186,6 +193,15 @@ const pullRates = (row: PullRow) => ({
 });
 type Rate = keyof ReturnType<typeof pullRates>;
 type PullCol = "pulls" | "merged" | Rate;
+/** What each rate is read from: merged pull requests for speed, the ones GitHub was asked about for rework. */
+const RATE_OF: Record<Rate, (row: PullRow) => number> = {
+  inDay: (row) => row.merged,
+  toMerge: (row) => row.merged,
+  followUps: (row) => row.checked,
+  oneShot: (row) => row.checkedMerged,
+};
+/** Whether a row's rate rests on too few pull requests to read; its counts stay as they are. */
+const rateLow = (row: PullRow, key: Rate) => RATE_OF[key](row) < LOW_SAMPLE;
 /** The mean time from opening to merging, in minutes, hours or days. */
 const hoursLabel = (hours: number | undefined) => {
   if (hours === undefined) return "–";
@@ -217,23 +233,27 @@ const models = computed(() =>
   [...(pulls.value?.models ?? [])].sort(compareBy(pullValue, pullSort.sort.dir)),
 );
 const pullMax = computed(() => models.value.reduce((max, row) => Math.max(max, row.pulls), 0));
-const pullLow = (row: PullRow) => row.pulls < LOW_SAMPLE;
 const pullAll = computed(() => (pulls.value ? pullRates(pulls.value.all) : undefined));
 const pullSpread = computed(() => {
-  const read = models.value.filter((row) => !pullLow(row)).map(pullRates);
   const out = {} as Record<Rate, number>;
   for (const key of Object.keys(RATES) as Rate[]) {
     const all = pullAll.value?.[key];
-    const values = read.flatMap((r) => (r[key] === undefined ? [] : [r[key]!]));
+    const values = models.value.flatMap((row) => {
+      const value = pullRates(row)[key];
+      return value === undefined || rateLow(row, key) ? [] : [value];
+    });
     out[key] = all === undefined ? 0 : spreadOf(values, all);
   }
   return out;
 });
-/** Models with enough pull requests to place, when at least two have. */
+/** Models with enough pull requests behind both of their plotted rates, when at least two have. */
 const scatter = computed(() => {
   const points = (pulls.value?.models ?? []).flatMap((row) => {
     const r = pullRates(row);
-    return !pullLow(row) && r.followUps !== undefined && r.oneShot !== undefined
+    return !rateLow(row, "followUps") &&
+      !rateLow(row, "oneShot") &&
+      r.followUps !== undefined &&
+      r.oneShot !== undefined
       ? [{ name: row.name, followUps: r.followUps, oneShot: r.oneShot, pulls: row.pulls }]
       : [];
   });
@@ -262,7 +282,7 @@ function pullHelpFocus(e: FocusEvent) {
     <p v-if="!shared && unread.length" role="status">
       Usage is incomplete. Could not read: {{ unread.join(", ") }}.
     </p>
-    <template v-if="report.usage && counted">
+    <template v-if="report.usage && tab">
       <div class="ph">
         <div>
           <h1 class="px">{{ head.title }}</h1>
@@ -291,7 +311,7 @@ function pullHelpFocus(e: FocusEvent) {
         <TabsList v-if="multi" aria-label="Usage">
           <TabsTab v-for="t in tabs" :key="t.id" :value="t.id">{{ t.label }}</TabsTab>
         </TabsList>
-        <component :is="multi ? TabsPanel : 'div'" v-bind="multi ? { value: 'projects' } : {}">
+        <component :is="panel" v-if="has('projects')" v-bind="panelOf('projects')">
           <div class="ccard">
             <table class="ctable ut">
               <thead>
@@ -401,7 +421,7 @@ function pullHelpFocus(e: FocusEvent) {
             </table>
           </div>
         </component>
-        <TabsPanel v-if="threads.length" value="threads">
+        <component :is="panel" v-if="has('threads')" v-bind="panelOf('threads')">
           <div class="ccard">
             <table class="ctable tt">
               <thead>
@@ -448,8 +468,8 @@ function pullHelpFocus(e: FocusEvent) {
               </tbody>
             </table>
           </div>
-        </TabsPanel>
-        <TabsPanel v-if="skillCalls" value="skills">
+        </component>
+        <component :is="panel" v-if="has('skills')" v-bind="panelOf('skills')">
           <SkillSunburst v-model:harness="harness" :usage="report.usage" :sheets="report.sheet" />
           <SkillCoverage
             :usage="report.usage"
@@ -459,8 +479,8 @@ function pullHelpFocus(e: FocusEvent) {
             :partial="partialBy(report.config).length > 0"
             :span="span"
           />
-        </TabsPanel>
-        <TabsPanel v-if="pulls" value="pulls">
+        </component>
+        <component :is="panel" v-if="pulls && has('pulls')" v-bind="panelOf('pulls')">
           <PullScatter v-if="scatter.length" :points="scatter" />
           <div class="ccard">
             <table class="ctable pt">
@@ -524,7 +544,7 @@ function pullHelpFocus(e: FocusEvent) {
                     :digits="spec.digits"
                     :unit="spec.unit"
                     :low="
-                      pullLow(row) ||
+                      rateLow(row, key) ||
                       pullRates(row)[key] === undefined ||
                       pullAll?.[key] === undefined
                     "
@@ -541,7 +561,7 @@ function pullHelpFocus(e: FocusEvent) {
               </tbody>
             </table>
           </div>
-        </TabsPanel>
+        </component>
       </component>
     </template>
     <StateBox v-else-if="shared" title="Usage stays on your machines">

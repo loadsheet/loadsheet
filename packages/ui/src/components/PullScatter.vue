@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import { niceAxis } from "../lib/table";
 
 /**
   How two rates of the same models relate: one-shot (up is better) against follow-up commits per pull request (left is
@@ -15,14 +16,12 @@ export interface ScatterPoint {
 }
 const props = defineProps<{ points: readonly ScatterPoint[] }>();
 
-/** The x axis ends on the next half commit past the largest value, with a little room. */
-const xMax = computed(() =>
-  Math.max(0.5, Math.ceil((Math.max(...props.points.map((p) => p.followUps)) * 1.15) / 0.5) * 0.5),
+/** The x axis ends on the first tick past the largest value with a little room, five steps or fewer at any size. */
+const xAxis = computed(() =>
+  niceAxis(Math.max(0.5, Math.max(...props.points.map((p) => p.followUps)) * 1.15)),
 );
-const xTicks = computed(() => {
-  const step = xMax.value > 3 ? 1 : 0.5;
-  return Array.from({ length: Math.floor(xMax.value / step) + 1 }, (_, i) => i * step);
-});
+const xMax = computed(() => xAxis.value.end);
+const xTicks = computed(() => xAxis.value.ticks);
 const most = computed(() => Math.max(...props.points.map((p) => p.pulls)));
 const dots = computed(() =>
   props.points.map((p) => {

@@ -393,7 +393,6 @@ export interface UsageTitle {
   title: string;
 }
 
-
 /** Additive counters for the pull requests agents opened in one repository, harness, entrypoint, model and day, each counted once, under the agent that first linked it. States are as last known: GitHub's when it was asked, else the app's last copy. */
 export interface UsagePullCell {
   /** The day the pull requests were opened: GitHub's creation day when it was asked, else the day an agent first linked each one. */

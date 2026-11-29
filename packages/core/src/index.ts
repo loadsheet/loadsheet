@@ -40,6 +40,7 @@ export {
   NO_REPOSITORY,
   renderUsage,
   threadName,
+  pullRange,
   unreadUsageStores,
   tokens as usageTokens,
   usageRange,

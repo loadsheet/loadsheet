@@ -80,23 +80,25 @@ const rowsBy = (usage: Usage, key: (cell: { harness: string; project: string }) 
   return sorted;
 };
 
-/** The first and last day any of the usage's cells counts; undefined when it has none. */
-const usageDays = (usage: Usage | undefined): [Day, Day] | undefined => {
+/** The days `cells` span, `2026-08-01 to 2026-11-28` or `on 2026-11-28`; undefined without any. */
+const dayRange = (cells: readonly { day: Day }[]): string | undefined => {
   let first: Day | undefined;
   let last: Day | undefined;
-  for (const cell of [...(usage?.sessions ?? []), ...(usage?.tokens ?? [])]) {
+  for (const cell of cells) {
     if (!first || cell.day < first) first = cell.day;
     if (!last || cell.day > last) last = cell.day;
   }
-  return first && last ? [first, last] : undefined;
+  if (!first || !last) return undefined;
+  return first === last ? `on ${first}` : `${first} to ${last}`;
 };
 
-/** The days usage spans, `2026-08-01 to 2026-11-28` or `on 2026-11-28`; undefined without any. */
-export const usageRange = (usage: Usage | undefined): string | undefined => {
-  const days = usageDays(usage);
-  if (!days) return undefined;
-  return days[0] === days[1] ? `on ${days[0]}` : `${days[0]} to ${days[1]}`;
-};
+/** The days usage's sessions and tokens span, `2026-08-01 to 2026-11-28` or `on 2026-11-28`; undefined without any. */
+export const usageRange = (usage: Usage | undefined): string | undefined =>
+  dayRange([...(usage?.sessions ?? []), ...(usage?.tokens ?? [])]);
+
+/** The days usage's pull requests were opened on, as `usageRange` writes them; undefined without any. */
+export const pullRange = (usage: Usage | undefined): string | undefined =>
+  dayRange((usage?.pulls ?? []).filter((cell) => cell.pulls > 0));
 
 /**
  * Where a store that backfills a harness's gone sessions read them, and what they lack, by store
@@ -514,11 +516,23 @@ export const renderUsage = (report: Report, options: UsageViewOptions = {}): str
     for (const store of unread) out.push(`  ${visible(store).slice(0, WIDTH - 2)}`);
   }
   if (!totals.all.sessions && !totals.all.tokens && !totals.subagentSessions) {
-    if (unread.length) return `${out.join("\n")}\n`;
     const bound =
       report.config.usageWindow === undefined
         ? ""
         : ` in the last ${plural(report.config.usageWindow, "day")}`;
+    // Pull requests can outlast the sessions that opened them: `--days` keeps a pull request opened
+    // in the window from a thread whose usage fell before it.
+    const pulls = pullsBlock(report, style);
+    if (pulls.length) {
+      out.push(
+        "",
+        `No session${bound} ${where} said its project or tokens.`,
+        `Pull requests agents opened, ${pullRange(report.usage)}, ${where}.`,
+        ...pulls,
+      );
+      return `${out.join("\n")}\n`;
+    }
+    if (unread.length) return `${out.join("\n")}\n`;
     out.push(
       "",
       `No session${bound} ${where} said its project or tokens,`,
