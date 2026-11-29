@@ -1,6 +1,7 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import { findCanary } from "@loadsheet/fixtures";
 import { memoryFiles, sha256, type Harness, type Place } from "@loadsheet/kit";
 import { scanMachine } from "@loadsheet/kit/node";
 import type { Item } from "@loadsheet/schema";
@@ -17,6 +18,7 @@ import {
   NO_USAGE,
   opencode,
   pi,
+  windsurf,
 } from "../src/index.ts";
 
 // Every file below is invented for these tests.
@@ -88,7 +90,7 @@ const inventoryOf = (harness: Harness, record: Record<string, string>, place?: P
 
 describe("the inventory-only harnesses", () => {
   it("declares every usage signal none and reads no transcripts", () => {
-    for (const harness of [pi, cursor, gemini, kiro] as Harness[]) {
+    for (const harness of [pi, cursor, gemini, kiro, windsurf] as Harness[]) {
       expect(harness.signals).toEqual(NO_USAGE);
       expect(Object.values(harness.signals).every((grade) => grade === "none")).toBe(true);
       expect(harness.machine && "stores" in harness.machine).toBe(false);
@@ -96,14 +98,24 @@ describe("the inventory-only harnesses", () => {
     // Grok and OpenCode tell their usage from their session stores, and nothing else.
     expect(grok.signals).toEqual({ ...NO_USAGE, usage: "exact" });
     expect(opencode.signals).toEqual({ ...NO_USAGE, usage: "inferred" });
-    for (const harness of [grok, pi, opencode, cursor, gemini, kiro] as Harness[]) {
+    for (const harness of [grok, pi, opencode, cursor, gemini, kiro, windsurf] as Harness[]) {
       expect(harness.machine?.transcripts).toBeUndefined();
       expect(harness.machine && "roots" in harness.machine).toBe(false);
     }
   });
 
   it("are all found by id, with the two full ones", () => {
-    const ids = ["claude-code", "codex", "grok", "pi", "opencode", "cursor", "gemini", "kiro"];
+    const ids = [
+      "claude-code",
+      "codex",
+      "grok",
+      "pi",
+      "opencode",
+      "cursor",
+      "gemini",
+      "kiro",
+      "windsurf",
+    ];
     expect(harnesses.map((harness) => harness.id)).toEqual(ids);
     for (const id of ids) expect(findHarness(id)?.id).toBe(id);
     expect(findHarness("claude-code")).toBe(claudeCode);
@@ -582,6 +594,83 @@ describe("Kiro", () => {
       mcp("kiro", "kettle", "~/.kiro/settings/mcp.json"),
       hand("kiro", "skill:lint", "~/.kiro/skills/lint", plain("lint", "Lints."), 5),
     ]);
+  });
+});
+
+describe("Windsurf", () => {
+  // Laid out as Windsurf 3.15.14's bundle reads them, under `~/.codeium/windsurf`.
+  const rules = "Answer in English.\n";
+  const deploy = skillMd({ description: "Ships it." }, "Run the deploy.\n");
+  const record = {
+    ...SHARED,
+    "~/.codeium/windsurf/skills/lint/SKILL.md": skillMd(
+      { name: "Lint", description: "Lints." },
+      "Run.\n",
+    ),
+    // `triggers` without `model` keeps a skill to `/name`.
+    "~/.codeium/windsurf/skills/release/SKILL.md": `---\ndescription: Releases.\ntriggers:\n  - user\n---\nTag it.\n`,
+    "~/.claude/skills/review/SKILL.md": skillMd({ name: "review", description: "Reviews." }, "x\n"),
+    "~/.codeium/windsurf/memories/global_rules.md": rules,
+    // What Cascade remembers for itself is its own, private text.
+    "~/.codeium/windsurf/memories/auto-memory.pb": "CANARY-LS",
+    "~/.codeium/windsurf/global_workflows/deploy.md": deploy,
+    "~/.codeium/windsurf/global_workflows/notes.txt": "not a workflow",
+    "~/.codeium/windsurf/mcp_config.json": JSON.stringify({
+      mcpServers: {
+        kettle: { command: "k", env: { TOKEN: "sk-windsurf-secret" } },
+        remote: { serverUrl: "https://mcp.example.com", headers: { Authorization: "Bearer x" } },
+        idle: { command: "i", disabled: true },
+      },
+    }),
+  };
+
+  it("reads its skills, global rules, global workflows and enabled MCP servers", async () => {
+    const items = await inventoryOf(windsurf, record);
+    const workflow = "~/.codeium/windsurf/global_workflows/deploy.md";
+    const rulesPath = "~/.codeium/windsurf/memories/global_rules.md";
+    expect(summary(items)).toEqual([
+      {
+        ...hand("windsurf", `instructions:${workflow}`, workflow, 0, "Run the deploy.\n".length),
+        modelInvocable: false,
+      },
+      hand("windsurf", `instructions:${rulesPath}`, rulesPath, rules.length),
+      mcp("windsurf", "kettle", "~/.codeium/windsurf/mcp_config.json"),
+      mcp("windsurf", "remote", "~/.codeium/windsurf/mcp_config.json"),
+      hand("windsurf", "skill:Lint", "~/.codeium/windsurf/skills/lint", plain("lint", "Lints."), 5),
+      {
+        ...hand(
+          "windsurf",
+          "skill:release",
+          "~/.codeium/windsurf/skills/release",
+          0,
+          "Tag it.\n".length,
+        ),
+        modelInvocable: false,
+      },
+      hand("windsurf", "skill:review", "~/.claude/skills/review", plain("review", "Reviews."), 2),
+      shared("windsurf", plain("shared-skill", "Shared by many.")),
+    ]);
+    expect(findCanary(items, ["sk-windsurf-secret", "Bearer x"])).toEqual([]);
+  });
+
+  it("leaves Claude's skills out when the editor setting turns them off", async () => {
+    const off = (settings: Record<string, boolean>) =>
+      inventoryOf(windsurf, {
+        ...record,
+        "~/.config/Devin/User/settings.json": JSON.stringify(settings),
+      });
+    const claude = (items: Item[]) => items.some((item) => item.id === "skill:review");
+    expect(claude(await off({ "devin.cascade.readClaudeCodeConfig": false }))).toBe(false);
+    expect(claude(await off({ "windsurf.cascade.readClaudeCodeConfig": false }))).toBe(false);
+    // The `devin.` key wins over the older `windsurf.` one.
+    expect(
+      claude(
+        await off({
+          "devin.cascade.readClaudeCodeConfig": true,
+          "windsurf.cascade.readClaudeCodeConfig": false,
+        }),
+      ),
+    ).toBe(true);
   });
 });
 

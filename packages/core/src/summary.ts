@@ -36,6 +36,7 @@ const NAMES: Record<string, string> = {
   antigravity: "Antigravity",
   kiro: "Kiro",
   pi: "Pi",
+  windsurf: "Windsurf",
 };
 
 /** A harness's name as people write it. */
@@ -63,6 +64,7 @@ const FOLDERS: Record<string, string[]> = {
   gemini: [".gemini"],
   grok: [".grok"],
   opencode: [".opencode", "opencode"],
+  windsurf: [".codeium", ".windsurf"],
 };
 
 const ownerOf = (path: string) => {
