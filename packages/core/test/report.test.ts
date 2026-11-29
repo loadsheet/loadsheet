@@ -14,9 +14,12 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 import {
   buildReport,
+  fixPrompt,
   harnessTokens,
   renderText,
   setupTokens,
+  wrappedData,
+  wrappedFixes,
   type BuildReportInput,
 } from "../src/index.ts";
 
@@ -492,6 +495,69 @@ describe("manual-only", () => {
 });
 
 describe("expensive-description", () => {
+  it.each([false, true])(
+    "only shortens listings that survive the recommended hides (second install: %s)",
+    (secondInstall) => {
+      const manual = skill("long", { chars: { listed: 800, body: 0 } });
+      const scans = [
+        scan("laptop", { items: [manual], cells: [cell("long", 30, { byUser: 3 })] }),
+      ];
+      if (secondInstall) {
+        scans.push(
+          scan("desktop", {
+            items: [
+              skill("long", {
+                managedBy: "plugin",
+                path: "~/.claude/plugins/long/skills/long",
+                chars: { listed: 400, body: 0 },
+              }),
+            ],
+            cells: [cell("long", 30, { byUser: 3 })],
+          }),
+        );
+      }
+      const built = report(scans, {
+        rules: { ...only("manual-only").rules, "expensive-description": true },
+      });
+      expect(built.findings.map(({ rule }) => rule)).toEqual([
+        "manual-only",
+        "expensive-description",
+      ]);
+      const data = wrappedData({
+        ...built,
+        usage: {
+          sessions: [],
+          tokens: [
+            {
+              day: "2026-11-20",
+              harness: "claude-code",
+              via: "cli",
+              project: "acme/web",
+              thread: "main",
+              model: "model-a",
+              requests: 1,
+              input: 1,
+              output: 0,
+              reasoning: 0,
+              cacheRead: 0,
+              cacheWrite: 0,
+              cacheWrite5m: 0,
+              cacheWrite1h: 0,
+              cacheRewrite: 0,
+            },
+          ],
+        },
+      })!;
+      expect(wrappedFixes(data).map(({ kind }) => kind)).toEqual(
+        secondInstall ? ["hide-manual-only", "shorten-descriptions"] : ["hide-manual-only"],
+      );
+      const prompt = fixPrompt(data);
+      if (secondInstall) expect(prompt).toContain("Shorten 1 long descriptions");
+      else expect(prompt).not.toContain("Shorten");
+      expect(prompt).not.toContain("125 tokens per chat");
+    },
+  );
+
   it.each([
     ["fires past maxChars", 301, ["skill:long"]],
     ["holds at maxChars", 300, []],

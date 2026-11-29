@@ -1,11 +1,13 @@
 import type {
   Day,
   Finding,
+  Fix,
   Report,
   Sheet,
   UsageSessionCell,
   UsageTokenCell,
 } from "@loadsheet/schema";
+import { claudeSettingsPath } from "./fixes.ts";
 import { concerns, fixesFor, harnessName, linesOf, REMOVES, SETTINGS, tally } from "./summary.ts";
 import { NO_REPOSITORY } from "./usage-view.ts";
 
@@ -450,6 +452,46 @@ const saving = (found: { items: number; tokensPerChat: number }): WrappedSaving 
   pct200k: pct(found.tokensPerChat, BASE),
 });
 
+const removesListing = (edit: Fix, shorten: Fix, item: string | undefined) => {
+  if (edit.machine !== shorten.machine) return false;
+  const path = shorten.path;
+  switch (edit.action) {
+    case "remove":
+      return path === edit.path || path.startsWith(`${edit.path}/`);
+    case "hide-from-model":
+      return (
+        edit.path === path ||
+        (edit.set?.key === "policy.allow_implicit_invocation" &&
+          edit.path === `${path.slice(0, path.lastIndexOf("/"))}/agents/openai.yaml`) ||
+        (item?.startsWith("skill:") &&
+          edit.set?.key === `skillOverrides.${item.slice("skill:".length)}` &&
+          edit.path === claudeSettingsPath({ path }))
+      );
+    case "set":
+      return edit.set?.key === `skills.config[path="${path}"].enabled` && edit.set.value === false;
+    default:
+      return false;
+  }
+};
+
+/** Keep shortening only for surviving installs, without reusing a partially covered maximum. */
+const survivingDescriptions = (findings: Finding[], edits: Fix[], harness: string) =>
+  findings.flatMap((finding) => {
+    const machines = new Set(
+      finding.where.filter((where) => where.harness === harness).map((where) => where.machine),
+    );
+    const targets = fixesFor(finding, harness).filter(
+      (fix) => fix.action === "shorten" && (fix.machine === undefined || machines.has(fix.machine)),
+    );
+    const remaining = targets.filter(
+      (target) => !edits.some((edit) => removesListing(edit, target, finding.item)),
+    );
+    if (!remaining.length) return [];
+    return remaining.length === targets.length
+      ? [finding]
+      : [{ ...finding, savesTokens: undefined }];
+  });
+
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 /** Requests per local weekday and hour, and local hours at work per local day. */
@@ -727,12 +769,20 @@ export const wrappedData = (
     const rows = groupBy(fix, (finding) =>
       finding.rule === "dead-pack" ? "dead-skill" : finding.rule,
     );
+    const hides = [...(rows.get("dead-skill") ?? []), ...(rows.get("manual-only") ?? [])].flatMap(
+      (finding) => fixesFor(finding, harness),
+    );
     const breakdown = [...rows]
       .map(([rule, findings]) => {
-        const { count, saves } = tally(findings, sheet);
+        const { count, saves } = tally(
+          rule === "expensive-description"
+            ? survivingDescriptions(findings, hides, harness)
+            : findings,
+          sheet,
+        );
         return { rule, items: count, tokens: saves };
       })
-      .filter((row) => row.tokens > 0)
+      .filter((row) => row.tokens > 0 || (row.rule === "expensive-description" && row.items > 0))
       .sort((a, b) => b.tokens - a.tokens);
     const applied = union(fix, sheet);
     const all = union(found, sheet);
@@ -940,7 +990,11 @@ export const wrappedFixes = (
     ?.breakdown.find((row) => row.rule === "manual-only");
   if (remove.items) rows.push({ kind: "hide-unused", count: remove.items, saves: remove.tokens });
   if (trim.items)
-    rows.push({ kind: "shorten-descriptions", count: trim.items, saves: trim.tokens });
+    rows.push({
+      kind: "shorten-descriptions",
+      count: trim.items,
+      ...(trim.tokens > 0 ? { saves: trim.tokens } : {}),
+    });
   if (manual?.items)
     rows.push({ kind: "hide-manual-only", count: manual.items, saves: manual.tokens });
   rows.sort((a, b) => (b.saves ?? 0) - (a.saves ?? 0));

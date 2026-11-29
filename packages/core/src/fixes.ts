@@ -40,7 +40,8 @@ const CONFIG_DIR = /^(.*?)\/(?:skills|commands|agents|rules|plugins)\//u;
 const claudeConfigDir = (path: string) => CONFIG_DIR.exec(path)?.[1] ?? "~/.claude";
 
 /** Claude Code's settings file on the machine of an install. */
-export const claudeSettingsPath = (item: Item) => `${claudeConfigDir(item.path)}/settings.json`;
+export const claudeSettingsPath = ({ path }: Pick<Item, "path">) =>
+  `${claudeConfigDir(path)}/settings.json`;
 
 /**
  * Claude Code's user settings file on a machine: in the config directory one of its user or plugin
