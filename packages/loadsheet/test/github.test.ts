@@ -49,31 +49,71 @@ describe("--github", () => {
     expect(keptOf(null, NOW.toISOString())).toBeUndefined();
   });
 
-  it("keeps no count that leaves a commit undated", () => {
+  it("asks again while GitHub has earlier commits, and keeps no count that leaves one undated", () => {
     const at = NOW.toISOString();
     const opened = "2026-11-24T10:00:00Z";
     const later = Array.from({ length: 40 }, () => "2026-11-24T11:00:00Z");
-    // 85 commits, the last 40 read, and GitHub says there are more.
-    const page = { hasPreviousPage: true, startCursor: "c45" };
-    expect(
-      keptOf(
-        pull(opened, later, {
-          commits: { ...pull(opened, later).commits, totalCount: 85, pageInfo: page },
-        }),
-        at,
-      ),
-    ).toBeUndefined();
+    const commits = (totalCount: number, pageInfo?: object) => ({
+      ...pull(opened, later).commits,
+      totalCount,
+      ...(pageInfo ? { pageInfo } : {}),
+    });
+    // 85 commits, the last 40 read, and GitHub says there are more: asked again.
+    const more = { hasPreviousPage: true, startCursor: "c45" };
+    expect(keptOf(pull(opened, later, { commits: commits(85, more) }), at)).toBeUndefined();
+    const undated = {
+      state: "merged",
+      createdAt: opened,
+      mergedAt: "2026-11-24T12:00:00Z",
+      closedAt: "2026-11-24T12:00:00Z",
+      checkedAt: at,
+    };
+    // GitHub lists no earlier commit, yet fewer than it counts, as when it stops at 250 of 1,244.
+    const none = { hasPreviousPage: false, startCursor: "c0" };
+    expect(keptOf(pull(opened, later, { commits: commits(1244, none) }), at)).toEqual(undated);
     // No page info, and fewer commits listed than there are.
-    expect(
-      keptOf(
-        pull(opened, later, { commits: { ...pull(opened, later).commits, totalCount: 85 } }),
-        at,
-      ),
-    ).toBeUndefined();
+    expect(keptOf(pull(opened, later, { commits: commits(85) }), at)).toEqual(undated);
     // A commit GitHub gave no date for.
-    expect(
-      keptOf(pull(opened, [], { commits: { totalCount: 1, nodes: [null] } }), at),
-    ).toBeUndefined();
+    expect(keptOf(pull(opened, [], { commits: { totalCount: 1, nodes: [null] } }), at)).toEqual(
+      undated,
+    );
+  });
+
+  it("keeps a pull request whose commits GitHub stops listing, without counting them", async () => {
+    const queries: string[] = [];
+    const opened = "2026-11-24T10:00:00Z";
+    const nodes = (length: number) =>
+      Array.from({ length }, () => ({ commit: { authoredDate: "2026-11-24T11:00:00Z" } }));
+    const ask = async (query: string) => {
+      queries.push(query);
+      const pageInfo = query.includes("before:")
+        ? { hasPreviousPage: false, startCursor: "c0" }
+        : { hasPreviousPage: true, startCursor: "c40" };
+      const commits = {
+        totalCount: 1244,
+        pageInfo,
+        nodes: nodes(query.includes("before:") ? 100 : 40),
+      };
+      return {
+        data: {
+          p0: {
+            pullRequest: query.includes("before:") ? { commits } : pull(opened, [], { commits }),
+          },
+        },
+      };
+    };
+    const keys = [{ repo: "acme/app", number: 6 }];
+    expect(await refreshPulls(keys, path, { ask, now: () => NOW })).toEqual({
+      asked: 1,
+      answered: 1,
+    });
+    const kept = (await readCache(path)).pulls["acme/app#6"];
+    expect(kept).toMatchObject({ state: "merged", createdAt: opened });
+    expect(kept).not.toHaveProperty("commits");
+    expect(kept).not.toHaveProperty("after");
+    // Merged and kept: not asked about again.
+    await refreshPulls(keys, path, { ask, now: () => NOW });
+    expect(queries).toHaveLength(2);
   });
 
   it("asks again about open pull requests after an hour, and gone ones after a week", () => {
@@ -208,7 +248,7 @@ describe("--github", () => {
     expect((await readCache(path)).pulls).toEqual({});
   });
 
-  it("asks again about pull requests a file kept from only their last 40 commits", async () => {
+  it("asks again about pull requests an older file kept from only some of their commits", async () => {
     const merged = { state: "merged", createdAt: "x", checkedAt: NOW.toISOString() };
     const pulls = {
       "acme/app#1": { ...merged, commits: 85, after: 40 },
@@ -218,8 +258,12 @@ describe("--github", () => {
     await NodeFSP.mkdir(NodePath.dirname(path), { recursive: true });
     await NodeFSP.writeFile(path, JSON.stringify({ version: 1, pulls }));
     expect(Object.keys((await readCache(path)).pulls)).toEqual(["acme/app#2", "acme/app#3"]);
-    await NodeFSP.writeFile(path, JSON.stringify({ version: 1, complete: true, pulls }));
+    // Written when counts could stop at the 250 commits GitHub lists.
+    const listed = { ...pulls, "acme/app#4": { ...merged, commits: 1244, after: 250 } };
+    await NodeFSP.writeFile(path, JSON.stringify({ version: 1, complete: true, pulls: listed }));
     expect(Object.keys((await readCache(path)).pulls)).toHaveLength(3);
+    await NodeFSP.writeFile(path, JSON.stringify({ version: 1, complete: 2, pulls: listed }));
+    expect(Object.keys((await readCache(path)).pulls)).toHaveLength(4);
   });
 
   it("keeps a partial reply's answers, asks again about what failed, and stops at its rate limit", async () => {

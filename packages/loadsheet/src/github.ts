@@ -23,21 +23,29 @@ const PARALLEL = 4;
 const COMMITS = 40;
 /** Commits read per query, further back, from a pull request with more than `COMMITS`. */
 const PAGE = 100;
+/** The most commits GitHub lists of one pull request, whatever `totalCount` says. */
+const LISTED = 250;
 const HOUR_MS = 3_600_000;
 /** How long a pull request GitHub did not find is not asked about again. */
 const GONE_MS = 7 * 24 * HOUR_MS;
 
 const REPOSITORY = /^([A-Za-z0-9][A-Za-z0-9-]*)\/([A-Za-z0-9._-]+)$/u;
 
+/**
+ * A pull request GitHub answered for but whose commits it did not all date, as when it has more
+ * than GitHub lists: its state and dates count, its commits are unknown.
+ */
+type Undated = Omit<GithubPull, "commits" | "after">;
 /** A kept answer, or a pull request GitHub did not find. */
-type Kept = GithubPull | GithubGone;
+type Kept = GithubPull | Undated | GithubGone;
 interface Cache {
   readonly version: 1;
   /**
-   * Every count dates all of a pull request's commits. A file without it was written when only the
-   * last 40 were read, so the pull requests in it with more are asked about again.
+   * Every count dates all of a pull request's commits. Files written before kept counts from only
+   * some of them: without `complete`, the last 40; with `complete: true`, at most the 250 GitHub
+   * lists. Their pull requests with more commits than that are asked about again.
    */
-  readonly complete: true;
+  readonly complete: 2;
   pulls: Record<string, Kept>;
 }
 
@@ -58,10 +66,10 @@ export interface Refreshed {
 
 const keyOf = (pull: PullKey) => `${pull.repo}#${pull.number}`;
 
-/** Whether `kept` was written from only the last `COMMITS` of more commits. */
-const capped = (kept: unknown) => {
+/** Whether `kept` counts more commits than `read`, so it was written from only some of them. */
+const capped = (kept: unknown, read: number) => {
   const commits = (kept as Partial<GithubPull> | null)?.commits;
-  return typeof commits === "number" && commits > COMMITS;
+  return typeof commits === "number" && commits > read;
 };
 
 /** The cache file's contents, or an empty cache when it is missing or not one loadsheet wrote. */
@@ -72,13 +80,12 @@ export const readCache = async (path: string): Promise<Cache> => {
     };
     if (doc.version === 1 && doc.pulls && typeof doc.pulls === "object") {
       const pulls = { ...(doc.pulls as Record<string, Kept>) };
-      if (doc.complete !== true) {
-        for (const [key, kept] of Object.entries(pulls)) if (capped(kept)) delete pulls[key];
-      }
-      return { version: 1, complete: true, pulls };
+      const read = doc.complete === 2 ? Infinity : doc.complete === true ? LISTED : COMMITS;
+      for (const [key, kept] of Object.entries(pulls)) if (capped(kept, read)) delete pulls[key];
+      return { version: 1, complete: 2, pulls };
     }
   } catch {}
-  return { version: 1, complete: true, pulls: {} };
+  return { version: 1, complete: 2, pulls: {} };
 };
 
 const writeCache = async (path: string, cache: Cache) => {
@@ -141,7 +148,8 @@ interface PullNode {
 
 /**
  * A pull request as GitHub answered for it, as the cache keeps it; undefined when the answer is not
- * one, or does not date every commit back to the first.
+ * one, or GitHub has commits before those read. When the commits read fall short of `totalCount`,
+ * as GitHub lists no more than 250, or one has no date, it keeps no commit counts.
  */
 export const keptOf = (node: PullNode | null | undefined, checkedAt: string): Kept | undefined => {
   const state = node?.state?.toLowerCase();
@@ -150,17 +158,20 @@ export const keptOf = (node: PullNode | null | undefined, checkedAt: string): Ke
   const commits = node.commits;
   if (typeof commits?.totalCount !== "number") return undefined;
   const dates = (commits.nodes ?? []).map((each) => Date.parse(each?.commit?.authoredDate ?? ""));
-  const earlier = commits.pageInfo?.hasPreviousPage ?? dates.length < commits.totalCount;
-  if (earlier || dates.some(Number.isNaN)) return undefined;
+  if (commits.pageInfo?.hasPreviousPage) return undefined;
   const opened = Date.parse(node.createdAt);
-  return {
+  const pull: Undated = {
     state,
     createdAt: node.createdAt,
     ...(node.mergedAt ? { mergedAt: node.mergedAt } : {}),
     ...(node.closedAt ? { closedAt: node.closedAt } : {}),
+    checkedAt,
+  };
+  if (dates.length < commits.totalCount || dates.some(Number.isNaN)) return pull;
+  return {
+    ...pull,
     commits: commits.totalCount,
     after: dates.filter((date) => date > opened).length,
-    checkedAt,
   };
 };
 
@@ -210,6 +221,14 @@ const isRateLimit = (reply: Reply) =>
       /rate limit/iu.test(each?.message ?? ""),
   );
 
+/** The errors `reply` names under `alias`. */
+const errorsOf = (reply: Reply, alias: string) =>
+  (reply.errors ?? []).filter((error) => error?.path?.[0] === alias);
+
+/** Whether part of `reply` under `alias` failed other than as not found, so it may be missing. */
+const failed = (reply: Reply, alias: string) =>
+  errorsOf(reply, alias).some((error) => error.type !== "NOT_FOUND");
+
 /**
  * What `reply` says of the pull request under `alias`: its node; "gone" when GitHub did not find
  * it; undefined when it failed some other way, or an error of the whole query may be why it is
@@ -220,11 +239,11 @@ const answerOf = (
   alias: string,
   aliases: ReadonlySet<string>,
 ): PullNode | "gone" | undefined => {
+  if (failed(reply, alias)) return undefined;
   const repository = reply.data?.[alias] as { pullRequest?: PullNode | null } | null | undefined;
   if (repository?.pullRequest) return repository.pullRequest;
   const errors = reply.errors ?? [];
-  const own = errors.filter((error) => error?.path?.[0] === alias);
-  if (own.length) return own.every((error) => error.type === "NOT_FOUND") ? "gone" : undefined;
+  if (errorsOf(reply, alias).length) return "gone";
   const unexplained = errors.some((error) => !aliases.has(String(error?.path?.[0])));
   const missing = repository === null || repository?.pullRequest === null;
   return missing && !unexplained ? "gone" : undefined;
@@ -300,7 +319,7 @@ export const refreshPulls = async (
             pullRequest?: { commits?: Commits | null } | null;
           } | null;
           const commits = repository?.pullRequest?.commits;
-          if (!commits) return;
+          if (!commits || !reply || failed(reply, `p${at}`)) return;
           const nodes = [...(commits.nodes ?? []), ...(each.node.commits?.nodes ?? [])];
           const totalCount = each.node.commits?.totalCount;
           left.push({
