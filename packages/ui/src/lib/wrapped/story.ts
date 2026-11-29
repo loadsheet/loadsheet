@@ -436,15 +436,20 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
     quadrant: !!HD && installed.length > 0 && installed.some((s) => s.tokens > 0),
     doctor: !!BACK && BACK.contextWindow > 0,
     limits: !!D.limits && D.limits.perWeek.some((w) => w.peakPct > 0),
-    together: !!D.together && Object.keys(D.together.perDay).length > 0,
-    turns: !!D.turnLengths && D.turnLengths.count > 0,
-    tone: !!D.tone && D.tone.prompts > 0 && Object.keys(D.tone.perModel).length > 0,
+    // core leaves these out when there is too little data for them
+    together: !!D.together,
+    turns: !!D.turnLengths,
+    tone: !!D.tone,
   };
   // the share of tokens that were cache reads, of everything the models read
   const readTokens = D.totals.input + D.totals.cacheRead + D.totals.cacheWrite,
     cacheShare = readTokens > 0 ? D.totals.cacheRead / readTokens : 0;
   const fDur = (sec: number) =>
-    sec < 60 ? `${Math.round(sec)} s` : sec < 3600 ? `${Math.round(sec / 60)} min` : `${(sec / 3600).toFixed(1).replace(/\.0$/, "")} h`;
+    sec < 60
+      ? `${Math.round(sec)} s`
+      : sec < 3600
+        ? `${Math.round(sec / 60)} min`
+        : `${(sec / 3600).toFixed(1).replace(/\.0$/, "")} h`;
 
   /* ---------- slides, all from D ----------
      text items: {k, x, y, w, s, ...} in grid units. Layout helpers, resolved in order once the text is on the page:
@@ -777,10 +782,22 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
             x: x0 + span,
             y: base + 0.12,
             a: "r",
-            t: shortDate(new Date(weeks[weeks.length - 1]!.resetsAt * 1000).toISOString().slice(0, 10)),
+            t: shortDate(
+              new Date(weeks[weeks.length - 1]!.resetsAt * 1000).toISOString().slice(0, 10),
+            ),
             o: 0.6,
           },
-          { id: "n", k: "num", x: 0.8, y: 1.15, s: 150, count: L.usdPer1Pct, pre: "$", dec: 2, fit: 4.8 },
+          {
+            id: "n",
+            k: "num",
+            x: 0.8,
+            y: 1.15,
+            s: 150,
+            count: L.usdPer1Pct,
+            pre: "$",
+            dec: 2,
+            fit: 4.8,
+          },
           {
             id: "h",
             k: "h",
@@ -806,8 +823,24 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
           },
         );
         if (L.claudeReached)
-          text.push({ k: "p", x: 0.8, below: "b", gap: 22, w: 4.7, o: 0.62, t: fill(C.claude, { n: comma(L.claudeReached) }) });
-        return { name: "limits", bg: "paper", fg: "ink", verb: "repack", wipeFrom: "e", blocks, text };
+          text.push({
+            k: "p",
+            x: 0.8,
+            below: "b",
+            gap: 22,
+            w: 4.7,
+            o: 0.62,
+            t: fill(C.claude, { n: comma(L.claudeReached) }),
+          });
+        return {
+          name: "limits",
+          bg: "paper",
+          fg: "ink",
+          verb: "repack",
+          wipeFrom: "e",
+          blocks,
+          text,
+        };
       },
     ],
     // 5 — busiest day: the dollars column narrows into the orange bar; the other days rise from the floor, rippling out from it
@@ -909,11 +942,9 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
           slot = span / days.length,
           base = 7.05,
           maxH = 3.85;
+        // the record is a local hour; its bar is the UTC day with the busiest hour, the same day unless it fell near midnight
         const recDay = T.peakAt.slice(0, 10),
-          ri = Math.max(
-            0,
-            days.findIndex((d) => d.day === recDay),
-          );
+          ri = Math.max(0, vals.indexOf(Math.max(...vals)));
         const blocks: Record<string, any> = {},
           text: any[] = [];
         days.forEach((d, i) => {
@@ -950,7 +981,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
             s: 25,
             o: 0.85,
             t: fill(C.body, {
-              peak: T.peak,
+              peak: T.peak.toFixed(1).replace(/\.0$/, ""),
               weekday: weekday(recDay),
               date: longDate(recDay),
               time: T.peakAt.slice(11, 16),
@@ -958,7 +989,14 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
           },
           { k: "m", x: x0 + 0.02, y: base + 0.12, t: shortDate(days[0]!.day), o: 0.6 },
           { k: "m", x: x0 + ri * slot + 0.02, y: base + 0.12, t: shortDate(recDay) },
-          { k: "m", x: x0 + span, y: base + 0.12, a: "r", t: shortDate(days[days.length - 1]!.day), o: 0.6 },
+          {
+            k: "m",
+            x: x0 + span,
+            y: base + 0.12,
+            a: "r",
+            t: shortDate(days[days.length - 1]!.day),
+            o: 0.6,
+          },
         );
         return {
           name: "together",
@@ -1164,7 +1202,15 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
             }),
           },
         );
-        return { name: "turns", bg: "ink", fg: "paper", verb: "repack", wipeFrom: "e", blocks, text };
+        return {
+          name: "turns",
+          bg: "ink",
+          fg: "paper",
+          verb: "repack",
+          wipeFrom: "e",
+          blocks,
+          text,
+        };
       },
     ],
     // 7 — projects as cells, one per project and named: the top one sits in the middle as a round block (it becomes
@@ -1409,25 +1455,28 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
         };
       },
     ],
-    // 8b — tone: the model rows turn red and re-measure, now by the share of each model's prompts you yelled at it
+    // 8b — tone: the model rows turn red and re-measure, now one per harness by the share of its sessions with a yell
     [
       "tone",
       () => {
         const C = COPY.slides.tone,
           T = D.tone!;
-        const ms = Object.entries(T.perModel)
-          .map(([m, c]) => ({ m, rate: c.prompts ? c.yelled / c.prompts : 0 }))
+        const hs = Object.entries(T.perHarness)
+          .map(([h, c]) => ({ h, rate: c.sessions ? c.sessionsYelled / c.sessions : 0 }))
           .sort((a, b) => b.rate - a.rate)
           .slice(0, 6);
+        // bars measure against at least a quarter of all sessions, so a harness you yell at half the time fills the row and 3% stays a sliver
         const ids = ["a", "j", "k", "l", "m", "n"],
           x0 = 6.1,
           maxW = 11.45 - x0,
           y0 = 1.3,
           rh = 0.78,
-          top = ms[0]!.rate || 1;
+          top = Math.max(hs[0]!.rate, 0.25),
+          rate = T.sessions ? T.sessionsYelled / T.sessions : 0,
+          pct = rate * 100;
         const blocks: Record<string, any> = {},
           text: any[] = [];
-        ms.forEach(({ m, rate }, i) => {
+        hs.forEach(({ h, rate }, i) => {
           const w = Math.max(0.15, (rate / top) * maxW),
             y = y0 + i * rh;
           blocks[ids[i]!] = {
@@ -1446,12 +1495,22 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
             x: inside ? x0 + 0.25 : x0 + w + 0.15,
             y: y + rh / 2,
             c: inside ? (i ? "dead" : "paper") : "paper",
-            html: `${logo(provider(m))}${nm(modelName(m))}<b>${fRate(rate)}</b>`,
+            html: `${logo(h)}${nm(HARNESS[h] || h)}<b>${fRate(rate)}</b>`,
           });
         });
-        const best = ms[0]!;
+        const best = hs[0]!;
         text.push(
-          { id: "n", k: "num", x: 0.8, y: 0.9, s: 170, count: T.yelled, sep: true, fit: 4.8 },
+          {
+            id: "n",
+            k: "num",
+            x: 0.8,
+            y: 0.9,
+            s: 170,
+            count: pct < 10 ? Math.round(pct * 10) / 10 : Math.round(pct),
+            dec: pct < 10 ? 1 : 0,
+            suf: "%",
+            fit: 4.8,
+          },
           { id: "h", k: "h", x: 0.8, below: "n", gap: 24, s: 72, t: C.head, fit: 4.8 },
           {
             id: "b",
@@ -1463,12 +1522,19 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
             s: 25,
             cls: "list",
             html: [
-              esc(fill(C.body, { caps: comma(T.caps), swears: comma(T.swears) })),
-              fill(esc(C.model), {
-                model: nm(modelName(best.m)),
-                every: esc(fill(C.every, { n: comma(best.rate ? Math.round(1 / best.rate) : 0) })),
+              esc(
+                fill(C.body, {
+                  yelled: comma(T.yelled),
+                  prompts: comma(T.prompts),
+                  shouted: comma(T.shouted),
+                  swore: comma(T.swore),
+                }),
+              ),
+              fill(esc(C.harness), {
+                harness: nm(HARNESS[best.h] || best.h),
+                share: fRate(best.rate),
               }),
-              esc(fill(C.thanks, { thanks: comma(T.thanks) })),
+              esc(fill(C.thanks, { thanks: comma(T.thanked) })),
             ]
               .map((l) => `<span>${l}</span>`)
               .join(""),

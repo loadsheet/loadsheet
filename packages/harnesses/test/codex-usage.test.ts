@@ -265,6 +265,45 @@ describe("codex turns, hours, tools and limits", () => {
     });
   });
 
+  it("reads the tone of each task's first prompt past injected context, and the first yell once", () => {
+    const said = (time: string, text: string) => ({
+      timestamp: at(time),
+      type: "response_item",
+      payload: { type: "message", role: "user", content: [{ type: "input_text", text }] },
+    });
+    const { facts } = parseAll([
+      meta(),
+      started(at("10:00:00")),
+      said("10:00:00", "<environment_context>damn</environment_context>"),
+      said("10:00:00", "# Context from my IDE\n\nwtf.ts is open"),
+      said("10:00:01", "seriously, the build is still red"),
+      said("10:00:30", "and fuck the linter"),
+      ended(at("10:02:00"), "task_complete", { duration_ms: 120_000 }),
+      started(at("10:03:00")),
+      said("10:03:01", "Thanks, now ship it"),
+      ended(at("10:03:20"), "task_complete", { duration_ms: 20_000 }),
+      started(at("10:04:00")),
+      said("10:04:01", "come on, again"),
+      ended(at("10:04:05"), "task_complete", { duration_ms: 5_000 }),
+    ]);
+    const turns = ofType(facts, "usage-turn");
+    expect(summed(turns, () => "all")).toEqual({
+      all: { turns: 3, timed: 3, durationMs: 145_000, yelled: 2, thanked: 1 },
+    });
+    const longer = Array.from({ length: 10 }, () => 0);
+    for (const turn of turns) for (const index of turn.longer ?? []) longer[index]! += 1;
+    expect(longer).toEqual([3, 1, 1, 1, 0, 0, 0, 0, 0, 0]);
+    expect(ofType(facts, "usage-yelled")).toEqual([
+      {
+        type: "usage-yelled",
+        day: "2026-11-10",
+        via: "codex_cli_rs",
+        project: "~/work/app",
+        thread: "main",
+      },
+    ]);
+  });
+
   it("counts requests and turns by the UTC hour they happened in", () => {
     const hours = ofType(parseAll(TURNS).facts, "usage-hour");
     expect(

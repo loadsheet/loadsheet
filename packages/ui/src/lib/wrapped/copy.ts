@@ -44,8 +44,8 @@ export const COPY = {
       },
     },
     together: {
-      side: "agents running at once on a typical day, including subagents.",
-      body: "{peak} agents ran at once on {weekday} {date} at {time}, your busiest moment.",
+      side: "agents running on average in a typical day's busiest hour, including subagents.",
+      body: "Your busiest hour was {weekday} {date} starting at {time}, averaging {peak} agents at once.",
     },
     rhythm: {
       head: "hours a day\nyour agents ran",
@@ -86,10 +86,9 @@ export const COPY = {
       sideOne: "of your tokens went to {model}, the only model you used.",
     },
     tone: {
-      head: "prompts where\nyou yelled",
-      body: "{caps} in all caps, {swears} with a swear word in English or Spanish.",
-      model: "{model} heard it most often, {every}.",
-      every: "once every {n} prompts",
+      head: "of your sessions\nhad you yelling",
+      body: "You yelled in {yelled} of {prompts} prompts, including {shouted} in all caps and {swore} with a swear word or insult.",
+      harness: "{harness} heard it most often, in {share} of its sessions.",
       thanks: "You also said please or thanks in {thanks} prompts.",
       note: "Counted on this machine. Your prompts never left it.",
     },

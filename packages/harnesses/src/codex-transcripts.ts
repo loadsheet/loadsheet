@@ -1,5 +1,7 @@
 import {
   activeGap,
+  lengthsPassed,
+  promptTone,
   repoOfRemote,
   threadHash,
   toolName,
@@ -58,9 +60,11 @@ export interface CodexState {
   compacted?: boolean;
   /**
    * The task running now, from its `task_started` to its `task_complete` or `turn_aborted`: the
-   * UTC day it started on, and whether it started a subagent yet.
+   * UTC day it started on, whether it started a subagent yet, and whether its prompt was read.
    */
-  task?: { day: string; subagents: boolean };
+  task?: { day: string; subagents: boolean; prompted?: boolean };
+  /** A prompt of the session's was one where the user yelled. */
+  yelled?: boolean;
   /** The latest `token_count` said a rate limit was reached. */
   limited?: boolean;
   /** The epoch milliseconds of the session's latest request, for its active time. */
@@ -432,6 +436,13 @@ const readHead = (text: string): Head => {
   return { type: top.get("type"), payload };
 };
 
+/** Whether the running task's prompt is still to come: the first user message that is not context. */
+const awaitsPrompt = (state: CodexState): boolean =>
+  !state.copying && state.thread === "main" && state.task !== undefined && !state.task.prompted;
+
+/** Context Codex sends as a user message: the environment, instructions, a skill, the IDE's state. */
+const INJECTED = ["<", "# AGENTS.md", "# Context from my IDE"];
+
 /** A message does something only through these fragments, each until its part of State is set. */
 const quietMessage = (line: LineBytes, state: CodexState, role: string | undefined) => {
   const developer =
@@ -440,7 +451,8 @@ const quietMessage = (line: LineBytes, state: CodexState, role: string | undefin
   if (role === "developer") return developer;
   const user =
     (state.instructions || !line.includes("# AGENTS.md instructions")) &&
-    (state.copying || !line.includes("<skill>"));
+    (state.copying || !line.includes("<skill>")) &&
+    !awaitsPrompt(state);
   if (role === "user") return user;
   return role !== undefined || (developer && user);
 };
@@ -672,9 +684,40 @@ const taskEnd = (payload: Record<string, unknown>, state: CodexState): Fact[] =>
       project: state.project ?? "unknown",
       thread: state.thread ?? "main",
       ...(interrupted ? { interrupted: 1 } : {}),
-      ...(ms === undefined ? {} : { timed: 1, durationMs: ms }),
+      ...(ms === undefined
+        ? {}
+        : { timed: 1, durationMs: ms, longer: lengthsPassed(undefined, ms) }),
     },
   ];
+};
+
+/** A task's prompt: its tone, on the task's turn, and the session's first yell. */
+const promptFacts = (text: string, state: CodexState): Fact[] => {
+  const task = state.task!;
+  task.prompted = true;
+  const tone = promptTone(text);
+  if (!tone.yelled && !tone.thanked) return [];
+  const where = {
+    via: state.via!,
+    project: state.project ?? "unknown",
+    thread: "main",
+  } as const;
+  const facts: Fact[] = [
+    {
+      type: "usage-turn",
+      day: task.day,
+      ...where,
+      ...(tone.yelled ? { yelled: 1 } : {}),
+      ...(tone.shouted ? { shouted: 1 } : {}),
+      ...(tone.swore ? { swore: 1 } : {}),
+      ...(tone.thanked ? { thanked: 1 } : {}),
+    },
+  ];
+  if (tone.yelled && !state.yelled) {
+    state.yelled = true;
+    facts.push({ type: "usage-yelled", day: state.day!, ...where });
+  }
+  return facts;
 };
 
 /**
@@ -714,6 +757,8 @@ export const codexTranscripts: TranscriptFormat<CodexState> = {
     "<skill>",
     '"turn_context"',
     '"compacted"',
+    // A task's prompt, for its tone; quietMessage skips the rest of the user's messages unread.
+    '"role":"user"',
   ],
   initial: () => ({
     started: false,
@@ -904,7 +949,8 @@ export const codexTranscripts: TranscriptFormat<CodexState> = {
         const cacheWrite = Math.min(write, input - cacheRead);
         if (input + output > 0) {
           const time = Date.parse(value.timestamp as string);
-          const active = Number.isNaN(time) ? {} : { activeSeconds: activeGap(state.at, time) };
+          const activeSeconds = Number.isNaN(time) ? undefined : activeGap(state.at, time);
+          const active = activeSeconds === undefined ? {} : { activeSeconds };
           if (!Number.isNaN(time) && (state.at === undefined || time > state.at)) state.at = time;
           facts.push({
             type: "usage-tokens",
@@ -930,6 +976,7 @@ export const codexTranscripts: TranscriptFormat<CodexState> = {
             hour: moment.hour,
             thread: state.thread ?? "main",
             requests: 1,
+            ...(activeSeconds ? { activeSeconds } : {}),
           });
         }
       }
@@ -965,6 +1012,9 @@ export const codexTranscripts: TranscriptFormat<CodexState> = {
         } else if (payload.role === "user" && text.startsWith("# AGENTS.md instructions")) {
           readInstructions(instructionsFromFragment(text));
         } else if (payload.role === "user" && !state.copying) {
+          if (awaitsPrompt(state) && text.trim() && !INJECTED.some((tag) => text.startsWith(tag))) {
+            facts.push(...promptFacts(text, state));
+          }
           const name = USER_SKILL.exec(text)?.[1];
           if (name !== undefined && SKILL_NAME.test(name) && !state.turn.includes(name)) {
             state.turn.push(name);

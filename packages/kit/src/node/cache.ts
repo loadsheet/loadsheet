@@ -8,13 +8,14 @@
 import { createHash, randomBytes } from "node:crypto";
 import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { TURN_LENGTH_SECONDS } from "@loadsheet/schema";
 import type { Cell, Day, Thread } from "@loadsheet/schema";
 import type { Tally, TranscriptFormat } from "../index.ts";
 import { Accumulator } from "../sum.ts";
 import type { ParentContext, ReadPosition } from "./reader.ts";
 
 /** The layout of a cache file; a change here starts every cache cold. */
-const CACHE_LAYOUT = 12;
+const CACHE_LAYOUT = 13;
 
 /** What the cache keeps for one transcript file. */
 export interface CachedFile {
@@ -273,14 +274,15 @@ const retable = (raw: unknown, from: readonly string[], to: StringTable): unknow
 //   versions:      harness, day, version, ...
 //   windows:       harness, day, tokens, ...
 //   usageSessions: day, harness, via, project, thread, sessions, compacted, compactions,
-//                  manualCompactions, ...
+//                  manualCompactions, yelled, ...
 //   usageTokens:   day, harness, via, project, thread, model, requests, input, output, reasoning,
 //                  cacheRead, cacheWrite, cacheWrite5m, cacheWrite1h, cacheRewrite,
 //                  activeSeconds, ...
 //                  (no `unsplit`: only session stores count it, and they are never cached)
 //   usageTurns:    day, harness, via, project, thread, turns, interrupted, timed, durationMs,
-//                  toolCalls, withSubagents, ...
-//   usageHours:    day, harness, thread, hour, requests, turns, ...
+//                  toolCalls, withSubagents, yelled, shouted, swore, thanked, then `longer`'s
+//                  entries, all 0 when it is absent, ...
+//   usageHours:    day, harness, thread, hour, requests, turns, activeSeconds, ...
 //   usageTools:    day, harness, thread, tool, calls, unattributedMcp, ...
 //   usageLimits:   day, harness, windowMinutes, reached, usedPercent, at, resetsAt,
 //                  peakUsedPercent, ... with -1 for a reading's value that is absent
@@ -308,13 +310,14 @@ type EncodedTally = [
   number[],
 ];
 
-const USAGE_SESSION_STRIDE = 9;
+const USAGE_SESSION_STRIDE = 10;
 const USAGE_SESSION_REFS = 5;
 const USAGE_TOKEN_STRIDE = 16;
 const USAGE_TOKEN_REFS = 6;
-const USAGE_TURN_STRIDE = 11;
+const USAGE_TURN_LONGER = 15;
+const USAGE_TURN_STRIDE = USAGE_TURN_LONGER + TURN_LENGTH_SECONDS.length;
 const USAGE_TURN_REFS = 5;
-const USAGE_HOUR_STRIDE = 6;
+const USAGE_HOUR_STRIDE = 7;
 const USAGE_HOUR_REFS = 3;
 const USAGE_TOOL_STRIDE = 6;
 const USAGE_TOOL_REFS = 4;
@@ -374,6 +377,7 @@ const encodeTally = (tally: Tally, table: StringTable): unknown => {
       cell.compacted,
       cell.compactions,
       cell.manualCompactions,
+      cell.yelled ?? 0,
     );
   }
   const usageTokens: number[] = [];
@@ -412,7 +416,13 @@ const encodeTally = (tally: Tally, table: StringTable): unknown => {
       cell.durationMs,
       cell.toolCalls,
       cell.withSubagents,
+      cell.yelled ?? 0,
+      cell.shouted ?? 0,
+      cell.swore ?? 0,
+      cell.thanked ?? 0,
     );
+    if (cell.longer) usageTurns.push(...cell.longer);
+    else for (const _ of TURN_LENGTH_SECONDS) usageTurns.push(0);
   }
   const usageHours: number[] = [];
   for (const cell of usage?.hours ?? []) {
@@ -423,6 +433,7 @@ const encodeTally = (tally: Tally, table: StringTable): unknown => {
       cell.hour,
       cell.requests,
       cell.turns,
+      cell.activeSeconds ?? 0,
     );
   }
   const usageTools: number[] = [];
@@ -577,8 +588,7 @@ const checkTally = (raw: unknown, decoder: Decoder): EncodedTally => {
     decoder.text(flatUsageHours[index + 1]);
     decoder.thread(flatUsageHours[index + 2]);
     if (decoder.count(flatUsageHours[index + 3]) > 23) throw new Malformed();
-    decoder.count(flatUsageHours[index + 4]);
-    decoder.count(flatUsageHours[index + 5]);
+    for (let at = 4; at < USAGE_HOUR_STRIDE; at += 1) decoder.count(flatUsageHours[index + at]);
   }
   const flatUsageTools = decoder.tuples(usageTools, USAGE_TOOL_STRIDE);
   for (let index = 0; index < flatUsageTools.length; index += USAGE_TOOL_STRIDE) {
@@ -690,6 +700,7 @@ const addTally = (sum: Accumulator, raw: EncodedTally, strings: readonly string[
     cell.compacted += at(6);
     cell.compactions += at(7);
     cell.manualCompactions += at(8);
+    if (at(9)) cell.yelled = (cell.yelled ?? 0) + at(9);
   }
   for (let index = 0; index < usageTokens.length; index += USAGE_TOKEN_STRIDE) {
     const day = strings[usageTokens[index]!]!;
@@ -731,6 +742,16 @@ const addTally = (sum: Accumulator, raw: EncodedTally, strings: readonly string[
     cell.durationMs += at(8);
     cell.toolCalls += at(9);
     cell.withSubagents += at(10);
+    if (at(11)) cell.yelled = (cell.yelled ?? 0) + at(11);
+    if (at(12)) cell.shouted = (cell.shouted ?? 0) + at(12);
+    if (at(13)) cell.swore = (cell.swore ?? 0) + at(13);
+    if (at(14)) cell.thanked = (cell.thanked ?? 0) + at(14);
+    // Entries never rise, so a first entry of 0 is a turn cell with no lengths.
+    if (at(USAGE_TURN_LONGER)) {
+      const longer = (cell.longer ??= TURN_LENGTH_SECONDS.map(() => 0));
+      for (let entry = 0; entry < longer.length; entry += 1)
+        longer[entry]! += at(USAGE_TURN_LONGER + entry);
+    }
   }
   for (let index = 0; index < usageHours.length; index += USAGE_HOUR_STRIDE) {
     const day = strings[usageHours[index]!]!;
@@ -744,6 +765,7 @@ const addTally = (sum: Accumulator, raw: EncodedTally, strings: readonly string[
     });
     cell.requests += at(4);
     cell.turns += at(5);
+    if (at(6)) cell.activeSeconds = (cell.activeSeconds ?? 0) + at(6);
   }
   for (let index = 0; index < usageTools.length; index += USAGE_TOOL_STRIDE) {
     const day = strings[usageTools[index]!]!;

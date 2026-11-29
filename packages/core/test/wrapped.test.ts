@@ -2,8 +2,10 @@ import { readFileSync } from "node:fs";
 import {
   parseReport,
   type Report,
+  type UsageHourCell,
   type UsageSessionCell,
   type UsageTokenCell,
+  type UsageTurnCell,
 } from "@loadsheet/schema";
 import { describe, expect, it } from "vite-plus/test";
 import { fixPrompt, shareableWrapped, wrappedData, wrappedFixes } from "../src/index.ts";
@@ -92,6 +94,8 @@ const report: Report = {
     ],
   },
 };
+
+const round1 = (n: number) => Math.round(n * 10) / 10;
 
 const data = wrappedData(report, {
   timeZone: "Europe/Madrid",
@@ -245,6 +249,132 @@ describe("wrappedData", () => {
       "Apply these loadsheet fixes to my Claude Code setup. Run `npx loadsheet --json` to get the exact edits.",
     );
     expect(prompt).toHaveLength(1 + wrappedFixes(data).length);
+  });
+
+  it("leaves out agents at once, turn lengths, limits and tone with too little data", () => {
+    expect(data.together).toBeUndefined();
+    expect(data.turnLengths).toBeUndefined();
+    expect(data.limits).toBeUndefined();
+    expect(data.tone).toBeUndefined();
+  });
+
+  describe("from the turn, hour and session counters", () => {
+    const turn = (cell: Partial<UsageTurnCell>): UsageTurnCell => ({
+      day: "2026-11-20",
+      harness: "claude-code",
+      via: "cli",
+      project: "acme/app",
+      thread: "main",
+      turns: 0,
+      interrupted: 0,
+      timed: 0,
+      durationMs: 0,
+      toolCalls: 0,
+      withSubagents: 0,
+      ...cell,
+    });
+    const hour = (
+      day: string,
+      at: number,
+      activeSeconds: number,
+      harness = "codex",
+    ): UsageHourCell => ({
+      day,
+      hour: at,
+      harness,
+      thread: "main",
+      requests: 1,
+      turns: 0,
+      activeSeconds,
+    });
+    const counted = wrappedData(
+      {
+        ...report,
+        usage: {
+          ...report.usage!,
+          sessions: [
+            ...report.usage!.sessions,
+            sessions({ sessions: 10, yelled: 1 }),
+            sessions({ harness: "codex", sessions: 8, yelled: 4 }),
+            sessions({ harness: "codex", thread: "subagent", sessions: 40, yelled: 0 }),
+            sessions({ harness: "grok", sessions: 50 }),
+          ],
+          turns: [
+            // 100 timed turns: 40 under 30 s, 30 of 30 s to 1 min, 20 of 1 to 2 min, 10 of 2 to 5 min
+            turn({
+              turns: 60,
+              timed: 60,
+              longer: [60, 40, 20, 10, 0, 0, 0, 0, 0, 0],
+              yelled: 2,
+              shouted: 1,
+            }),
+            turn({
+              harness: "codex",
+              turns: 40,
+              timed: 40,
+              longer: [40, 20, 10, 0, 0, 0, 0, 0, 0, 0],
+            }),
+            turn({ harness: "codex", yelled: 6, swore: 3, thanked: 5 }),
+            // a subagent's turns are no turn of yours, nor are another harness's prompts read for tone
+            turn({
+              thread: "subagent",
+              turns: 500,
+              timed: 500,
+              longer: [500, 500, 0, 0, 0, 0, 0, 0, 0, 0],
+            }),
+            turn({ harness: "grok", turns: 900 }),
+          ],
+          hours: [
+            hour("2026-11-20", 9, 3600 * 2),
+            hour("2026-11-20", 9, 1800, "claude-code"),
+            hour("2026-11-20", 10, 3600),
+            hour("2026-11-21", 22, 3600 * 4),
+            hour("2026-11-22", 8, 900),
+          ],
+        },
+      },
+      { timeZone: "Europe/Madrid" },
+    )!;
+
+    it("averages each day's busiest hour of agents at once, every harness together", () => {
+      expect(counted.together).toEqual({
+        avgPeak: round1((2.5 + 4 + 0.25) / 3),
+        peak: 4,
+        // 22:00 UTC is 23:00 in Madrid
+        peakAt: "2026-11-21T23:00",
+        perDay: { "2026-11-20": 2.5, "2026-11-21": 4, "2026-11-22": 0.3 },
+      });
+    });
+
+    it("buckets main turns by length and reads the median and 90th percentile off the buckets", () => {
+      expect(counted.turnLengths?.count).toBe(100);
+      expect(counted.turnLengths?.buckets.slice(0, 5)).toEqual([
+        { label: "<30s", n: 40 },
+        { label: "30s–1m", n: 30 },
+        { label: "1–2m", n: 20 },
+        { label: "2–5m", n: 10 },
+        { label: "5–10m", n: 0 },
+      ]);
+      // the 50th turn is a third into 30 s to 1 min; the 90th ends the 1 to 2 min bucket
+      expect(counted.turnLengths?.medianSeconds).toBe(40);
+      expect(counted.turnLengths?.p90Seconds).toBe(120);
+    });
+
+    it("rates yelling per harness by prompts and by sessions, in the harnesses that read tone", () => {
+      expect(counted.tone).toEqual({
+        prompts: 100,
+        yelled: 8,
+        shouted: 1,
+        swore: 3,
+        thanked: 5,
+        sessions: 3 + 10 + 8,
+        sessionsYelled: 5,
+        perHarness: {
+          "claude-code": { prompts: 60, yelled: 2, sessions: 13, sessionsYelled: 1 },
+          codex: { prompts: 40, yelled: 6, sessions: 8, sessionsYelled: 4 },
+        },
+      });
+    });
   });
 
   it("is undefined without token usage", () => {

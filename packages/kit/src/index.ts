@@ -1,5 +1,8 @@
 // What a harness adapter is written against. This entry is isomorphic: the Node readers live in `@loadsheet/kit/node`.
 import type { Day, Grade, Id, Item, Settings, Signal, Thread } from "@loadsheet/schema";
+import { TURN_LENGTH_SECONDS } from "@loadsheet/schema";
+
+export { promptTone, type PromptTone } from "./tone.ts";
 
 /** A read-only set of text files, keyed by POSIX path relative to their root. */
 export interface Files {
@@ -202,6 +205,32 @@ export interface UsageTurnFact extends FactOfThread {
   readonly durationMs?: number;
   readonly toolCalls?: number;
   readonly withSubagents?: number;
+  /** The indexes into `TURN_LENGTH_SECONDS` of the lengths the turn ran past with this Fact, as `lengthsPassed` gives them. */
+  readonly longer?: readonly number[];
+  /** Set on the Fact that starts a turn, from `promptTone` of its prompt: 1 when it is true. */
+  readonly yelled?: number;
+  readonly shouted?: number;
+  readonly swore?: number;
+  readonly thanked?: number;
+}
+
+/**
+ * The indexes into `TURN_LENGTH_SECONDS` of the lengths a turn passed as it grew from `fromMs` to
+ * `toMs` long: those at least `fromMs` and at most `toMs`, past `fromMs` exactly. Undefined
+ * `fromMs` is a turn not timed until now, which passes the length 0 too.
+ */
+export const lengthsPassed = (fromMs: number | undefined, toMs: number): number[] => {
+  const passed: number[] = [];
+  TURN_LENGTH_SECONDS.forEach((seconds, index) => {
+    const ms = seconds * 1000;
+    if ((fromMs === undefined || ms > fromMs) && ms <= toMs) passed.push(index);
+  });
+  return passed;
+};
+
+/** A conversation's first prompt where the user yelled. At most once per conversation, keyed by the day its session started. */
+export interface UsageYelledFact extends FactOfThread {
+  readonly type: "usage-yelled";
 }
 
 /** Activity in one UTC hour: model requests made and turns started in it. Counters default to 0. */
@@ -214,6 +243,8 @@ export interface UsageHourFact {
   readonly thread: Thread;
   readonly requests?: number;
   readonly turns?: number;
+  /** Seconds of work in the hour, as `activeGap` counts them for its requests. */
+  readonly activeSeconds?: number;
 }
 
 /** Calls of one tool (`calls`, default 1), on the UTC day they were made. `tool` is a `toolName`. */
@@ -277,6 +308,7 @@ export type Fact =
   | UsedFact
   | UsageSessionFact
   | CompactionFact
+  | UsageYelledFact
   | UsageTokensFact
   | UsageTurnFact
   | UsageHourFact

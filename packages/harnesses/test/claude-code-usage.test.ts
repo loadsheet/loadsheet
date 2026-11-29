@@ -723,6 +723,45 @@ describe("Claude Code turns, hours, tools and limits", () => {
     });
   });
 
+  it("reads the tone of each prompt the user wrote and counts the session's first yell once", () => {
+    const { facts } = parseLines(
+      [
+        prompt("2026-03-02T10:00:00Z", "WHY IS THIS STILL BROKEN"),
+        reply("a", "2026-03-02T10:00:40Z"),
+        prompt("2026-03-02T10:01:00Z", "Thanks, now run `git commit -m 'damn'`"),
+        reply("b", "2026-03-02T10:01:30Z"),
+        reply("c", "2026-03-02T10:03:00Z"),
+        prompt("2026-03-02T10:04:00Z", "bro, what the hell"),
+        reply("d", "2026-03-02T10:04:10Z"),
+      ],
+      jo,
+    );
+    const turns = ofType(facts, "usage-turn");
+    expect(summed(turns, () => "all")).toEqual({
+      all: {
+        turns: 3,
+        timed: 3,
+        durationMs: 40_000 + 120_000 + 10_000,
+        yelled: 2,
+        shouted: 1,
+        thanked: 1,
+      },
+    });
+    // 40 s passes 0 and 30 s; 2 min passes 0, 30 s, 1 and 2 min over two replies; 10 s passes 0
+    const longer = Array.from({ length: 10 }, () => 0);
+    for (const turn of turns) for (const index of turn.longer ?? []) longer[index]! += 1;
+    expect(longer).toEqual([3, 2, 1, 1, 0, 0, 0, 0, 0, 0]);
+    expect(ofType(facts, "usage-yelled")).toEqual([
+      {
+        type: "usage-yelled",
+        day: "2026-03-02",
+        via: "cli",
+        project: "~/work/app",
+        thread: "main",
+      },
+    ]);
+  });
+
   it("counts a tool stopped by the user as the turn's interruption", () => {
     const { facts } = parseLines(
       [
@@ -786,9 +825,9 @@ describe("Claude Code turns, hours, tools and limits", () => {
         return `${hour.day} ${hour.hour}`;
       }),
     ).toEqual({
-      "2026-03-02 10": { turns: 1, requests: 3 },
+      "2026-03-02 10": { turns: 1, requests: 3, activeSeconds: 305 },
       "2026-03-02 23": { turns: 1 },
-      "2026-03-03 0": { requests: 2 },
+      "2026-03-03 0": { requests: 2, activeSeconds: 40 },
     });
   });
 

@@ -1,12 +1,14 @@
-import type {
-  Day,
-  Finding,
-  Fix,
-  Report,
-  Sheet,
-  UsageLimitCell,
-  UsageSessionCell,
-  UsageTokenCell,
+import {
+  TURN_LENGTH_SECONDS,
+  type Day,
+  type Finding,
+  type Fix,
+  type Report,
+  type Sheet,
+  type UsageLimitCell,
+  type UsageSessionCell,
+  type UsageTokenCell,
+  type UsageTurnCell,
 } from "@loadsheet/schema";
 import { claudeSettingsPath, skillFile } from "./fixes.ts";
 import { estimateTokens } from "./rules/rule.ts";
@@ -283,22 +285,28 @@ export interface WrappedAgentTime {
   days: number;
 }
 
-/** Conversations working at the same moment: a conversation works from a request until the next one at most 300 s later. */
+/**
+ * Conversations working at once, subagents included, averaged over an hour: an hour's seconds of
+ * work divided by 3,600. A conversation works from a request until the next one at most 300 s later.
+ */
 export interface WrappedTogether {
-  /** The mean of each day's highest count. */
+  /** The mean of each day's busiest hour. */
   avgPeak: number;
+  /** The busiest hour of all. */
   peak: number;
-  /** When `peak` happened, as a local ISO time to the minute. */
+  /** When `peak` began, as a local ISO time to the minute. */
   peakAt: string;
-  /** Each day's highest count. */
+  /** Each UTC day's busiest hour, for days with any work. */
   perDay: Record<Day, number>;
 }
 
 /** How long a turn took, from your message to the agent's last step before your next one. */
 export interface WrappedTurnLengths {
   count: number;
+  /** Read off the buckets, so as close as a bucket's edges. */
   medianSeconds: number;
   p90Seconds: number;
+  /** Turns per length, shortest first, one bucket per `TURN_LENGTH_SECONDS` edge. */
   buckets: { label: string; n: number }[];
 }
 
@@ -316,19 +324,30 @@ export interface WrappedLimits {
   perWeek: { resetsAt: number; peakPct: number; usd: number }[];
 }
 
-/** Your prompts' tone, counted on your machine; no prompt text is kept. */
-export interface WrappedTone {
+/** Prompts and sessions in one harness, and how many of them had a yell. */
+export interface WrappedToneCount {
   prompts: number;
-  /** Prompts mostly in capitals. */
-  caps: number;
-  /** Prompts with a swear word, in English or Spanish. */
-  swears: number;
-  /** Prompts with either. */
   yelled: number;
+  /** Main conversations. */
+  sessions: number;
+  /** Main conversations with at least one prompt where you yelled. */
+  sessionsYelled: number;
+}
+
+/**
+ * Your prompts' tone in the harnesses that read it (Claude Code and Codex), counted on your
+ * machine; no prompt text is kept. A prompt yelled when it is in capitals, swears or insults, or
+ * says you are fed up ("bro", "wtf", "otra vez?!").
+ */
+export interface WrappedTone extends WrappedToneCount {
+  /** Prompts mostly in capitals. */
+  shouted: number;
+  /** Prompts with a swear word or an insult, in English or Spanish. */
+  swore: number;
   /** Prompts with please or thanks. */
-  thanks: number;
-  /** Per model with 50 prompts or more. */
-  perModel: Record<string, { prompts: number; yelled: number }>;
+  thanked: number;
+  /** Per harness with enough prompts and sessions to give a rate. */
+  perHarness: Record<string, WrappedToneCount>;
 }
 
 /** A day's top two harnesses and models by tokens, as `[id, tokens]`. */
@@ -374,7 +393,7 @@ export interface WrappedData {
   rhythm?: WrappedRhythm;
   /** Absent when no request has a known gap. */
   agentTime?: WrappedAgentTime;
-  /** Absent until the counters behind them exist. */
+  /** Each of the four below is absent when there is too little data for it to say anything. */
   together?: WrappedTogether;
   turnLengths?: WrappedTurnLengths;
   limits?: WrappedLimits;
@@ -603,6 +622,148 @@ const rhythmOf = (report: Report, timeZone?: string): WrappedRhythm | undefined 
   return { requests, activeHoursPerDay };
 };
 
+/** The local day and hour a UTC hour begins at, as `YYYY-MM-DDTHH`. */
+const localHourOf = (format: Intl.DateTimeFormat, day: Day, hour: number): string => {
+  const parts = Object.fromEntries(
+    format
+      .formatToParts(Date.parse(`${day}T${String(hour).padStart(2, "0")}:00:00Z`))
+      .map((part) => [part.type, part.value]),
+  );
+  return `${parts.year}-${parts.month}-${parts.day}T${String(Number(parts.hour) % 24).padStart(2, "0")}`;
+};
+
+/** Days with any work below which the agents-at-once slide has no typical day to show. */
+const TOGETHER_DAYS = 3;
+
+const togetherOf = (report: Report, timeZone?: string): WrappedTogether | undefined => {
+  const format = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    hourCycle: "h23",
+  });
+  // Seconds of work per UTC hour, every harness and thread together
+  const seconds = new Map<string, { day: Day; hour: number; seconds: number }>();
+  for (const cell of report.usage?.hours ?? []) {
+    if (!cell.activeSeconds) continue;
+    const key = `${cell.day}T${cell.hour}`;
+    const entry = seconds.get(key) ?? { day: cell.day, hour: cell.hour, seconds: 0 };
+    entry.seconds += cell.activeSeconds;
+    seconds.set(key, entry);
+  }
+  const perDay: Record<Day, number> = {};
+  let peak: { day: Day; hour: number; seconds: number } | undefined;
+  for (const entry of [...seconds.values()].sort((a, b) =>
+    a.day === b.day ? a.hour - b.hour : a.day < b.day ? -1 : 1,
+  )) {
+    perDay[entry.day] = Math.max(perDay[entry.day] ?? 0, round(entry.seconds / 3600, 1));
+    if (!peak || entry.seconds > peak.seconds) peak = entry;
+  }
+  const days = Object.values(perDay);
+  if (!peak || days.length < TOGETHER_DAYS) return undefined;
+  return {
+    avgPeak: round(days.reduce((a, n) => a + n, 0) / days.length, 1),
+    peak: round(peak.seconds / 3600, 1),
+    peakAt: `${localHourOf(format, peak.day, peak.hour)}:00`,
+    perDay,
+  };
+};
+
+/** Timed turns below which a median says little. */
+const TURN_LENGTH_TURNS = 50;
+
+const TURN_LENGTH_LABELS = [
+  "<30s",
+  "30s–1m",
+  "1–2m",
+  "2–5m",
+  "5–10m",
+  "10–20m",
+  "20–30m",
+  "30–60m",
+  "1–2h",
+  "2h+",
+];
+
+/** Main conversations' turns by length, from the turn cells' `longer` counts. */
+const turnLengthsOf = (cells: UsageTurnCell[]): WrappedTurnLengths | undefined => {
+  const longer = TURN_LENGTH_SECONDS.map(() => 0);
+  for (const cell of cells) {
+    if (cell.thread !== "main" || !cell.longer) continue;
+    cell.longer.forEach((n, i) => (longer[i]! += n));
+  }
+  const count = longer[0]!;
+  if (count < TURN_LENGTH_TURNS) return undefined;
+  const buckets = TURN_LENGTH_LABELS.map((label, i) => ({
+    label,
+    n: longer[i]! - (longer[i + 1] ?? 0),
+  }));
+  // The length below which a share `q` of the turns ended, spread evenly inside its bucket
+  const quantile = (q: number) => {
+    const target = q * count;
+    let below = 0;
+    for (const [i, { n }] of buckets.entries()) {
+      if (n && below + n >= target) {
+        const from = TURN_LENGTH_SECONDS[i]!;
+        const to = TURN_LENGTH_SECONDS[i + 1] ?? from;
+        return Math.round(from + ((to - from) * (target - below)) / n);
+      }
+      below += n;
+    }
+    return TURN_LENGTH_SECONDS.at(-1)!;
+  };
+  return { count, medianSeconds: quantile(0.5), p90Seconds: quantile(0.9), buckets };
+};
+
+/** The harnesses whose readers count tone; any other harness's prompts would only dilute the rate. */
+const TONE_HARNESSES = ["claude-code", "codex"];
+/** Prompts below which the tone slide has no rate to show. */
+const TONE_PROMPTS = 50;
+/** Prompts and sessions a harness needs for a row of its own. */
+const TONE_HARNESS_PROMPTS = 20;
+const TONE_HARNESS_SESSIONS = 5;
+
+const toneOf = (turns: UsageTurnCell[], sessions: UsageSessionCell[]): WrappedTone | undefined => {
+  const counts = new Map<string, WrappedToneCount>();
+  const countOf = (harness: string) => {
+    const count = counts.get(harness) ?? { prompts: 0, yelled: 0, sessions: 0, sessionsYelled: 0 };
+    counts.set(harness, count);
+    return count;
+  };
+  let shouted = 0;
+  let swore = 0;
+  let thanked = 0;
+  for (const cell of turns) {
+    if (cell.thread !== "main" || !TONE_HARNESSES.includes(cell.harness)) continue;
+    const count = countOf(cell.harness);
+    count.prompts += cell.turns;
+    count.yelled += cell.yelled ?? 0;
+    shouted += cell.shouted ?? 0;
+    swore += cell.swore ?? 0;
+    thanked += cell.thanked ?? 0;
+  }
+  for (const cell of sessions) {
+    if (cell.thread !== "main" || !TONE_HARNESSES.includes(cell.harness)) continue;
+    const count = countOf(cell.harness);
+    count.sessions += cell.sessions;
+    count.sessionsYelled += cell.yelled ?? 0;
+  }
+  const total: WrappedToneCount = { prompts: 0, yelled: 0, sessions: 0, sessionsYelled: 0 };
+  const perHarness: Record<string, WrappedToneCount> = {};
+  for (const [harness, count] of [...counts].sort(([a], [b]) => (a < b ? -1 : 1))) {
+    for (const key of Object.keys(total) as (keyof WrappedToneCount)[]) total[key] += count[key];
+    if (count.prompts >= TONE_HARNESS_PROMPTS && count.sessions >= TONE_HARNESS_SESSIONS) {
+      perHarness[harness] = count;
+    }
+  }
+  if (total.prompts < TONE_PROMPTS || !total.yelled || !Object.keys(perHarness).length) {
+    return undefined;
+  }
+  return { ...total, shouted, swore, thanked, perHarness };
+};
+
 const agentTimeOf = (cells: UsageTokenCell[]): WrappedAgentTime | undefined => {
   let main = 0;
   let sub = 0;
@@ -621,6 +782,9 @@ const agentTimeOf = (cells: UsageTokenCell[]): WrappedAgentTime | undefined => {
 };
 
 const WEEK_MINUTES = 10_080;
+
+/** Weekly windows with a reading below which a price per 1% rests on a single week. */
+const LIMIT_WEEKS = 2;
 
 // Codex reads how full its weekly window is; a day keeps its latest reading and that day's peak.
 // Days that name the same reset belong to one window, and the window holds those days' Codex tokens.
@@ -644,15 +808,19 @@ const limitsOf = (
     week.days.add(cell.day);
     weeks.set(resetsAt, week);
   }
-  if (!weeks.size) return undefined;
+  if ([...weeks.values()].filter((week) => week.peakPct > 0).length < LIMIT_WEEKS) return undefined;
   const usdOn = new Map<Day, number>();
-  for (const cell of cells) if (cell.harness === "codex") add(usdOn, cell.day, cellUsd(cell, prices) ?? 0);
+  for (const cell of cells)
+    if (cell.harness === "codex") add(usdOn, cell.day, cellUsd(cell, prices) ?? 0);
   const perWeek = [...weeks]
     .sort(([a], [b]) => a - b)
     .map(([resetsAt, week]) => ({
       resetsAt,
       peakPct: Math.min(100, week.peakPct),
-      usd: round([...week.days].reduce((a, d) => a + (usdOn.get(d) ?? 0), 0), 2),
+      usd: round(
+        [...week.days].reduce((a, d) => a + (usdOn.get(d) ?? 0), 0),
+        2,
+      ),
     }));
   // A window used under 10% says little about what 1% holds.
   const counted = perWeek.filter((w) => w.peakPct >= 10);
@@ -1030,6 +1198,9 @@ export const wrappedData = (
   const rhythm = rhythmOf(report, options.timeZone);
   const agentTime = agentTimeOf(tokenCells);
   const limits = limitsOf(report.usage?.limits ?? [], tokenCells, prices);
+  const together = togetherOf(report, options.timeZone);
+  const turnLengths = turnLengthsOf(report.usage?.turns ?? []);
+  const tone = toneOf(report.usage?.turns ?? [], sessionCells);
   return {
     schema: "loadsheet-wrapped/1",
     generatedAt: report.generatedAt,
@@ -1059,7 +1230,10 @@ export const wrappedData = (
     },
     ...(rhythm ? { rhythm } : {}),
     ...(agentTime ? { agentTime } : {}),
+    ...(together ? { together } : {}),
+    ...(turnLengths ? { turnLengths } : {}),
     ...(limits ? { limits } : {}),
+    ...(tone ? { tone } : {}),
     ...(options.icons ? { icons: options.icons } : {}),
     ...(options.favicons ? { favicons: options.favicons } : {}),
   };

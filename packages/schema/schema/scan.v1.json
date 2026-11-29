@@ -533,6 +533,11 @@
                 "type": "integer",
                 "minimum": 0,
                 "description": "Of those compactions, how many the user asked for."
+              },
+              "yelled": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Of those sessions, how many had at least one prompt where the user yelled, as `yelled` on turn cells counts it. Absent means 0."
               }
             },
             "required": [
@@ -722,6 +727,36 @@
                 "type": "integer",
                 "minimum": 0,
                 "description": "Of those turns, how many started at least one subagent."
+              },
+              "longer": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "minItems": 10,
+                "maxItems": 10,
+                "description": "Timed turns by length: entry i counts the turns that ran at least `TURN_LENGTH_SECONDS[i]` seconds (0, 30 s, 1, 2, 5, 10, 20, 30 and 60 minutes, 2 hours), so the first is every timed turn whose length was followed and the entries never rise. Absent when no turn's length was followed."
+              },
+              "yelled": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Of those turns, how many began with a prompt where the user yelled: in capitals, with a swear word or insult, or with a word that says they are fed up, such as \"wtf\" or \"bro\". Absent means 0."
+              },
+              "shouted": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Of the yelled prompts, how many were written mostly in capitals. Absent means 0."
+              },
+              "swore": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Of the yelled prompts, how many had a swear word or an insult. Absent means 0."
+              },
+              "thanked": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Of those turns, how many began with a prompt that said please or thanks. Absent means 0."
               }
             },
             "required": [
@@ -776,6 +811,11 @@
                 "type": "integer",
                 "minimum": 0,
                 "description": "Turns started in that hour."
+              },
+              "activeSeconds": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Seconds of work in that hour, as token cells count `activeSeconds`; divided by 3,600, how many conversations ran at once on average. Absent means 0."
               }
             },
             "required": ["day", "hour", "harness", "thread", "requests", "turns"],
