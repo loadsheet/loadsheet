@@ -314,8 +314,9 @@ export interface WrappedTurnLengths {
 /** What a plan's weekly limit held, at API prices. Only Codex reports how full its limit is. */
 export interface WrappedLimits {
   harness: string;
+  /** Weeks whose peak is known: a week a reset day leaves unsure is left out of every field. */
   weeks: number;
-  /** Weeks that reached 100%. */
+  /** Of those weeks, the ones that reached 100%. */
   maxedWeeks: number;
   usdPer1Pct: number;
   usdFullWeek: number;
@@ -794,9 +795,10 @@ const LIMIT_WEEKS = 2;
 // Codex reads how full its weekly window is; a day keeps its latest reading and that day's peak.
 // Days that name the same reset belong to one window, and the window holds those days' Codex spend.
 // A day the window started on also holds the end of the window before. Its latest reading is the
-// new window's; its peak could be either's, so it counts for neither. Its spend is one window's only
-// when all its Codex requests fall on one side of the reset; otherwise, or without hour counters,
-// neither window's spend is exact.
+// new window's. A higher peak could be either's: a window whose own peak stays below it is unsure
+// and left out, since its real peak, and whether it reached 100%, is unknown. The day's spend is
+// one window's only when all its Codex requests fall on one side of the reset; otherwise, or
+// without hour counters, neither window's spend is exact.
 const limitsOf = (
   limits: UsageLimitCell[],
   cells: UsageTokenCell[],
@@ -814,8 +816,10 @@ const limitsOf = (
   );
   // Readings of one window can name its reset a second apart.
   const resetOf = (cell: UsageLimitCell) => Math.round(cell.resetsAt! / 3600) * 3600;
-  const weeks = new Map<number, { peakPct: number; usd: number; exact: boolean }>();
-  for (const cell of readings) weeks.set(resetOf(cell), { peakPct: 0, usd: 0, exact: true });
+  // `unsure`: the highest reset-day peak that could be this window's.
+  const weeks = new Map<number, { peakPct: number; usd: number; exact: boolean; unsure: number }>();
+  for (const cell of readings)
+    weeks.set(resetOf(cell), { peakPct: 0, usd: 0, exact: true, unsure: 0 });
   const usdOn = new Map<Day, number>();
   for (const cell of cells)
     if (cell.harness === "codex") add(usdOn, cell.day, cellUsd(cell, prices) ?? 0);
@@ -837,6 +841,10 @@ const limitsOf = (
     }
     week.peakPct = Math.max(week.peakPct, latest);
     const before = weeks.get(started);
+    if (peak > latest) {
+      week.unsure = Math.max(week.unsure, peak);
+      if (before) before.unsure = Math.max(before.unsure, peak);
+    }
     let earlier = 0;
     let after = 0;
     for (let hour = 0; hour < 24; hour += 1) {
@@ -853,8 +861,9 @@ const limitsOf = (
       if (before) before.exact = false;
     }
   }
-  if ([...weeks.values()].filter((week) => week.peakPct > 0).length < LIMIT_WEEKS) return undefined;
-  const perWeek = [...weeks]
+  const sure = [...weeks].filter(([, week]) => week.peakPct >= week.unsure);
+  if (sure.filter(([, week]) => week.peakPct > 0).length < LIMIT_WEEKS) return undefined;
+  const perWeek = sure
     .sort(([a], [b]) => a - b)
     .map(([resetsAt, week]) => ({
       resetsAt,

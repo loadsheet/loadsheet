@@ -451,8 +451,8 @@ const CONTEXT =
 /** Where the user's request starts in a message that opens with the IDE's state, as Codex marks it. */
 const REQUEST = "## My request for Codex:";
 
-/** A block of context Codex adds about the world outside, such as `<external_browser_info>`. */
-const EXTERNAL = /^\s*<(external_\w+)>[\s\S]*?<\/\1>/u;
+/** A block of context Codex adds about the world outside, such as `<external_browser_info>`; its id after `external_` is any source's. */
+const EXTERNAL = /^\s*<(external_[^\s<>/]+)>[\s\S]*?<\/\1>/u;
 
 /** The request the user wrote in a user message, or undefined for context Codex sent. */
 const requestOf = (text: string): string | undefined => {
