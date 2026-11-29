@@ -780,7 +780,7 @@
 }
 
 /* ─── The report: top bar, page head ─── */
-/* The logo left, the harness switch centred on the page, share and theme right. */
+/* The logo and the pages left, the harness switch centred on the page, Wrapped, share and theme right. */
 :where(.loadsheet) .bar {
   position: sticky;
   top: 0;
@@ -794,8 +794,36 @@
   border-bottom: 1px solid var(--border);
   background: var(--card);
 }
-:where(.loadsheet) .bar .home-link {
+:where(.loadsheet) .bar .left {
+  display: flex;
+  align-items: center;
   justify-self: start;
+  gap: 18px;
+  min-width: 0;
+}
+:where(.loadsheet) .bar .pages {
+  display: flex;
+  gap: 2px;
+}
+:where(.loadsheet) .bar .pages a {
+  padding: 5px 9px;
+  border-radius: 6px;
+  color: var(--muted-foreground);
+  font-size: 13.5px;
+  font-weight: 500;
+  transition: color 0.12s;
+}
+:where(.loadsheet) .bar .pages a[aria-current="page"] {
+  background: var(--muted);
+  color: var(--foreground);
+}
+:where(.loadsheet) .bar .pages a:active {
+  scale: 0.96;
+}
+@media (hover: hover) and (pointer: fine) {
+  :where(.loadsheet) .bar .pages a:hover {
+    color: var(--foreground);
+  }
 }
 :where(.loadsheet) .bar .right {
   grid-column: 3;
@@ -816,6 +844,109 @@
 }
 :where(.loadsheet) .bar .harness [data-slot="segmented-control-indicator"] {
   border-radius: 7px;
+}
+/*
+  When one row can't hold them, ReportShell.vue sets `data-fit`: "stack" puts the pages and the harness switch on a
+  second row under the logo and the buttons; "marks" also leaves the switch its marks, the names kept for screen
+  readers and for a harness with no mark of its own; "wrap" gives the switch a third row. Until it has measured, a
+  narrow screen stacks.
+*/
+:where(.loadsheet) .bar:is([data-fit="stack"], [data-fit="marks"], [data-fit="wrap"]) {
+  grid-template-columns: auto 1fr auto;
+  grid-template-areas: "home . right" "pages pages harness";
+  grid-template-rows: var(--bar) auto;
+  row-gap: 0;
+  height: auto;
+  background:
+    linear-gradient(var(--border), var(--border)) 0 var(--bar) / 100% 1px no-repeat,
+    var(--card);
+}
+:where(.loadsheet) .bar:is([data-fit="stack"], [data-fit="marks"], [data-fit="wrap"]) .left {
+  display: contents;
+}
+:where(.loadsheet) .bar:is([data-fit="stack"], [data-fit="marks"], [data-fit="wrap"]) .home-link {
+  grid-area: home;
+}
+:where(.loadsheet) .bar:is([data-fit="stack"], [data-fit="marks"], [data-fit="wrap"]) .harness {
+  grid-area: harness;
+  justify-self: end;
+  margin: 5px 0;
+}
+:where(.loadsheet) .bar:is([data-fit="stack"], [data-fit="marks"], [data-fit="wrap"]) .right {
+  grid-area: right;
+}
+:where(.loadsheet) .bar:is([data-fit="stack"], [data-fit="marks"], [data-fit="wrap"]) .pages {
+  grid-area: pages;
+  margin-left: -9px;
+  padding: 5px 0;
+}
+:where(.loadsheet) .bar:is([data-fit="marks"], [data-fit="wrap"]) .harness .hl:not(.keep) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+:where(.loadsheet)
+  .bar:is([data-fit="marks"], [data-fit="wrap"])
+  .harness
+  [data-slot="segmented-control-item"] {
+  gap: 5px;
+  padding: 0 9px;
+}
+:where(.loadsheet) .bar[data-fit="wrap"] {
+  grid-template-areas: "home . right" "pages pages pages" "harness harness harness";
+  grid-template-rows: var(--bar) auto auto;
+}
+:where(.loadsheet) .bar[data-fit="wrap"] .harness {
+  justify-self: start;
+  max-width: 100%;
+  margin-top: 0;
+}
+@media (max-width: 420px) {
+  :where(.loadsheet) .bar:not([data-fit]) .harness .hl:not(.keep) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  :where(.loadsheet) .bar:not([data-fit]) .harness [data-slot="segmented-control-item"] {
+    gap: 5px;
+    padding: 0 9px;
+  }
+}
+@media (max-width: 760px) {
+  :where(.loadsheet) .bar:not([data-fit]):has(.pages) {
+    grid-template-areas: "home . right" "pages pages harness";
+    grid-template-rows: var(--bar) auto;
+    row-gap: 0;
+    height: auto;
+    background:
+      linear-gradient(var(--border), var(--border)) 0 var(--bar) / 100% 1px no-repeat,
+      var(--card);
+  }
+  :where(.loadsheet) .bar:not([data-fit]):has(.pages) .left {
+    display: contents;
+  }
+  :where(.loadsheet) .bar:not([data-fit]):has(.pages) .home-link {
+    grid-area: home;
+  }
+  :where(.loadsheet) .bar:not([data-fit]):has(.pages) .harness {
+    grid-area: harness;
+    justify-self: end;
+    margin: 5px 0;
+  }
+  :where(.loadsheet) .bar:not([data-fit]):has(.pages) .right {
+    grid-area: right;
+  }
+  :where(.loadsheet) .bar:not([data-fit]) .pages {
+    grid-area: pages;
+    margin-left: -9px;
+    padding: 5px 0;
+  }
 }
 :where(.loadsheet) .hmark {
   flex: none;
@@ -2003,6 +2134,143 @@
   }
 }
 
+/* ─── Tables and charts: the cells every usage table shares (DESIGN.md) ─── */
+/* A count: the number and a track scaled to the column's largest row. A composition splits the same track. */
+:where(.loadsheet) .tcell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+:where(.loadsheet) .tcell .trk {
+  display: flex;
+  flex: none;
+  width: 72px;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--muted);
+}
+:where(.loadsheet) .tcell .trk i {
+  display: block;
+  height: 100%;
+  background: var(--acc);
+}
+:where(.loadsheet) .tcell .trk.split .p1 {
+  background: var(--input);
+}
+:where(.loadsheet) .tcell .trk.split .p2 {
+  background: var(--acc-tint);
+}
+:where(.loadsheet) .tcell .num {
+  min-width: 5ch;
+  text-align: right;
+}
+/* A rate: tinted by its distance from the All row, the difference written beside it. */
+:where(.loadsheet) .ctable tr td.heat {
+  white-space: nowrap;
+}
+:where(.loadsheet) .ctable tr td.heat.up {
+  background: color-mix(in srgb, var(--acc) calc(var(--heat) * 22%), transparent);
+}
+:where(.loadsheet) .ctable tr td.heat.dn {
+  background: color-mix(in srgb, var(--s-warn) calc(var(--heat) * 22%), transparent);
+}
+:where(.loadsheet) .ctable td.heat .dl {
+  display: inline-block;
+  min-width: 6ch;
+  margin-left: 6px;
+  font-size: 11px;
+  text-align: right;
+}
+:where(.loadsheet) .ctable td.heat.up .dl {
+  color: var(--acc);
+}
+:where(.loadsheet) .ctable td.heat.dn .dl {
+  color: var(--s-warn);
+}
+/* A rate from too few samples to read; the counts beside it stay at full strength. */
+:where(.loadsheet) .ctable td.heat.low {
+  color: var(--muted-foreground);
+}
+/* The All row closes the table under a dark rule. */
+:where(.loadsheet) .ctable tr.all td {
+  border-top: 1px solid var(--foreground);
+}
+/* A header that sorts its column. */
+:where(.loadsheet) .ctable th[aria-sort] {
+  color: var(--foreground);
+}
+:where(.loadsheet) .ctable th .sh {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: inherit;
+  font: inherit;
+}
+:where(.loadsheet) .ctable th .sh .sa {
+  opacity: 0;
+  transition:
+    opacity 0.12s,
+    rotate 0.15s var(--ease);
+}
+:where(.loadsheet) .ctable th .sh.on .sa {
+  opacity: 1;
+}
+:where(.loadsheet) .ctable th .sh .sa.up {
+  rotate: 180deg;
+}
+:where(.loadsheet) .ctable th .sh:active {
+  scale: 0.96;
+}
+@media (hover: hover) and (pointer: fine) {
+  :where(.loadsheet) .ctable th .sh:hover {
+    color: var(--foreground);
+  }
+  :where(.loadsheet) .ctable th .sh:hover .sa {
+    opacity: 0.5;
+  }
+  :where(.loadsheet) .ctable th .sh.on:hover .sa {
+    opacity: 1;
+  }
+}
+/* A row's tokens per day. */
+:where(.loadsheet) .ctable :is(th, td).sp {
+  width: 1%;
+  padding-left: 14px;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+:where(.loadsheet) .spark {
+  display: block;
+}
+:where(.loadsheet) .spark polyline {
+  stroke: var(--acc);
+}
+/* On a phone the tracks, the sparklines and the written difference go first; the numbers and the tint stay. */
+@media (max-width: 760px) {
+  :where(.loadsheet) .tcell .trk,
+  :where(.loadsheet) .ctable td.heat .dl,
+  :where(.loadsheet) .ctable :is(th, td).sp {
+    display: none;
+  }
+}
+
+/* ─── Usage: one question per tab ─── */
+:where(.loadsheet) .utabs [data-slot="tabs-list"] {
+  gap: 2px;
+  margin-bottom: 16px;
+  border-color: var(--border);
+}
+:where(.loadsheet) .utabs [data-slot="tabs-tab"] {
+  height: auto;
+  padding: 8px 12px 9px;
+  border-bottom-width: 2px;
+  font-size: 13.5px;
+}
+
 /* ─── Usage: the table's org rows open onto their projects ─── */
 :where(.loadsheet) .ctable.ut tr.grp:not([aria-expanded]) {
   cursor: default;
@@ -2024,11 +2292,6 @@
 :where(.loadsheet) .ctable.ut td.num {
   white-space: nowrap;
 }
-:where(.loadsheet) .ctable.ut .pc {
-  display: inline-block;
-  min-width: 4ch;
-  margin-left: 8px;
-}
 @media (max-width: 640px) {
   :where(.loadsheet) .ctable:is(.ut, .tt) :is(th, td):nth-child(3) {
     display: table-cell;
@@ -2039,21 +2302,16 @@
     padding-right: 6px;
     padding-left: 6px;
   }
-  :where(.loadsheet) .ctable.ut tr.it td:first-child {
-    padding-left: 28px;
-  }
-  :where(.loadsheet) .ctable.ut .cn {
+  /* Only the sorted column keeps its arrow, so the names keep the room. */
+  :where(.loadsheet) .ctable th .sh:not(.on) .sa {
     display: none;
   }
-  :where(.loadsheet) .ctable.ut .pc {
-    margin-left: 0;
+  :where(.loadsheet) .ctable.ut tr.it td:first-child {
+    padding-left: 28px;
   }
 }
 
 /* ─── Usage: the heaviest threads by title ─── */
-:where(.loadsheet) .tt-card {
-  margin-top: 20px;
-}
 :where(.loadsheet) .ctable.tt td.num,
 :where(.loadsheet) .ctable.tt td.hn {
   white-space: nowrap;
@@ -2178,6 +2436,9 @@
     grid-template-columns: auto 1fr auto;
     padding: 0 10px 0 16px;
   }
+  :where(.loadsheet) .bar .wl {
+    display: none;
+  }
   :where(.loadsheet) .bar .lock > span {
     display: none;
   }
@@ -2222,17 +2483,12 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
-  margin-top: 40px;
 }
 :where(.loadsheet) .sb-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-}
-:where(.loadsheet) .sb-head h2 {
-  font-size: 15px;
-  font-weight: 600;
 }
 :where(.loadsheet) .sb-crumbs {
   display: flex;
@@ -2361,33 +2617,52 @@
   margin-left: 8px;
   font-weight: 400;
 }
-:where(.loadsheet) .sbt tr.sb-dead td:last-child {
+:where(.loadsheet) .sbt tr.sb-dead .trk i {
+  background: var(--k-dead);
+}
+/* The skill name gives way before the harness's: the same skill can sit unused in two harnesses. */
+:where(.loadsheet) .sbt .sb-dn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+:where(.loadsheet) .sbt .sb-dk {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
-:where(.loadsheet) .sbt tr.sb-dead .sb-dh-h {
-  white-space: nowrap;
+:where(.loadsheet) .sbt .sb-dh-n {
+  flex: none;
+  color: var(--muted-foreground);
+  font-family: var(--font-sans);
+  font-size: 12px;
 }
 :where(.loadsheet) .sbt tr.sb-dead .sb-dot {
-  display: inline-block;
+  flex: none;
   width: 8px;
   height: 8px;
-  margin-right: 6px;
   border-radius: 2px;
-  vertical-align: 0;
 }
 :where(.loadsheet) .sbt tr.sb-dead td:is(:first-child, :nth-child(2)) {
   color: var(--k-dead);
 }
 @media (max-width: 760px) {
-  :where(.loadsheet) .sbt tr.sb-dead td:last-child {
-    white-space: normal;
-  }
-  :where(.loadsheet) .sb-head {
-    flex-direction: column;
-    align-items: flex-start;
-  }
   :where(.loadsheet) .sbt :is(th, td):nth-child(3) {
     display: none;
+  }
+  /* Too narrow for both on one line: the harness goes under the skill, in line with its name. */
+  :where(.loadsheet) .sbt .sb-dn {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+  :where(.loadsheet) .sbt .sb-dk {
+    flex: 1;
+  }
+  :where(.loadsheet) .sbt .sb-dh-n {
+    flex-basis: 100%;
+    padding-left: 14px;
   }
 }
 
