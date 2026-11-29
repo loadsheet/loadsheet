@@ -20,6 +20,7 @@ async function render(url: string, report: ReportData = exampleReport, shared = 
     history: createMemoryHistory(),
     routes: [
       { path: "/", name: "home", component: { render: () => null } },
+      { path: "/wrapped", name: "wrapped", component: { render: () => null } },
       {
         path: "/report",
         component: ReportShell,
