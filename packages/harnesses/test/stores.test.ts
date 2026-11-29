@@ -1694,7 +1694,7 @@ describe("T3 Code's database", () => {
     );
     try {
       expect(db.prepare(PULL_KEYS_QUERY).all()).toEqual([
-        { repo: "acme/app", number: 7, state: null },
+        { repo: "acme/app", number: 7, state: null, synced: null },
       ]);
     } finally {
       db.close();

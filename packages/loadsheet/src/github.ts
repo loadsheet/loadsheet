@@ -33,9 +33,10 @@ const REPOSITORY = /^([A-Za-z0-9][A-Za-z0-9-]*)\/([A-Za-z0-9._-]+)$/u;
 
 /**
  * A pull request GitHub answered for but whose commits it did not all date, as when it has more
- * than GitHub lists: its state and dates count, its commits are unknown.
+ * than GitHub lists: its state and dates count, its commits are unknown. `recount` marks one an
+ * older file counted from only some of its commits, to ask about again.
  */
-type Undated = Omit<GithubPull, "commits" | "after">;
+type Undated = Omit<GithubPull, "commits" | "after"> & { readonly recount?: true };
 /** A kept answer, or a pull request GitHub did not find. */
 type Kept = GithubPull | Undated | GithubGone;
 interface Cache {
@@ -43,7 +44,8 @@ interface Cache {
   /**
    * Every count dates all of a pull request's commits. Files written before kept counts from only
    * some of them: without `complete`, the last 40; with `complete: true`, at most the 250 GitHub
-   * lists. Their pull requests with more commits than that are asked about again.
+   * lists. Their pull requests with more commits than that keep their state and dates, lose their
+   * counts, and are asked about again.
    */
   readonly complete: 2;
   pulls: Record<string, Kept>;
@@ -52,6 +54,8 @@ interface Cache {
 export interface PullKey {
   readonly repo: string;
   readonly number: number;
+  /** T3's last state of it, and when T3 saw that, to tell when GitHub's kept answer is older. */
+  readonly t3?: { readonly state: string; readonly syncedAt: string };
 }
 
 /** What one refresh did, for its line on stderr. */
@@ -81,7 +85,11 @@ export const readCache = async (path: string): Promise<Cache> => {
     if (doc.version === 1 && doc.pulls && typeof doc.pulls === "object") {
       const pulls = { ...(doc.pulls as Record<string, Kept>) };
       const read = doc.complete === 2 ? Infinity : doc.complete === true ? LISTED : COMMITS;
-      for (const [key, kept] of Object.entries(pulls)) if (capped(kept, read)) delete pulls[key];
+      for (const [key, kept] of Object.entries(pulls)) {
+        if (!capped(kept, read)) continue;
+        const { commits: _commits, after: _after, ...undated } = kept as GithubPull;
+        pulls[key] = { ...undated, recount: true };
+      }
       return { version: 1, complete: 2, pulls };
     }
   } catch {}
@@ -96,12 +104,19 @@ const writeCache = async (path: string, cache: Cache) => {
   await rename(temporary, path);
 };
 
-/** Whether `pull` needs asking about at `now`: never asked, open an hour ago, or gone a week ago. */
-export const stale = (kept: Kept | undefined, now: number): boolean => {
+/**
+ * Whether a pull request needs asking about at `now`: never asked, open an hour ago, gone a week
+ * ago, counted from only some of its commits, or seen by T3 in another state since GitHub was asked.
+ */
+export const stale = (kept: Kept | undefined, now: number, t3?: PullKey["t3"]): boolean => {
   if (!kept) return true;
   const age = now - Date.parse(kept.checkedAt);
   if (!Number.isFinite(age)) return true;
   if ("gone" in kept) return age > GONE_MS;
+  if ("recount" in kept) return true;
+  if (t3 && t3.state !== kept.state && Date.parse(t3.syncedAt) > Date.parse(kept.checkedAt)) {
+    return true;
+  }
   return kept.state === "open" && age > HOUR_MS;
 };
 
@@ -275,7 +290,7 @@ export const refreshPulls = async (
         .filter((pull) => REPOSITORY.test(pull.repo) && Number.isInteger(pull.number))
         .map((pull) => [keyOf(pull), pull]),
     ).values(),
-  ].filter((pull) => stale(cache.pulls[keyOf(pull)], start));
+  ].filter((pull) => stale(cache.pulls[keyOf(pull)], start, pull.t3));
   const batches: PullKey[][] = [];
   for (let index = 0; index < wanted.length; index += BATCH)
     batches.push(wanted.slice(index, index + BATCH));
@@ -371,7 +386,15 @@ export const t3PullKeys = async (place: Place): Promise<PullKey[]> => {
   return rows.flatMap((row) =>
     typeof row.repo === "string" &&
     (typeof row.number === "number" || typeof row.number === "bigint")
-      ? [{ repo: row.repo, number: Number(row.number) }]
+      ? [
+          {
+            repo: row.repo,
+            number: Number(row.number),
+            ...(typeof row.state === "string" && typeof row.synced === "string"
+              ? { t3: { state: row.state, syncedAt: row.synced } }
+              : {}),
+          },
+        ]
       : [],
   );
 };

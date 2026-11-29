@@ -186,11 +186,11 @@ SELECT coalesce(r.provider, p.provider) AS provider,
 FROM pulls p LEFT JOIN orchestration_v2_projection_runs r ON r.run_id = p.run`;
 
 /**
- * The GitHub pull requests the store counts, as `owner/repo`, number and T3's last state, for
- * `loadsheet usage --github` to ask GitHub about. Binds no parameter.
+ * The GitHub pull requests the store counts, as `owner/repo`, number, and T3's last state and when
+ * T3 saw it, for `loadsheet usage --github` to ask GitHub about. Binds no parameter.
  */
 export const PULL_KEYS_QUERY = `${LINKS}
-SELECT f.repo, f.number, l.state FROM first f JOIN latest l ON ${LATEST}
+SELECT f.repo, f.number, l.state, l.synced FROM first f JOIN latest l ON ${LATEST}
 WHERE ${OWN} AND f.host = 'github.com'`;
 
 const rowFacts = (row: StoreRow): StoreFact[] => {
