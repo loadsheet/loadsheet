@@ -372,12 +372,20 @@ describe("codex turns, hours, tools and limits", () => {
       said("10:04:00", "<external_browser/tab 2>\nurl: /\n</external_browser/tab 2>"),
       said("10:04:01", "WHY IS THIS STILL BROKEN"),
       ended(at("10:04:05"), "task_complete", { duration_ms: 4_000 }),
+      // or several blocks in one message
+      started(at("10:05:00")),
+      said(
+        "10:05:00",
+        "<external_browser_info>\nurl: /\n</external_browser_info>\n<external_tabs>\n2\n</external_tabs>",
+      ),
+      said("10:05:01", "WHY IS THIS STILL BROKEN"),
+      ended(at("10:05:05"), "task_complete", { duration_ms: 4_000 }),
     ]);
     expect(summed(ofType(facts, "usage-turn"), () => "all").all).toMatchObject({
-      turns: 5,
-      spoke: 5,
-      yelled: 4,
-      shouted: 2,
+      turns: 6,
+      spoke: 6,
+      yelled: 5,
+      shouted: 3,
       thanked: 1,
     });
   });

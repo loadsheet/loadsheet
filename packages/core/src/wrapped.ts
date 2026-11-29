@@ -835,7 +835,9 @@ const limitsOf = (
     const peak = cell.peakUsedPercent ?? latest;
     const dayStart = Date.parse(`${cell.day}T00:00:00Z`) / 1000;
     const started = resetsAt - WEEK_MINUTES * 60;
-    if (started <= dayStart || started >= dayStart + 86_400) {
+    // Where the old window ended to the second; the hour counters can't split the hour it fell in.
+    const ended = cell.resetsAt! - WEEK_MINUTES * 60;
+    if (ended <= dayStart || ended >= dayStart + 86_400) {
       week.peakPct = Math.max(week.peakPct, peak);
       week.usd += usd;
       continue;
@@ -849,8 +851,9 @@ const limitsOf = (
     let after = 0;
     for (let hour = 0; hour < 24; hour += 1) {
       const requests = requestsAt.get(`${cell.day} ${hour}`) ?? 0;
-      if (dayStart + hour * 3600 >= started) after += requests;
-      else earlier += requests;
+      const from = dayStart + hour * 3600;
+      if (from + 3600 > ended) after += requests;
+      if (from < ended) earlier += requests;
     }
     if (earlier && !after) {
       if (before) before.usd += usd;

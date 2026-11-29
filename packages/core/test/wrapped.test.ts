@@ -357,6 +357,18 @@ describe("wrappedData", () => {
       // requests on both sides of the reset: their costs differ, so neither window's spend is
       // known, and B is under 10% anyway
       expect(limitsWith(straddle(1, 5), [codexHour(9, 1), codexHour(15, 1)])).toBeUndefined();
+      // a reset at 12:20 splits the 12:00 hour, so its requests could be either window's
+      const late = 20 * 60;
+      expect(
+        limitsWith(
+          [
+            limit("2026-11-05", resetA + late, 40),
+            limit("2026-11-10", resetB + late, 1),
+            limit("2026-11-12", resetB + late, 30),
+          ],
+          [codexHour(12, 3)],
+        ),
+      ).toBeUndefined();
       expect(limitsWith(straddle(), [])).toBeUndefined();
       expect(
         limitsWith([limit("2026-11-05", resetA, 5), limit("2026-11-12", resetB, 7)], []),
