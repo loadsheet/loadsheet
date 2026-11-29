@@ -30,18 +30,16 @@ const render = (n: number) => {
       calls: 1,
     })),
   };
-  const lines = names.map(
-    (item): Line => ({
-      item,
-      ref: { kind: "skill", name: item.slice(6) },
-      scope: "user",
-      machines: ["m"],
-      chars: { listed: 400, body: 0 },
-      tokens: { value: 100, basis: "estimated" },
-      exposure: { sessions: 10, share: 1, bare: 0 },
-      use: { byModel: 1, byUser: 0 },
-    }),
-  );
+  const lines = names.map((item): Line => ({
+    item,
+    ref: { kind: "skill", name: item.slice(6) },
+    scope: "user",
+    machines: ["m"],
+    chars: { listed: 400, body: 0 },
+    tokens: { value: 100, basis: "estimated" },
+    exposure: { sessions: 10, share: 1, bare: 0 },
+    use: { byModel: 1, byUser: 0 },
+  }));
   const sheets = [{ harness: "codex", sessions: 10, lines } as unknown as Sheet];
   const readings = [
     { machine: "m", harness: "codex", signals: { modelUse: "exact" } } as unknown as Coverage,
