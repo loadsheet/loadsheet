@@ -1226,6 +1226,11 @@ describe("T3 Code's database", () => {
             syncedAt: "2026-11-01T10:00:00.000Z",
           }),
           pr(5, "2026-11-23T10:00:00.000Z", { state: "open", syncedAt: now }),
+          // Old too, but GitHub was asked and did not find it: open, not stale.
+          pr(7, "2026-11-21T11:00:00.000Z", {
+            state: "open",
+            syncedAt: "2026-11-01T10:00:00.000Z",
+          }),
         ],
       },
       null,
@@ -1251,6 +1256,7 @@ describe("T3 Code's database", () => {
           after: 1,
           checkedAt: now,
         },
+        "acme/app#7": { gone: true, checkedAt: now },
       },
     });
 
@@ -1284,9 +1290,9 @@ describe("T3 Code's database", () => {
         model: "gpt-z",
         ...blank,
         ...unchecked,
-        pulls: 1,
+        pulls: 2,
         merged: 0,
-        open: 1,
+        open: 2,
         stale: 1,
       },
       {

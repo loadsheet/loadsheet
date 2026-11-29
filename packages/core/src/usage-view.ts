@@ -485,7 +485,7 @@ const pullsBlock = (report: Report, style: Style): string[] => {
   const unchecked = totals.all.pulls - totals.all.checked;
   if (totals.all.stale)
     note(
-      `${plural(totals.all.stale, "open PR")} last seen over a week ago; \`loadsheet usage --github\` checks them.`,
+      `${plural(totals.all.stale, "open PR")} not seen in a week; run \`loadsheet usage --github\` to check.`,
     );
   else if (!totals.all.checked)
     note("`loadsheet usage --github` asks GitHub for their commits, for follow-ups and one-shot.");

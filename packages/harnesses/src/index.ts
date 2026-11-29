@@ -47,6 +47,7 @@ export {
   PULL_KEYS_QUERY,
   PULLS_QUERY,
   t3Pulls,
+  type GithubGone,
   type GithubPull,
   type GithubPulls,
 } from "./t3-pulls.ts";

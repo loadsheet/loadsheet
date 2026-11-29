@@ -8,6 +8,7 @@ import { dirname } from "node:path";
 import {
   githubPullsPath,
   PULL_KEYS_QUERY,
+  type GithubGone,
   type GithubPull,
   type GithubPulls,
 } from "@loadsheet/harnesses";
@@ -27,7 +28,7 @@ const GONE_MS = 7 * 24 * HOUR_MS;
 const REPOSITORY = /^([A-Za-z0-9][A-Za-z0-9-]*)\/([A-Za-z0-9._-]+)$/u;
 
 /** A kept answer, or a pull request GitHub did not find. */
-type Kept = GithubPull | { readonly gone: true; readonly checkedAt: string };
+type Kept = GithubPull | GithubGone;
 interface Cache {
   readonly version: 1;
   pulls: Record<string, Kept>;

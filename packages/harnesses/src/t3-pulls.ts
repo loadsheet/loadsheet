@@ -8,10 +8,11 @@
 // merged or closed. The author's login stays in SQLite.
 //
 // T3 stops syncing a pull request's state some time after it is linked, so an open one whose copy
-// is more than 7 days old is `stale`, as is one T3 has no copy of, which counts as open. `loadsheet usage --github` asks GitHub for the state, dates
-// and commits of each and keeps the answers in `github-pulls.json` in loadsheet's cache folder,
-// which the query reads as `$github`; a pull request GitHub answered for takes GitHub's state and
-// opening time, and its commits.
+// is more than 7 days old is `stale`, as is one T3 has no copy of, which counts as open.
+// `loadsheet usage --github` asks GitHub for the state, dates and commits of each and keeps the
+// answers in `github-pulls.json` in loadsheet's cache folder, which the query reads as `$github`.
+// A pull request GitHub answered for takes GitHub's state and opening time, and its commits; one
+// GitHub did not find keeps T3's state and is no longer stale.
 //
 // The query picks out the host, repository, number, dates and state with `json_extract`; no title,
 // branch or thread id leaves SQLite.
@@ -37,10 +38,16 @@ export interface GithubPull {
   readonly checkedAt: string;
 }
 
+/** A pull request GitHub did not find, such as in a deleted repository or one out of reach. */
+export interface GithubGone {
+  readonly gone: true;
+  readonly checkedAt: string;
+}
+
 /** `github-pulls.json`: GitHub's answers by `owner/repo#number`. */
 export interface GithubPulls {
   readonly version: 1;
-  readonly pulls: Readonly<Record<string, GithubPull>>;
+  readonly pulls: Readonly<Record<string, GithubPull | GithubGone>>;
 }
 
 /** Where `loadsheet usage --github` keeps GitHub's answers: loadsheet's default cache folder. */
@@ -49,25 +56,42 @@ export const githubPullsPath = (place: Place): string =>
 
 const STATES = new Set(["open", "merged", "closed"]);
 
-/** The rows `$github` binds, from `github-pulls.json`; throws on a version it does not know. */
-export const githubRows = (document: unknown) => {
+/** One row of `$github`. */
+interface GithubRow {
+  readonly k: string;
+  readonly s: string | null;
+  readonly c: string | null;
+  readonly m: string | null;
+  readonly n: number | null;
+  readonly a: number | null;
+}
+
+/**
+ * The rows `$github` binds, from `github-pulls.json`; throws on a version it does not know. A pull
+ * request GitHub did not find binds with no state, so T3's stands and it is not `stale`.
+ */
+export const githubRows = (document: unknown): GithubRow[] => {
   const doc = document as Partial<GithubPulls> | null;
   if (doc?.version !== 1 || typeof doc.pulls !== "object" || doc.pulls === null) {
     throw new Error("unknown github-pulls.json");
   }
-  return Object.entries(doc.pulls).flatMap(([key, pull]) =>
-    pull && STATES.has(pull.state) && typeof pull.createdAt === "string"
-      ? [
-          {
-            k: key,
-            s: pull.state,
-            c: pull.createdAt,
-            m: pull.mergedAt ?? null,
-            n: count(pull.commits),
-            a: count(pull.after),
-          },
-        ]
-      : [],
+  return Object.entries(doc.pulls).flatMap(([key, pull]): GithubRow[] =>
+    pull && "gone" in pull
+      ? pull.gone === true
+        ? [{ k: key, s: null, c: null, m: null, n: null, a: null }]
+        : []
+      : pull && STATES.has(pull.state) && typeof pull.createdAt === "string"
+        ? [
+            {
+              k: key,
+              s: pull.state,
+              c: pull.createdAt,
+              m: pull.mergedAt ?? null,
+              n: count(pull.commits),
+              a: count(pull.after),
+            },
+          ]
+        : [],
   );
 };
 

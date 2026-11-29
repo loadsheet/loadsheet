@@ -143,7 +143,7 @@ describe("pull requests", () => {
     expect(lines[2]).toMatch(/^  gpt-z +4 +1 +25% +100% +– +–$/u);
     expect(lines[3]).toMatch(/^  all +16 +11 +69% +82% +0\.5 +70%$/u);
     expect(block).toContain(
-      "2 open PRs last seen over a week ago; `loadsheet usage --github` checks them.",
+      "2 open PRs not seen in a week; run `loadsheet usage --github` to check.",
     );
     for (const line of text.split("\n")) expect(line.length).toBeLessThanOrEqual(80);
   });
