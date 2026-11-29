@@ -82,6 +82,7 @@ export class Accumulator {
   readonly #usageHours = new Map<string, UsageHourCell>();
   readonly #usageTools = new Map<string, UsageToolCell>();
   readonly #usageSkills = new Map<string, UsageSkillCell>();
+  readonly #listedSkills = new Set<string>();
   readonly #usageLimits = new Map<string, UsageLimitCell>();
 
   constructor(window?: Span | false, usageWindow?: Span) {
@@ -224,6 +225,11 @@ export class Accumulator {
     if (unattributedMcp) cell.unattributedMcp = (cell.unattributedMcp ?? 0) + unattributedMcp;
   }
 
+  /** Notes a skill some session listed, which vouches for calls of it by that name. */
+  listedSkill(item: string): void {
+    this.#listedSkills.add(item);
+  }
+
   addUsageSkill(
     key: { day: Day; harness: string; via: string; project: string; thread: Thread; item: string },
     calls: number,
@@ -324,6 +330,7 @@ export class Accumulator {
         this.window({ harness, day: fact.day, tokens: fact.tokens });
         return;
       case "listed": {
+        if (fact.item.startsWith("skill:") && this.keepUsage(fact.day)) this.listedSkill(fact.item);
         const cell = this.cell(fact.day, harness, fact.via, fact.item);
         cell.sessions += 1;
         cell.chars += fact.chars;
@@ -422,6 +429,7 @@ export class Accumulator {
     for (const seen of tally.versions) if (keep(seen.day)) this.version(seen);
     for (const seen of tally.windows ?? []) if (keep(seen.day)) this.window(seen);
     if (tally.usage) this.usage(tally.usage);
+    for (const item of tally.listedSkills ?? []) this.listedSkill(item);
   }
 
   result(): Tally {
@@ -437,6 +445,7 @@ export class Accumulator {
       ...tally,
       ...(this.#windows.size === 0 ? {} : { windows: sortedBy(this.#windows.values(), windowKey) }),
       ...(usage ? { usage } : {}),
+      ...(this.#listedSkills.size ? { listedSkills: [...this.#listedSkills].sort() } : {}),
     };
   }
 

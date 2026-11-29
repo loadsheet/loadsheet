@@ -266,7 +266,7 @@ const retable = (raw: unknown, from: readonly string[], to: StringTable): unknow
 };
 
 // A Tally encodes as [sessions, cells, versions, windows, usageSessions, usageTokens, usageTurns,
-// usageHours, usageTools, usageLimits, usageSkills]:
+// usageHours, usageTools, usageLimits, usageSkills, listedSkills]:
 //   sessions:      day, harness, via, sessions, fixedTokens, measured, ...
 //   cells:         day, harness, via, [item, sessions, bare, chars, byModel, byUser, ...], ...
 //   versions:      harness, day, version, ...
@@ -284,12 +284,14 @@ const retable = (raw: unknown, from: readonly string[], to: StringTable): unknow
 //   usageLimits:   day, harness, windowMinutes, reached, usedPercent, at, resetsAt,
 //                  peakUsedPercent, ... with -1 for a reading's value that is absent
 //   usageSkills:   day, harness, via, project, thread, item, calls, ...
+//   listedSkills:  item, ...
 // Within each tuple the strings come first: `refs` is how many.
 
 /** An encoded tally, as `checkTally` accepted it. */
 type EncodedTally = [
   number[],
   (number | number[])[],
+  number[],
   number[],
   number[],
   number[],
@@ -463,12 +465,13 @@ const encodeTally = (tally: Tally, table: StringTable): unknown => {
     usageTools,
     usageLimits,
     usageSkills,
+    (tally.listedSkills ?? []).map((item) => table.ref(item)),
   ];
 };
 
 /** Throws Malformed unless `raw` is an encoded tally. */
 const checkTally = (raw: unknown, decoder: Decoder): EncodedTally => {
-  if (!Array.isArray(raw) || raw.length !== 11) throw new Malformed();
+  if (!Array.isArray(raw) || raw.length !== 12) throw new Malformed();
   const [
     sessions,
     groups,
@@ -481,6 +484,7 @@ const checkTally = (raw: unknown, decoder: Decoder): EncodedTally => {
     usageTools,
     usageLimits,
     usageSkills,
+    listedSkills,
   ] = raw as unknown[];
   const flatSessions = decoder.tuples(sessions, 6);
   for (let index = 0; index < flatSessions.length; index += 6) {
@@ -574,6 +578,7 @@ const checkTally = (raw: unknown, decoder: Decoder): EncodedTally => {
     }
     decoder.count(flatUsageSkills[index + USAGE_SKILL_REFS]);
   }
+  for (const item of decoder.tuples(listedSkills, 1)) decoder.text(item);
   return raw as EncodedTally;
 };
 
@@ -591,6 +596,7 @@ const addTally = (sum: Accumulator, raw: EncodedTally, strings: readonly string[
     usageTools,
     usageLimits,
     usageSkills,
+    listedSkills,
   ] = raw;
   for (let index = 0; index < sessions.length; index += 6) {
     const day = strings[sessions[index]!]!;
@@ -746,6 +752,7 @@ const addTally = (sum: Accumulator, raw: EncodedTally, strings: readonly string[
       at(6),
     );
   }
+  for (const item of listedSkills) sum.listedSkill(strings[item]!);
 };
 
 /** The Tally of an encoded tally. */
@@ -782,6 +789,7 @@ const retableTally = (
     usageTools,
     usageLimits,
     usageSkills,
+    listedSkills,
   ] = raw;
   return [
     retableTuples(sessions, 6, 3, from, to),
@@ -799,6 +807,7 @@ const retableTally = (
     retableTuples(usageTools, USAGE_TOOL_STRIDE, USAGE_TOOL_REFS, from, to),
     retableTuples(usageLimits, USAGE_LIMIT_STRIDE, USAGE_LIMIT_REFS, from, to),
     retableTuples(usageSkills, USAGE_SKILL_STRIDE, USAGE_SKILL_REFS, from, to),
+    retableTuples(listedSkills, 1, 1, from, to),
   ];
 };
 

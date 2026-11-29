@@ -571,6 +571,28 @@ describe("buildScan", () => {
     ).toBeUndefined();
   });
 
+  it("keeps the calls of a skill only an old session listed, as long as usage keeps that session", () => {
+    const old = (fact: Record<string, unknown>) =>
+      ({ day: "2026-10-15", via: "cli", ...fact }) as Fact;
+    const session = foldFacts("h", [
+      old({ type: "listed", item: "skill:local", chars: 3, bare: true }),
+      old({ type: "usage-skill", project: "a/x", thread: "main", item: "skill:local" }),
+      old({ type: "usage-skill", project: "a/x", thread: "main", item: "skill:made-up" }),
+    ]);
+    // The scan sums a session last changed before the window for its usage alone.
+    const tally = sumTallies([session], false, ["2026-09-01", "2026-11-24"]);
+    const scan = buildScan({
+      tool: "loadsheet@0.0.0",
+      machine: "m",
+      scannedAt: "2026-11-24T00:00:00.000Z",
+      window: ["2026-11-10", "2026-11-24"],
+      harnesses: [{ harness: "h", installed: true, signals, items: [], tally }],
+    });
+    expect(scan.cells).toEqual([]);
+    expect(scan.usage!.skills!.map((cell) => cell.item)).toEqual(["skill:local"]);
+    expect(JSON.stringify(scan)).not.toContain("listedSkills");
+  });
+
   it("drops a cell whose item a harness listed only outside the window", () => {
     const scan = buildScan({
       tool: "loadsheet@0.0.0",

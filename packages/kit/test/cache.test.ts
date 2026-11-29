@@ -220,6 +220,7 @@ const cachedFile = (seed: number): CachedFile => ({
         },
       ],
     },
+    listedSkills: ["skill:alpha", "skill:local"],
   },
 });
 

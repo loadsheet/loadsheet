@@ -225,6 +225,7 @@ const usageOnly = (tally: Tally): Tally => ({
   cells: [],
   versions: [],
   ...(tally.usage ? { usage: tally.usage } : {}),
+  ...(tally.listedSkills ? { listedSkills: tally.listedSkills } : {}),
 });
 
 /** One harness's transcript files: the cache, what it holds unchanged, and what to read. */

@@ -42,6 +42,11 @@ export interface Tally {
   readonly windows?: WindowSeen[];
   /** Sessions and tokens per project; absent when no Fact said any. */
   readonly usage?: Usage;
+  /**
+   * The skills its sessions listed, on any day: what a skill call's name is checked against, so a
+   * call stays in the usage as long as its session does, whatever the window. Never in a Scan.
+   */
+  readonly listedSkills?: string[];
 }
 
 /**
@@ -214,11 +219,25 @@ export const buildScan = (input: {
     ),
     sessions: total.sessions,
     cells: total.cells.filter((cell) => named.has(cell.item)),
-    ...(total.usage ? { usage: namedUsage(total.usage, named) } : {}),
+    ...(total.usage
+      ? {
+          usage: namedUsage(
+            total.usage,
+            new Set([
+              ...named,
+              ...input.harnesses.flatMap((part) => part.tally.listedSkills ?? []),
+            ]),
+          ),
+        }
+      : {}),
   };
 };
 
-/** The usage with only the skill calls of named skills, by the rule `buildScan` keeps cells by. */
+/**
+ * The usage with only the calls of named skills. A call's name comes from transcript text, as a
+ * use's does, so it needs an Item or a listing too; but the listing may be on any day its session
+ * kept usage for, since usage reaches further back than the window.
+ */
 const namedUsage = (usage: Usage, named: ReadonlySet<string>): Usage => {
   if (!usage.skills) return usage;
   const { skills, ...rest } = usage;
