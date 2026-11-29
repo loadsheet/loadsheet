@@ -117,14 +117,16 @@ const inputValue = async (
 };
 
 /**
- * A database is opened so that no file appears beside it. One in WAL mode whose `-wal` and `-shm`
- * are there holds rows its main file does not yet: it is opened read-only and reads them through
- * those files. With no WAL, an immutable read avoids creating sidecars. With a WAL but no
- * shared-memory index, neither approach is safe: one omits data and the other can create files.
+ * One SELECT on the SQLite database at `path`, bound to `params`: its rows, `missing` when there is
+ * no such file, or `unread` when it cannot be opened or queried. The database is opened so that no
+ * file appears beside it. One in WAL mode whose `-wal` and `-shm` are there holds rows its main
+ * file does not yet: it is opened read-only and reads them through those files. With no WAL, an
+ * immutable read avoids creating sidecars. With a WAL but no shared-memory index, neither approach
+ * is safe: one omits data and the other can create files.
  */
-const querySqlite = async (
+export const querySqlite = async (
   path: string | undefined,
-  store: SqliteStore,
+  query: string,
   params: Record<string, string | number>,
 ): Promise<StoreRow[] | "missing" | "unread"> => {
   if (!path) return "missing";
@@ -143,7 +145,7 @@ const querySqlite = async (
   try {
     db = new module.DatabaseSync(uri, { readOnly: true });
     db.exec(`PRAGMA busy_timeout = ${BUSY_MS}`);
-    rows = db.prepare(store.query).all(params) as StoreRow[];
+    rows = db.prepare(query).all(params) as StoreRow[];
   } catch {
     // Locked, corrupt, not a database, or a schema the query does not fit.
     return "unread";
@@ -183,7 +185,7 @@ const readSqlite = async (
     }
   }
   const rows = await pathOf(store.path(place)).then(
-    (path) => querySqlite(path, store, params),
+    (path) => querySqlite(path, store.query, params),
     () => "unread" as const,
   );
   if (typeof rows !== "string") {

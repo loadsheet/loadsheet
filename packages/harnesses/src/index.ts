@@ -8,6 +8,7 @@ import { windsurf } from "./windsurf.ts";
 import { opencode } from "./opencode.ts";
 import { pi } from "./pi.ts";
 import { t3Code, t3Titles } from "./t3-code.ts";
+import { t3Pulls } from "./t3-pulls.ts";
 
 export {
   claudeCode,
@@ -40,6 +41,15 @@ export { readSkillMd, type SkillMd } from "./skill-md.ts";
 export { grokSessions } from "./grok-sessions.ts";
 export { opencodeDb } from "./opencode-db.ts";
 export { T3_CODE, t3Code, t3Titles } from "./t3-code.ts";
+export {
+  githubPullsPath,
+  githubRows,
+  PULL_KEYS_QUERY,
+  PULLS_QUERY,
+  t3Pulls,
+  type GithubPull,
+  type GithubPulls,
+} from "./t3-pulls.ts";
 
 /** Every built-in harness. */
 export const harnesses = [
@@ -54,7 +64,7 @@ export const harnesses = [
   windsurf,
 ] as const;
 
-/** Session stores no built-in harness owns: T3 Code's database of the agents it drives. */
-export const sessionStores = [t3Code, t3Titles] as const;
+/** Session stores no built-in harness owns: T3 Code's database of the agents it drives and their pull requests. */
+export const sessionStores = [t3Code, t3Titles, t3Pulls] as const;
 
 export const findHarness = (id: string) => harnesses.find((harness) => harness.id === id);

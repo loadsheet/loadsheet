@@ -7,7 +7,15 @@ import { threadHash, type Harness } from "@loadsheet/kit";
 import { scanMachine } from "@loadsheet/kit/node";
 import { parseScan, type Scan } from "@loadsheet/schema";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
-import { claudeCode, codex, grok, opencode, sessionStores, t3Code } from "../src/index.ts";
+import {
+  claudeCode,
+  codex,
+  grok,
+  opencode,
+  PULL_KEYS_QUERY,
+  sessionStores,
+  t3Code,
+} from "../src/index.ts";
 import { noTokens, tokensOf } from "../src/store-facts.ts";
 
 // Every session below is invented for these tests; nothing comes from a real machine.
@@ -1159,6 +1167,180 @@ describe("T3 Code's database", () => {
       },
     ]);
     expect(findCanary(result, [tmp, "id-canary"])).toEqual([]);
+  });
+
+  it("counts each pull request once, under the agent that first linked it", async () => {
+    const { db, add } = await makeT3();
+    const now = new Date().toISOString();
+    const pr = (
+      number: number,
+      linkedAt: string,
+      snapshot: { state: string; syncedAt: string; mergedAt?: string; closedAt?: string },
+      login = "id-canary-me",
+      host = "github.com",
+    ) => ({
+      host,
+      repository: "acme/app",
+      number,
+      url: `https://${host}/acme/app/pull/${number}`,
+      title: SECRET,
+      source: "agent",
+      linkedAt,
+      snapshot: { ...snapshot, title: SECRET, author: { login } },
+    });
+    const merged = {
+      state: "merged",
+      syncedAt: "2026-11-20T12:05:00.000Z",
+      mergedAt: "2026-11-20T12:00:00.000Z",
+    };
+    add(
+      "id-canary-pa",
+      "claudeAgent",
+      "2026-11-20T09:00:00.000Z",
+      {
+        modelSelection: { model: "claude-x" },
+        pullRequests: [
+          pr(1, "2026-11-20T10:01:00.000Z", merged),
+          // Someone else's pull request the agent was pointed at.
+          pr(3, "2026-11-22T10:00:00.000Z", { state: "open", syncedAt: now }, "id-canary-other"),
+          // Linked after it was merged: the agent did not open it.
+          pr(4, "2026-11-22T10:00:00.000Z", { ...merged, mergedAt: "2026-11-21T10:00:00.000Z" }),
+          // Linked before the window.
+          pr(6, "2026-11-10T10:00:00.000Z", merged),
+        ],
+      },
+      null,
+      [],
+    );
+    add(
+      "id-canary-pb",
+      "codex",
+      "2026-11-21T09:00:00.000Z",
+      {
+        modelSelection: { model: "gpt-z" },
+        pullRequests: [
+          // Linked again later: still the first agent's, with the later copy's state.
+          pr(1, "2026-11-21T10:00:00.000Z", { ...merged, syncedAt: "2026-11-21T10:00:00.000Z" }),
+          pr(2, "2026-11-21T10:00:00.000Z", {
+            state: "open",
+            syncedAt: "2026-11-01T10:00:00.000Z",
+          }),
+          pr(5, "2026-11-23T10:00:00.000Z", { state: "open", syncedAt: now }),
+        ],
+      },
+      null,
+      [],
+    );
+    db.close();
+    await write(`${home}/.cache/loadsheet/github-pulls.json`, {
+      version: 1,
+      pulls: {
+        "acme/app#1": {
+          state: "merged",
+          createdAt: "2026-11-20T10:00:00Z",
+          mergedAt: "2026-11-20T12:00:00Z",
+          commits: 2,
+          after: 0,
+          checkedAt: now,
+        },
+        "acme/app#5": {
+          state: "merged",
+          createdAt: "2026-11-23T09:00:00Z",
+          mergedAt: "2026-11-23T10:30:00Z",
+          commits: 3,
+          after: 1,
+          checkedAt: now,
+        },
+      },
+    });
+
+    const result = await scan([], sessionStores);
+
+    expect(parseScan(result)).toEqual(result);
+    const blank = { closed: 0, open: 0, stale: 0, mergeSeconds: 0, mergedIn1h: 0, mergedIn1d: 0 };
+    const unchecked = { checked: 0, checkedMerged: 0, commits: 0, commitsAfterOpen: 0, oneShot: 0 };
+    const cell = { via: "t3-code", project: "acme/app" };
+    expect(result.usage!.pulls).toEqual([
+      {
+        ...cell,
+        day: "2026-11-20",
+        harness: "claude-code",
+        model: "claude-x",
+        ...blank,
+        pulls: 1,
+        merged: 1,
+        mergeSeconds: 7200,
+        mergedIn1d: 1,
+        checked: 1,
+        checkedMerged: 1,
+        commits: 2,
+        commitsAfterOpen: 0,
+        oneShot: 1,
+      },
+      {
+        ...cell,
+        day: "2026-11-21",
+        harness: "codex",
+        model: "gpt-z",
+        ...blank,
+        ...unchecked,
+        pulls: 1,
+        merged: 0,
+        open: 1,
+        stale: 1,
+      },
+      {
+        ...cell,
+        day: "2026-11-23",
+        harness: "codex",
+        model: "gpt-z",
+        ...blank,
+        pulls: 1,
+        merged: 1,
+        mergeSeconds: 5400,
+        mergedIn1d: 1,
+        checked: 1,
+        checkedMerged: 1,
+        commits: 3,
+        commitsAfterOpen: 1,
+        oneShot: 0,
+      },
+    ]);
+    expect(findCanary(result, [tmp, SECRET, "id-canary"])).toEqual([]);
+  });
+
+  it("lists the GitHub pull requests it counts, for --github to ask about", async () => {
+    const { db, add } = await makeT3();
+    add(
+      "id-canary-pc",
+      "codex",
+      "2026-11-21T09:00:00.000Z",
+      {
+        pullRequests: [
+          {
+            host: "github.com",
+            repository: "acme/app",
+            number: 7,
+            linkedAt: "2026-11-21T10:00:00Z",
+          },
+          {
+            host: "gitlab.com",
+            repository: "acme/app",
+            number: 8,
+            linkedAt: "2026-11-21T10:00:00Z",
+          },
+        ],
+      },
+      null,
+      [],
+    );
+    try {
+      expect(db.prepare(PULL_KEYS_QUERY).all()).toEqual([
+        { repo: "acme/app", number: 7, state: null },
+      ]);
+    } finally {
+      db.close();
+    }
   });
 
   it("gets a Coverage row only to say it could not be read", async () => {

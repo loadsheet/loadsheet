@@ -340,6 +340,49 @@ describe("foldFacts", () => {
     expect(tally.usage!.sessions).toEqual([]);
   });
 
+  it("sums pull requests by state, merge time and commits written after they opened", () => {
+    const pull = {
+      type: "usage-pull",
+      day: "2026-11-20",
+      via: "t3-code",
+      project: "acme/app",
+      model: "m",
+    } as const;
+    const tally = foldFacts("h", [
+      { ...pull, state: "merged", mergeSeconds: 600, commits: 2, commitsAfterOpen: 0 },
+      { ...pull, state: "merged", mergeSeconds: 7200, commits: 4, commitsAfterOpen: 3 },
+      { ...pull, state: "merged", mergeSeconds: 200_000 },
+      { ...pull, state: "open", stale: true },
+      { ...pull, state: "closed", commits: 1, commitsAfterOpen: 5 },
+    ]);
+    expect(tally.usage!.pulls).toEqual([
+      {
+        day: "2026-11-20",
+        harness: "h",
+        via: "t3-code",
+        project: "acme/app",
+        model: "m",
+        pulls: 5,
+        merged: 3,
+        closed: 1,
+        open: 1,
+        stale: 1,
+        mergeSeconds: 207_800,
+        mergedIn1h: 1,
+        mergedIn1d: 2,
+        checked: 3,
+        checkedMerged: 2,
+        commits: 7,
+        // Held to the pull request's commits.
+        commitsAfterOpen: 4,
+        oneShot: 1,
+      },
+    ]);
+    const twice = sumTallies([tally, tally]);
+    expect(twice.usage!.pulls![0]!.pulls).toBe(10);
+    expect(twice.usage!.pulls![0]!.oneShot).toBe(2);
+  });
+
   it("merges limit readings in any order to the same cell", () => {
     const limits = activity.filter((fact) => fact.type === "usage-limit");
     const tie = (resetsAt: number): Fact => ({

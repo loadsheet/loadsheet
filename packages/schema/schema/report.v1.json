@@ -1548,6 +1548,126 @@
             "description": "A thread's title, as its harness or T3 Code names it. It stays on the machines that read it."
           },
           "description": "The titles of the threads in `threads` that have one; absent when none has."
+        },
+        "pulls": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "day": {
+                "type": "string",
+                "format": "date",
+                "description": "The day the pull requests were opened: GitHub's creation day when it was asked, else the day an agent first linked each one."
+              },
+              "harness": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The harness of the agent that first linked them."
+              },
+              "via": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The app the agent ran in, such as `t3-code`."
+              },
+              "project": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9-]*\\/[A-Za-z0-9._-]+$",
+                "description": "The repository, `owner/repo`."
+              },
+              "model": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The model of the agent that first linked them, as the harness names it."
+              },
+              "pulls": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Pull requests counted."
+              },
+              "merged": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Of those, how many were merged."
+              },
+              "closed": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Of those, how many were closed without merging."
+              },
+              "open": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Of those, how many are still open."
+              },
+              "stale": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Of the open ones, how many were last seen open more than 7 days before the scan, with no answer from GitHub since: their state is likely out of date."
+              },
+              "mergeSeconds": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "The summed time from opening to merging of the merged ones, in seconds."
+              },
+              "mergedIn1h": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Of the merged ones, how many merged within an hour of opening."
+              },
+              "mergedIn1d": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Of the merged ones, how many merged within a day of opening; includes mergedIn1h."
+              },
+              "checked": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Of the pull requests, how many GitHub answered for: the commit counters cover these only."
+              },
+              "checkedMerged": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Of the merged ones, how many GitHub answered for: the share of them that is oneShot."
+              },
+              "commits": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Commits in the checked pull requests."
+              },
+              "commitsAfterOpen": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Of those commits, how many were written after the pull request was opened, by their author date."
+              },
+              "oneShot": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Of the checked pull requests that were merged, how many got no commit written after they were opened."
+              }
+            },
+            "required": [
+              "day",
+              "harness",
+              "via",
+              "project",
+              "model",
+              "pulls",
+              "merged",
+              "closed",
+              "open",
+              "stale",
+              "mergeSeconds",
+              "mergedIn1h",
+              "mergedIn1d",
+              "checked",
+              "checkedMerged",
+              "commits",
+              "commitsAfterOpen",
+              "oneShot"
+            ],
+            "description": "Additive counters for the pull requests agents opened in one repository, harness, entrypoint, model and day, each counted once, under the agent that first linked it. States are as last known: GitHub's when it was asked, else the app's last copy."
+          },
+          "description": "Pull requests agents opened; absent when no app read reports them."
         }
       },
       "required": ["sessions", "tokens"],

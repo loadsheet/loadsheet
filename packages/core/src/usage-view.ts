@@ -2,6 +2,7 @@ import { orgOf } from "@loadsheet/schema";
 import type { Backfill, Coverage, Day, Finding, Report, Settings, Usage } from "@loadsheet/schema";
 import type { Format, Style } from "./summary.ts";
 import { promptCacheDays } from "./prompt-cache.ts";
+import { pullTotals, sumPullRows, type PullRow } from "./pulls.ts";
 import { harnessName } from "./summary.ts";
 import { visible } from "./text.ts";
 import { REPORT_THREADS, threadTotals, type ThreadTotal } from "./usage.ts";
@@ -432,6 +433,67 @@ const fixesBlock = (report: Report, style: Style) => {
   return out;
 };
 
+/** Pull requests: column ends of opened, merged, merged within a day, follow-ups and one-shot. */
+const PULL_COLUMNS: readonly [number, string][] = [
+  [38, "opened"],
+  [50, "merged"],
+  [60, "in a day"],
+  [71, "follow-ups"],
+  [80, "one-shot"],
+];
+
+const pullRow = (style: Style, row: PullRow, format?: Format) => {
+  const label = `  ${fit(visible(row.name), NAME - 3)}`;
+  const checked = row.checked > 0;
+  const texts = [
+    num(row.pulls),
+    `${num(row.merged)} ${`${percent(row.merged, row.pulls)}%`.padStart(4)}`,
+    row.merged ? `${percent(row.mergedIn1d, row.merged)}%` : "–",
+    checked ? (row.commitsAfterOpen / row.checked).toFixed(1) : "–",
+    row.checkedMerged ? `${percent(row.oneShot, row.checkedMerged)}%` : "–",
+  ];
+  let line = label;
+  PULL_COLUMNS.forEach(([end], index) => (line += at(line.length, end, texts[index]!)));
+  return format ? `  ${cell(style, format, label.slice(2))}${line.slice(label.length)}` : line;
+};
+
+/** The pull requests agents opened, by model: how many merged, how fast, and with how much rework. */
+const pullsBlock = (report: Report, style: Style): string[] => {
+  const totals = pullTotals(report.usage);
+  if (!totals) return [];
+  let head = "Pull requests";
+  let styled = style("bold", head);
+  for (const [end, label] of PULL_COLUMNS) {
+    const gap = at(head.length, end, label);
+    head += gap;
+    styled += style("dim", gap);
+  }
+  const out = ["", styled];
+  const models = totals.models;
+  const shown = models.length <= TOP + 1 ? models : models.slice(0, TOP);
+  for (const row of shown) out.push(pullRow(style, row));
+  if (shown.length < models.length) {
+    const rest = models.slice(TOP);
+    out.push(pullRow(style, sumPullRows(rest, `+ ${plural(rest.length, "more model")}`)));
+  }
+  if (models.length > 1) out.push(pullRow(style, totals.all, "bold"));
+  const note = (text: string) => out.push(`  ${style("dim", text)}`);
+  if (totals.all.checked) {
+    note("follow-ups: commits written after a PR opened, per PR GitHub was asked about;");
+    note("one-shot: merged PRs that got none.");
+  }
+  const unchecked = totals.all.pulls - totals.all.checked;
+  if (totals.all.stale)
+    note(
+      `${plural(totals.all.stale, "open PR")} last seen over a week ago; \`loadsheet usage --github\` checks them.`,
+    );
+  else if (!totals.all.checked)
+    note("`loadsheet usage --github` asks GitHub for their commits, for follow-ups and one-shot.");
+  else if (unchecked)
+    note(`${plural(unchecked, "PR")} not asked about yet; \`loadsheet usage --github\` asks.`);
+  return out;
+};
+
 /**
  * What a person reads after `npx loadsheet usage`: sessions, compactions and tokens over the days
  * the usage holds, by harness, organisation and project, the heaviest threads by title, then the
@@ -481,6 +543,8 @@ export const renderUsage = (report: Report, options: UsageViewOptions = {}): str
   out.push("", tableHead(style, "Projects"));
   for (const row of topRows(totals.projects, "project")) out.push(tableRow(style, row));
   out.push(...threadsBlock(report, style, totals.all.tokens));
+
+  out.push(...pullsBlock(report, style));
 
   const used = new Set(totals.harnesses.map((row) => row.name));
   const settings = settingsBlock(report, style, used);

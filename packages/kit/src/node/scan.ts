@@ -660,7 +660,7 @@ const readStores = async (
     const supplies = new Set(store.kind === "sqlite" ? (store.supplies ?? []) : []);
     if (read.unread && !(store.kind === "sqlite" && store.titles)) {
       for (const about of new Set([harness, ...[...supplies].filter((id) => listed.has(id))]))
-        unread.set(about, [...(unread.get(about) ?? []), store.name]);
+        unread.set(about, [...new Set([...(unread.get(about) ?? []), store.name])]);
     }
     if (!("facts" in read)) return;
     const added = new Map<string, Backfill>();

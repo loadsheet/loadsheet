@@ -2983,3 +2983,23 @@
     animation-duration: 0s !important;
   }
 }
+
+/* ─── Usage: pull requests by model ─── */
+:where(.loadsheet) .us-pr {
+  margin-top: 30px;
+}
+:where(.loadsheet) .us-pr h2 {
+  font-size: 15px;
+  font-weight: 600;
+}
+:where(.loadsheet) .us-pr .pr-note {
+  margin: 4px 0 12px;
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+:where(.loadsheet) .ctable.pt tr.grp:not(.all) .nm {
+  font-family: var(--font-mono);
+}
+:where(.loadsheet) .ctable.pt tr.grp.all .nm {
+  font-family: var(--font-sans);
+}
