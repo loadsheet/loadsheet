@@ -335,10 +335,11 @@ const removesListing = (
 };
 
 const removesMeasuredListing = (line: Line, edits: Fix[]) => {
-  if (line.path === undefined || line.machines.length !== 1) return false;
-  const machine = line.machines[0];
+  if (line.path === undefined || line.machines.length === 0) return false;
   const path = line.ref.kind === "skill" ? skillFile(line.path) : line.path;
-  return edits.some((edit) => removesListing(edit, { machine, path }, line.item));
+  return line.machines.every((machine) =>
+    edits.some((edit) => removesListing(edit, { machine, path }, line.item)),
+  );
 };
 
 /** Scope shortening to surviving installs and use the sheet's size only for its own file. */

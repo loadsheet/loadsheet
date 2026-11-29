@@ -426,7 +426,7 @@ describe("renderSummary with the web page linked", () => {
     );
   });
 
-  it("only credits removal when the listing can be attributed to the edited install", () => {
+  it("credits removal once when exact edits cover the measured listing on every machine", () => {
     const report = local();
     report.mode = "fleet";
     report.machines.push({ name: "laptop", reachable: true });
@@ -436,20 +436,20 @@ describe("renderSummary with the web page linked", () => {
       machines: ["desk", "laptop"],
     };
     report.sheet = [{ harness: "codex", sessions: 40, lines: [listing] }];
+    const hideOn = (machine: string, path = listing.path): Fix => ({
+      machine,
+      action: "hide-from-model",
+      path: `${path}/agents/openai.yaml`,
+      set: { key: "policy.allow_implicit_invocation", value: false },
+    });
+    const laptop = hideOn("laptop");
     report.findings = [
       {
         ...report.findings[0]!,
         item: listing.item,
         rule: "manual-only",
         where: listing.machines.map((machine) => ({ machine, harness: "codex" })),
-        fixes: [
-          {
-            machine: "laptop",
-            action: "hide-from-model",
-            path: "~/.codex/skills/shared/agents/openai.yaml",
-            set: { key: "policy.allow_implicit_invocation", value: false },
-          },
-        ],
+        fixes: [laptop],
       },
     ];
 
@@ -457,6 +457,16 @@ describe("renderSummary with the web page linked", () => {
       "Exact fixes are available, with no estimated token savings here.",
     );
 
+    const finding = report.findings[0]!;
+    finding.fixes = [laptop, hideOn("desk", "~/.agents/skills/shared")];
+    expect(renderSummary(report, { pagePath })).toContain(
+      "Exact fixes are available, with no estimated token savings here.",
+    );
+
+    finding.fixes = [laptop, hideOn("desk")];
+    expect(renderSummary(report, { pagePath })).toContain("You can save 0.2k tokens per chat.");
+
+    finding.fixes = [laptop];
     listing.machines = ["laptop"];
     listing.path = "~/.agents/skills/shared";
     expect(renderSummary(report, { pagePath })).toContain(
