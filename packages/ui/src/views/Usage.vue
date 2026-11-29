@@ -1,22 +1,25 @@
 <script setup lang="ts">
 import {
   NO_REPOSITORY,
+  threadName,
+  threadTotals,
   unreadUsageStores,
   usageRange,
   usageTokens,
   usageTotals,
   type UsageRow,
 } from "@loadsheet/core";
-import { computed, reactive } from "vue";
+import { computed, reactive, ref } from "vue";
 import CopyButton from "../components/CopyButton.vue";
 import StateBox from "../components/StateBox.vue";
-import { fmt, plural } from "../lib/report";
+import { fmt, harnessName, plural } from "../lib/report";
 import { useLoadsheet } from "../lib/state";
 import { usageRows } from "../lib/usage";
 
 /**
   Sessions, compactions and tokens over the days the usage holds, as `loadsheet usage` counts them: one table with every harness
-  summed on top, then one row per organisation that opens onto its projects. A shared report carries no usage.
+  summed on top, then one row per organisation that opens onto its projects, then the heaviest threads by title. A
+  shared report carries no usage.
 */
 const { report, shared } = useLoadsheet();
 const totals = computed(() => usageTotals(report.value.usage));
@@ -54,6 +57,22 @@ function onKey(e: KeyboardEvent, go: () => void) {
   e.preventDefault();
   go();
 }
+/** Threads the table lists before "Show more", and how many more each press shows. */
+const THREADS_TOP = 5;
+const THREADS_STEP = 25;
+const threads = computed(() => threadTotals(report.value.usage));
+const threadsShown = ref(THREADS_TOP);
+const threadRows = computed(() => threads.value.slice(0, threadsShown.value));
+const threadsRest = computed(() => {
+  const rest = threads.value.slice(threadsShown.value);
+  return {
+    n: Math.min(rest.length, THREADS_STEP),
+    tokens: rest.reduce((n, each) => n + each.tokens, 0),
+  };
+});
+const share = (tokens: number) =>
+  `${totals.value.all.tokens ? Math.round((tokens / totals.value.all.tokens) * 100) : 0}%`;
+
 const percent = (row: UsageRow) =>
   `${row.sessions ? Math.round((row.compacted / row.sessions) * 100) : 0}%`;
 </script>
@@ -170,6 +189,48 @@ const percent = (row: UsageRow) =>
                 </td>
               </tr>
             </template>
+          </tbody>
+        </table>
+      </div>
+      <div v-if="threads.length" class="ccard tt-card">
+        <table class="ctable tt">
+          <thead>
+            <tr>
+              <th>Thread</th>
+              <th>Harness</th>
+              <th class="r">Tokens</th>
+              <th class="r">Share</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="t in threadRows" :key="`${t.harness}:${t.id}`" :class="{ nt: !t.title }">
+              <td>
+                <span class="nm">{{ threadName(t) }}</span>
+              </td>
+              <td class="hn">{{ harnessName(t.harness) }}</td>
+              <td class="r num">{{ usageTokens(t.tokens) }}</td>
+              <td class="r num muted">{{ share(t.tokens) }}</td>
+            </tr>
+            <tr v-if="threadsRest.n" class="more-row">
+              <td colspan="4">
+                <button type="button" class="more-b" @click="threadsShown += THREADS_STEP">
+                  <span class="mi"
+                    ><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+                      <path
+                        d="M2.5 4.5 6 8l3.5-3.5"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.5"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                      /></svg
+                  ></span>
+                  Show {{ threadsRest.n }} more<span class="mv num"
+                    >{{ usageTokens(threadsRest.tokens) }} tokens in the rest</span
+                  >
+                </button>
+              </td>
+            </tr>
           </tbody>
         </table>
       </div>

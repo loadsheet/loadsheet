@@ -4,6 +4,7 @@ import type { Format, Style } from "./summary.ts";
 import { promptCacheDays } from "./prompt-cache.ts";
 import { harnessName } from "./summary.ts";
 import { visible } from "./text.ts";
+import { threadTotals, type ThreadTotal } from "./usage.ts";
 
 /** The row every project without a repository counts under, by orgs and by projects alike. */
 export const NO_REPOSITORY = "no repository";
@@ -360,6 +361,44 @@ export const unreadUsageStores = (report: Report): string[] => {
   return [...new Set(unread)].sort();
 };
 
+/** Column ends of the Threads table: the title, the harness, tokens and share. */
+const THREAD_TITLE = 44;
+const THREAD_HARNESS = 58;
+
+const threadsHead = (style: Style) => {
+  const title = "Threads";
+  let line = `${title.padEnd(THREAD_TITLE + 2)}harness`;
+  line += at(line.length, TOKENS, "tokens");
+  line += at(line.length, SHARE, "share");
+  return style("bold", title) + style("dim", line.slice(title.length));
+};
+
+/** A thread's name in a Threads table: its title, else `untitled` and its project. */
+export const threadName = (thread: ThreadTotal) =>
+  thread.title ?? `untitled, ${projectName(thread.project)}`;
+
+const threadRow = (style: Style, thread: ThreadTotal, all: number) => {
+  const name = fit(visible(threadName(thread)), THREAD_TITLE - 2);
+  const harness = fit(harnessName(thread.harness), THREAD_HARNESS - THREAD_TITLE - 2);
+  let line = `  ${name.padEnd(THREAD_TITLE)}${harness}`;
+  line += at(line.length, TOKENS, tokens(thread.tokens));
+  line += at(line.length, SHARE, `${percent(thread.tokens, all)}%`);
+  return thread.title ? line : `  ${style("dim", name)}${line.slice(2 + name.length)}`;
+};
+
+/** The heaviest threads, with their titles; empty when no harness keeps its threads apart. */
+const threadsBlock = (report: Report, style: Style, all: number) => {
+  const threads = threadTotals(report.usage);
+  if (!threads.length) return [];
+  const out = ["", threadsHead(style)];
+  for (const thread of threads.slice(0, TOP)) out.push(threadRow(style, thread, all));
+  const rest = threads.slice(TOP);
+  if (rest.length) {
+    out.push(`  ${style("dim", `+ ${plural(rest.length, "more thread")}`)}`);
+  }
+  return out;
+};
+
 const fixesBlock = (report: Report, style: Style) => {
   const findings = report.findings.filter((finding) => FIX_WORDS[finding.rule]);
   if (!findings.length) return [];
@@ -394,7 +433,8 @@ const fixesBlock = (report: Report, style: Style) => {
 
 /**
  * What a person reads after `npx loadsheet usage`: sessions, compactions and tokens over the days
- * the usage holds, by harness, organisation and project, then the settings behind them and their fixes.
+ * the usage holds, by harness, organisation and project, the heaviest threads by title, then the
+ * settings behind them and their fixes.
  */
 export const renderUsage = (report: Report, options: UsageViewOptions = {}): string => {
   const style = options.style ?? plain;
@@ -439,6 +479,7 @@ export const renderUsage = (report: Report, options: UsageViewOptions = {}): str
 
   out.push("", tableHead(style, "Projects"));
   for (const row of topRows(totals.projects, "project")) out.push(tableRow(style, row));
+  out.push(...threadsBlock(report, style, totals.all.tokens));
 
   const used = new Set(totals.harnesses.map((row) => row.name));
   const settings = settingsBlock(report, style, used);

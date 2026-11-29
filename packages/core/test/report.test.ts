@@ -21,6 +21,7 @@ import {
   wrappedData,
   wrappedFixes,
   type BuildReportInput,
+  REPORT_THREADS,
 } from "../src/index.ts";
 
 const EXACT: Record<Signal, Grade> = {
@@ -2611,5 +2612,29 @@ describe("what a session starts with", () => {
     const text = renderText(empty);
     expect(text).toContain("No Claude Code or Codex sessions were found on this machine");
     expect(text).not.toContain("No findings");
+  });
+});
+
+describe("Report threads", () => {
+  it("keeps the heaviest threads and only their titles", () => {
+    const threads = Array.from({ length: REPORT_THREADS + 2 }, (_, i) => ({
+      day: LAST,
+      harness: "claude-code",
+      via: "cli",
+      project: "acme/app",
+      id: `t${i}`,
+      requests: 1,
+      tokens: i + 1,
+    }));
+    const titles = [
+      { harness: "claude-code", id: "t0", title: "Lightest" },
+      { harness: "claude-code", id: `t${REPORT_THREADS + 1}`, title: "Heaviest" },
+    ];
+    const built = report([
+      scan("laptop", { usage: { sessions: [], tokens: [], threads, titles } }),
+    ]);
+    expect(built.usage?.threads).toHaveLength(REPORT_THREADS);
+    expect(built.usage?.threads?.some((cell) => cell.id === "t0" || cell.id === "t1")).toBe(false);
+    expect(built.usage?.titles).toEqual([titles[1]]);
   });
 });

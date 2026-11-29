@@ -2,7 +2,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { findCanary } from "@loadsheet/fixtures";
-import { foldFacts, memoryFiles, type Fact, type Place } from "@loadsheet/kit";
+import { foldFacts, memoryFiles, threadHash, type Fact, type Place } from "@loadsheet/kit";
 import { readTranscript, scanMachine, type ReadPosition } from "@loadsheet/kit/node";
 import { parseScan } from "@loadsheet/schema";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
@@ -267,7 +267,12 @@ describe("codex turns, hours, tools and limits", () => {
 
   it("counts requests and turns by the UTC hour they happened in", () => {
     const hours = ofType(parseAll(TURNS).facts, "usage-hour");
-    expect(summed(hours, (fact) => `${fact.day} ${(fact as { hour: number }).hour}`)).toEqual({
+    expect(
+      summed(hours, (fact) => {
+        const hour = fact as { day: string; hour: number };
+        return `${hour.day} ${hour.hour}`;
+      }),
+    ).toEqual({
       "2026-11-10 10": { turns: 1, requests: 1 },
       "2026-11-10 23": { turns: 1 },
       "2026-11-11 0": { requests: 1 },
@@ -445,6 +450,7 @@ describe("codex usage", () => {
         cacheRead: 200,
         cacheWrite: 0,
         ...zero,
+        threadId: threadHash("session-id-1234"),
         activeSeconds: 0,
       },
       {
@@ -458,6 +464,7 @@ describe("codex usage", () => {
         cacheRead: 1000,
         cacheWrite: 0,
         ...zero,
+        threadId: threadHash("session-id-1234"),
         // Four seconds after the request before.
         activeSeconds: 4,
       },
@@ -472,6 +479,7 @@ describe("codex usage", () => {
         cacheRead: 400,
         cacheWrite: 100,
         ...zero,
+        threadId: threadHash("session-id-1234"),
         // Hours after the request before: a pause, not work.
         activeSeconds: 0,
       },
@@ -566,6 +574,7 @@ describe("codex usage", () => {
           cacheRead: 300,
           cacheWrite: 0,
           ...zero,
+          threadId: threadHash("parent-id"),
           // The copied requests add no time before the subagent's first one.
           activeSeconds: 0,
         },

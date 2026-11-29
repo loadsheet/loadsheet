@@ -1,6 +1,7 @@
 import {
   activeGap,
   repoOfRemote,
+  threadHash,
   toolName,
   type Fact,
   type LineBytes,
@@ -42,6 +43,8 @@ export interface CodexState {
   turn: string[];
   /** Whether the session is a subagent's conversation. */
   thread?: "main" | "subagent";
+  /** The thread its requests count in, as `threadHash` gives it: a subagent's is its parent's. */
+  threadId?: string;
   /** The project, as a usage Fact names it: `owner/repo`, `~/...`, an absolute path outside the home, or `unknown`. */
   project?: string;
   /** The model the latest `turn_context` named. */
@@ -758,6 +761,9 @@ export const codexTranscripts: TranscriptFormat<CodexState> = {
       const project = projectOf(payload, place);
       state.thread = thread;
       state.project = project;
+      const parent = record(record(record(source)?.subagent)?.thread_spawn)?.parent_thread_id;
+      const id = typeof parent === "string" && parent ? parent : payload.id;
+      if (typeof id === "string" && id) state.threadId = threadHash(id);
       const version = payload.cli_version;
       return [
         {
@@ -902,6 +908,7 @@ export const codexTranscripts: TranscriptFormat<CodexState> = {
             cacheWrite1h: 0,
             cacheRewrite: 0,
             ...active,
+            ...(state.threadId ? { threadId: state.threadId } : {}),
           });
           facts.push({
             type: "usage-hour",

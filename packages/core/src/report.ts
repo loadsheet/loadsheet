@@ -15,7 +15,7 @@ import type {
 import { parseId, SIGNALS } from "@loadsheet/schema";
 import { NO_SIGNALS, runRules } from "./engine.ts";
 import { estimateTokens, type Install, type RuleSheet, type Unfiltered } from "./rules/rule.ts";
-import { sumUsage } from "./usage.ts";
+import { heaviestThreads, sumUsage } from "./usage.ts";
 
 /** Input for buildReport. */
 export interface BuildReportInput {
@@ -406,6 +406,6 @@ export const buildReport = ({
     sheet: built.map(({ sheet }) => sheet),
     findings,
     skipped,
-    ...(usage ? { usage } : {}),
+    ...(usage ? { usage: heaviestThreads(usage) } : {}),
   };
 };
