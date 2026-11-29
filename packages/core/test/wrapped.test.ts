@@ -339,6 +339,20 @@ describe("wrappedData", () => {
       ).toBeUndefined();
     });
 
+    it("leaves out the old window when a reset day's peak ties the new window's reading", () => {
+      // 100% just before noon in A and 100% just after in B: the day keeps 100 and a peak of 100
+      const limits = limitsWith(
+        [
+          limit("2026-11-01", resetZ, 50),
+          limit("2026-11-05", resetA, 40),
+          limit("2026-11-10", resetB, 100, 100),
+        ],
+        [codexHour(15, 2)],
+      )!;
+      expect(limits.perWeek.map((week) => week.resetsAt)).toEqual([resetZ, resetB]);
+      expect([limits.weeks, limits.maxedWeeks]).toEqual([2, 1]);
+    });
+
     it("leaves the price out when a reset day's spend can't be placed or no window is used enough", () => {
       // requests on both sides of the reset: their costs differ, so neither window's spend is
       // known, and B is under 10% anyway

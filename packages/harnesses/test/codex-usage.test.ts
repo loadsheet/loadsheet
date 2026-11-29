@@ -362,17 +362,22 @@ describe("codex turns, hours, tools and limits", () => {
       ),
       said("10:02:01", "WHY IS THIS STILL BROKEN"),
       ended(at("10:02:05"), "task_complete", { duration_ms: 4_000 }),
-      // a source id is any text, hyphens too
+      // a source id is any text: hyphens,
       started(at("10:03:00")),
       said("10:03:00", "<external_browser-info>\ntab: 2\n</external_browser-info>"),
       said("10:03:01", "come on, again"),
       ended(at("10:03:05"), "task_complete", { duration_ms: 4_000 }),
+      // or a path
+      started(at("10:04:00")),
+      said("10:04:00", "<external_browser/tab 2>\nurl: /\n</external_browser/tab 2>"),
+      said("10:04:01", "WHY IS THIS STILL BROKEN"),
+      ended(at("10:04:05"), "task_complete", { duration_ms: 4_000 }),
     ]);
     expect(summed(ofType(facts, "usage-turn"), () => "all").all).toMatchObject({
-      turns: 4,
-      spoke: 4,
-      yelled: 3,
-      shouted: 1,
+      turns: 5,
+      spoke: 5,
+      yelled: 4,
+      shouted: 2,
       thanked: 1,
     });
   });

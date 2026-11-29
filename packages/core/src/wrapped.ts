@@ -795,10 +795,11 @@ const LIMIT_WEEKS = 2;
 // Codex reads how full its weekly window is; a day keeps its latest reading and that day's peak.
 // Days that name the same reset belong to one window, and the window holds those days' Codex spend.
 // A day the window started on also holds the end of the window before. Its latest reading is the
-// new window's. A higher peak could be either's: a window whose own peak stays below it is unsure
-// and left out, since its real peak, and whether it reached 100%, is unknown. The day's spend is
-// one window's only when all its Codex requests fall on one side of the reset; otherwise, or
-// without hour counters, neither window's spend is exact.
+// new window's. Its peak could be the old window's, and the new one's when higher than the latest
+// reading: a window whose own peak stays below it is unsure and left out, since its real peak, and
+// whether it reached 100%, is unknown. The day's spend is one window's only when all its Codex
+// requests fall on one side of the reset; otherwise, or without hour counters, neither window's
+// spend is exact.
 const limitsOf = (
   limits: UsageLimitCell[],
   cells: UsageTokenCell[],
@@ -841,10 +842,9 @@ const limitsOf = (
     }
     week.peakPct = Math.max(week.peakPct, latest);
     const before = weeks.get(started);
-    if (peak > latest) {
-      week.unsure = Math.max(week.unsure, peak);
-      if (before) before.unsure = Math.max(before.unsure, peak);
-    }
+    // The latest reading is the new window's; the peak, even when it equals it, may be the old one's.
+    if (peak > latest) week.unsure = Math.max(week.unsure, peak);
+    if (before) before.unsure = Math.max(before.unsure, peak);
     let earlier = 0;
     let after = 0;
     for (let hour = 0; hour < 24; hour += 1) {
