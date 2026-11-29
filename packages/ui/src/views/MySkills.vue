@@ -10,13 +10,16 @@ import {
   watch,
 } from "vue";
 import SkillFiles from "../components/SkillFiles.vue";
+import SortHeader from "../components/SortHeader.vue";
 import StateBox from "../components/StateBox.vue";
+import TableBar from "../components/TableBar.vue";
 import { groupName, groupOf } from "../lib/context";
 import { type MainsState, folderSource, useOpenFolder, useSkillMains } from "../lib/folders";
 import { useHarness } from "../lib/harness";
 import { type Line, day, fmt, harnessName, isDead, K, plural, uses } from "../lib/report";
 import { FRONT_MATTER } from "../lib/skills";
 import { useLoadsheet } from "../lib/state";
+import { compareBy, useSort } from "../lib/table";
 import { esc } from "../lib/ui";
 
 /**
@@ -80,11 +83,10 @@ const mainOf = (r: Row) =>
   mains.value.state === "ok" && r.line.path ? mains.value.mains[r.line.path] : undefined;
 const bodyOf = (r: Row) => mainOf(r)?.replace(FRONT_MATTER, "") ?? "";
 
-type Key = "name" | "uses" | "last" | "tokens" | "runs";
+type Col = "uses" | "last" | "tokens" | "runs";
+const { sort, by } = useSort<Col>("uses");
 const st = reactive({
   q: "",
-  key: "uses" as Key,
-  desc: true,
   src: "all",
   use: "all" as "all" | "used" | "never",
   open: "",
@@ -109,16 +111,14 @@ const sources = computed(() => {
   return [...n].sort((a, b) => b[1] - a[1]).map(([id, count]) => ({ id, count }));
 });
 
-const VALUE: Record<Exclude<Key, "name">, (r: Row) => number> = {
+const VALUE: Record<Col, (r: Row) => number> = {
   uses: (r) => r.uses,
   last: (r) => (r.last ? Date.parse(r.last) : 0),
   tokens: (r) => r.tokens,
   runs: (r) => r.runs,
 };
-const compare = (a: Row, b: Row) => {
-  const d = st.key === "name" ? b.name.localeCompare(a.name) : VALUE[st.key](b) - VALUE[st.key](a);
-  return (st.desc ? d : -d) || a.name.localeCompare(b.name);
-};
+const compare = (a: Row, b: Row) =>
+  compareBy(VALUE[sort.key], sort.dir)(a, b) || a.name.localeCompare(b.name);
 /** Rows that match the search, best match first: a name, then a description, then SKILL.md. */
 const found = computed(() => {
   const q = st.q.trim().toLowerCase();
@@ -142,11 +142,8 @@ const visible = computed(() =>
 );
 const shown = computed(() => visible.value.slice(0, st.show));
 
-function sortBy(k: Key) {
-  st.desc = st.key === k ? !st.desc : k !== "name";
-  st.key = k;
-}
-const aria = (k: Key) => (st.key === k ? (st.desc ? "descending" : "ascending") : undefined);
+/** A bar's full track is the largest value of its column among the rows the filters leave. */
+const maxOf = (col: Col) => visible.value.reduce((max, r) => Math.max(max, VALUE[col](r)), 0);
 
 /** A search hit in a description is set in the text colour at weight 500, with no fill. */
 const hit = (text: string) => {
@@ -188,11 +185,6 @@ onBeforeUnmount(() => removeEventListener("keydown", slash));
 
 <template>
   <main class="pg-body narrow sk">
-    <RouterLink
-      class="back"
-      :to="{ name: 'report', query: { h: $route.query.h, r: $route.query.r }, hash: $route.hash }"
-      >← Report</RouterLink
-    >
     <StateBox v-if="!rows.length" title="No skills here">
       {{ harnessName(h.current.value) }} lists no skills on the machines loadsheet read.
     </StateBox>
@@ -241,7 +233,12 @@ onBeforeUnmount(() => removeEventListener("keydown", slash));
             {{ groupName(s.id) }} <b>{{ fmt(s.count) }}</b>
           </button>
         </div>
-        <div v-if="measured" class="fchips" role="group" :aria-label="`Use in ${days} days`">
+        <div
+          v-if="measured && (used || never)"
+          class="fchips"
+          role="group"
+          :aria-label="`Use in ${days} days`"
+        >
           <button
             class="fchip"
             type="button"
@@ -281,26 +278,18 @@ onBeforeUnmount(() => removeEventListener("keydown", slash));
         <table class="sk-t sk-mine">
           <thead>
             <tr>
-              <th :aria-sort="aria('name')">
-                <button type="button" class="sk-sort" @click="sortBy('name')">Skill</button>
-              </th>
+              <th>Skill</th>
               <th class="sk-wide">Source</th>
-              <th class="r" :aria-sort="aria('uses')">
-                <button type="button" class="sk-sort" @click="sortBy('uses')">Uses</button>
-              </th>
-              <th class="r sk-wide" :aria-sort="aria('last')">
-                <button type="button" class="sk-sort" @click="sortBy('last')">Last used</button>
-              </th>
-              <th class="r" :aria-sort="aria('tokens')">
-                <button type="button" class="sk-sort" @click="sortBy('tokens')">
-                  Tokens every session
-                </button>
-              </th>
-              <th class="r sk-wide" :aria-sort="aria('runs')">
-                <button type="button" class="sk-sort" @click="sortBy('runs')">
-                  Tokens when it runs
-                </button>
-              </th>
+              <SortHeader col="uses" :sort="sort" right @sort="by('uses')">Uses</SortHeader>
+              <SortHeader col="last" :sort="sort" right class="sk-wide" @sort="by('last')"
+                >Last used</SortHeader
+              >
+              <SortHeader col="tokens" :sort="sort" right @sort="by('tokens')"
+                >Tokens every session</SortHeader
+              >
+              <SortHeader col="runs" :sort="sort" right class="sk-wide" @sort="by('runs')"
+                >Tokens when it runs</SortHeader
+              >
             </tr>
           </thead>
           <tbody>
@@ -321,13 +310,22 @@ onBeforeUnmount(() => removeEventListener("keydown", slash));
                 </td>
                 <td class="muted sk-wide">{{ groupName(r.group) }}</td>
                 <td class="num r">
-                  <span v-if="r.uses">{{ fmt(r.uses) }}</span>
+                  <TableBar
+                    v-if="r.uses"
+                    :value="r.uses"
+                    :max="maxOf('uses')"
+                    :label="fmt(r.uses)"
+                  />
                   <span v-else-if="r.never" class="chip no">never</span>
                   <span v-else class="muted">–</span>
                 </td>
                 <td class="num r muted sk-wide">{{ r.last ? day(r.last) : "–" }}</td>
-                <td class="num r">{{ fmt(r.tokens) }}</td>
-                <td class="num r sk-wide">≈{{ K(r.runs) }}</td>
+                <td class="num r">
+                  <TableBar :value="r.tokens" :max="maxOf('tokens')" :label="fmt(r.tokens)" />
+                </td>
+                <td class="num r sk-wide">
+                  <TableBar :value="r.runs" :max="maxOf('runs')" :label="`≈${K(r.runs)}`" />
+                </td>
               </tr>
               <tr v-if="st.open === r.name" :id="`sk-open-${r.name}`" class="sk-open">
                 <td colspan="6">

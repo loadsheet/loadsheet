@@ -98,13 +98,13 @@ loadsheet.dev reviews a few public skill packs at `/skills`: a sortable table, o
 
 ## The Skills page (`views/MySkills.vue`)
 
-`/report/skills` lists every installed skill of the current harness so the user can read each one. It is the skill pack table on loadsheet.dev, over the user's own skills: the same markup and `skills.css` classes, and the same file browser.
+`/report/skills` lists every installed skill of the current harness so the user can read each one. It is the skill pack table on loadsheet.dev, over the user's own skills: the same markup and `skills.css` classes, and the same file browser. It is a page in the header after Usage (`ReportShell.vue`), there when the report lists an installed skill, and the harness switch shows on it.
 
-- One `.sk-t` table: Skill | Source | Uses | Last used | Tokens every session | Tokens when it runs. Source, Last used and Tokens when it runs hide at 860px and under. No KPI strip: the headline says how many skills there are and, when the harness reports calls, how many went unused in the report's window.
+- One `.sk-t` table: Skill | Source | Uses | Last used | Tokens every session | Tokens when it runs. Uses and both token columns are `TableBar` cells, scaled to the rows the filters leave. Source, Last used and Tokens when it runs hide at 860px and under; under 760px the tracks hide, as in every table, and a name wraps anywhere rather than truncating. No KPI strip: the headline says how many skills there are and, when the harness reports calls, how many went unused in the report's window.
 - "Never used" needs the harness's coverage to grade both `modelUse` and `userUse` above none; without it, Uses shows "–", the headline counts no unused skills and the use filter is hidden. A skill used in no session it loaded in shows `.chip.no` "never".
 - A skill with 0 tokens every session gets `.chip` "slash-only", as on the pack pages.
 - Search ranks a name over a description over SKILL.md text. A hit in a description is set in `--foreground` at weight 500, with no fill and no accent colour.
-- Source and use filters are `fchip`s in `.sk-tools`. Sorting is the column headers (`.sk-sort`, `aria-sort`) only. Rows past the first 40 sit behind a full-width "Show more" row.
+- Source and use filters are `fchip`s in `.sk-tools`. The number columns sort through `SortHeader` and `useSort`, heaviest first; nothing else sorts. Rows past the first 40 sit behind a full-width "Show more" row.
 - A row opens in place to `components/SkillFiles.vue`, the pack page's file browser, given `folderSource()` from `lib/folders.ts`: the kit's `Tree` of the folder beside the picked file as raw text, front matter in `.sk-fm`. In the row it has no border of its own and is at most 640px tall.
 - The files come only from `loadsheet --ui` (`skill-files.json`); a built or shared page lists the skills and says to run it. A folder that fails to load says so until its row is opened again.
 - Its few rules of its own are in `styles/skills.css`, every class `sk-`.

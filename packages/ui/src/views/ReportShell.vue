@@ -31,9 +31,7 @@ const pickReport = usePickReport();
 const { report, shared, isExample, linkError, shareBase, shareForm } = useLoadsheet();
 /** Whether any harness lists an installed skill, which the Skills page needs. */
 const hasSkills = computed(() =>
-  report.value.sheet.some((sheet) =>
-    sheet.lines.some((l) => l.ref.kind === "skill" && l.scope),
-  ),
+  report.value.sheet.some((sheet) => sheet.lines.some((l) => l.ref.kind === "skill" && l.scope)),
 );
 /**
   The report's pages. Setup is the report and its fixes; Usage is there only when the report holds usage, Skills

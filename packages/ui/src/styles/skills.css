@@ -480,6 +480,9 @@
   }
 }
 @media (max-width: 760px) {
+  :where(.loadsheet) .sk-nm > button {
+    font-size: 13px;
+  }
   :where(.loadsheet) .sk-open .sk-fb {
     grid-template-rows: 200px minmax(0, 1fr);
     height: min(640px, 85vh);
