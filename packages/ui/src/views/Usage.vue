@@ -9,6 +9,7 @@ import {
 } from "@loadsheet/core";
 import { computed, reactive } from "vue";
 import CopyButton from "../components/CopyButton.vue";
+import SkillSunburst from "../components/SkillSunburst.vue";
 import StateBox from "../components/StateBox.vue";
 import { fmt, plural } from "../lib/report";
 import { useLoadsheet } from "../lib/state";
@@ -16,7 +17,8 @@ import { usageRows } from "../lib/usage";
 
 /**
   Sessions, compactions and tokens over the days the usage holds, as `loadsheet usage` counts them: one table with every harness
-  summed on top, then one row per organisation that opens onto its projects. A shared report carries no usage.
+  summed on top, then one row per organisation that opens onto its projects, then the skill calls as a sunburst. A
+  shared report carries no usage.
 */
 const { report, shared } = useLoadsheet();
 const totals = computed(() => usageTotals(report.value.usage));
@@ -173,6 +175,7 @@ const percent = (row: UsageRow) =>
           </tbody>
         </table>
       </div>
+      <SkillSunburst :usage="report.usage" :sheets="report.sheet" />
     </template>
     <StateBox v-else-if="shared" title="Usage stays on your machines">
       A shared link leaves out your projects and their sessions and tokens. Run this where your

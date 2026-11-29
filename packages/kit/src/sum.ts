@@ -10,6 +10,7 @@ import type {
   UsageHourCell,
   UsageLimitCell,
   UsageSessionCell,
+  UsageSkillCell,
   UsageTokenCell,
   UsageToolCell,
   UsageTurnCell,
@@ -32,6 +33,8 @@ const usageHourKey = (cell: UsageHourCell) =>
   [cell.day, cell.harness, cell.thread, String(cell.hour).padStart(2, "0")].join(SEP);
 const usageToolKey = (cell: UsageToolCell) =>
   [cell.day, cell.harness, cell.thread, cell.tool].join(SEP);
+const usageSkillKey = (cell: UsageSkillCell) =>
+  [cell.day, cell.harness, cell.via, cell.project, cell.thread, cell.item].join(SEP);
 const usageLimitKey = (cell: UsageLimitCell) =>
   [cell.day, cell.harness, String(cell.windowMinutes).padStart(9, "0")].join(SEP);
 const versionKey = (seen: VersionSeen) => [seen.harness, seen.day, seen.version].join(SEP);
@@ -78,6 +81,7 @@ export class Accumulator {
   readonly #usageTurns = new Map<string, UsageTurnCell>();
   readonly #usageHours = new Map<string, UsageHourCell>();
   readonly #usageTools = new Map<string, UsageToolCell>();
+  readonly #usageSkills = new Map<string, UsageSkillCell>();
   readonly #usageLimits = new Map<string, UsageLimitCell>();
 
   constructor(window?: Span | false, usageWindow?: Span) {
@@ -220,6 +224,15 @@ export class Accumulator {
     if (unattributedMcp) cell.unattributedMcp = (cell.unattributedMcp ?? 0) + unattributedMcp;
   }
 
+  addUsageSkill(
+    key: { day: Day; harness: string; via: string; project: string; thread: Thread; item: string },
+    calls: number,
+  ): void {
+    const { day, harness, via, project, thread, item } = key;
+    const blank: UsageSkillCell = { day, harness, via, project, thread, item, calls: 0 };
+    cellIn(this.#usageSkills, usageSkillKey(blank), blank).calls += calls;
+  }
+
   /**
    * Merges a limit reading into its day's cell. A gauge: the later reading wins `usedPercent`,
    * `at` and `resetsAt` (on a tie, the higher share, so the order of merging never matters), the
@@ -276,6 +289,9 @@ export class Accumulator {
     for (const from of usage.tools ?? []) {
       if (!this.keepUsage(from.day)) continue;
       this.addUsageTool(from, from.calls, from.unattributedMcp);
+    }
+    for (const from of usage.skills ?? []) {
+      if (this.keepUsage(from.day)) this.addUsageSkill(from, from.calls);
     }
     for (const from of usage.limits ?? []) if (this.keepUsage(from.day)) this.usageLimit(from);
   }
@@ -367,6 +383,9 @@ export class Accumulator {
       case "usage-tool":
         this.addUsageTool({ ...fact, harness }, fact.calls ?? 1, fact.unattributedMcp);
         return;
+      case "usage-skill":
+        this.addUsageSkill({ ...fact, harness }, fact.calls ?? 1);
+        return;
       case "usage-limit": {
         const { day, windowMinutes, usedPercent, at, resetsAt } = fact;
         const reading = usedPercent !== undefined && at !== undefined;
@@ -423,7 +442,13 @@ export class Accumulator {
 
   /** The usage cells summed so far, sorted; undefined when there are none. */
   usageResult(): Usage | undefined {
-    const parts = [this.#usageTurns, this.#usageHours, this.#usageTools, this.#usageLimits];
+    const parts = [
+      this.#usageTurns,
+      this.#usageHours,
+      this.#usageTools,
+      this.#usageSkills,
+      this.#usageLimits,
+    ];
     if (
       this.#usageSessions.size === 0 &&
       this.#usageTokens.size === 0 &&
@@ -442,6 +467,9 @@ export class Accumulator {
         : {}),
       ...(this.#usageTools.size
         ? { tools: sortedBy(this.#usageTools.values(), usageToolKey) }
+        : {}),
+      ...(this.#usageSkills.size
+        ? { skills: sortedBy(this.#usageSkills.values(), usageSkillKey) }
         : {}),
       ...(this.#usageLimits.size
         ? { limits: sortedBy(this.#usageLimits.values(), usageLimitKey) }

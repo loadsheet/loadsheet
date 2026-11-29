@@ -309,6 +309,24 @@ export interface UsageToolCell {
   unattributedMcp?: number;
 }
 
+/** Additive skill-invocation counters for one harness, day, via, project, thread and skill. */
+export interface UsageSkillCell {
+  /** The day of the invocations. */
+  day: Day;
+  /** The harness id. */
+  harness: string;
+  /** The entrypoint or originator that started the sessions. */
+  via: string;
+  /** The project the sessions ran in: `owner/repo`, a folder under the home directory (`~/...`), an absolute path outside it, or `unknown`. */
+  project: string;
+  /** Whether the invocations were in main conversations or subagents' conversations. */
+  thread: Thread;
+  /** The skill invoked, `skill:<name>`. */
+  item: Id;
+  /** Invocations, by the model or the user. */
+  calls: number;
+}
+
 /** One harness's rate-limit window on one day: the latest reading of how much of it is used, and how often the limit was hit. A gauge, not a sum: merging two keeps the later reading and the higher peak, and sums `reached`. */
 export interface UsageLimitCell {
   /** The day of the readings. */
@@ -329,7 +347,7 @@ export interface UsageLimitCell {
   reached: number;
 }
 
-/** A machine's or a Report's usage history: sessions, tokens, turns, hours, tools and rate limits, as counters with no text. */
+/** A machine's or a Report's usage history: sessions, tokens, turns, hours, tools, skills and rate limits, as counters with no text. */
 export interface Usage {
   /** Session counters. */
   sessions: UsageSessionCell[];
@@ -341,6 +359,8 @@ export interface Usage {
   hours?: UsageHourCell[];
   /** Tool calls by tool; absent when no harness read reports them. */
   tools?: UsageToolCell[];
+  /** Skill invocations by project; absent when no harness read reports them. */
+  skills?: UsageSkillCell[];
   /** Rate-limit readings; absent when no harness read reports them. */
   limits?: UsageLimitCell[];
 }

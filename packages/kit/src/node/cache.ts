@@ -13,7 +13,7 @@ import { Accumulator } from "../sum.ts";
 import type { ParentContext, ReadPosition } from "./reader.ts";
 
 /** The layout of a cache file; a change here starts every cache cold. */
-const CACHE_LAYOUT = 10;
+const CACHE_LAYOUT = 11;
 
 /** What the cache keeps for one transcript file. */
 export interface CachedFile {
@@ -266,7 +266,7 @@ const retable = (raw: unknown, from: readonly string[], to: StringTable): unknow
 };
 
 // A Tally encodes as [sessions, cells, versions, windows, usageSessions, usageTokens, usageTurns,
-// usageHours, usageTools, usageLimits]:
+// usageHours, usageTools, usageLimits, usageSkills]:
 //   sessions:      day, harness, via, sessions, fixedTokens, measured, ...
 //   cells:         day, harness, via, [item, sessions, bare, chars, byModel, byUser, ...], ...
 //   versions:      harness, day, version, ...
@@ -283,12 +283,14 @@ const retable = (raw: unknown, from: readonly string[], to: StringTable): unknow
 //   usageTools:    day, harness, thread, tool, calls, unattributedMcp, ...
 //   usageLimits:   day, harness, windowMinutes, reached, usedPercent, at, resetsAt,
 //                  peakUsedPercent, ... with -1 for a reading's value that is absent
+//   usageSkills:   day, harness, via, project, thread, item, calls, ...
 // Within each tuple the strings come first: `refs` is how many.
 
 /** An encoded tally, as `checkTally` accepted it. */
 type EncodedTally = [
   number[],
   (number | number[])[],
+  number[],
   number[],
   number[],
   number[],
@@ -311,6 +313,8 @@ const USAGE_TOOL_STRIDE = 6;
 const USAGE_TOOL_REFS = 4;
 const USAGE_LIMIT_STRIDE = 8;
 const USAGE_LIMIT_REFS = 2;
+const USAGE_SKILL_STRIDE = 7;
+const USAGE_SKILL_REFS = 6;
 
 /** A limit reading's optional value as a tuple holds it. */
 const gauge = (value: number | undefined) => value ?? -1;
@@ -435,6 +439,18 @@ const encodeTally = (tally: Tally, table: StringTable): unknown => {
       gauge(cell.peakUsedPercent),
     );
   }
+  const usageSkills: number[] = [];
+  for (const cell of usage?.skills ?? []) {
+    usageSkills.push(
+      table.ref(cell.day),
+      table.ref(cell.harness),
+      table.ref(cell.via),
+      table.ref(cell.project),
+      table.ref(cell.thread),
+      table.ref(cell.item),
+      cell.calls,
+    );
+  }
   return [
     sessions,
     cells,
@@ -446,12 +462,13 @@ const encodeTally = (tally: Tally, table: StringTable): unknown => {
     usageHours,
     usageTools,
     usageLimits,
+    usageSkills,
   ];
 };
 
 /** Throws Malformed unless `raw` is an encoded tally. */
 const checkTally = (raw: unknown, decoder: Decoder): EncodedTally => {
-  if (!Array.isArray(raw) || raw.length !== 10) throw new Malformed();
+  if (!Array.isArray(raw) || raw.length !== 11) throw new Malformed();
   const [
     sessions,
     groups,
@@ -463,6 +480,7 @@ const checkTally = (raw: unknown, decoder: Decoder): EncodedTally => {
     usageHours,
     usageTools,
     usageLimits,
+    usageSkills,
   ] = raw as unknown[];
   const flatSessions = decoder.tuples(sessions, 6);
   for (let index = 0; index < flatSessions.length; index += 6) {
@@ -547,6 +565,15 @@ const checkTally = (raw: unknown, decoder: Decoder): EncodedTally => {
     decoder.count(flatUsageLimits[index + 3]);
     for (let at = 4; at < USAGE_LIMIT_STRIDE; at += 1) decoder.gauge(flatUsageLimits[index + at]);
   }
+  const flatUsageSkills = decoder.tuples(usageSkills, USAGE_SKILL_STRIDE);
+  for (let index = 0; index < flatUsageSkills.length; index += USAGE_SKILL_STRIDE) {
+    decoder.day(flatUsageSkills[index]);
+    for (let at = 1; at < USAGE_SKILL_REFS; at += 1) {
+      if (at === 4) decoder.thread(flatUsageSkills[index + at]);
+      else decoder.text(flatUsageSkills[index + at]);
+    }
+    decoder.count(flatUsageSkills[index + USAGE_SKILL_REFS]);
+  }
   return raw as EncodedTally;
 };
 
@@ -563,6 +590,7 @@ const addTally = (sum: Accumulator, raw: EncodedTally, strings: readonly string[
     usageHours,
     usageTools,
     usageLimits,
+    usageSkills,
   ] = raw;
   for (let index = 0; index < sessions.length; index += 6) {
     const day = strings[sessions[index]!]!;
@@ -702,6 +730,22 @@ const addTally = (sum: Accumulator, raw: EncodedTally, strings: readonly string[
       ...(peakUsedPercent === undefined ? {} : { peakUsedPercent }),
     });
   }
+  for (let index = 0; index < usageSkills.length; index += USAGE_SKILL_STRIDE) {
+    const day = strings[usageSkills[index]!]!;
+    if (!sum.keepUsage(day)) continue;
+    const at = (offset: number) => usageSkills[index + offset]!;
+    sum.addUsageSkill(
+      {
+        day,
+        harness: strings[at(1)]!,
+        via: strings[at(2)]!,
+        project: strings[at(3)]!,
+        thread: strings[at(4)] as Thread,
+        item: strings[at(5)]!,
+      },
+      at(6),
+    );
+  }
 };
 
 /** The Tally of an encoded tally. */
@@ -737,6 +781,7 @@ const retableTally = (
     usageHours,
     usageTools,
     usageLimits,
+    usageSkills,
   ] = raw;
   return [
     retableTuples(sessions, 6, 3, from, to),
@@ -753,6 +798,7 @@ const retableTally = (
     retableTuples(usageHours, USAGE_HOUR_STRIDE, USAGE_HOUR_REFS, from, to),
     retableTuples(usageTools, USAGE_TOOL_STRIDE, USAGE_TOOL_REFS, from, to),
     retableTuples(usageLimits, USAGE_LIMIT_STRIDE, USAGE_LIMIT_REFS, from, to),
+    retableTuples(usageSkills, USAGE_SKILL_STRIDE, USAGE_SKILL_REFS, from, to),
   ];
 };
 

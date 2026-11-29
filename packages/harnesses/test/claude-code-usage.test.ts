@@ -796,6 +796,36 @@ describe("Claude Code turns, hours, tools and limits", () => {
     ]);
   });
 
+  it("counts each skill invocation by project and thread, by the model or the user", () => {
+    const facts = parseLines(
+      [
+        prompt(
+          "2026-03-02T10:00:00Z",
+          "<command-message>review</command-message>\n<command-name>/review</command-name>",
+        ),
+        prompt("2026-03-02T10:00:01Z", "secret skill body", { isMeta: true }),
+        reply("a", "2026-03-02T10:00:05Z", [use("Skill", { skill: "/deploy" })]),
+        reply("b", "2026-03-03T00:00:05Z", [use("Skill", { skill: "deploy" })], {
+          isSidechain: true,
+        }),
+        reply("c", "2026-03-03T00:00:06Z", [use("Agent", { subagent_type: "explorer" })]),
+      ],
+      jo,
+    ).facts;
+    const at = { day: "2026-03-02", via: "cli", project: "~/work/app" };
+    expect(ofType(facts, "usage-skill")).toEqual([
+      { type: "usage-skill", ...at, thread: "main", item: "skill:review" },
+      { type: "usage-skill", ...at, thread: "main", item: "skill:deploy" },
+      { type: "usage-skill", ...at, thread: "subagent", item: "skill:deploy" },
+    ]);
+    expect(ofType(facts, "used").map((fact) => fact.item)).toEqual([
+      "skill:review",
+      "skill:deploy",
+      "skill:deploy",
+      "subagent:explorer",
+    ]);
+  });
+
   it("counts each run of rate-limit retries as the limit reached once, with no window", () => {
     expect(ofType(parseLines(SESSION, jo).facts, "usage-limit")).toEqual([
       { type: "usage-limit", day: "2026-03-03", windowMinutes: 0, reached: 1 },

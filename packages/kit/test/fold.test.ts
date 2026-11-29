@@ -128,6 +128,17 @@ const activity: Fact[] = [
   },
   { type: "usage-limit", day: "2026-11-20", windowMinutes: 0, reached: 1 },
   { type: "usage-turn", day: "2026-11-21", ...web, thread: "main", turns: 1 },
+  { type: "usage-skill", day: "2026-11-20", ...web, thread: "main", item: "skill:alpha" },
+  { type: "usage-skill", day: "2026-11-20", ...web, thread: "subagent", item: "skill:alpha" },
+  { type: "usage-skill", day: "2026-11-20", ...web, thread: "main", item: "skill:alpha", calls: 2 },
+  {
+    type: "usage-skill",
+    day: "2026-11-21",
+    via: "app",
+    project: "~/notes",
+    thread: "main",
+    item: "skill:beta",
+  },
 ];
 
 const all = [...facts, ...usage, ...activity];
@@ -272,7 +283,7 @@ describe("foldFacts", () => {
     expect(foldFacts("h", facts).usage).toBeUndefined();
   });
 
-  it("sums turns, hours and tool calls, and keeps the latest and highest limit reading", () => {
+  it("sums turns, hours, tool calls and skill invocations, and keeps the latest and highest limit reading", () => {
     const tally = foldFacts("h", activity);
     const cell = { harness: "h", ...web, thread: "main" } as const;
     const none = { turns: 0, interrupted: 0, timed: 0, durationMs: 0, toolCalls: 0 };
@@ -309,6 +320,19 @@ describe("foldFacts", () => {
         resetsAt: 600,
         peakUsedPercent: 90,
         reached: 1,
+      },
+    ]);
+    expect(tally.usage!.skills).toEqual([
+      { day: "2026-11-20", ...cell, item: "skill:alpha", calls: 3 },
+      { day: "2026-11-20", ...cell, thread: "subagent", item: "skill:alpha", calls: 1 },
+      {
+        day: "2026-11-21",
+        harness: "h",
+        via: "app",
+        project: "~/notes",
+        thread: "main",
+        item: "skill:beta",
+        calls: 1,
       },
     ]);
     // A Tally of only these Facts has no sessions or tokens, and still has usage.

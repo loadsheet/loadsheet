@@ -772,6 +772,20 @@ export const codexTranscripts: TranscriptFormat<CodexState> = {
     if (state.day === undefined || state.via === undefined) return [];
     const { day, via } = state;
     const listed = (fact: ListedInput) => facts.push({ type: "listed", day, via, ...fact });
+    const usedSkill = (name: string, by: "model" | "user") => {
+      const item = `skill:${name}`;
+      facts.push(
+        { type: "used", day, via, item, by },
+        {
+          type: "usage-skill",
+          day,
+          via,
+          project: state.project ?? "unknown",
+          thread: state.thread ?? "main",
+          item,
+        },
+      );
+    };
 
     const readSkills = (body: string) => {
       if (state.skills) return;
@@ -947,7 +961,7 @@ export const codexTranscripts: TranscriptFormat<CodexState> = {
           const name = USER_SKILL.exec(text)?.[1];
           if (name !== undefined && SKILL_NAME.test(name) && !state.turn.includes(name)) {
             state.turn.push(name);
-            facts.push({ type: "used", day, via, item: `skill:${name}`, by: "user" });
+            usedSkill(name, "user");
           }
         }
       }
@@ -979,7 +993,7 @@ export const codexTranscripts: TranscriptFormat<CodexState> = {
         const name = skillAt(path, state);
         if (name === undefined || state.turn.includes(name)) continue;
         state.turn.push(name);
-        facts.push({ type: "used", day, via, item: `skill:${name}`, by: "model" });
+        usedSkill(name, "model");
       }
     }
     const servers = new Set<string>();

@@ -178,6 +178,13 @@ export interface UsageToolFact {
   readonly unattributedMcp?: number;
 }
 
+/** Invocations of one skill (`calls`, default 1) by the model or the user. `item` is `skill:<name>`. */
+export interface UsageSkillFact extends FactOfThread {
+  readonly type: "usage-skill";
+  readonly item: Id;
+  readonly calls?: number;
+}
+
 /**
  * A reading of a rate-limit window, or the limit being reached (`reached`, default 0), on the UTC
  * day it was read. `windowMinutes` is 0 when the harness does not say the window's length. It is a
@@ -226,6 +233,7 @@ export type Fact =
   | UsageTurnFact
   | UsageHourFact
   | UsageToolFact
+  | UsageSkillFact
   | UsageLimitFact;
 
 /**

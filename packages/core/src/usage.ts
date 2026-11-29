@@ -7,6 +7,7 @@ import type {
   UsageHourCell,
   UsageLimitCell,
   UsageSessionCell,
+  UsageSkillCell,
   UsageTokenCell,
   UsageToolCell,
   UsageTurnCell,
@@ -22,6 +23,8 @@ const turnKey = (cell: UsageTurnCell) =>
 const hourKey = (cell: UsageHourCell) =>
   [cell.day, cell.harness, cell.thread, String(cell.hour).padStart(2, "0")].join(SEP);
 const toolKey = (cell: UsageToolCell) => [cell.day, cell.harness, cell.thread, cell.tool].join(SEP);
+const skillKey = (cell: UsageSkillCell) =>
+  [cell.day, cell.harness, cell.via, cell.project, cell.thread, cell.item].join(SEP);
 const limitKey = (cell: UsageLimitCell) =>
   [cell.day, cell.harness, String(cell.windowMinutes).padStart(9, "0")].join(SEP);
 
@@ -46,6 +49,7 @@ const TURN_COUNTS = [
   "withSubagents",
 ] as const;
 const HOUR_COUNTS = ["requests", "turns"] as const;
+const SKILL_COUNTS = ["calls"] as const;
 
 const sorted = <T>(cells: Map<string, T>): T[] =>
   [...cells.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, cell]) => cell);
@@ -80,6 +84,7 @@ export const sumUsage = (
   const turns = new Map<string, UsageTurnCell>();
   const hours = new Map<string, UsageHourCell>();
   const tools = new Map<string, UsageToolCell>();
+  const skills = new Map<string, UsageSkillCell>();
   const limits = new Map<string, UsageLimitCell>();
   for (const usage of usages) {
     if (!usage) continue;
@@ -110,6 +115,7 @@ export const sumUsage = (
         }
       }
     }
+    sumInto(skills, usage.skills, skillKey, SKILL_COUNTS, keep);
     for (const cell of usage.limits ?? []) {
       if (!keep(cell)) continue;
       const id = limitKey(cell);
@@ -118,7 +124,7 @@ export const sumUsage = (
       else limits.set(id, { ...cell });
     }
   }
-  const parts = [sessions, tokens, turns, hours, tools, limits];
+  const parts = [sessions, tokens, turns, hours, tools, skills, limits];
   if (parts.every((part) => part.size === 0)) return undefined;
   return {
     sessions: sorted(sessions),
@@ -126,6 +132,7 @@ export const sumUsage = (
     ...(turns.size ? { turns: sorted(turns) } : {}),
     ...(hours.size ? { hours: sorted(hours) } : {}),
     ...(tools.size ? { tools: sorted(tools) } : {}),
+    ...(skills.size ? { skills: sorted(skills) } : {}),
     ...(limits.size ? { limits: sorted(limits) } : {}),
   };
 };
