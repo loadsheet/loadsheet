@@ -2,7 +2,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
-import { batchQuery, keptOf, readCache, refreshPulls, stale } from "../src/github.ts";
+import { batchQuery, keptOf, pageQuery, readCache, refreshPulls, stale } from "../src/github.ts";
 
 const NOW = new Date("2026-11-24T15:00:00.000Z");
 const pull = (createdAt: string, authored: string[], extra: object = {}) => ({
@@ -49,6 +49,33 @@ describe("--github", () => {
     expect(keptOf(null, NOW.toISOString())).toBeUndefined();
   });
 
+  it("keeps no count that leaves a commit undated", () => {
+    const at = NOW.toISOString();
+    const opened = "2026-11-24T10:00:00Z";
+    const later = Array.from({ length: 40 }, () => "2026-11-24T11:00:00Z");
+    // 85 commits, the last 40 read, and GitHub says there are more.
+    const page = { hasPreviousPage: true, startCursor: "c45" };
+    expect(
+      keptOf(
+        pull(opened, later, {
+          commits: { ...pull(opened, later).commits, totalCount: 85, pageInfo: page },
+        }),
+        at,
+      ),
+    ).toBeUndefined();
+    // No page info, and fewer commits listed than there are.
+    expect(
+      keptOf(
+        pull(opened, later, { commits: { ...pull(opened, later).commits, totalCount: 85 } }),
+        at,
+      ),
+    ).toBeUndefined();
+    // A commit GitHub gave no date for.
+    expect(
+      keptOf(pull(opened, [], { commits: { totalCount: 1, nodes: [null] } }), at),
+    ).toBeUndefined();
+  });
+
   it("asks again about open pull requests after an hour, and gone ones after a week", () => {
     const at = (ms: number) => new Date(NOW.getTime() - ms).toISOString();
     const open = { state: "open", createdAt: "x", commits: 0, after: 0 } as const;
@@ -63,6 +90,12 @@ describe("--github", () => {
   it("names only owner, repo and number in its query", () => {
     expect(batchQuery([{ repo: "acme/app.js", number: 12 }])).toContain(
       'p0: repository(owner: "acme", name: "app.js") { pullRequest(number: 12)',
+    );
+  });
+
+  it("names the cursor to read back from in its query for further commits", () => {
+    expect(pageQuery([{ pull: { repo: "acme/app", number: 3 }, before: "Y3Vyc29y" }])).toContain(
+      'p0: repository(owner: "acme", name: "app") { pullRequest(number: 3) { commits(last: 100, before: "Y3Vyc29y")',
     );
   });
 
@@ -115,5 +148,145 @@ describe("--github", () => {
     expect(result.stopped).toBe("GitHub's rate limit was reached");
     expect(result.asked).toBe(40);
     expect(Object.keys((await readCache(path)).pulls)).toHaveLength(40);
+  });
+
+  it("reads every commit of a pull request with more than 40", async () => {
+    const queries: string[] = [];
+    const opened = "2026-11-24T10:00:00Z";
+    const before = Array.from({ length: 15 }, () => "2026-11-24T09:00:00Z");
+    const after = Array.from({ length: 70 }, () => "2026-11-24T11:00:00Z");
+    const nodes = (dates: string[]) => dates.map((authoredDate) => ({ commit: { authoredDate } }));
+    const ask = async (query: string) => {
+      queries.push(query);
+      if (query.includes('before: "c45"')) {
+        const commits = {
+          totalCount: 85,
+          pageInfo: { hasPreviousPage: true, startCursor: "c5" },
+          nodes: nodes([...before.slice(5), ...after.slice(0, 30)]),
+        };
+        return { data: { p0: { pullRequest: { commits } } } };
+      }
+      if (query.includes('before: "c5"')) {
+        const commits = {
+          totalCount: 85,
+          pageInfo: { hasPreviousPage: false, startCursor: "c0" },
+          nodes: nodes(before.slice(0, 5)),
+        };
+        return { data: { p0: { pullRequest: { commits } } } };
+      }
+      const commits = {
+        totalCount: 85,
+        pageInfo: { hasPreviousPage: true, startCursor: "c45" },
+        nodes: nodes(after.slice(30)),
+      };
+      return { data: { p0: { pullRequest: pull(opened, [], { commits }) } } };
+    };
+    const result = await refreshPulls([{ repo: "acme/app", number: 7 }], path, {
+      ask,
+      now: () => NOW,
+    });
+    expect(result).toEqual({ asked: 1, answered: 1 });
+    expect(queries).toHaveLength(3);
+    expect((await readCache(path)).pulls["acme/app#7"]).toMatchObject({ commits: 85, after: 70 });
+  });
+
+  it("asks again about a pull request whose commits it could not all read", async () => {
+    const commits = {
+      totalCount: 85,
+      pageInfo: { hasPreviousPage: true, startCursor: "c45" },
+      nodes: [],
+    };
+    const ask = async (query: string) =>
+      query.includes("before:")
+        ? { errors: [{ type: "SERVICE_UNAVAILABLE", message: "Something went wrong" }] }
+        : { data: { p0: { pullRequest: pull("2026-11-24T10:00:00Z", [], { commits }) } } };
+    const result = await refreshPulls([{ repo: "acme/app", number: 7 }], path, {
+      ask,
+      now: () => NOW,
+    });
+    expect(result).toEqual({ asked: 1, answered: 0, retry: 1, stopped: "GitHub gave no answer" });
+    expect((await readCache(path)).pulls).toEqual({});
+  });
+
+  it("asks again about pull requests a file kept from only their last 40 commits", async () => {
+    const merged = { state: "merged", createdAt: "x", checkedAt: NOW.toISOString() };
+    const pulls = {
+      "acme/app#1": { ...merged, commits: 85, after: 40 },
+      "acme/app#2": { ...merged, commits: 3, after: 1 },
+      "acme/app#3": { gone: true, checkedAt: NOW.toISOString() },
+    };
+    await NodeFSP.mkdir(NodePath.dirname(path), { recursive: true });
+    await NodeFSP.writeFile(path, JSON.stringify({ version: 1, pulls }));
+    expect(Object.keys((await readCache(path)).pulls)).toEqual(["acme/app#2", "acme/app#3"]);
+    await NodeFSP.writeFile(path, JSON.stringify({ version: 1, complete: true, pulls }));
+    expect(Object.keys((await readCache(path)).pulls)).toHaveLength(3);
+  });
+
+  it("keeps a partial reply's answers, asks again about what failed, and stops at its rate limit", async () => {
+    const queries: string[] = [];
+    const ask = async (query: string) => {
+      queries.push(query);
+      const aliases = [...query.matchAll(/(p\d+): repository/gu)].map((match) => match[1]!);
+      return {
+        data: Object.fromEntries(
+          aliases.map((alias) => [
+            alias,
+            alias === "p1"
+              ? null
+              : alias === "p2"
+                ? { pullRequest: null }
+                : { pullRequest: pull("2026-11-24T10:00:00Z", []) },
+          ]),
+        ),
+        errors: [
+          { type: "NOT_FOUND", path: ["p2", "pullRequest"], message: "Could not resolve" },
+          { type: "RATE_LIMITED", message: "API rate limit exceeded" },
+        ],
+      };
+    };
+    const keys = Array.from({ length: 200 }, (_, number) => ({ repo: "acme/app", number }));
+    const first = await refreshPulls(keys, path, { ask, now: () => NOW });
+    // All four queries in flight say so; the fifth batch is never asked. Of each batch, p1 failed
+    // with the query (asked again), p2 was not found (kept as gone), and 38 were answered.
+    expect(queries).toHaveLength(4);
+    expect(first).toEqual({
+      asked: 160,
+      answered: 152,
+      retry: 4,
+      stopped: "GitHub's rate limit was reached",
+    });
+    const cache = await readCache(path);
+    expect(cache.pulls["acme/app#0"]).toMatchObject({ state: "merged" });
+    expect(cache.pulls["acme/app#1"]).toBeUndefined();
+    expect(cache.pulls["acme/app#2"]).toEqual({ gone: true, checkedAt: NOW.toISOString() });
+
+    const answer = async (query: string) => {
+      queries.push(query);
+      return { data: {} };
+    };
+    await refreshPulls(keys, path, { ask: answer, now: () => NOW });
+    // The failed alias of each batch, and the batch never asked.
+    expect(
+      queries
+        .slice(4)
+        .join("\n")
+        .match(/p\d+: repository/gu),
+    ).toHaveLength(44);
+    expect(queries[4]).toContain("pullRequest(number: 1)");
+    expect(queries[4]).not.toContain("pullRequest(number: 2)");
+  });
+
+  it("asks again about a pull request whose part of the reply failed", async () => {
+    const ask = async () => ({
+      data: { p0: { pullRequest: pull("2026-11-24T10:00:00Z", []) }, p1: null },
+      errors: [{ type: "SERVICE_UNAVAILABLE", path: ["p1"], message: "Something went wrong" }],
+    });
+    const keys = [0, 1].map((number) => ({ repo: "acme/app", number }));
+    expect(await refreshPulls(keys, path, { ask, now: () => NOW })).toEqual({
+      asked: 2,
+      answered: 1,
+      retry: 1,
+    });
+    expect(Object.keys((await readCache(path)).pulls)).toEqual(["acme/app#0"]);
   });
 });
