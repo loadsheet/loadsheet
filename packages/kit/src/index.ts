@@ -1,5 +1,8 @@
 // What a harness adapter is written against. This entry is isomorphic: the Node readers live in `@loadsheet/kit/node`.
 import type { Day, Grade, Id, Item, Settings, Signal, Thread } from "@loadsheet/schema";
+import { TURN_LENGTH_SECONDS } from "@loadsheet/schema";
+
+export { byAgent, promptTone, viaT3, type PromptTone } from "./tone.ts";
 
 /** A read-only set of text files, keyed by POSIX path relative to their root. */
 export interface Files {
@@ -202,6 +205,39 @@ export interface UsageTurnFact extends FactOfThread {
   readonly durationMs?: number;
   readonly toolCalls?: number;
   readonly withSubagents?: number;
+  /** The indexes into `TURN_LENGTH_SECONDS` of the lengths the turn ran past with this Fact, as `lengthsPassed` gives them. */
+  readonly longer?: readonly number[];
+  /** Set on the Fact that starts a turn: 1 when the user wrote its prompt, not an agent (`byAgent`). */
+  readonly spoke?: number;
+  /** Set on the Fact that starts a turn the user spoke, from `promptTone` of its prompt: 1 when it is true. */
+  readonly yelled?: number;
+  readonly shouted?: number;
+  readonly swore?: number;
+  readonly thanked?: number;
+}
+
+/**
+ * The indexes into `TURN_LENGTH_SECONDS` of the lengths a turn passed as it grew from `fromMs` to
+ * `toMs` long: those at least `fromMs` and at most `toMs`, past `fromMs` exactly. Undefined
+ * `fromMs` is a turn not timed until now, which passes the length 0 too.
+ */
+export const lengthsPassed = (fromMs: number | undefined, toMs: number): number[] => {
+  const passed: number[] = [];
+  TURN_LENGTH_SECONDS.forEach((seconds, index) => {
+    const ms = seconds * 1000;
+    if ((fromMs === undefined || ms > fromMs) && ms <= toMs) passed.push(index);
+  });
+  return passed;
+};
+
+/** A conversation's first prompt the user wrote, not an agent. At most once per conversation, keyed by the day its session started. */
+export interface UsageSpokeFact extends FactOfThread {
+  readonly type: "usage-spoke";
+}
+
+/** A conversation's first prompt where the user yelled. At most once per conversation, keyed by the day its session started. */
+export interface UsageYelledFact extends FactOfThread {
+  readonly type: "usage-yelled";
 }
 
 /** Activity in one UTC hour: model requests made and turns started in it. Counters default to 0. */
@@ -214,7 +250,36 @@ export interface UsageHourFact {
   readonly thread: Thread;
   readonly requests?: number;
   readonly turns?: number;
+  /** Seconds of work in the hour, as `activeGap` counts them for its requests. */
+  readonly activeSeconds?: number;
 }
+
+const HOUR_MS = 3_600_000;
+
+/**
+ * A request's hour Facts: the request in the UTC hour it was made, and its `activeGap` seconds
+ * in the hours the gap before it spans, so a gap across an hour or midnight gives each hour its part.
+ */
+export const requestHours = (time: number, thread: Thread, activeSeconds = 0): UsageHourFact[] => {
+  const hourOf = (ms: number) => {
+    const date = new Date(ms);
+    return { day: date.toISOString().slice(0, 10) as Day, hour: date.getUTCHours() };
+  };
+  const facts: UsageHourFact[] = [{ type: "usage-hour", ...hourOf(time), thread, requests: 1 }];
+  let end = time;
+  let left = activeSeconds;
+  while (left > 0) {
+    const start = Math.floor((end - 1) / HOUR_MS) * HOUR_MS;
+    const seconds = Math.min(left, Math.max(1, Math.round((end - start) / 1000)));
+    const at = hourOf(start);
+    const own = facts[0]!;
+    if (own.day === at.day && own.hour === at.hour) facts[0] = { ...own, activeSeconds: seconds };
+    else facts.push({ type: "usage-hour", ...at, thread, activeSeconds: seconds });
+    left -= seconds;
+    end = start;
+  }
+  return facts;
+};
 
 /** Calls of one tool (`calls`, default 1), on the UTC day they were made. `tool` is a `toolName`. */
 export interface UsageToolFact {
@@ -251,6 +316,26 @@ export interface UsageLimitFact {
   readonly reached?: number;
 }
 
+/**
+ * One pull request an agent opened, once, under the agent that first linked it. `day` is the day it
+ * was opened. `mergeSeconds` is its time from opening to merging when it was merged. `stale` marks
+ * an open one whose state was last seen more than 7 days ago. The commit counters are given only
+ * when GitHub answered for it, which makes it `checked`.
+ */
+export interface UsagePullFact {
+  readonly type: "usage-pull";
+  readonly day: Day;
+  readonly via: string;
+  /** The repository, `owner/repo`. */
+  readonly project: string;
+  readonly model: string;
+  readonly state: "open" | "merged" | "closed";
+  readonly stale?: boolean;
+  readonly mergeSeconds?: number;
+  readonly commits?: number;
+  readonly commitsAfterOpen?: number;
+}
+
 /** A tool's name as usage keeps it: letters, digits, `_`, `.`, `:` and `-`, at most 64. */
 const TOOL = /^[A-Za-z0-9_.:-]{1,64}$/u;
 
@@ -277,13 +362,16 @@ export type Fact =
   | UsedFact
   | UsageSessionFact
   | CompactionFact
+  | UsageSpokeFact
+  | UsageYelledFact
   | UsageTokensFact
   | UsageTurnFact
   | UsageHourFact
   | UsageToolFact
   | UsageSkillFact
   | UsageLimitFact
-  | UsageTitleFact;
+  | UsageTitleFact
+  | UsagePullFact;
 
 /**
  * One transcript line's bytes, before they are decoded: a view the reader points at each line in
@@ -333,6 +421,8 @@ export interface TranscriptFormat<State> {
     place?: Place,
     parentNames?: ReadonlySet<string>,
   ): readonly Fact[];
+  /** Facts for the current end of the log. Must not mutate state; recomputed rather than cached. */
+  provisional?(state: State): readonly Fact[];
   /** Verified names a child can inherit from the main transcript of its session. */
   readonly parent?: TranscriptParent;
 }
@@ -359,6 +449,7 @@ export type StoreFact = (
   | UsageTurnFact
   | UsageHourFact
   | UsageTitleFact
+  | UsagePullFact
 ) & {
   readonly harness?: string;
 };
@@ -489,8 +580,10 @@ export interface ProjectHint {
 
 /** What a harness keeps on a machine. Paths are absolute and joined with `/`. */
 export interface MachineReader<State> {
-  /** The harness's home directory; the harness counts as installed when it exists. */
+  /** The harness's home directory and default install probe. */
   home(place: Place): string;
+  /** When supplied, require one of these paths for inventory, but not for transcript discovery. */
+  installRoots?(place: Place): readonly string[];
   /**
    * The directories and files that hold what is installed for the user. kit reads them into one
    * Files, keyed `~/...` under the home directory and by absolute path elsewhere.

@@ -6,6 +6,7 @@ import {
   coverageOf,
   foldFacts,
   mergeScans,
+  requestHours,
   sumTallies,
   type Fact,
   type HarnessScan,
@@ -339,6 +340,49 @@ describe("foldFacts", () => {
     expect(tally.usage!.sessions).toEqual([]);
   });
 
+  it("sums pull requests by state, merge time and commits written after they opened", () => {
+    const pull = {
+      type: "usage-pull",
+      day: "2026-11-20",
+      via: "t3-code",
+      project: "acme/app",
+      model: "m",
+    } as const;
+    const tally = foldFacts("h", [
+      { ...pull, state: "merged", mergeSeconds: 600, commits: 2, commitsAfterOpen: 0 },
+      { ...pull, state: "merged", mergeSeconds: 7200, commits: 4, commitsAfterOpen: 3 },
+      { ...pull, state: "merged", mergeSeconds: 200_000 },
+      { ...pull, state: "open", stale: true },
+      { ...pull, state: "closed", commits: 1, commitsAfterOpen: 5 },
+    ]);
+    expect(tally.usage!.pulls).toEqual([
+      {
+        day: "2026-11-20",
+        harness: "h",
+        via: "t3-code",
+        project: "acme/app",
+        model: "m",
+        pulls: 5,
+        merged: 3,
+        closed: 1,
+        open: 1,
+        stale: 1,
+        mergeSeconds: 207_800,
+        mergedIn1h: 1,
+        mergedIn1d: 2,
+        checked: 3,
+        checkedMerged: 2,
+        commits: 7,
+        // Held to the pull request's commits.
+        commitsAfterOpen: 4,
+        oneShot: 1,
+      },
+    ]);
+    const twice = sumTallies([tally, tally]);
+    expect(twice.usage!.pulls![0]!.pulls).toBe(10);
+    expect(twice.usage!.pulls![0]!.oneShot).toBe(2);
+  });
+
   it("merges limit readings in any order to the same cell", () => {
     const limits = activity.filter((fact) => fact.type === "usage-limit");
     const tie = (resetsAt: number): Fact => ({
@@ -394,6 +438,37 @@ describe("foldFacts", () => {
     expect(activeGap(0, 300_000)).toBe(300);
     expect(activeGap(0, 300_001)).toBe(0);
     expect(activeGap(5_000, 1_000)).toBe(0);
+  });
+
+  it("gives each hour a gap of work spans its own part, the request staying in its hour", () => {
+    expect(requestHours(Date.parse("2026-11-10T11:00:30Z"), "main", 300)).toEqual([
+      {
+        type: "usage-hour",
+        day: "2026-11-10",
+        hour: 11,
+        thread: "main",
+        requests: 1,
+        activeSeconds: 30,
+      },
+      { type: "usage-hour", day: "2026-11-10", hour: 10, thread: "main", activeSeconds: 270 },
+    ]);
+    expect(requestHours(Date.parse("2026-11-11T00:01:00Z"), "subagent", 120)).toEqual([
+      {
+        type: "usage-hour",
+        day: "2026-11-11",
+        hour: 0,
+        thread: "subagent",
+        requests: 1,
+        activeSeconds: 60,
+      },
+      { type: "usage-hour", day: "2026-11-10", hour: 23, thread: "subagent", activeSeconds: 60 },
+    ]);
+    // a request on the hour worked only in the hour before it
+    expect(requestHours(Date.parse("2026-11-10T11:00:00Z"), "main", 60)).toEqual([
+      { type: "usage-hour", day: "2026-11-10", hour: 11, thread: "main", requests: 1 },
+      { type: "usage-hour", day: "2026-11-10", hour: 10, thread: "main", activeSeconds: 60 },
+    ]);
+    expect(requestHours(Date.parse("2026-11-10T11:30:00Z"), "main")).toHaveLength(1);
   });
 
   it("sums unsplit tokens on their own, and leaves cells without any as they were", () => {

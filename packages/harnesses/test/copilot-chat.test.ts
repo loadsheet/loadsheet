@@ -28,13 +28,14 @@ const ofType = <T extends Fact["type"]>(facts: readonly Fact[], type: T) =>
  * Runs lines through the format the way readTranscript does, markers and place included. `skip`
  * only saves decoding lines of a file `parse` already gave up on, so it is left out here.
  */
-const parseAll = (lines: readonly string[]) => {
+const parseAll = (lines: readonly string[], on = place) => {
   const state = copilotChatTranscripts.initial();
   const facts: Fact[] = [];
   for (const line of lines) {
     if (!line || !copilotChatTranscripts.markers.some((marker) => line.includes(marker))) continue;
-    facts.push(...copilotChatTranscripts.parse(line, state, place));
+    facts.push(...copilotChatTranscripts.parse(line, state, on));
   }
+  facts.push(...(copilotChatTranscripts.provisional?.(state) ?? []));
   return { facts, state };
 };
 
@@ -112,9 +113,11 @@ describe("VS Code chat sessions", () => {
       ofType(facts, "usage-tokens").every((fact) => fact.threadId === threadHash(SESSION_ID)),
     ).toBe(true);
     // The second request starts 59 s after the first, the third (VS Code's) 60 s after that.
-    expect(ofType(facts, "usage-tokens").map((fact) => fact.activeSeconds ?? 0)).toEqual([
-      0, 0, 59, 0, 60, 0,
-    ]);
+    expect(
+      ofType(facts, "usage-tokens")
+        .filter((fact) => (fact.requests ?? 1) > 0)
+        .map((fact) => fact.activeSeconds ?? 0),
+    ).toEqual([0, 59, 60]);
     // A model call counts in the hour its round started.
     expect(ofType(facts, "usage-hour")).toEqual([
       { type: "usage-hour", day: "2026-11-29", hour: 11, thread: "main", turns: 1 },
@@ -189,6 +192,39 @@ describe("VS Code chat sessions", () => {
     });
   });
 
+  it("uses a snapshot's model split instead of assigning its aggregate to one model", () => {
+    const { facts } = parseAll([
+      opening({
+        requests: [
+          request("r1", T0, {
+            completionTokens: 100,
+            modelTotals: [
+              { model: "claude-sonnet-5", outputTokens: 80 },
+              { model: "gpt-5-mini", outputTokens: 20 },
+            ],
+          }),
+        ],
+      }),
+    ]);
+    expect(tokensByModel(facts)).toEqual({
+      "claude-sonnet-5": { requests: 1, input: 0, cacheRead: 0, output: 80 },
+      "gpt-5-mini": { requests: 0, input: 0, cacheRead: 0, output: 20 },
+    });
+  });
+
+  it("redacts the home in a Windows working-directory URI", () => {
+    const { facts, state } = parseAll(
+      [
+        opening({ workingDirectory: "file:///c%3A/Users/Synthetic/my%20app" }),
+        entry({ kind: 1, k: ["workingDirectory"], v: "file:///C:/Users/Synthetic/other" }),
+      ],
+      { home: "C:\\Users\\Synthetic", env: {} },
+    );
+    expect(ofType(facts, "usage-session")[0]?.project).toBe("~/my app");
+    expect(state.project).toBe("~/other");
+    expect(findCanary({ facts, state }, ["Synthetic"])).toEqual([]);
+  });
+
   it("follows a working directory, and reads nothing from another log", () => {
     const moved = parseAll([
       opening({ workingDirectory: "file:///home/u/work/my%20app" }),
@@ -244,7 +280,58 @@ describe("VS Code chat sessions", () => {
         const second = await readTranscript(path, copilotChatTranscripts, saved, { place });
         expect(second!.resumed, `split ${split}`).toBe(true);
         expect([...first!.records, ...second!.records], `split ${split}`).toEqual(whole!.records);
+        expect(second!.tail, `split ${split}`).toEqual(whole!.tail);
       }
+    });
+
+    it("replaces cached provisional output when per-model mutations arrive", async () => {
+      const user = NodePath.join(home, ".config", "Code - Insiders", "User");
+      const chats = NodePath.join(user, "globalStorage", "emptyWindowChatSessions");
+      await NodeFSP.mkdir(chats, { recursive: true });
+      await NodeFSP.mkdir(NodePath.join(home, ".agents", "skills", "review"), { recursive: true });
+      await NodeFSP.writeFile(
+        NodePath.join(home, ".agents", "skills", "review", "SKILL.md"),
+        skillMd({ name: "review", description: "Review changes." }, "Review.\n"),
+      );
+      const path = NodePath.join(chats, "session.jsonl");
+      await NodeFSP.writeFile(
+        path,
+        `${opening({
+          requests: [
+            request("r1", T0, {
+              completionTokens: 100,
+            }),
+          ],
+        })}\n`,
+      );
+      const options = {
+        harnesses: [copilotChat],
+        place: { home, env: {} },
+        cacheDir: NodePath.join(home, "cache"),
+        days: 1,
+        tool: "loadsheet@test",
+        now: new Date("2026-11-29T23:00:00.000Z"),
+      };
+      const first = await scanMachine(options);
+      expect(first.items.map((item) => item.id)).toContain("skill:review");
+      const output = (scan: typeof first) =>
+        Object.fromEntries(scan.usage?.tokens.map((cell) => [cell.model, cell.output]) ?? []);
+      expect(output(first)).toEqual({ "claude-sonnet-5": 100 });
+      expect(output(await scanMachine(options))).toEqual(output(first));
+      await NodeFSP.appendFile(
+        path,
+        `${entry({
+          kind: 1,
+          k: ["requests", 0, "modelTotals"],
+          v: [
+            { model: "claude-sonnet-5", outputTokens: 80 },
+            { model: "gpt-5-mini", outputTokens: 20 },
+          ],
+        })}\n`,
+      );
+      const resumed = await scanMachine(options);
+      expect(output(resumed)).toEqual({ "claude-sonnet-5": 80, "gpt-5-mini": 20 });
+      expect(resumed.usage).toEqual((await scanMachine({ ...options, cacheDir: false })).usage);
     });
 
     it("scans workspace and empty-window sessions from VS Code's user data", async () => {
@@ -465,5 +552,25 @@ describe("Copilot Chat inventory", () => {
       "/opt/code/data/user-data/User/globalStorage/emptyWindowChatSessions",
     ]);
     expect(copilotChat.machine!.home(place)).toBe("/home/u/.vscode");
+  });
+
+  it("discovers Windows APPDATA and honors VS Code overrides", async () => {
+    const windows = {
+      home: "C:\\Users\\Synthetic",
+      env: { APPDATA: "c:\\Users\\Synthetic\\AppData\\Roaming" },
+    };
+    const machine = copilotChat.machine!;
+    expect(machine.roots!(windows)).toContain(
+      "c:/Users/Synthetic/AppData/Roaming/Code/User/workspaceStorage",
+    );
+    const path = "~/AppData/Roaming/Code/User/mcp.json";
+    const items = await machine.inventory(
+      memoryFiles({ [path]: JSON.stringify({ servers: { win: {} } }) }),
+      windows,
+    );
+    expect(items).toMatchObject([{ id: "mcp:win", path }]);
+    expect(
+      machine.roots!({ ...windows, env: { ...windows.env, VSCODE_APPDATA: "D:\\custom" } })[0],
+    ).toBe("D:/custom/Code/User/workspaceStorage");
   });
 });

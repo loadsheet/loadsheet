@@ -252,30 +252,28 @@ const machineInventory = async (files: Files, given?: Place): Promise<Item[]> =>
     items.push(await instructionItem(HARNESS, { name: path, path, source }));
   }
 
-  // MCP servers: `mcp-config.json`, then the plugins'; `disabledMcpServers` turns one off, and a
-  // name counts once.
+  // MCP servers: `mcp-config.json`, then the plugins in load order. The last definition wins.
   const off = new Set(
     Array.isArray(settings.disabledMcpServers)
       ? settings.disabledMcpServers.filter((name): name is string => typeof name === "string")
       : [],
   );
-  const seen = new Set<string>();
-  const keep = (name: string) => {
-    if (off.has(name) || seen.has(name)) return false;
-    seen.add(name);
-    return true;
-  };
+  const keep = (name: string) => !off.has(name);
   const mcpPath = `${home}/mcp-config.json`;
-  items.push(
-    ...(await jsonMcpItems(HARNESS, (await readJsonc(files, mcpPath)).mcpServers, mcpPath, keep)),
+  const mcp = await jsonMcpItems(
+    HARNESS,
+    (await readJsonc(files, mcpPath)).mcpServers,
+    mcpPath,
+    keep,
   );
   for (const plugin of plugins) {
     const declared = manifests.get(plugin.name)?.mcpServers;
     const path = `${plugin.dir}/${typeof declared === "string" ? normalPath(declared.replace(/^\.\//u, "")) : ".mcp.json"}`;
     const servers = isRecord(declared) ? declared : (await readJsonc(files, path)).mcpServers;
     const owner = { scope: "plugin" as const, pack: plugin.name };
-    items.push(...(await jsonMcpItems(HARNESS, servers, path, keep, owner)));
+    mcp.push(...(await jsonMcpItems(HARNESS, servers, path, keep, owner)));
   }
+  items.push(...oneByKey(mcp, (item) => item.id, "last"));
   return items;
 };
 
@@ -308,6 +306,7 @@ export const copilot = defineHarness({
     }),
   machine: {
     home: copilotHome,
+    installRoots: (place) => [copilotHome(place)],
     sources: (place) => {
       const home = copilotHome(place);
       const user = trimSlash(place.home);

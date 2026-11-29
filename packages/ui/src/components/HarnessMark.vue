@@ -1,3 +1,8 @@
+<script lang="ts">
+/** Whether a harness has a mark of its own rather than the plain square the others share. */
+export const hasMark = (id: string) => id === "claude-code" || id === "codex";
+</script>
+
 <script setup lang="ts">
 /** A harness's mark for its switch: Claude Code's starburst, Codex's cloud with its prompt, a plain square otherwise. */
 defineProps<{ id: string }>();

@@ -7,6 +7,7 @@ import {
 } from "@ui-sdk/vue/segmented-control";
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { fmt, harnessName, itemName, plural } from "../lib/report";
+import { compareBy, useSort } from "../lib/table";
 import {
   arcIn,
   descendants,
@@ -26,11 +27,14 @@ import {
   type Ring,
   type SunNode,
 } from "../lib/sunburst";
+import SortHeader from "./SortHeader.vue";
+import TableBar from "./TableBar.vue";
 
 /**
   Skill calls as rings: harness, then project, then skill (or the reverse with the skill at the centre). Clicking
-  an arc zooms into it and the table under the chart lists the skills it holds. A red hatched rim round each
-  harness is the share of its installed skills never called, listed under the table.
+  an arc zooms into it and the table under the chart lists the skills it holds, on the shared cells. A red hatched
+  rim round each harness is the share of its installed skills never called, listed at the foot of the table by the
+  tokens each loads a session. The page's headline names the chart, so it carries no heading of its own.
 */
 const props = defineProps<{ usage: Usage | undefined; sheets: readonly Sheet[] }>();
 
@@ -54,7 +58,8 @@ const harnesses = computed(() => {
 });
 const dead = computed(() => neverCalled(props.sheets, links.value));
 
-const hf = ref<string | null>(null);
+/** The harness on view, or all of them. Usage holds it so the grid under the sunburst shows the same one. */
+const hf = defineModel<string | null>("harness", { default: null });
 const flip = ref(false);
 const order = computed<Ring[]>(() => (flip.value ? ["s", "p", "h"] : ["h", "p", "s"]));
 const shown = computed(() => links.value.filter((l) => !hf.value || l.h === hf.value));
@@ -290,8 +295,16 @@ const rows = computed(() => {
     row.by.set(l.h, (row.by.get(l.h) ?? 0) + l.n);
     by.set(l.s, row);
   }
-  return [...by.values()].sort((a, b) => b.n - a.n || (a.s < b.s ? -1 : 1));
+  const order = compareBy(sorted, sort.dir);
+  return [...by.values()].sort((a, b) => order(a, b) || (a.s < b.s ? -1 : 1));
 });
+const { sort, by: sortBy } = useSort<"n" | "projects">("n");
+const sorted = (row: { n: number; projects: Set<string> }) =>
+  sort.key === "n" ? row.n : row.projects.size;
+const maxCalls = computed(() => rows.value.reduce((m, row) => Math.max(m, row.n), 0));
+const maxProjects = computed(() =>
+  rows.value.reduce((m, row) => Math.max(m, row.projects.size), 0),
+);
 const fold = (n: number) => n > TOP + 1;
 const rowsShown = computed(() =>
   moreSkills.value || !fold(rows.value.length) ? rows.value : rows.value.slice(0, TOP),
@@ -311,6 +324,7 @@ const deadList = computed(() => {
 const deadShown = computed(() =>
   moreDead.value || !fold(deadList.value.length) ? deadList.value : deadList.value.slice(0, TOP),
 );
+const maxDead = computed(() => deadList.value.reduce((m, s) => Math.max(m, s.tokens), 0));
 const deadTokens = computed(() =>
   deadHarness.value ? deadList.value.reduce((n, s) => n + s.tokens, 0) : 0,
 );
@@ -319,7 +333,6 @@ const deadTokens = computed(() =>
 <template>
   <section v-if="links.length" class="sb">
     <div class="sb-head">
-      <h2>Skill calls</h2>
       <SegmentedControl
         class="vsw"
         aria-label="Centre"
@@ -446,8 +459,10 @@ const deadTokens = computed(() =>
         <thead>
           <tr>
             <th>Skill</th>
-            <th class="r">Calls</th>
-            <th class="r">Projects</th>
+            <SortHeader col="n" :sort="sort" right @sort="sortBy('n')">Calls</SortHeader>
+            <SortHeader col="projects" :sort="sort" right @sort="sortBy('projects')"
+              >Projects</SortHeader
+            >
             <th>Harness</th>
           </tr>
         </thead>
@@ -459,8 +474,14 @@ const deadTokens = computed(() =>
             @mouseleave="rowSkill = null"
           >
             <td class="mono">{{ itemName(row.s) }}</td>
-            <td class="r num">{{ fmt(row.n) }}</td>
-            <td class="r num muted">{{ fmt(row.projects.size) }}</td>
+            <td class="r"><TableBar :value="row.n" :max="maxCalls" :label="fmt(row.n)" /></td>
+            <td class="r">
+              <TableBar
+                :value="row.projects.size"
+                :max="maxProjects"
+                :label="fmt(row.projects.size)"
+              />
+            </td>
             <td>
               <span class="mini split"
                 ><i
@@ -470,10 +491,15 @@ const deadTokens = computed(() =>
               /></span>
             </td>
           </tr>
-          <tr v-if="fold(rows.length) && !moreSkills" class="more-row">
+          <tr v-if="fold(rows.length)" class="more-row">
             <td colspan="4">
-              <button type="button" class="more-b" @click="moreSkills = true">
-                <span class="mi"
+              <button
+                type="button"
+                class="more-b"
+                :aria-expanded="moreSkills"
+                @click="moreSkills = !moreSkills"
+              >
+                <span class="mi" :class="{ up: moreSkills }"
                   ><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
                     <path
                       d="M2.5 4.5 6 8l3.5-3.5"
@@ -484,12 +510,15 @@ const deadTokens = computed(() =>
                       stroke-linejoin="round"
                     /></svg
                 ></span>
-                Show {{ rows.length - TOP }} more<span class="mv num">{{
-                  plural(
-                    rows.slice(TOP).reduce((n, x) => n + x.n, 0),
-                    "call",
-                  )
-                }}</span>
+                <template v-if="moreSkills">Show less</template>
+                <template v-else
+                  >Show {{ rows.length - TOP }} more<span class="mv num">{{
+                    plural(
+                      rows.slice(TOP).reduce((n, x) => n + x.n, 0),
+                      "call",
+                    )
+                  }}</span></template
+                >
               </button>
             </td>
           </tr>
@@ -499,25 +528,44 @@ const deadTokens = computed(() =>
                 Never called{{ deadHarness ? ` in ${harnessName(deadHarness)}` : ""
                 }}<span class="muted"
                   >{{ plural(deadList.length, "skill")
-                  }}{{ deadTokens ? ` · ${fmt(deadTokens)} tokens a session` : "" }}</span
+                  }}{{
+                    deadTokens
+                      ? ` · ${fmt(deadTokens)} tokens a session`
+                      : " · tokens each loads a session"
+                  }}</span
                 >
               </td>
             </tr>
             <tr v-for="s in deadShown" :key="`${s.h}:${s.item}`" class="sb-dead">
-              <td class="mono">{{ itemName(s.item) }}</td>
+              <td class="mono">
+                <span class="sb-dn"
+                  ><i v-if="!deadHarness" class="sb-dot" :style="{ background: hc(s.h) }" /><span
+                    class="sb-dk"
+                    >{{ itemName(s.item) }}</span
+                  ><span v-if="!deadHarness" class="sb-dh-n">{{ harnessName(s.h) }}</span></span
+                >
+              </td>
               <td class="r num">0</td>
               <td class="r muted">—</td>
-              <td class="muted">
-                <span v-if="!deadHarness" class="sb-dh-h"
-                  ><i class="sb-dot" :style="{ background: hc(s.h) }" />{{ harnessName(s.h) }} ·
-                </span>
-                {{ s.tokens ? `${fmt(s.tokens)} tokens a session` : "not loaded" }}
+              <td>
+                <TableBar
+                  v-if="s.tokens"
+                  :value="s.tokens"
+                  :max="maxDead"
+                  :label="`${fmt(s.tokens)} tokens`"
+                />
+                <span v-else class="muted">not loaded</span>
               </td>
             </tr>
-            <tr v-if="fold(deadList.length) && !moreDead" class="more-row">
+            <tr v-if="fold(deadList.length)" class="more-row">
               <td colspan="4">
-                <button type="button" class="more-b" @click="moreDead = true">
-                  <span class="mi"
+                <button
+                  type="button"
+                  class="more-b"
+                  :aria-expanded="moreDead"
+                  @click="moreDead = !moreDead"
+                >
+                  <span class="mi" :class="{ up: moreDead }"
                     ><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
                       <path
                         d="M2.5 4.5 6 8l3.5-3.5"
@@ -528,7 +576,7 @@ const deadTokens = computed(() =>
                         stroke-linejoin="round"
                       /></svg
                   ></span>
-                  Show {{ deadList.length - TOP }} more
+                  {{ moreDead ? "Show less" : `Show ${deadList.length - TOP} more` }}
                 </button>
               </td>
             </tr>

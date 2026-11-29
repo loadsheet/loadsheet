@@ -362,7 +362,10 @@ describe("Copilot CLI inventory", () => {
         }),
         // JSONC, as the CLI writes it.
         "~/.copilot/config.json": `// written by the CLI\n${JSON.stringify({
-          installedPlugins: [{ name: "kit", marketplace: "acme", enabled: true }],
+          installedPlugins: [
+            { name: "kit", marketplace: "acme", enabled: true },
+            { name: "later", marketplace: "acme", enabled: true },
+          ],
         })}`,
         "~/.copilot/installed-plugins/acme/kit/plugin.json": JSON.stringify({ name: "kit" }),
         "~/.copilot/installed-plugins/acme/kit/skills/fix/SKILL.md": skillMd(
@@ -372,6 +375,9 @@ describe("Copilot CLI inventory", () => {
         "~/.copilot/installed-plugins/acme/kit/agents/helper.md": skillMd({}, "Help.\n"),
         "~/.copilot/installed-plugins/acme/kit/.mcp.json": JSON.stringify({
           mcpServers: { docs: { command: "dup" }, kitmcp: { command: "kit" } },
+        }),
+        "~/.copilot/installed-plugins/acme/later/.mcp.json": JSON.stringify({
+          mcpServers: { docs: { command: "winner" }, off: { command: "off" } },
         }),
       }),
       place,
@@ -395,7 +401,12 @@ describe("Copilot CLI inventory", () => {
         chars: { listed: 23, body: 0 },
         modelInvocable: true,
       },
-      expect.objectContaining({ id: "mcp:docs", path: "~/.copilot/mcp-config.json" }),
+      expect.objectContaining({
+        id: "mcp:docs",
+        path: "~/.copilot/installed-plugins/acme/later/.mcp.json",
+        scope: "plugin",
+        pack: "later",
+      }),
       expect.objectContaining({ id: "mcp:kitmcp", scope: "plugin", pack: "kit" }),
       expect.objectContaining({
         id: "skill:kit:fix",

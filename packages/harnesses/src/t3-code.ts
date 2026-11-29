@@ -206,7 +206,7 @@ SELECT CASE WHEN start THEN 'thread' WHEN hour IS NOT NULL THEN 'hour' ELSE 'cac
 FROM filled`;
 
 /** A provider as a harness id: loadsheet's name for it, else its own, lowercased and hyphenated. */
-const harnessOf = (provider: unknown): string | undefined => {
+export const harnessOf = (provider: unknown): string | undefined => {
   if (typeof provider !== "string" || !provider) return undefined;
   const known = HARNESS_OF[provider];
   if (known) return known;

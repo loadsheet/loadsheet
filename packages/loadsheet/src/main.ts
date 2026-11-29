@@ -15,9 +15,11 @@ import { runOnFleet, type RunResult } from "@loadsheet/fleet";
 import { claudeCode, findHarness, harnesses, sessionStores } from "@loadsheet/harnesses";
 import type { Files } from "@loadsheet/kit";
 import { dirFiles, githubFiles, githubUrl, scanMachine } from "@loadsheet/kit/node";
-import { parseConfig, resolveConfig, RULES, type Config } from "@loadsheet/schema";
+import { parseConfig, resolveConfig, RULES, type Config, type Report } from "@loadsheet/schema";
 import pkg from "../package.json" with { type: "json" };
 import { fleetScans } from "./fleet.ts";
+import { githubRefresh } from "./github.ts";
+import { pageBox, tildify, writePage } from "./page.ts";
 import { scanProgress } from "./progress.ts";
 
 const ids = harnesses.map((h) => h.id).join(", ");
@@ -67,6 +69,10 @@ Options:
   --rule <id>.<option>=<n>
                         Set a rule's threshold, repeatable
   --no-cache            Read every transcript in full and write no cache
+  --github              Ask GitHub, through the GitHub CLI (gh), for the state and commits of
+                        the pull requests T3 Code's agents opened here, and keep its answers in
+                        loadsheet's cache folder: the PR counts of \`loadsheet usage\` then
+                        have up-to-date states, follow-up commits and one-shot merges
   --all                 With <harness>, list every skill, not only the heaviest
   --full                Print every finding and fix in full, as text
   --json                Print the Report as JSON: what your agent reads to apply fixes
@@ -111,6 +117,7 @@ try {
       "exclude-via": { type: "string", multiple: true },
       rule: { type: "string", multiple: true },
       "no-cache": { type: "boolean" },
+      github: { type: "boolean" },
       json: { type: "boolean" },
       all: { type: "boolean" },
       full: { type: "boolean" },
@@ -162,7 +169,7 @@ if (values.all && breakdown === undefined)
   fail(`--all lists every skill of one harness, such as loadsheet ${claudeCode.id} --all`);
 if (values.fleet && values.scan) fail("--scan prints this machine's Scan; it takes no --fleet");
 if (values.fleet && values.local) fail("--local and --fleet ask for different reports");
-for (const flag of ["fleet", "local", "scan", "timeout"] as const)
+for (const flag of ["fleet", "local", "scan", "timeout", "github"] as const)
   if (positionals.length > 0 && values[flag] !== undefined)
     fail(`--${flag} is for this machine and its fleet, not a pack`);
 if (values.timeout !== undefined && !values.fleet) fail("--timeout is for --fleet");
@@ -261,16 +268,46 @@ const style: Style | undefined = colour
   ? (format, text) => styleText(format, text, { validateStream: false })
   : undefined;
 
-const print = (report: Parameters<typeof renderText>[0]) =>
+/**
+ * Prints the Report. The text a person reads also writes the web page to loadsheet's cache and ends
+ * with a box that links to it, opened at the view the text showed; --json and --full stay as they
+ * are for agents and scripts.
+ */
+const print = async (report: Report) => {
+  if (values.json) {
+    process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+    return;
+  }
+  let page: string | undefined;
+  if (!values.full && !values["no-cache"]) {
+    const route = usageView
+      ? "/report/usage"
+      : breakdown === undefined
+        ? undefined
+        : `/report?h=${encodeURIComponent(breakdown)}`;
+    try {
+      page = await writePage(report, route);
+    } catch {
+      process.stderr.write("Cannot write the report's web page.\n");
+    }
+  }
   process.stdout.write(
-    values.json
-      ? `${JSON.stringify(report, null, 2)}\n`
-      : usageView
-        ? renderUsage(report, { style })
-        : report.mode === "pack" || values.full
-          ? renderText(report)
-          : renderSummary(report, { style, harness: breakdown, all: values.all }),
+    usageView
+      ? renderUsage(report, { style })
+      : report.mode === "pack" || values.full
+        ? renderText(report)
+        : renderSummary(report, {
+            style,
+            harness: breakdown,
+            all: values.all,
+            pagePath: page === undefined ? undefined : tildify(page),
+          }),
   );
+  if (page === undefined) return;
+  // A link only on a terminal: piped text never holds the file's URL, and with it the home path.
+  const link = process.stdout.isTTY === true;
+  process.stdout.write(`\n${pageBox(page, style ?? ((_, text) => text), link)}`);
+};
 
 /**
  * The Scan of each other machine in this machine's fleet, or undefined when it has none. A fleet
@@ -305,6 +342,13 @@ const askFleet = async (): Promise<RunResult[] | undefined> => {
 if (positionals.length === 0) {
   for (const id of config.harnesses ?? []) {
     if (!findHarness(id)) fail(`Unknown harness ${id}`);
+  }
+  if (values.github) {
+    await githubRefresh(
+      { home: homedir(), env: process.env },
+      (text) => process.stderr.write(text),
+      process.stderr.isTTY === true,
+    );
   }
   const fleet = values.fleet ? askFleet() : undefined;
   let scan;
@@ -347,7 +391,7 @@ if (positionals.length === 0) {
       );
     }
     // Findings never change the exit code, and neither does a machine that could not be read.
-    print(buildReport({ scans, machines, config, now: new Date(), tool }));
+    await print(buildReport({ scans, machines, config, now: new Date(), tool }));
   }
 } else {
   const target = positionals[0]!;
@@ -367,7 +411,7 @@ if (positionals.length === 0) {
     fail(`Cannot read ${target}: ${reason}`);
   }
 
-  print(
+  await print(
     packReport({
       items: await harness.inventory(files),
       harness,

@@ -4,13 +4,19 @@
 // and `ai-title` lines the conversation's title.
 import {
   activeGap,
+  requestHours,
+  lengthsPassed,
+  byAgent,
+  promptTone,
   threadHash,
   threadTitle,
   toolName,
+  viaT3,
   type Fact,
   type LineBytes,
   type TranscriptFormat,
   type TranscriptParent,
+  type UsageTokensFact,
 } from "@loadsheet/kit";
 import type { Day, Id, Thread } from "@loadsheet/schema";
 import { MCP_NAME, mcpToolName, NAME } from "./claude-code-machine.ts";
@@ -63,6 +69,12 @@ export interface ClaudeState {
   limited?: boolean;
   /** The user named the conversation, so the title Claude Code wrote for it no longer counts. */
   named?: boolean;
+  /** The thread of the file's first readable line, the one its `usage-session` counted. */
+  session?: Thread;
+  /** The threads with a prompt the user wrote, counted once each. */
+  spoke?: Partial<Record<Thread, true>>;
+  /** The threads with a prompt where the user yelled, counted once each. */
+  yelled?: Partial<Record<Thread, true>>;
 }
 
 /** A turn in progress: what its later lines add to. */
@@ -72,6 +84,8 @@ interface OpenTurn {
   /** When its latest line counted was written, in ms since the epoch; absent when the prompt said no time. */
   end?: number;
   timed: boolean;
+  /** How long it has run so far, in ms; absent until it is timed. */
+  ms?: number;
   subagents: boolean;
 }
 
@@ -659,7 +673,7 @@ const usageTokens = (
   state: ClaudeState,
   thread: Thread,
   threadId: string | undefined,
-): Fact => {
+): UsageTokensFact => {
   const cacheWrite = count(usage.cache_creation_input_tokens);
   const split = isRecord(usage.cache_creation) ? usage.cache_creation : {};
   const cacheWrite5m = count(split.ephemeral_5m_input_tokens);
@@ -762,6 +776,7 @@ export const claudeTranscripts: TranscriptFormat<ClaudeState> = {
       if (typeof record.version === "string" && NAME.test(record.version))
         state.version = record.version;
       state.folder = projectOfCwd(record.cwd, place);
+      state.session = thread;
       // Each file is one conversation: a session's main one, or one subagent's in a file of its own.
       facts.push({
         type: "usage-session",
@@ -895,8 +910,15 @@ export const claudeTranscripts: TranscriptFormat<ClaudeState> = {
     // A line of the turn in progress: the turn now runs until it.
     const extend = (turn: OpenTurn) => {
       if (Number.isNaN(time) || turn.end === undefined || time <= turn.end) return;
-      turnFact(turn, { durationMs: time - turn.end, ...(turn.timed ? {} : { timed: 1 }) });
+      const ms = (turn.ms ?? 0) + time - turn.end;
+      const longer = lengthsPassed(turn.timed ? turn.ms : undefined, ms);
+      turnFact(turn, {
+        durationMs: time - turn.end,
+        ...(turn.timed ? {} : { timed: 1 }),
+        ...(longer.length ? { longer } : {}),
+      });
       turn.timed = true;
+      turn.ms = ms;
       turn.end = time;
     };
     const reached = () =>
@@ -927,7 +949,33 @@ export const claudeTranscripts: TranscriptFormat<ClaudeState> = {
           subagents: false,
         };
         state.open = { ...state.open, [thread]: turn };
-        turnFact(turn, { turns: 1 });
+        // Only a prompt the user wrote has a tone; a subagent's comes from its parent, a skill's
+        // from its file, and a delegated task's brief from the agent that sent it.
+        const spoke =
+          !expansion &&
+          thread === "main" &&
+          text !== undefined &&
+          text !== "" &&
+          !byAgent(text, viaT3(via));
+        const tone = spoke ? promptTone(text) : undefined;
+        turnFact(turn, {
+          turns: 1,
+          ...(spoke ? { spoke: 1 } : {}),
+          ...(tone?.yelled ? { yelled: 1 } : {}),
+          ...(tone?.shouted ? { shouted: 1 } : {}),
+          ...(tone?.swore ? { swore: 1 } : {}),
+          ...(tone?.thanked ? { thanked: 1 } : {}),
+        });
+        // A session's tone counts only for the thread the file was counted as a session of.
+        const counted = state.session === thread;
+        if (spoke && counted && !state.spoke?.[thread]) {
+          state.spoke = { ...state.spoke, [thread]: true };
+          facts.push({ type: "usage-spoke", day, via, project, thread });
+        }
+        if (tone?.yelled && counted && !state.yelled?.[thread]) {
+          state.yelled = { ...state.yelled, [thread]: true };
+          facts.push({ type: "usage-yelled", day, via, project, thread });
+        }
         if (moment) facts.push({ type: "usage-hour", ...moment, thread, turns: 1 });
       } else if (
         open &&
@@ -994,8 +1042,9 @@ export const claudeTranscripts: TranscriptFormat<ClaudeState> = {
           if (id === undefined) delete state.last;
           else state.last = id;
           delete state.limited;
-          facts.push(usageTokens(message.usage, message.model, time, state, thread, threadId));
-          if (moment) facts.push({ type: "usage-hour", ...moment, thread, requests: 1 });
+          const tokens = usageTokens(message.usage, message.model, time, state, thread, threadId);
+          facts.push(tokens);
+          if (moment) facts.push(...requestHours(time, thread, tokens.activeSeconds));
         }
       }
       for (const block of Array.isArray(message.content) ? message.content : []) {

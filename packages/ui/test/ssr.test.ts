@@ -79,6 +79,7 @@ describe("the views on a server", () => {
   it("render Wrapped's place on the server, and the story only in the browser", async () => {
     // the example is not the user's, and a shared report carries no usage: both get the command
     expect(await render("/wrapped")).toContain("Wrapped stays on your machines");
+    expect(await render("/report/usage")).not.toContain('href="/wrapped"');
     const own = { ...exampleReport };
     const html = await render("/wrapped", undefined, own);
     expect(html).toContain('class="wrapped"');

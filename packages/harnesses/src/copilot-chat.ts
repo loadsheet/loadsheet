@@ -41,35 +41,44 @@ import {
 } from "./inventory.ts";
 import { skillsLockPath } from "./managed.ts";
 import { packInventory } from "./pack.ts";
+import { filesKey, isAbsolute, normalPath } from "./path.ts";
 import { readSkillMd } from "./skill-md.ts";
 
 const HARNESS = "copilot-chat";
 
 /** The VS Code builds whose user data is read, first found first. */
 const PRODUCTS = ["Code", "Code - Insiders", "VSCodium"];
+const homeOf = (place: Place) => trimSlash(place.home.replaceAll("\\", "/"));
+
+const dataDir = (place: Place, name: string) => {
+  const path = place.env[name]?.trim().replaceAll("\\", "/");
+  return path && isAbsolute(path) ? normalPath(path) : envDir(place, name);
+};
 
 /**
  * Each build's user data folder: `VSCODE_PORTABLE`'s, else under `VSCODE_APPDATA`, else under
- * `$XDG_CONFIG_HOME` (or `~/.config`) and `~/Library/Application Support`.
+ * `%APPDATA%` on Windows or the Linux and macOS defaults.
  */
 export const vscodeDataDirs = (place: Place): string[] => {
-  const portable = envDir(place, "VSCODE_PORTABLE");
+  const portable = dataDir(place, "VSCODE_PORTABLE");
   if (portable) return [`${portable}/user-data`];
-  const home = trimSlash(place.home);
-  const appData = envDir(place, "VSCODE_APPDATA");
+  const home = homeOf(place);
+  const appData = dataDir(place, "VSCODE_APPDATA");
   const bases = appData
     ? [appData]
-    : [
-        envDir(place, "XDG_CONFIG_HOME") ?? `${home}/.config`,
-        `${home}/Library/Application Support`,
-      ];
+    : /^[A-Za-z]:\//u.test(home)
+      ? [dataDir(place, "APPDATA") ?? `${home}/AppData/Roaming`]
+      : [
+          envDir(place, "XDG_CONFIG_HOME") ?? `${home}/.config`,
+          `${home}/Library/Application Support`,
+        ];
   return bases.flatMap((base) => PRODUCTS.map((product) => `${base}/${product}`));
 };
 
 /** VS Code's extensions folder, there when VS Code is: Copilot Chat is built in. */
 const vscodeHome = (place: Place) => {
-  const portable = envDir(place, "VSCODE_PORTABLE");
-  return portable ? `${portable}/user-data` : `${trimSlash(place.home)}/.vscode`;
+  const portable = dataDir(place, "VSCODE_PORTABLE");
+  return portable ? `${portable}/user-data` : `${homeOf(place)}/.vscode`;
 };
 
 /**
@@ -107,10 +116,11 @@ const filesIn = (files: Files, dir: string, pattern: RegExp) =>
   );
 
 const machineInventory = async (files: Files, given?: Place): Promise<Item[]> => {
-  const place = placeOr(given);
-  const home = trimSlash(place.home);
+  const original = placeOr(given);
+  const home = homeOf(original);
+  const place = { ...original, home };
   const user = (path: string) => keyOf(`${home}/${path}`, place);
-  const dirs = vscodeDataDirs(place).map((dir) => keyOf(`${dir}/User`, place));
+  const dirs = vscodeDataDirs(place).map((dir) => filesKey(`${dir}/User`, home));
   const profile =
     dirs.find((dir) => files.paths.some((path) => path.startsWith(`${dir}/`))) ?? dirs[0]!;
   const settings = await readJsonc(files, `${profile}/settings.json`);
@@ -254,8 +264,9 @@ export const copilotChat = defineHarness({
     }),
   machine: {
     home: vscodeHome,
+    installRoots: (place) => [vscodeHome(place), ...vscodeDataDirs(place)],
     sources: (place) => {
-      const home = trimSlash(place.home);
+      const home = homeOf(place);
       return [
         ...vscodeDataDirs(place).flatMap((dir) => [
           `${dir}/User/settings.json`,

@@ -40,8 +40,9 @@ export interface ChatRequest {
   system: boolean;
   /** Seconds of work before it, given with its first tokens. */
   active: number;
-  /** Output counted from `completionTokens`. */
+  /** Fallback output from `completionTokens`, superseded by per-model totals. */
   out: number;
+  outputProject?: string;
   /** Input, cached and output counted per model from `modelTotals`. */
   totals: Record<string, [number, number, number]>;
   /** Model calls counted. */
@@ -83,7 +84,13 @@ const modelOf = (value: unknown) =>
 const projectOfUri = (value: unknown, place?: Place) => {
   if (typeof value !== "string" || !value.startsWith("file://")) return "unknown";
   try {
-    return projectOfCwd(decodeURIComponent(new URL(value).pathname), place);
+    const url = new URL(value);
+    if (url.hostname) return "unknown";
+    const path = decodeURIComponent(url.pathname);
+    return projectOfCwd(
+      /^[A-Za-z]:[\\/]/u.test(place?.home ?? "") ? path.replace(/^\/(?=[A-Za-z]:\/)/u, "") : path,
+      place,
+    );
   } catch {
     return "unknown";
   }
@@ -161,38 +168,35 @@ const reader = (state: CopilotChatState) => {
     if (name === "completionTokens") {
       const output = count(value);
       if (Object.keys(request.totals).length > 0 || output <= request.out) return [];
-      const facts = [
-        tokens(request, request.model, { input: 0, cacheRead: 0, output: output - request.out }, 0),
-      ];
       request.out = output;
-      return [...facts, ...callsUpTo(request, 1)];
+      request.outputProject = project();
+      return callsUpTo(request, 1);
     }
     if (name === "modelTotals") {
       if (!Array.isArray(value)) return [];
       const facts: Fact[] = [];
-      // Output counted from `completionTokens` is part of these totals.
-      let credit = request.out;
       for (const entry of value) {
         if (!isRecord(entry)) continue;
         const model = modelOf(entry.model) ?? "unknown";
+        if (Object.hasOwn(Object.prototype, model)) continue;
         const [input, cached, output] = request.totals[model] ?? [0, 0, 0];
         const next: [number, number, number] = [
           Math.max(input, count(entry.inputTokens)),
           Math.max(cached, count(entry.cachedTokens)),
           Math.max(output, count(entry.outputTokens)),
         ];
-        const credited = Math.min(credit, next[2] - output);
-        credit -= credited;
         request.totals[model] = next;
         const grown = {
           input: next[0] - input,
           cacheRead: next[1] - cached,
-          output: next[2] - output - credited,
+          output: next[2] - output,
         };
         if (grown.input + grown.cacheRead + grown.output > 0)
           facts.push(tokens(request, model, grown, 0));
       }
-      request.out = credit;
+      if (Object.keys(request.totals).length === 0) return [];
+      request.out = 0;
+      delete request.outputProject;
       return [...facts, ...callsUpTo(request, 1)];
     }
     if (name === "modelState") {
@@ -329,7 +333,24 @@ const reader = (state: CopilotChatState) => {
     return values.flatMap((value, offset) => whole(from + offset, value));
   };
 
-  return { whole, requests, field, parts };
+  const provisional = () =>
+    Object.values(state.requests).flatMap((request) =>
+      request.out > 0
+        ? [
+            {
+              ...tokens(
+                { ...request, active: 0 },
+                request.model,
+                { input: 0, cacheRead: 0, output: request.out },
+                0,
+              ),
+              project: request.outputProject ?? project(),
+            },
+          ]
+        : [],
+    );
+
+  return { whole, requests, field, parts, provisional };
 };
 
 /**
@@ -342,6 +363,7 @@ export const copilotChatTranscripts: TranscriptFormat<CopilotChatState> = {
   markers: ['"kind":0', '"k":["requests"', '"k":["workingDirectory"]'],
   initial: () => ({ ids: [], requests: {} }),
   skip: (_line, state) => state.valid === false,
+  provisional: (state) => reader(state).provisional(),
   parse(line, state, place) {
     let entry: unknown;
     try {

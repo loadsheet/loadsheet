@@ -66,7 +66,8 @@ const run = (...args: string[]) =>
 beforeAll(() => {
   root = mkdtempSync(join(tmpdir(), "loadsheet-canary-"));
   home = join(root, C.home);
-  cache = join(root, "cache");
+  // Under the home, as by default, so the box a text report ends with writes its page's path with ~.
+  cache = join(home, ".cache");
   env = {
     PATH: process.env.PATH ?? "",
     HOME: home,
@@ -421,7 +422,20 @@ describe("no canary leaves the machine", () => {
     }
   });
 
+  it("the page a text report writes to the cache folder", () => {
+    expect(run().status).toBe(0);
+    const reports = join(cache, "loadsheet", "reports");
+    const [name] = readdirSync(reports);
+    const page = readFileSync(join(reports, name!), "utf8");
+    expect(page).toContain("brew-notes");
+    expect(leaks(page)).toEqual([]);
+    expect(page).not.toContain(root);
+  });
+
   it("the cache folder's files", async () => {
+    // The page holds the Report on the user's own machine, with the skills' descriptions; the scan
+    // cache holds none of them.
+    rmSync(join(cache, "loadsheet", "reports"), { force: true, recursive: true });
     expect(run("--json").status).toBe(0);
     const files = readdirSync(cache, { recursive: true, withFileTypes: true }).filter((entry) =>
       entry.isFile(),

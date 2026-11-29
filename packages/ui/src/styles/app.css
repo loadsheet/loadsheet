@@ -780,7 +780,7 @@
 }
 
 /* ─── The report: top bar, page head ─── */
-/* The logo left, the harness switch centred on the page, share and theme right. */
+/* The logo and the pages left, the harness switch centred on the page, Wrapped, share and theme right. */
 :where(.loadsheet) .bar {
   position: sticky;
   top: 0;
@@ -794,8 +794,36 @@
   border-bottom: 1px solid var(--border);
   background: var(--card);
 }
-:where(.loadsheet) .bar .home-link {
+:where(.loadsheet) .bar .left {
+  display: flex;
+  align-items: center;
   justify-self: start;
+  gap: 18px;
+  min-width: 0;
+}
+:where(.loadsheet) .bar .pages {
+  display: flex;
+  gap: 2px;
+}
+:where(.loadsheet) .bar .pages a {
+  padding: 5px 9px;
+  border-radius: 6px;
+  color: var(--muted-foreground);
+  font-size: 13.5px;
+  font-weight: 500;
+  transition: color 0.12s;
+}
+:where(.loadsheet) .bar .pages a[aria-current="page"] {
+  background: var(--muted);
+  color: var(--foreground);
+}
+:where(.loadsheet) .bar .pages a:active {
+  scale: 0.96;
+}
+@media (hover: hover) and (pointer: fine) {
+  :where(.loadsheet) .bar .pages a:hover {
+    color: var(--foreground);
+  }
 }
 :where(.loadsheet) .bar .right {
   grid-column: 3;
@@ -816,6 +844,109 @@
 }
 :where(.loadsheet) .bar .harness [data-slot="segmented-control-indicator"] {
   border-radius: 7px;
+}
+/*
+  When one row can't hold them, ReportShell.vue sets `data-fit`: "stack" puts the pages and the harness switch on a
+  second row under the logo and the buttons; "marks" also leaves the switch its marks, the names kept for screen
+  readers and for a harness with no mark of its own; "wrap" gives the switch a third row. Until it has measured, a
+  narrow screen stacks.
+*/
+:where(.loadsheet) .bar:is([data-fit="stack"], [data-fit="marks"], [data-fit="wrap"]) {
+  grid-template-columns: auto 1fr auto;
+  grid-template-areas: "home . right" "pages pages harness";
+  grid-template-rows: var(--bar) auto;
+  row-gap: 0;
+  height: auto;
+  background:
+    linear-gradient(var(--border), var(--border)) 0 var(--bar) / 100% 1px no-repeat,
+    var(--card);
+}
+:where(.loadsheet) .bar:is([data-fit="stack"], [data-fit="marks"], [data-fit="wrap"]) .left {
+  display: contents;
+}
+:where(.loadsheet) .bar:is([data-fit="stack"], [data-fit="marks"], [data-fit="wrap"]) .home-link {
+  grid-area: home;
+}
+:where(.loadsheet) .bar:is([data-fit="stack"], [data-fit="marks"], [data-fit="wrap"]) .harness {
+  grid-area: harness;
+  justify-self: end;
+  margin: 5px 0;
+}
+:where(.loadsheet) .bar:is([data-fit="stack"], [data-fit="marks"], [data-fit="wrap"]) .right {
+  grid-area: right;
+}
+:where(.loadsheet) .bar:is([data-fit="stack"], [data-fit="marks"], [data-fit="wrap"]) .pages {
+  grid-area: pages;
+  margin-left: -9px;
+  padding: 5px 0;
+}
+:where(.loadsheet) .bar:is([data-fit="marks"], [data-fit="wrap"]) .harness .hl:not(.keep) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+:where(.loadsheet)
+  .bar:is([data-fit="marks"], [data-fit="wrap"])
+  .harness
+  [data-slot="segmented-control-item"] {
+  gap: 5px;
+  padding: 0 9px;
+}
+:where(.loadsheet) .bar[data-fit="wrap"] {
+  grid-template-areas: "home . right" "pages pages pages" "harness harness harness";
+  grid-template-rows: var(--bar) auto auto;
+}
+:where(.loadsheet) .bar[data-fit="wrap"] .harness {
+  justify-self: start;
+  max-width: 100%;
+  margin-top: 0;
+}
+@media (max-width: 420px) {
+  :where(.loadsheet) .bar:not([data-fit]) .harness .hl:not(.keep) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  :where(.loadsheet) .bar:not([data-fit]) .harness [data-slot="segmented-control-item"] {
+    gap: 5px;
+    padding: 0 9px;
+  }
+}
+@media (max-width: 760px) {
+  :where(.loadsheet) .bar:not([data-fit]):has(.pages) {
+    grid-template-areas: "home . right" "pages pages harness";
+    grid-template-rows: var(--bar) auto;
+    row-gap: 0;
+    height: auto;
+    background:
+      linear-gradient(var(--border), var(--border)) 0 var(--bar) / 100% 1px no-repeat,
+      var(--card);
+  }
+  :where(.loadsheet) .bar:not([data-fit]):has(.pages) .left {
+    display: contents;
+  }
+  :where(.loadsheet) .bar:not([data-fit]):has(.pages) .home-link {
+    grid-area: home;
+  }
+  :where(.loadsheet) .bar:not([data-fit]):has(.pages) .harness {
+    grid-area: harness;
+    justify-self: end;
+    margin: 5px 0;
+  }
+  :where(.loadsheet) .bar:not([data-fit]):has(.pages) .right {
+    grid-area: right;
+  }
+  :where(.loadsheet) .bar:not([data-fit]) .pages {
+    grid-area: pages;
+    margin-left: -9px;
+    padding: 5px 0;
+  }
 }
 :where(.loadsheet) .hmark {
   flex: none;
@@ -2003,6 +2134,143 @@
   }
 }
 
+/* ─── Tables and charts: the cells every usage table shares (DESIGN.md) ─── */
+/* A count: the number and a track scaled to the column's largest row. A composition splits the same track. */
+:where(.loadsheet) .tcell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+:where(.loadsheet) .tcell .trk {
+  display: flex;
+  flex: none;
+  width: 72px;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--muted);
+}
+:where(.loadsheet) .tcell .trk i {
+  display: block;
+  height: 100%;
+  background: var(--acc);
+}
+:where(.loadsheet) .tcell .trk.split .p1 {
+  background: var(--input);
+}
+:where(.loadsheet) .tcell .trk.split .p2 {
+  background: var(--acc-tint);
+}
+:where(.loadsheet) .tcell .num {
+  min-width: 5ch;
+  text-align: right;
+}
+/* A rate: tinted by its distance from the All row, the difference written beside it. */
+:where(.loadsheet) .ctable tr td.heat {
+  white-space: nowrap;
+}
+:where(.loadsheet) .ctable tr td.heat.up {
+  background: color-mix(in srgb, var(--acc) calc(var(--heat) * 22%), transparent);
+}
+:where(.loadsheet) .ctable tr td.heat.dn {
+  background: color-mix(in srgb, var(--s-warn) calc(var(--heat) * 22%), transparent);
+}
+:where(.loadsheet) .ctable td.heat .dl {
+  display: inline-block;
+  min-width: 6ch;
+  margin-left: 6px;
+  font-size: 11px;
+  text-align: right;
+}
+:where(.loadsheet) .ctable td.heat.up .dl {
+  color: var(--acc);
+}
+:where(.loadsheet) .ctable td.heat.dn .dl {
+  color: var(--s-warn);
+}
+/* A rate from too few samples to read; the counts beside it stay at full strength. */
+:where(.loadsheet) .ctable td.heat.low {
+  color: var(--muted-foreground);
+}
+/* The All row closes the table under a dark rule. */
+:where(.loadsheet) .ctable tr.all td {
+  border-top: 1px solid var(--foreground);
+}
+/* A header that sorts its column. */
+:where(.loadsheet) .ctable th[aria-sort] {
+  color: var(--foreground);
+}
+:where(.loadsheet) .ctable th .sh {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: inherit;
+  font: inherit;
+}
+:where(.loadsheet) .ctable th .sh .sa {
+  opacity: 0;
+  transition:
+    opacity 0.12s,
+    rotate 0.15s var(--ease);
+}
+:where(.loadsheet) .ctable th .sh.on .sa {
+  opacity: 1;
+}
+:where(.loadsheet) .ctable th .sh .sa.up {
+  rotate: 180deg;
+}
+:where(.loadsheet) .ctable th .sh:active {
+  scale: 0.96;
+}
+@media (hover: hover) and (pointer: fine) {
+  :where(.loadsheet) .ctable th .sh:hover {
+    color: var(--foreground);
+  }
+  :where(.loadsheet) .ctable th .sh:hover .sa {
+    opacity: 0.5;
+  }
+  :where(.loadsheet) .ctable th .sh.on:hover .sa {
+    opacity: 1;
+  }
+}
+/* A row's tokens per day. */
+:where(.loadsheet) .ctable :is(th, td).sp {
+  width: 1%;
+  padding-left: 14px;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+:where(.loadsheet) .spark {
+  display: block;
+}
+:where(.loadsheet) .spark polyline {
+  stroke: var(--acc);
+}
+/* On a phone the tracks, the sparklines and the written difference go first; the numbers and the tint stay. */
+@media (max-width: 760px) {
+  :where(.loadsheet) .tcell .trk,
+  :where(.loadsheet) .ctable td.heat .dl,
+  :where(.loadsheet) .ctable :is(th, td).sp {
+    display: none;
+  }
+}
+
+/* ─── Usage: one question per tab ─── */
+:where(.loadsheet) .utabs [data-slot="tabs-list"] {
+  gap: 2px;
+  margin-bottom: 16px;
+  border-color: var(--border);
+}
+:where(.loadsheet) .utabs [data-slot="tabs-tab"] {
+  height: auto;
+  padding: 8px 12px 9px;
+  border-bottom-width: 2px;
+  font-size: 13.5px;
+}
+
 /* ─── Usage: the table's org rows open onto their projects ─── */
 :where(.loadsheet) .ctable.ut tr.grp:not([aria-expanded]) {
   cursor: default;
@@ -2024,11 +2292,6 @@
 :where(.loadsheet) .ctable.ut td.num {
   white-space: nowrap;
 }
-:where(.loadsheet) .ctable.ut .pc {
-  display: inline-block;
-  min-width: 4ch;
-  margin-left: 8px;
-}
 @media (max-width: 640px) {
   :where(.loadsheet) .ctable:is(.ut, .tt) :is(th, td):nth-child(3) {
     display: table-cell;
@@ -2039,21 +2302,16 @@
     padding-right: 6px;
     padding-left: 6px;
   }
-  :where(.loadsheet) .ctable.ut tr.it td:first-child {
-    padding-left: 28px;
-  }
-  :where(.loadsheet) .ctable.ut .cn {
+  /* Only the sorted column keeps its arrow, so the names keep the room. */
+  :where(.loadsheet) .ctable th .sh:not(.on) .sa {
     display: none;
   }
-  :where(.loadsheet) .ctable.ut .pc {
-    margin-left: 0;
+  :where(.loadsheet) .ctable.ut tr.it td:first-child {
+    padding-left: 28px;
   }
 }
 
 /* ─── Usage: the heaviest threads by title ─── */
-:where(.loadsheet) .tt-card {
-  margin-top: 20px;
-}
 :where(.loadsheet) .ctable.tt td.num,
 :where(.loadsheet) .ctable.tt td.hn {
   white-space: nowrap;
@@ -2178,6 +2436,9 @@
     grid-template-columns: auto 1fr auto;
     padding: 0 10px 0 16px;
   }
+  :where(.loadsheet) .bar .wl {
+    display: none;
+  }
   :where(.loadsheet) .bar .lock > span {
     display: none;
   }
@@ -2222,17 +2483,12 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
-  margin-top: 40px;
 }
 :where(.loadsheet) .sb-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-}
-:where(.loadsheet) .sb-head h2 {
-  font-size: 15px;
-  font-weight: 600;
 }
 :where(.loadsheet) .sb-crumbs {
   display: flex;
@@ -2361,41 +2617,493 @@
   margin-left: 8px;
   font-weight: 400;
 }
-:where(.loadsheet) .sbt tr.sb-dead td:last-child {
+:where(.loadsheet) .sbt tr.sb-dead .trk i {
+  background: var(--k-dead);
+}
+/* The skill name gives way before the harness's: the same skill can sit unused in two harnesses. */
+:where(.loadsheet) .sbt .sb-dn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+:where(.loadsheet) .sbt .sb-dk {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
-:where(.loadsheet) .sbt tr.sb-dead .sb-dh-h {
-  white-space: nowrap;
+:where(.loadsheet) .sbt .sb-dh-n {
+  flex: none;
+  color: var(--muted-foreground);
+  font-family: var(--font-sans);
+  font-size: 12px;
 }
 :where(.loadsheet) .sbt tr.sb-dead .sb-dot {
-  display: inline-block;
+  flex: none;
   width: 8px;
   height: 8px;
-  margin-right: 6px;
   border-radius: 2px;
-  vertical-align: 0;
 }
 :where(.loadsheet) .sbt tr.sb-dead td:is(:first-child, :nth-child(2)) {
   color: var(--k-dead);
 }
 @media (max-width: 760px) {
-  :where(.loadsheet) .sbt tr.sb-dead td:last-child {
-    white-space: normal;
-  }
-  :where(.loadsheet) .sb-head {
-    flex-direction: column;
-    align-items: flex-start;
-  }
   :where(.loadsheet) .sbt :is(th, td):nth-child(3) {
     display: none;
   }
+  /* A shorter harness bar leaves the wrapping skill name room for whole words. */
+  :where(.loadsheet) .sbt .mini.split {
+    width: 64px;
+  }
+  /* A skill name wraps rather than losing its end, which is often what tells two skills apart;
+     the Never called heading wraps with it. */
+  :where(.loadsheet) .sbt :is(td.mono:first-child, tr.sb-dh td) {
+    text-overflow: clip;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  /* Too narrow for both on one line: the harness goes under the skill, in line with its name. */
+  :where(.loadsheet) .sbt .sb-dn {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+  :where(.loadsheet) .sbt .sb-dk {
+    flex: 1;
+    text-overflow: clip;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  :where(.loadsheet) .sbt .sb-dh-n {
+    flex-basis: 100%;
+    padding-left: 14px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
 }
 
+:where(.loadsheet) .cv {
+  --cv-name: 232px;
+  --cv-cell: 22px;
+  --cv-gap: 3px;
+  --cv-col: 104px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 48px;
+}
+:where(.loadsheet) .cv h2 {
+  font-size: 15px;
+  font-weight: 600;
+}
+:where(.loadsheet) .cv-sub {
+  max-width: 62ch;
+  margin-top: -6px;
+  color: var(--muted-foreground);
+  font-size: 13.5px;
+}
+:where(.loadsheet) .cv-ctl {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-top: 4px;
+}
+:where(.loadsheet) .cv-read {
+  min-height: 22px;
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+:where(.loadsheet) .cv-read :is(b, .mono) {
+  color: var(--foreground);
+}
+:where(.loadsheet) .cv-read b {
+  font-weight: 600;
+}
+:where(.loadsheet) .cv .go {
+  color: var(--acc);
+}
+/* Positioned, so the screen-reader text in the cells scrolls and clips with them instead of widening the page. */
+:where(.loadsheet) :is(.cv-gw, .cv .ccard) {
+  position: relative;
+}
+:where(.loadsheet) .cv-gw {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+}
+/* The grid is a table so its number columns share the report's sort headers and bars; these undo the card table. */
+:where(.loadsheet) .ctable.cv-g {
+  width: max-content;
+  margin: calc(-1 * var(--cv-gap));
+  border-collapse: separate;
+  border-spacing: var(--cv-gap);
+}
+:where(.loadsheet) .cv-g :is(th, td) {
+  padding: 0;
+  border: 0;
+}
+:where(.loadsheet) .cv-g thead th {
+  vertical-align: bottom;
+}
+:where(.loadsheet) .cv-g .tcell .trk {
+  width: 40px;
+}
+:where(.loadsheet) .cv-hd {
+  position: relative;
+  width: var(--cv-cell);
+  min-width: var(--cv-cell);
+  height: max(104px, calc((var(--lh) * 1ch + 8px) * 0.82 + 16px));
+  /* The label's font, so 1ch above is one of its characters. */
+  font: 12px var(--font-mono);
+  pointer-events: none;
+}
+/* A label of --lw characters leans past the last cell by cos 55° of its width and sin 55° of its height. */
+:where(.loadsheet) .cv-hd.cv-end {
+  padding-right: calc((var(--lw) * 1ch + 8px) * 0.574 + 16px - var(--cv-cell) / 2);
+}
+:where(.loadsheet) .cv-hd button {
+  position: absolute;
+  bottom: 4px;
+  left: calc(var(--cv-cell) / 2 - 6px);
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--muted-foreground);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  pointer-events: auto;
+  transform: rotate(-55deg);
+  transform-origin: left bottom;
+  transition:
+    opacity 0.15s var(--ease),
+    color 0.15s var(--ease);
+}
+:where(.loadsheet) .cv-hd button[aria-pressed="true"] {
+  background: var(--muted);
+  color: var(--foreground);
+  font-weight: 600;
+}
+:where(.loadsheet) .cv-g th.cv-hn {
+  padding-bottom: 6px;
+}
+:where(.loadsheet) .cv-nm,
+:where(.loadsheet) .cv-g th.cv-hn:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  width: var(--cv-name);
+  min-width: var(--cv-name);
+  max-width: var(--cv-name);
+  background: var(--background);
+}
+/* Names wrap rather than truncate: two plugin skills often differ only after the colon. */
+:where(.loadsheet) .cv-nm button {
+  display: block;
+  width: 100%;
+  min-height: var(--cv-cell);
+  padding: 2px 8px 2px 0;
+  border: 0;
+  background: none;
+  color: var(--foreground);
+  font: 400 12.5px / 1.4 var(--font-mono);
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  transition: opacity 0.15s var(--ease);
+}
+:where(.loadsheet) .cv-nm button[aria-pressed="true"] {
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+:where(.loadsheet) .cv-x {
+  width: var(--cv-cell);
+  min-width: var(--cv-cell);
+}
+:where(.loadsheet) .cv-x i {
+  display: block;
+  width: var(--cv-cell);
+  height: var(--cv-cell);
+  border-radius: var(--r-b);
+  background: var(--muted);
+  transition:
+    opacity 0.15s var(--ease),
+    box-shadow 0.15s var(--ease);
+}
+:where(.loadsheet) .cv-x i.on,
+:where(.loadsheet) .cv-scale i {
+  background: color-mix(in srgb, var(--acc) var(--m), var(--muted));
+}
+:where(.loadsheet) .cv-x i.sel {
+  box-shadow:
+    0 0 0 2px var(--background),
+    0 0 0 3.5px var(--foreground);
+}
+:where(.loadsheet) .cv-g :is(.cv-k1, .cv-k2, .cv-k3) {
+  position: sticky;
+  z-index: 1;
+  width: var(--cv-col);
+  min-width: var(--cv-col);
+  background: var(--background);
+  /* Each pinned column also covers the gap on its left, so nothing scrolls into view between them. */
+  box-shadow: calc(-1 * var(--cv-gap)) 0 0 var(--background);
+}
+:where(.loadsheet) .cv-k1 {
+  right: 0;
+}
+:where(.loadsheet) .cv-k2 {
+  right: calc(var(--cv-col) + var(--cv-gap));
+}
+:where(.loadsheet) .cv-k3 {
+  right: calc(2 * (var(--cv-col) + var(--cv-gap)));
+}
+:where(.loadsheet) .cv-v {
+  font-size: 12.5px;
+}
+:where(.loadsheet) .cv .m {
+  color: var(--muted-foreground);
+}
+:where(.loadsheet) .cv .dim,
+:where(.loadsheet) .cv-v.dim .tcell {
+  opacity: 0.35;
+}
+:where(.loadsheet) .cv .cv-v.dim {
+  opacity: 1;
+}
+:where(.loadsheet) .cv-g tr.more-row td {
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+:where(.loadsheet) .cv-g .more-b {
+  padding-left: 4px;
+}
+:where(.loadsheet) .cv-scale {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+:where(.loadsheet) .cv-scale i {
+  width: 12px;
+  height: 12px;
+  border-radius: 2px;
+}
+:where(.loadsheet) .cv-mh {
+  margin-top: 20px;
+}
+:where(.loadsheet) .cvt td.mono {
+  font-size: 12.5px;
+}
+:where(.loadsheet) .cv-pch {
+  display: inline-flex;
+  white-space: nowrap;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  margin: 2px 4px 2px 0;
+  padding: 0 8px;
+  border-radius: 5px;
+  background: var(--muted);
+  font-size: 12px;
+}
+:where(.loadsheet) .cvt [data-slot="button"].ok {
+  border-color: var(--acc);
+  color: var(--acc);
+}
+@media (hover: hover) and (pointer: fine) {
+  :where(.loadsheet) .cv-hd button:hover {
+    color: var(--foreground);
+  }
+}
+@media (max-width: 760px) {
+  :where(.loadsheet) .cv {
+    --cv-name: 132px;
+    --cv-cell: 16px;
+    --cv-gap: 2px;
+  }
+  /* Too narrow to pin three number columns beside the cells: they scroll with the grid, after the projects. */
+  :where(.loadsheet) .cv-g :is(.cv-k1, .cv-k2, .cv-k3) {
+    position: static;
+    width: auto;
+    min-width: 0;
+    padding-left: 10px;
+    box-shadow: none;
+  }
+  :where(.loadsheet) .cv-nm button {
+    font-size: 11.5px;
+  }
+  :where(.loadsheet) .cv-hd {
+    height: max(84px, calc((var(--lh) * 1ch + 8px) * 0.82 + 16px));
+    font-size: 11px;
+  }
+  :where(.loadsheet) .cv-hd button {
+    left: calc(var(--cv-cell) / 2 - 5px);
+  }
+  :where(.loadsheet) .cv-g :is(th.cv-hn, .cv-v) {
+    font-size: 11.5px;
+  }
+  :where(.loadsheet) .cv-g .tcell .num {
+    min-width: 0;
+  }
+  :where(.loadsheet) .cvt .hide {
+    display: none;
+  }
+  :where(.loadsheet) .cvt :is(th, td) {
+    padding-inline: 6px;
+  }
+  /* Four columns in a phone's width: names wrap at any character, but a skill keeps a few to a line. */
+  :where(.loadsheet) .cvt td.mono {
+    min-width: 8ch;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  :where(.loadsheet) .cvt td:nth-child(2) {
+    min-width: 13ch;
+  }
+  :where(.loadsheet) .cv-pch {
+    display: inline-block;
+    height: auto;
+    padding-block: 2px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  :where(.loadsheet) .cv-pch .num {
+    margin-left: 6px;
+  }
+  :where(.loadsheet) .cvt .cv-pw {
+    display: none;
+  }
+}
+/* The context table's phone rules hide columns by position; the grid keeps every project and the moves keep Copy prompt. */
+@media (max-width: 640px) {
+  :where(.loadsheet) .ctable.cv-g :is(th, td):nth-child(3) {
+    display: table-cell;
+  }
+}
+@media (max-width: 560px) {
+  :where(.loadsheet) .ctable:is(.cv-g, .cvt) :is(th, td):nth-child(5) {
+    display: table-cell;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   :where(.loadsheet) *,
   :where(.loadsheet) *::before,
   :where(.loadsheet) *::after {
     transition-duration: 0s !important;
     animation-duration: 0s !important;
+  }
+}
+
+/* ─── Usage: pull requests by model, one-shot against follow-ups above the table ─── */
+:where(.loadsheet) .psc {
+  position: relative;
+  margin: 0 0 22px;
+  padding: 24px 16px 0 40px;
+}
+:where(.loadsheet) .psc-y,
+:where(.loadsheet) .psc-x {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+:where(.loadsheet) .psc-y {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+:where(.loadsheet) .psc-x {
+  margin-top: 22px;
+  text-align: right;
+}
+:where(.loadsheet) .psc-plot {
+  position: relative;
+  height: 200px;
+  border-bottom: 1px solid var(--border);
+  border-left: 1px solid var(--border);
+}
+:where(.loadsheet) :is(.psc-gy, .psc-gx) > span {
+  position: absolute;
+  color: var(--ui-text-dimmed);
+  font: 11px/1 var(--font-mono);
+  white-space: nowrap;
+}
+:where(.loadsheet) .psc-gy {
+  position: absolute;
+  right: 0;
+  left: 0;
+  border-top: 1px dashed var(--border);
+}
+:where(.loadsheet) .psc-gy > span {
+  right: calc(100% + 6px);
+  transform: translateY(-50%);
+}
+:where(.loadsheet) .psc-gx {
+  position: absolute;
+  top: 100%;
+}
+:where(.loadsheet) .psc-gx > span {
+  top: 6px;
+  transform: translateX(-50%);
+}
+:where(.loadsheet) .psc-d {
+  position: absolute;
+}
+:where(.loadsheet) .psc-d i {
+  position: absolute;
+  top: calc(var(--d) / -2);
+  left: calc(var(--d) / -2);
+  width: var(--d);
+  height: var(--d);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--acc) 26%, transparent);
+  box-shadow: inset 0 0 0 1.5px var(--acc);
+}
+:where(.loadsheet) .psc-l {
+  position: absolute;
+  top: 0;
+  left: calc(var(--d) / 2 + 6px);
+  transform: translateY(-50%);
+  font: 500 12px/1 var(--font-mono);
+  white-space: nowrap;
+}
+:where(.loadsheet) .psc-d.left .psc-l {
+  right: calc(var(--d) / 2 + 6px);
+  left: auto;
+}
+:where(.loadsheet) .ctable.pt .nm {
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+:where(.loadsheet) .ctable.pt tr.all .nm {
+  font-family: var(--font-sans);
+}
+:where(.loadsheet) .ctable.pt tr.all td {
+  font-weight: 600;
+}
+:where(.loadsheet) .ctable.pt td.num {
+  white-space: nowrap;
+}
+/* On a phone the table keeps what a pull request became: opened, merged, follow-ups and one-shot. */
+@media (max-width: 640px) {
+  :where(.loadsheet) .ctable.pt :is(th, td):nth-child(3) {
+    display: table-cell;
+  }
+  :where(.loadsheet) .ctable.pt :is(th, td):is(:nth-child(4), :nth-child(5)) {
+    display: none;
+  }
+  :where(.loadsheet) .ctable.pt :is(th, td) {
+    padding-right: 6px;
+    padding-left: 6px;
+  }
+}
+/* On the narrowest phones merged goes too; the title already says what share merged. */
+@media (max-width: 420px) {
+  :where(.loadsheet) .ctable.pt :is(th, td):nth-child(3) {
+    display: none;
   }
 }

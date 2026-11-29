@@ -118,10 +118,13 @@ const normal = (path: string) => posix.normalize(path).replace(/(?<=.)\/+$/u, ""
 
 /** `path` keyed `~/...` under `home`, and absolute elsewhere. */
 const homeKey = (path: string, home: string) => {
-  const root = normal(home);
-  const at = normal(path);
-  if (at === root) return "~";
-  return at.startsWith(`${root}/`) ? `~/${at.slice(root.length + 1)}` : at;
+  const windows = /^[A-Za-z]:[\\/]/u.test(home);
+  const root = normal(windows ? home.replaceAll("\\", "/") : home);
+  const at = normal(windows ? path.replaceAll("\\", "/") : path);
+  const base = windows ? root.toLowerCase() : root;
+  const key = windows ? at.toLowerCase() : at;
+  if (key === base) return "~";
+  return key.startsWith(`${base}/`) ? `~/${at.slice(base.length + 1)}` : at;
 };
 
 /** A source file a harness names, such as `~/.claude.json`, which grows with use past MAX_FILE_BYTES. */
@@ -409,10 +412,8 @@ const readPlans = async (
           size: file.size,
           mtimeMs: file.mtimeMs,
           ctimeMs: file.ctimeMs,
-          // A compressed file is read in full, so only its tail Facts make it worth reading again.
-          hasTail: file.path.endsWith(".zst")
-            ? result.tailFacts
-            : result.position.offset < file.size,
+          hasTail:
+            result.tailFacts || (!file.path.endsWith(".zst") && result.position.offset < file.size),
           position: result.position,
           tally: committed,
         });
@@ -477,11 +478,12 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
     // waits on the disk, and once the stores are being read this thread is seldom free.
     const inventoried = Promise.all(
       machines.map(async ({ harness, machine }) => {
-        const installed = await exists(machine.home(place));
-        // An inventory-only harness that is not installed claims nothing, though it would find
-        // skills in a folder it shares with others, such as `~/.agents/skills`.
+        const roots = machine.installRoots?.(place);
+        const installed = roots
+          ? (await Promise.all(roots.map(exists))).some(Boolean)
+          : await exists(machine.home(place));
         const files =
-          installed || machine.transcripts
+          installed || (roots === undefined && machine.transcripts)
             ? await sourceFiles(machine.sources(place), place.home)
             : undefined;
         const [items, contextWindow, settings, projects] = files
@@ -660,7 +662,7 @@ const readStores = async (
     const supplies = new Set(store.kind === "sqlite" ? (store.supplies ?? []) : []);
     if (read.unread && !(store.kind === "sqlite" && store.titles)) {
       for (const about of new Set([harness, ...[...supplies].filter((id) => listed.has(id))]))
-        unread.set(about, [...(unread.get(about) ?? []), store.name]);
+        unread.set(about, [...new Set([...(unread.get(about) ?? []), store.name])]);
     }
     if (!("facts" in read)) return;
     const added = new Map<string, Backfill>();

@@ -1,5 +1,13 @@
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -94,5 +102,20 @@ describe.skipIf(!browser)("the web UI on a page loadsheet build wrote", { timeou
     for (const name of names) expect(text).toContain(name);
     // The bare page goes to the Report as well, not to the landing page.
     expect(shown(join(out, "index.html"))).not.toContain("npx loadsheet");
+  });
+
+  it("opens a usage snapshot from its plain path and honors an explicit fragment", () => {
+    const cache = join(root, "usage-cache");
+    const result = spawnSync(process.execPath, [cli, "usage"], {
+      encoding: "utf8",
+      cwd: root,
+      env: { ...env, XDG_CACHE_HOME: cache },
+    });
+    expect(result.status).toBe(0);
+    const reports = join(cache, "loadsheet", "reports");
+    const [name] = readdirSync(reports);
+    const path = join(reports, name!);
+    expect(shown(path)).toContain("Nothing to count yet");
+    expect(shown(path, "#/report/skills")).toContain("brew-notes");
   });
 });
