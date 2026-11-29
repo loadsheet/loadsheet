@@ -2145,9 +2145,17 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
     let x = clamp(+r.cx! - pw / 2, m, W - pw - m),
       y = +r.top! - ph - 12 * U;
     if (y < chartTop) {
-      const side = 16 * U + +(r.hw || 0);
-      x = +r.cx! + side + pw <= W - m ? +r.cx! + side : +r.cx! - side - pw;
-      y = clamp(+r.top!, chartTop, H - ph - m);
+      const cx = +r.cx!,
+        hw = +(r.hw || 0),
+        side = 16 * U + hw,
+        beside = clamp(+r.top!, chartTop, H - ph - m);
+      if (cx + side + pw <= W - m) [x, y] = [cx + side, beside];
+      else if (cx - side - pw >= m) [x, y] = [cx - side - pw, beside];
+      else {
+        // no room on either side, as on a phone: centred under the target, or above it when it sits low
+        const below = +r.top! + 2 * hw + 12 * U;
+        y = below + ph <= H - m ? below : Math.max(m, +r.top! - ph - 12 * U);
+      }
     }
     popEl.getAnimations().forEach((a) => a.cancel());
     popEl.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`;
