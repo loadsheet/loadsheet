@@ -1,4 +1,5 @@
 import {
+  activeGap,
   repoOfRemote,
   toolName,
   type Fact,
@@ -59,6 +60,8 @@ export interface CodexState {
   task?: { day: string; subagents: boolean };
   /** The latest `token_count` said a rate limit was reached. */
   limited?: boolean;
+  /** The epoch milliseconds of the session's latest request, for its active time. */
+  at?: number;
 }
 
 const LOCATOR_KINDS = "file|executor package|cloud package|custom resource";
@@ -880,6 +883,9 @@ export const codexTranscripts: TranscriptFormat<CodexState> = {
         const cacheRead = Math.min(cached, input);
         const cacheWrite = Math.min(write, input - cacheRead);
         if (input + output > 0) {
+          const time = Date.parse(value.timestamp as string);
+          const active = Number.isNaN(time) ? {} : { activeSeconds: activeGap(state.at, time) };
+          if (!Number.isNaN(time) && (state.at === undefined || time > state.at)) state.at = time;
           facts.push({
             type: "usage-tokens",
             day: moment.day,
@@ -895,6 +901,7 @@ export const codexTranscripts: TranscriptFormat<CodexState> = {
             cacheWrite5m: 0,
             cacheWrite1h: 0,
             cacheRewrite: 0,
+            ...active,
           });
           facts.push({
             type: "usage-hour",

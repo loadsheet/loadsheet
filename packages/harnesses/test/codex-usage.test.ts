@@ -445,6 +445,7 @@ describe("codex usage", () => {
         cacheRead: 200,
         cacheWrite: 0,
         ...zero,
+        activeSeconds: 0,
       },
       {
         type: "usage-tokens",
@@ -457,6 +458,8 @@ describe("codex usage", () => {
         cacheRead: 1000,
         cacheWrite: 0,
         ...zero,
+        // Four seconds after the request before.
+        activeSeconds: 4,
       },
       {
         type: "usage-tokens",
@@ -469,6 +472,8 @@ describe("codex usage", () => {
         cacheRead: 400,
         cacheWrite: 100,
         ...zero,
+        // Hours after the request before: a pause, not work.
+        activeSeconds: 0,
       },
     ]);
     // The steps add up to the last totals, uncached input apart from cached.
@@ -561,6 +566,8 @@ describe("codex usage", () => {
           cacheRead: 300,
           cacheWrite: 0,
           ...zero,
+          // The copied requests add no time before the subagent's first one.
+          activeSeconds: 0,
         },
       ]);
     });

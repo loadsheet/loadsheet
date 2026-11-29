@@ -43,7 +43,7 @@ const THREAD = `originator,
 // The cache's rows for the threads no listed rollout counts: a `start` row per thread, which
 // counts as a session only for a thread the state database lacks, and token rows per day and
 // model, which take the state database's fields for their thread.
-const QUERY = `WITH cached AS MATERIALIZED (SELECT ${["s", "day", "start", "model", "u", "c", "w", "o", "r", "n"].map(CACHED).join(", ")}
+const QUERY = `WITH cached AS MATERIALIZED (SELECT ${["s", "day", "start", "model", "u", "c", "w", "o", "r", "n", "a"].map(CACHED).join(", ")}
 FROM json_each($scanCache)),
 since AS (SELECT strftime('%Y-%m-%d', $since / 1000, 'unixepoch') AS day),
 unlisted AS MATERIALIZED (SELECT id, COALESCE(created_at_ms, created_at * 1000) AS at, ${THREAD}
@@ -51,11 +51,11 @@ FROM threads
 WHERE id NOT IN (SELECT value FROM json_each($native)))
 SELECT 'thread' AS kind, at, originator, source, spawned, subagentSource, remote, cwd, NULL AS model,
   NULL AS input, NULL AS cacheRead, NULL AS cacheWrite, NULL AS output, NULL AS reasoning,
-  NULL AS requests
+  NULL AS requests, NULL AS active
 FROM unlisted WHERE at >= $since
 UNION ALL
 SELECT CASE WHEN x.start THEN 'thread' ELSE 'cached' END, x.day, t.originator, t.source, t.spawned,
-  t.subagentSource, t.remote, t.cwd, x.model, x.u, x.c, x.w, x.o, x.r, x.n
+  t.subagentSource, t.remote, t.cwd, x.model, x.u, x.c, x.w, x.o, x.r, x.n, x.a
 FROM cached x LEFT JOIN unlisted t ON t.id = x.s
 WHERE x.day >= (SELECT day FROM since) AND (x.start IS NULL OR t.id IS NULL)`;
 
@@ -86,6 +86,7 @@ const rowFacts = (row: StoreRow, place: Place): StoreFact[] => {
       cacheRewrite: 0,
     };
     if (noTokens(tokens)) return [];
+    const activeSeconds = count(row.active);
     return [
       {
         type: "usage-tokens",
@@ -93,6 +94,7 @@ const rowFacts = (row: StoreRow, place: Place): StoreFact[] => {
         model: modelName(row.model),
         requests: count(row.requests),
         ...tokens,
+        ...(activeSeconds ? { activeSeconds } : {}),
       },
     ];
   }
