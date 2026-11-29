@@ -58,7 +58,7 @@ It answers one question: how much of the window a session started now uses befor
 
 ## The report's pages and usage
 
-The report header (`views/ReportShell.vue`) holds the logo and the pages (`nav.pages`) left, the harness switch centred, and "See your Wrapped", Share and the theme right. The pages are Setup (the report and its fixes) and Usage, and the nav shows only when there are two. The harness switch shows only on Setup and its fixes. Under 760px the pages and the harness switch take a second row and Wrapped reads "Wrapped"; under 420px the switch shows only the marks.
+The report header (`views/ReportShell.vue`) holds the logo and the pages (`nav.pages`) left, the harness switch centred, and "See your Wrapped", Share and the theme right. The pages are Setup (the report and its fixes), Usage and Activity, each shown when the report holds its data, and the nav shows only when there are two. The harness switch shows only on Setup and its fixes. Under 760px the pages and the harness switch take a second row and Wrapped reads "Wrapped"; under 420px the switch shows only the marks.
 
 Usage (`views/Usage.vue`) asks one question per tab, with the `@ui-sdk/vue` Tabs kept in `?tab=`: Projects, Threads, and more as their data lands. A tab shows only when it has rows. Each tab is a pixel headline that changes with it, at most one chart, and one table.
 
@@ -82,6 +82,17 @@ Every table on the report pages is built from the same cells, in `components/` w
 - A grid or matrix is a chart, read across its rows, so it shows up to 12 rows before its "Show N more"; lists and tables stay at five.
 - Under 760px the tracks, the sparklines and the written difference hide; the numbers and the tint stay.
 - A chart sits above a table only when it shows what the columns can't, such as how two rates of the same rows relate. Colours are `--acc`, `--s-warn` and `--k-dead` for never used; kind and harness colours go only on kinds and harnesses. No colour per org or project, no share strip.
+
+## The Activity page (`views/Activity.vue`)
+
+It answers one question: which agents are working, and what did they do over the last 3 days. `lib/activity.ts` turns `usage.activity` into chats (`activityOf`): one per thread, its main conversation's runs joined across models and projects, each subagent its own lane. "Now" is the report's `generatedAt`; a lane is running when its last request is under 5 minutes before it.
+
+- It is the "Activity" entry in the header's pages, after Usage, shown when the usage holds activity. While anything runs the entry carries a pulse and the number running (`.act-run`). The header hides the harness switch here, as on Usage.
+- The Usage frame: "← Report", the pixel h1 "N agents running now" with the number in `--acc`, and one subline counting chats and subagents.
+- Tools: a SegmentedControl by harness with each one's mark and count, an "Only running" `.fchip`, a SegmentedControl for 6h, 24h and 3 days, and −, + and Now buttons.
+- One card. Its sticky top holds "Working at once" with the peak and the axis canvas, whose strip shows chats in `--acc` and chats plus subagents in `--acc-tint`, per minute. Under it a 300px list beside the timeline canvas, rows grouped by project, running projects first. A chat row is its harness mark, its title (untitled ones muted, by project) and how long ago it stopped; its bursts are its harness colour (`--logo-claude`, `--logo-codex`, else `--k-harness`) joined by an idle line, with up to 3 subagent lanes in `--k-agent` under them. Clicking a chat opens its subagents, one row each, named by type.
+- Drag or wheel pans, ctrl+wheel or the axis zooms, the arrow keys and +/− work too. Canvas colours are read from the tokens through a hidden probe and redrawn when the theme changes.
+- Under 720px the list is 140px and drops the counts, ages, models, subagent ages and the zoom buttons.
 
 ## The MCP check (`views/Mcp.vue`)
 

@@ -129,6 +129,24 @@ export interface UsageTokensFact extends FactOfThread {
   readonly activeSeconds?: number;
   /** The thread the requests belong to, as `threadHash` gives it; a subagent's is its parent's. */
   readonly threadId?: string;
+  /** A subagent's own conversation, as `threadHash` gives it; absent for the main conversation. */
+  readonly agent?: string;
+  /**
+   * When the request was made, in whole seconds since the epoch. With `threadId`, it adds the
+   * requests to the thread's activity runs.
+   */
+  readonly at?: number;
+}
+
+/** A subagent's type, as the conversation that started it names it. The latest one read wins. */
+export interface UsageAgentFact {
+  readonly type: "usage-agent";
+  /** The parent's thread, as `threadHash` gives it. */
+  readonly threadId: string;
+  /** The subagent's own conversation, as `threadHash` gives it. */
+  readonly agent: string;
+  /** A plain name, such as `Explore`. */
+  readonly agentType: string;
 }
 
 /**
@@ -371,7 +389,8 @@ export type Fact =
   | UsageSkillFact
   | UsageLimitFact
   | UsageTitleFact
-  | UsagePullFact;
+  | UsagePullFact
+  | UsageAgentFact;
 
 /**
  * One transcript line's bytes, before they are decoded: a view the reader points at each line in

@@ -34,7 +34,7 @@ type Totals = {
   -readonly [
     Key in keyof Omit<
       UsageTokensFact,
-      "type" | "via" | "project" | "thread" | "threadId" | "model" | "day"
+      "type" | "via" | "project" | "thread" | "threadId" | "agent" | "at" | "model" | "day"
     >
   ]: UsageTokensFact[Key];
 };
@@ -383,6 +383,7 @@ describe("Claude Code usage", () => {
       cacheWrite5m: 0,
       cacheWrite1h: 0,
       cacheRewrite: 0,
+      at: Date.parse("2026-03-02T10:00:00Z") / 1000,
       activeSeconds: 0,
     });
   });

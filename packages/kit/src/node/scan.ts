@@ -2,6 +2,7 @@ import { readFile, stat } from "node:fs/promises";
 import { availableParallelism, homedir, hostname } from "node:os";
 import { posix } from "node:path";
 import {
+  ACTIVITY_SECONDS,
   SIGNALS,
   type Backfill,
   type Day,
@@ -600,7 +601,37 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
   });
   const summed = stored.usage && sumUsage(built.usage, stored.usage, usage.window);
   const scan = summed ? { ...built, usage: summed } : built;
-  return resolveProjects(scan, hints, place);
+  return resolveProjects(recentActivity(scan, now), hints, place);
+};
+
+/**
+ * `scan` with the activity runs that end in the `ACTIVITY_SECONDS` before `now` and the types of
+ * the subagents they keep: the cache holds every run, the Scan only the last days'.
+ */
+export const recentActivity = (scan: Scan, now: Date): Scan => {
+  if (!scan.usage?.activity) return scan;
+  const since = Math.floor(now.getTime() / 1000) - ACTIVITY_SECONDS;
+  const { activity, agents, ...usage } = scan.usage;
+  const kept = activity.flatMap((cell) => {
+    const runs: number[] = [];
+    for (let index = 0; index + 2 < cell.runs.length; index += 3) {
+      if (cell.runs[index + 1]! >= since)
+        runs.push(cell.runs[index]!, cell.runs[index + 1]!, cell.runs[index + 2]!);
+    }
+    return runs.length ? [{ ...cell, runs }] : [];
+  });
+  const lanes = new Set(kept.map((cell) => `${cell.harness} ${cell.id} ${cell.agent ?? ""}`));
+  const types = (agents ?? []).filter((each) =>
+    lanes.has(`${each.harness} ${each.id} ${each.agent}`),
+  );
+  return {
+    ...scan,
+    usage: {
+      ...usage,
+      ...(kept.length ? { activity: kept } : {}),
+      ...(types.length ? { agents: types } : {}),
+    },
+  };
 };
 
 const NO_SIGNALS = Object.fromEntries(SIGNALS.map((signal) => [signal, "none"])) as Record<
@@ -710,7 +741,7 @@ export const resolveProjects = (scan: Scan, hints: readonly ProjectHint[], place
   if (!scan.usage) return scan;
   const resolve = createProjectResolver({ home: place.home, hints });
   const counters = new Accumulator();
-  const { sessions, tokens, turns, skills, threads, ...rest } = scan.usage;
+  const { sessions, tokens, turns, skills, threads, activity, ...rest } = scan.usage;
   counters.usage({
     ...rest,
     sessions: sessions.map((cell) => ({ ...cell, project: resolve(cell.project) })),
@@ -721,6 +752,9 @@ export const resolveProjects = (scan: Scan, hints: readonly ProjectHint[], place
       : {}),
     ...(threads
       ? { threads: threads.map((cell) => ({ ...cell, project: resolve(cell.project) })) }
+      : {}),
+    ...(activity
+      ? { activity: activity.map((cell) => ({ ...cell, project: resolve(cell.project) })) }
       : {}),
   });
   // A store names every thread it has, read or not: only the titles of counted threads stay.

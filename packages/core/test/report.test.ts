@@ -2725,4 +2725,33 @@ describe("Report threads", () => {
     expect(built.usage?.titles).toEqual([titles[1]]);
     expect(renderUsage(built)).toContain("+ 490 more threads in this report\n");
   });
+
+  it("keeps the title of a light thread on the Activity page, but not its cells", () => {
+    const threads = Array.from({ length: REPORT_THREADS + 1 }, (_, i) => ({
+      day: LAST,
+      harness: "claude-code",
+      via: "cli",
+      project: "acme/app",
+      id: `t${i}`,
+      requests: 1,
+      tokens: i + 1,
+    }));
+    const titles = [{ harness: "claude-code", id: "t0", title: "Lightest" }];
+    const activity = [
+      {
+        harness: "claude-code",
+        id: "t0",
+        via: "cli",
+        project: "acme/app",
+        model: "claude-opus-5-5",
+        runs: [1_800_000_000, 1_800_000_000, 1],
+      },
+    ];
+    const built = report([
+      scan("laptop", { usage: { sessions: [], tokens: [], threads, titles, activity } }),
+    ]);
+    expect(built.usage?.threads).toHaveLength(REPORT_THREADS);
+    expect(built.usage?.threads?.some((cell) => cell.id === "t0")).toBe(false);
+    expect(built.usage?.titles).toEqual(titles);
+  });
 });

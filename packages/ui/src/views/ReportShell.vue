@@ -5,21 +5,23 @@ import {
   SegmentedControlItem,
 } from "@ui-sdk/vue/segmented-control";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { useRoute } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import CopyIcon from "../components/CopyIcon.vue";
 import HarnessMark, { hasMark } from "../components/HarnessMark.vue";
 import Logo from "../components/Logo.vue";
 import StateBox from "../components/StateBox.vue";
 import ThemeToggle from "../components/ThemeToggle.vue";
 import CopyButton from "../components/CopyButton.vue";
+import { activityOf } from "../lib/activity";
 import { useHarness } from "../lib/harness";
 import { usePickReport } from "../lib/open";
-import { harnessName, shareLink } from "../lib/report";
+import { harnessName, shareLink, sharePath } from "../lib/report";
 import { useLoadsheet } from "../lib/state";
 import { copied, copy } from "../lib/ui";
 
 const h = useHarness();
 const route = useRoute();
+const router = useRouter();
 // The switch changes Setup and its fixes; the usage page counts every harness at once.
 const shown = computed(() =>
   route.name !== "report" && route.name !== "fixes"
@@ -29,13 +31,33 @@ const shown = computed(() =>
 const pickReport = usePickReport();
 
 const { report, shared, isExample, linkError, shareBase, shareForm } = useLoadsheet();
-/** The report's pages. Setup is the report and its fixes; Usage is there only when the report holds usage. */
+// The usage and activity pages count every harness at once, so an empty harness shows them anyway.
+const everyHarness = computed(() => route.name === "usage" || route.name === "activity");
+/** Chats and subagents that made a request in the 5 minutes before the report. */
+const running = computed(() => {
+  const a = activityOf(report.value);
+  return a.liveChats + a.liveSubs;
+});
+/**
+  The report's pages. Setup is the report and its fixes; Usage is there only when the report holds usage, and
+  Activity only when it holds the last days' activity, with how many are running beside its name.
+*/
 const pages = computed(() => {
   const keep = { query: { h: route.query.h, r: route.query.r }, hash: route.hash };
   return [
-    { label: "Setup", to: { name: "report", ...keep }, on: route.name !== "usage" },
+    { label: "Setup", to: { name: "report", ...keep }, on: !everyHarness.value, running: 0 },
     ...(report.value.usage
-      ? [{ label: "Usage", to: { name: "usage", ...keep }, on: route.name === "usage" }]
+      ? [{ label: "Usage", to: { name: "usage", ...keep }, on: route.name === "usage", running: 0 }]
+      : []),
+    ...(report.value.usage?.activity?.length
+      ? [
+          {
+            label: "Activity",
+            to: { name: "activity", ...keep },
+            on: route.name === "activity",
+            running: running.value,
+          },
+        ]
       : []),
   ];
 });
@@ -96,7 +118,7 @@ onMounted(() => {
 });
 onBeforeUnmount(() => watching?.disconnect());
 watch(
-  () => [shown.value.map((x) => x.id).join(), pages.value.length, wrapped.value],
+  () => [shown.value.map((x) => x.id).join(), pages.value.length, wrapped.value, running.value],
   () => void nextTick(fit),
 );
 async function share() {
@@ -104,7 +126,7 @@ async function share() {
     await shareLink(
       report.value,
       shareBase(),
-      route.path,
+      sharePath(route, router.resolve({ name: "report" }).path),
       typeof route.query.h === "string" ? route.query.h : undefined,
       shareForm,
     ),
@@ -126,7 +148,11 @@ async function share() {
           :key="p.label"
           :to="p.to"
           :aria-current="p.on ? 'page' : undefined"
-          >{{ p.label }}</RouterLink
+          :aria-label="p.running ? `${p.label}, ${p.running} running` : undefined"
+          >{{ p.label
+          }}<span v-if="p.running" class="act-run" aria-hidden="true"
+            ><span class="act-pulse" /><b>{{ p.running }}</b></span
+          ></RouterLink
         >
       </nav>
     </div>
@@ -166,7 +192,7 @@ async function share() {
       </template>
     </StateBox>
   </main>
-  <main v-else-if="h.empty.value && route.name !== 'usage'" class="pg-body">
+  <main v-else-if="h.empty.value && !everyHarness" class="pg-body">
     <StateBox :title="report.usage ? 'No setup data' : 'No sessions found'">
       <template v-if="report.usage">No startup-context data was recorded for this report.</template>
       <template v-else

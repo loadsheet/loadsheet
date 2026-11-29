@@ -551,3 +551,69 @@ describe("threads", () => {
     expect(text).not.toContain("Threads");
   });
 });
+
+describe("activity", () => {
+  const T = Date.parse("2026-11-22T10:00:00Z") / 1000;
+  const cell = (runs: number[], agent?: string, more: { harness?: string; via?: string } = {}) => ({
+    harness: more.harness ?? "claude-code",
+    id: "a",
+    via: more.via ?? "cli",
+    ...(agent ? { agent } : {}),
+    project: "acme/app",
+    model: "claude-opus-5-5",
+    runs,
+  });
+
+  it("joins the runs of two Scans and keeps the title of a thread only activity holds", () => {
+    const usage = sumUsage(
+      [
+        {
+          sessions: [],
+          tokens: [],
+          activity: [cell([T, T + 100, 2]), cell([T + 4000, T + 4000, 1], "x")],
+          agents: [{ harness: "claude-code", id: "a", agent: "x", type: "Explore" }],
+          titles: [{ harness: "claude-code", id: "a", title: "Fix the build" }],
+        },
+        { sessions: [], tokens: [], activity: [cell([T + 300, T + 400, 3])] },
+      ],
+      (each) => each.day >= "2026-11-10",
+    );
+    expect(usage?.activity).toEqual([cell([T, T + 400, 5]), cell([T + 4000, T + 4000, 1], "x")]);
+    expect(usage?.agents).toEqual([
+      { harness: "claude-code", id: "a", agent: "x", type: "Explore" },
+    ]);
+    expect(usage?.titles).toEqual([{ harness: "claude-code", id: "a", title: "Fix the build" }]);
+  });
+
+  it("keeps only the runs the report's harness, entrypoint and window keep, with their names", () => {
+    const scan = {
+      sessions: [],
+      tokens: [],
+      activity: [
+        // One thread from two entrypoints, a subagent only on the excluded one.
+        cell([T, T + 100, 2]),
+        cell([T + 200, T + 300, 1], undefined, { via: "sdk-ts" }),
+        cell([T + 200, T + 300, 1], "x", { via: "sdk-ts" }),
+        // A run the day before the window.
+        cell([T - 86_400, T - 86_400, 4]),
+        cell([T, T, 1], undefined, { harness: "codex", via: "codex_cli_rs" }),
+      ],
+      agents: [{ harness: "claude-code", id: "a", agent: "x", type: "Explore" }],
+      titles: [
+        { harness: "claude-code", id: "a", title: "Fix the build" },
+        { harness: "codex", id: "a", title: "Ship the release" },
+      ],
+    };
+    const usage = sumUsage(
+      [scan],
+      (each) =>
+        each.harness === "claude-code" &&
+        each.day >= "2026-11-22" &&
+        (each.via === undefined || each.via !== "sdk-ts"),
+    );
+    expect(usage?.activity).toEqual([cell([T, T + 100, 2])]);
+    expect(usage?.agents).toBeUndefined();
+    expect(usage?.titles).toEqual([{ harness: "claude-code", id: "a", title: "Fix the build" }]);
+    expect(sumUsage([scan], (each) => each.harness === "zed")).toBeUndefined();
+  });
+});

@@ -1,4 +1,14 @@
-import { Fixes, Landing, NotFound, Pack, Report, ReportShell, Usage, Wrapped } from "@loadsheet/ui";
+import {
+  Activity,
+  Fixes,
+  Landing,
+  NotFound,
+  Pack,
+  Report,
+  ReportShell,
+  Usage,
+  Wrapped,
+} from "@loadsheet/ui";
 import type { RouteLocation, RouteLocationRaw, RouteRecordRaw } from "vue-router";
 
 /**
@@ -17,6 +27,7 @@ export function routes(home?: RouteLocationRaw): RouteRecordRaw[] {
         { path: "", name: "report", component: Report },
         { path: "fixes", name: "fixes", component: Fixes },
         { path: "usage", name: "usage", component: Usage },
+        { path: "activity", name: "activity", component: Activity },
         // Links from older pages: Overview and Map are the Report, the List and Skills its table.
         { path: "overview", redirect: (to) => ({ name: "report", query: to.query }) },
         { path: "map", redirect: (to) => ({ name: "report", query: to.query }) },

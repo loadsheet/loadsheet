@@ -19,6 +19,39 @@ import type {
 } from "./types.ts";
 
 export type * from "./types.ts";
+
+/** The longest pause, in seconds, between two requests of one run in an activity cell. */
+export const RUN_GAP_SECONDS = 300;
+
+/** How far back a Scan keeps activity, in seconds: three days. */
+export const ACTIVITY_SECONDS = 3 * 24 * 60 * 60;
+
+/**
+ * Lists of runs, flattened as an activity cell's `runs`, joined into the fewest runs, oldest
+ * first: runs that overlap or are at most `RUN_GAP_SECONDS` apart become one, their requests
+ * summed. Every run lies inside one run of the whole, so the runs of two halves of a conversation
+ * join to the runs of all of it.
+ */
+export const joinRuns = (...lists: readonly (readonly number[])[]): number[] => {
+  const runs: [number, number, number][] = [];
+  for (const list of lists) {
+    for (let index = 0; index + 2 < list.length; index += 3) {
+      runs.push([list[index]!, list[index + 1]!, list[index + 2]!]);
+    }
+  }
+  runs.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const joined: number[] = [];
+  for (const [first, last, requests] of runs) {
+    const end = joined.length - 2;
+    if (joined.length && first - joined[end]! <= RUN_GAP_SECONDS) {
+      joined[end] = Math.max(joined[end]!, last);
+      joined[end + 1]! += requests;
+    } else {
+      joined.push(first, last, requests);
+    }
+  }
+  return joined;
+};
 export { ConfigSchema, ReportSchema, RULES, SIGNALS, ScanSchema, TURN_LENGTH_SECONDS };
 export { isProjectKey, isRepositoryKey } from "./schemas.ts";
 
