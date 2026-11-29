@@ -332,10 +332,15 @@ const chev = "M2.5 4.5 6 8l3.5-3.5";
                 </button>
               </td>
             </tr>
-            <tr v-if="foldMoves(cov.narrow.length) && !moreMoves" class="more-row">
+            <tr v-if="foldMoves(cov.narrow.length)" class="more-row">
               <td colspan="5">
-                <button type="button" class="more-b" @click="moreMoves = true">
-                  <span class="mi"
+                <button
+                  type="button"
+                  class="more-b"
+                  :aria-expanded="moreMoves"
+                  @click="moreMoves = !moreMoves"
+                >
+                  <span class="mi" :class="{ up: moreMoves }"
                     ><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
                       <path
                         :d="chev"
@@ -346,8 +351,14 @@ const chev = "M2.5 4.5 6 8l3.5-3.5";
                         stroke-linejoin="round"
                       /></svg
                   ></span>
-                  Show {{ cov.narrow.length - TOP }} more<span class="mv num"
-                    >{{ fmt(cov.narrow.slice(TOP).reduce((n, x) => n + x.saves, 0)) }} tokens</span
+                  <template v-if="moreMoves">Show less</template>
+                  <template v-else
+                    >Show {{ cov.narrow.length - TOP }} more<span class="mv num"
+                      >{{
+                        fmt(cov.narrow.slice(TOP).reduce((n, x) => n + x.saves, 0))
+                      }}
+                      tokens</span
+                    ></template
                   >
                 </button>
               </td>
