@@ -2652,12 +2652,13 @@
   :where(.loadsheet) .sbt :is(th, td):nth-child(3) {
     display: none;
   }
-  /* A skill name wraps rather than losing its end, which is often what tells two skills apart. */
   /* A shorter harness bar leaves the wrapping skill name room for whole words. */
   :where(.loadsheet) .sbt .mini.split {
     width: 64px;
   }
-  :where(.loadsheet) .sbt td.mono:first-child {
+  /* A skill name wraps rather than losing its end, which is often what tells two skills apart;
+     the Never called heading wraps with it. */
+  :where(.loadsheet) .sbt :is(td.mono:first-child, tr.sb-dh td) {
     text-overflow: clip;
     white-space: normal;
     overflow-wrap: anywhere;
