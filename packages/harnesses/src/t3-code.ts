@@ -26,8 +26,9 @@
 // thread's `tokenUsage` is the context's size at its last turn, which does not sum, and some
 // providers leave it out. `inputTokens` holds `cachedInputTokens` and `cacheCreationTokens`, and
 // `outputTokens` holds `reasoningTokens`. T3 records usage once per turn, so a turn counts as one
-// request. A thread with a parent in its lineage is a subagent's; its compactions are its
-// `compaction` turn items. Its project is its worktree, else its project's workspace root.
+// request. Subagents (including legacy parent-only lineage) count under their parent; forks
+// count separately. Compactions are `compaction` turn items. A thread's project is its worktree,
+// else its project's workspace root.
 //
 // Each provider turn is a turn, with or without usage, keyed by the day and hour it started; one
 // with both stamps is timed, and one whose status is `interrupted` was stopped by the user.
@@ -86,20 +87,21 @@ const NATIVE = ["claudeAgent", "codex", "grok", "opencode"];
 const CLAUDE = "claudeAgent";
 const NATIVE_LIST = NATIVE.map((provider) => `'${provider}'`).join(", ");
 
+const SUBAGENT_PARENT_ID = `(CASE WHEN coalesce(json_extract(t.payload_json, '$.lineage.relationshipToParent'), 'subagent') = 'subagent'
+  THEN json_extract(t.payload_json, '$.lineage.parentThreadId') END)`;
 const THREAD = `json_extract(t.payload_json, '$.modelSelection.model') AS model,
   coalesce(json_extract(t.payload_json, '$.worktreePath'), p.workspace_root) AS cwd,
-  json_extract(t.payload_json, '$.lineage.parentThreadId') IS NOT NULL AS subagent`;
+  ${SUBAGENT_PARENT_ID} IS NOT NULL AS subagent`;
 const USAGE = (field: string) => `json_extract(pt.payload_json, '$.turnTokenUsage.${field}')`;
 
 const nativeId = (alias: string) =>
   `json_extract(${alias}.payload_json, '$.nativeThreadRef.nativeId')`;
 const NATIVE_ID = nativeId("pth");
-const PARENT_ID = "json_extract(t.payload_json, '$.lineage.parentThreadId')";
 /** A T3 thread's id as a usage thread: a subagent's is its parent's. */
-const THREAD_ID = `coalesce(${PARENT_ID}, t.thread_id)`;
+const THREAD_ID = `coalesce(${SUBAGENT_PARENT_ID}, t.thread_id)`;
 const CLAUDE_THREAD_ID = `coalesce((SELECT ${nativeId("parent")}
   FROM orchestration_v2_projection_provider_threads parent
-  WHERE parent.thread_id = ${PARENT_ID} AND parent.provider = '${CLAUDE}'
+  WHERE parent.thread_id = ${SUBAGENT_PARENT_ID} AND parent.provider = '${CLAUDE}'
     AND ${nativeId("parent")} IS NOT NULL
   ORDER BY json_extract(parent.payload_json, '$.createdAt') DESC, parent.provider_thread_id DESC
   LIMIT 1), ${NATIVE_ID})`;
@@ -121,7 +123,7 @@ claude AS MATERIALIZED (SELECT ${NATIVE_ID} AS id, pth.provider_thread_id, pth.t
   CASE WHEN t.default_provider = pth.provider
     THEN json_extract(t.payload_json, '$.modelSelection.model') END AS model,
   coalesce(json_extract(t.payload_json, '$.worktreePath'), p.workspace_root) AS cwd,
-  ${PARENT_ID} IS NOT NULL AS subagent, ${CLAUDE_THREAD_ID} AS usageThreadId
+  ${SUBAGENT_PARENT_ID} IS NOT NULL AS subagent, ${CLAUDE_THREAD_ID} AS usageThreadId
 FROM orchestration_v2_projection_provider_threads pth
 JOIN orchestration_v2_projection_threads t ON t.thread_id = pth.thread_id
 LEFT JOIN projection_projects p ON p.project_id = t.project_id
@@ -394,7 +396,7 @@ UNION ALL
 SELECT t.default_provider, t.thread_id, t.title, t.updated_at
 FROM orchestration_v2_projection_threads t
 WHERE t.default_provider NOT IN (${NATIVE_LIST}) AND t.title IS NOT NULL
-  AND json_extract(t.payload_json, '$.lineage.parentThreadId') IS NULL
+  AND ${SUBAGENT_PARENT_ID} IS NULL
 ORDER BY at, id`;
 
 /** T3 Code's thread titles, for the threads loadsheet counts from any source. */

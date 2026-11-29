@@ -670,9 +670,14 @@ describe("T3 Code's database", () => {
     await NodeFSP.utimes(transcript, IN, IN);
   };
 
-  it.each([false, true])(
-    "groups a Claude child with its listed parent (cache: %s)",
-    async (cache) => {
+  it.each([
+    { relationship: "subagent", cache: false },
+    { relationship: "subagent", cache: true },
+    { relationship: "fork", cache: false },
+    { relationship: "fork", cache: true },
+  ])(
+    "attributes a Claude $relationship with a listed parent (cache: $cache)",
+    async ({ relationship, cache }) => {
       const { db, add } = await makeT3();
       const parent = "id-canary-parent";
       const child = "id-canary-child";
@@ -691,11 +696,14 @@ describe("T3 Code's database", () => {
         "id-canary-t3-child",
         "claudeAgent",
         at,
-        { lineage: { parentThreadId: parentThread } },
+        { lineage: { parentThreadId: parentThread, relationshipToParent: relationship } },
         "id-canary-p1",
         [[at, usage(cache ? 500 : 50, 0, 0, 0)]],
         claudeRef(child),
       );
+      db.prepare(
+        "UPDATE orchestration_v2_projection_threads SET title=?, updated_at=? WHERE thread_id=?",
+      ).run("Claude child", at, "id-canary-t3-child");
       db.close();
       const app = `${home}/.claude/projects/${folderOf(`${home}/code/app`)}`;
       const transcript = `${app}/${parent}.jsonl`;
@@ -726,8 +734,23 @@ describe("T3 Code's database", () => {
 
       const threads =
         result.usage?.threads?.filter(({ harness }) => harness === "claude-code") ?? [];
-      expect(threads.map(({ id }) => id)).toEqual([threadHash(parent), threadHash(parent)]);
-      expect(threads.reduce((sum, { tokens }) => sum + tokens, 0)).toBe(150);
+      expect(threads).toHaveLength(2);
+      expect(threads).toContainEqual(
+        expect.objectContaining({ id: threadHash(parent), tokens: 100 }),
+      );
+      expect(threads).toContainEqual(
+        expect.objectContaining({
+          id: threadHash(relationship === "fork" ? child : parent),
+          tokens: 50,
+        }),
+      );
+      if (relationship === "fork") {
+        expect(result.usage?.titles).toContainEqual({
+          harness: "claude-code",
+          id: threadHash(child),
+          title: "Claude child",
+        });
+      }
     },
   );
 
