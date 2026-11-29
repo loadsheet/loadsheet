@@ -20,6 +20,7 @@ import SortHeader from "../components/SortHeader.vue";
 import StateBox from "../components/StateBox.vue";
 import TableBar from "../components/TableBar.vue";
 import TableSpark from "../components/TableSpark.vue";
+import { partialBy } from "../lib/coverage";
 import { fmt, harnessName, plural } from "../lib/report";
 import { useLoadsheet } from "../lib/state";
 import { skillLinks } from "../lib/sunburst";
@@ -335,7 +336,7 @@ const threadsRest = computed(() => {
             :sheets="report.sheet"
             :harness="harness"
             :readings="report.coverage"
-            :partial="!!report.config.harnesses?.length"
+            :partial="partialBy(report.config).length > 0"
             :span="span"
           />
         </TabsPanel>

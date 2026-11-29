@@ -1,5 +1,5 @@
 import { NO_REPOSITORY } from "@loadsheet/core";
-import type { Coverage as Reading, Sheet, Usage } from "@loadsheet/schema";
+import type { Coverage as Reading, ResolvedConfig, Sheet, Usage } from "@loadsheet/schema";
 import { costOn, itemName } from "./report";
 import { projectOf, skillLinks } from "./sunburst";
 
@@ -32,7 +32,7 @@ export interface CoverageSkill {
   /**
     Called in only one or two repositories by every harness holding a global copy, each of which records skill calls:
     worth moving into them. A harness that records sessions but not calls could need it anywhere, and so could one
-    with sessions a store filled in, in another project, or one a report that read only some harnesses left out.
+    with sessions of any thread a store filled in, in another project, or calls a filtered report left out.
   */
   narrow: boolean;
 }
@@ -64,6 +64,18 @@ const add = <K>(m: Map<K, number>, k: K, n: number) => m.set(k, (m.get(k) ?? 0) 
 const bundled = (path: string | undefined) => !!path && /(^|\/)\.system\//.test(path);
 
 /**
+  The report options that leave sessions or skill calls out of the report, when set: a project outside the calls on
+  view may still call a skill, so the report is partial and suggests no move. The window isn't among them, since a
+  move names its days, and neither is `ignore`, which only hides findings.
+*/
+export const partialBy = (config: ResolvedConfig): string[] =>
+  [
+    config.harnesses?.length && "harnesses",
+    config.via.include.length && "via.include",
+    config.via.exclude.length && "via.exclude",
+  ].filter((f): f is string => !!f);
+
+/**
   Harnesses whose sessions record skill calls on every machine read, so a skill they never called in a project is
   unused there; and for each, the days a store without skill calls filled in, which say nothing either way.
 */
@@ -85,7 +97,7 @@ function telemetry(readings: readonly Reading[]) {
   Skill calls by project for one harness, or every harness when `harness` is null. The columns are every project
   with a skill call in any harness, ordered by every harness's sessions and calls, so they stay put when the harness
   changes. `readings` are the report's coverage rows: what each harness could tell on each machine. `partial` is set
-  when the report read only some harnesses, so a global copy may have readers it doesn't show, and no move is offered.
+  when the report left sessions or calls out (see `partialBy`), and then no move is offered.
 */
 export function coverage(
   usage: Usage | undefined,
@@ -103,15 +115,17 @@ export function coverage(
   const everySession = new Map<string, number>();
   /** Main sessions by harness and project that could have recorded a skill call: what a move's savings count. */
   const sessions = new Map<string, number>();
-  /** Projects by harness with sessions a store filled in, whose skill calls are unknown. */
+  /** Projects by harness with sessions of any thread a store filled in, whose skill calls are unknown. */
   const unknown = new Map<string, Set<string>>();
   for (const c of usage?.sessions ?? []) {
-    if (c.thread !== "main" || !c.sessions) continue;
+    if (!c.sessions) continue;
     const p = projectOf(c.project);
+    if (!seen(c.harness, c.day))
+      unknown.set(c.harness, (unknown.get(c.harness) ?? new Set()).add(p));
+    if (c.thread !== "main") continue;
     add(everySession, p, c.sessions);
     if (onView(c.harness)) add(projectSessions, p, c.sessions);
     if (seen(c.harness, c.day)) add(sessions, key(c.harness, p), c.sessions);
-    else unknown.set(c.harness, (unknown.get(c.harness) ?? new Set()).add(p));
   }
   const everyCall = new Map<string, number>();
   for (const l of links) add(everyCall, l.p, l.n);

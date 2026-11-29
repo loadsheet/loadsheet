@@ -2,6 +2,7 @@ import { NO_REPOSITORY } from "@loadsheet/core";
 import type {
   Coverage,
   Line,
+  ResolvedConfig,
   Scope,
   Sheet,
   Usage,
@@ -9,7 +10,7 @@ import type {
   UsageSkillCell,
 } from "@loadsheet/schema";
 import { describe, expect, it } from "vite-plus/test";
-import { coverage, movePrompt } from "../src/lib/coverage";
+import { coverage, movePrompt, partialBy } from "../src/lib/coverage";
 
 const call = (harness: string, project: string, item: string, calls: number): UsageSkillCell => ({
   day: "2026-11-20",
@@ -195,6 +196,34 @@ describe("coverage", () => {
     expect(nuxt("o/b")).toMatchObject({ saves: (5 + 2) * 200, narrow: false });
     // Filled-in sessions in a project the move puts it in leave nothing unknown.
     expect(nuxt("o/a")).toMatchObject({ saves: (5 + 2) * 200, narrow: true });
+  });
+
+  it("counts a filled-in subagent's project as unknown, but saves only in main sessions", () => {
+    // Codex's main sessions in o/b were read natively; a store filled in a subagent there on the 10th.
+    const back = [reading("codex", true, ["2026-11-01", "2026-11-15"]), reading("claude-code")];
+    const u = {
+      ...usage,
+      sessions: [
+        ...usage.sessions,
+        { ...ran("codex", "o/b", 20), day: "2026-11-10", thread: "subagent" as const },
+      ],
+    };
+    const nuxt = coverage(u, sheets, null, back).called.find((s) => s.s === "skill:nuxt")!;
+    expect(nuxt).toMatchObject({ saves: (5 + 2) * 200, narrow: false });
+  });
+
+  it("finds every report option that leaves sessions or calls out", () => {
+    const base = {
+      window: 30,
+      via: { include: [], exclude: [] },
+      ignore: [],
+    } as unknown as ResolvedConfig;
+    expect(partialBy(base)).toEqual([]);
+    // The window and ignored items don't hide calls: a move names its days, and ignore only hides findings.
+    expect(partialBy({ ...base, window: 7, usageWindow: 7, ignore: ["skill:vue"] })).toEqual([]);
+    expect(partialBy({ ...base, harnesses: ["codex"] })).toEqual(["harnesses"]);
+    expect(partialBy({ ...base, via: { include: ["cli"], exclude: [] } })).toEqual(["via.include"]);
+    expect(partialBy({ ...base, via: { include: [], exclude: ["t3"] } })).toEqual(["via.exclude"]);
   });
 
   it("does not suggest a move when the report read only some harnesses", () => {

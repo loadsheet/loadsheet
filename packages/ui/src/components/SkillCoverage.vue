@@ -22,7 +22,7 @@ const props = defineProps<{
   harness: string | null;
   /** The report's coverage rows, which say which harnesses record skill calls. */
   readings: readonly Coverage[];
-  /** The report read only some harnesses, so it suggests no moves. */
+  /** The report left sessions or calls out, so it suggests no moves. */
   partial: boolean;
   /** The usage's days as a phrase: "in the last 30 days", or "from … to …". */
   span: string;
