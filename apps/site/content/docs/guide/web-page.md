@@ -18,6 +18,18 @@ Serving the report at http://127.0.0.1:41219/ (Ctrl+C stops it)
 
 loadsheet serves the page from memory on `127.0.0.1` and writes no page to disk. It picks a free port unless you pass `--port <n>`. It answers only requests addressed to `127.0.0.1` or `localhost`, so another website cannot read the page through your browser.
 
+## Your Wrapped
+
+```sh
+npx loadsheet wrapped
+```
+
+```txt
+Serving your Wrapped at http://127.0.0.1:41219/#/wrapped (Ctrl+C stops it)
+```
+
+`wrapped` serves the same page as `--ui`, open at Wrapped: your last days with your agents as a story, one fact per slide, from the usage the report holds. The Usage page links to it too. Its last slide opens a card to share, which holds totals and never a project's name.
+
 ## Write it with `build`
 
 ```sh

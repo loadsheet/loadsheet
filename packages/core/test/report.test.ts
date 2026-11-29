@@ -14,9 +14,12 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 import {
   buildReport,
+  fixPrompt,
   harnessTokens,
   renderText,
   setupTokens,
+  wrappedData,
+  wrappedFixes,
   type BuildReportInput,
 } from "../src/index.ts";
 
@@ -492,6 +495,146 @@ describe("manual-only", () => {
 });
 
 describe("expensive-description", () => {
+  it("uses the selected harness's listing size for Wrapped shortening savings", () => {
+    const built = report(
+      [
+        scan("laptop", {
+          coverage: [coverage("laptop", "claude-code"), coverage("laptop", "codex")],
+          sessions: [...sessions(30), ...sessions(30, {}, "codex")],
+          items: [
+            skill("long", { chars: { listed: 800, body: 0 } }),
+            skill("long", {
+              harnesses: ["codex"],
+              path: "~/.agents/skills/long",
+              chars: { listed: 400, body: 0 },
+            }),
+          ],
+          usage: {
+            sessions: [],
+            tokens: [
+              {
+                day: "2026-11-20",
+                harness: "codex",
+                via: "cli",
+                project: "acme/web",
+                thread: "main",
+                model: "gpt-6-sol",
+                requests: 3,
+                input: 1,
+                output: 0,
+                reasoning: 0,
+                cacheRead: 0,
+                cacheWrite: 0,
+                cacheWrite5m: 0,
+                cacheWrite1h: 0,
+                cacheRewrite: 0,
+              },
+            ],
+          },
+        }),
+      ],
+      only("expensive-description"),
+    );
+    expect(built.findings.map(({ rule }) => rule)).toEqual(["expensive-description"]);
+    const data = wrappedData(built)!;
+    expect(data.derived.headlineHarness).toBe("codex");
+    expect(data.derived.perHarness.codex?.contextBack).toMatchObject({
+      tokensPerChat: 25,
+      trimDescriptions: { items: 1, tokens: 25 },
+      perRequestTokens: 75,
+      withYourOk: { tokensPerChat: 25 },
+    });
+    expect(data.derived.perHarness["claude-code"]?.contextBack.tokensPerChat).toBe(125);
+    expect(fixPrompt(data)).toContain("25 tokens per chat");
+  });
+
+  it.each(["none", "desktop", "codex"])(
+    "only shortens listings that survive the recommended hides (second install: %s)",
+    (secondInstall) => {
+      const manual = skill("long", { chars: { listed: 800, body: 0 } });
+      const scans = [scan("laptop", { items: [manual], cells: [cell("long", 30, { byUser: 3 })] })];
+      if (secondInstall === "desktop") {
+        scans.push(
+          scan("desktop", {
+            items: [
+              skill("long", {
+                managedBy: "plugin",
+                path: "~/.claude/plugins/long/skills/long",
+                chars: { listed: 400, body: 0 },
+              }),
+            ],
+            cells: [cell("long", 30, { byUser: 3 })],
+          }),
+        );
+      }
+      if (secondInstall === "codex") {
+        const laptop = scans[0]!;
+        laptop.coverage.push(coverage("laptop", "codex"));
+        laptop.sessions.push(...sessions(30, {}, "codex"));
+        laptop.items.push(
+          skill("long", {
+            harnesses: ["codex"],
+            path: "~/.agents/skills/long",
+            chars: { listed: 400, body: 0 },
+          }),
+        );
+        laptop.cells.push(cell("long", 30, { harness: "codex", byModel: 1 }));
+      }
+      const built = report(scans, {
+        rules: { ...only("manual-only").rules, "expensive-description": {} },
+      });
+      expect(built.findings.map(({ rule }) => rule)).toEqual([
+        "manual-only",
+        "expensive-description",
+      ]);
+      const data = wrappedData({
+        ...built,
+        usage: {
+          sessions: [],
+          tokens: [
+            {
+              day: "2026-11-20",
+              harness: "claude-code",
+              via: "cli",
+              project: "acme/web",
+              thread: "main",
+              model: "model-a",
+              requests: 1,
+              input: 1,
+              output: 0,
+              reasoning: 0,
+              cacheRead: 0,
+              cacheWrite: 0,
+              cacheWrite5m: 0,
+              cacheWrite1h: 0,
+              cacheRewrite: 0,
+            },
+          ],
+        },
+      })!;
+      expect(wrappedFixes(data).map(({ kind }) => kind)).toEqual(
+        secondInstall === "desktop"
+          ? ["hide-manual-only", "shorten-descriptions"]
+          : ["hide-manual-only"],
+      );
+      const prompt = fixPrompt(data);
+      if (secondInstall === "desktop") {
+        expect(prompt).toContain("Shorten 1 long descriptions");
+        expect(data.derived.perHarness["claude-code"]?.contextBack.trimDescriptions).toEqual({
+          items: 1,
+          tokens: 0,
+        });
+      } else expect(prompt).not.toContain("Shorten");
+      expect(prompt).not.toContain("125 tokens per chat");
+      if (secondInstall === "codex") {
+        expect(data.derived.perHarness.codex?.contextBack.trimDescriptions).toEqual({
+          items: 1,
+          tokens: 25,
+        });
+      }
+    },
+  );
+
   it.each([
     ["fires past maxChars", 301, ["skill:long"]],
     ["holds at maxChars", 300, []],
@@ -532,7 +675,14 @@ describe("expensive-description", () => {
         [
           [{ machine: long, harness: "claude-code" }],
           400,
-          [{ machine: long, action: "shorten", path: "~/.claude/skills/long/SKILL.md" }],
+          [
+            {
+              machine: long,
+              action: "shorten",
+              path: "~/.claude/skills/long/SKILL.md",
+              harnesses: ["claude-code"],
+            },
+          ],
         ],
       ]);
     }
@@ -570,7 +720,40 @@ describe("expensive-description", () => {
       ],
     ]);
     expect(findings[0]!.fixes).toEqual([
-      { machine: "laptop", action: "shorten", path: "~/.claude/skills/never/SKILL.md" },
+      {
+        machine: "laptop",
+        action: "shorten",
+        path: "~/.claude/skills/never/SKILL.md",
+        harnesses: ["claude-code"],
+      },
+    ]);
+  });
+
+  it("keeps one edit for a skill file shared by two harnesses", () => {
+    const { findings } = findingsOf(
+      [
+        scan("laptop", {
+          coverage: [coverage("laptop", "claude-code"), coverage("laptop", "codex")],
+          sessions: [...sessions(30), ...sessions(30, {}, "codex")],
+          items: [
+            skill("long", {
+              harnesses: ["claude-code", "codex"],
+              path: "~/.agents/skills/long",
+              chars: { listed: 400, body: 0 },
+            }),
+          ],
+          cells: [cell("long", 30), cell("long", 30, { harness: "codex" })],
+        }),
+      ],
+      "expensive-description",
+    );
+    expect(findings[0]!.fixes).toEqual([
+      {
+        machine: "laptop",
+        action: "shorten",
+        path: "~/.agents/skills/long/SKILL.md",
+        harnesses: ["claude-code", "codex"],
+      },
     ]);
   });
 });

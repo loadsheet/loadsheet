@@ -1,6 +1,7 @@
 import { parseScan, type Scan } from "@loadsheet/schema";
 import { describe, expect, it } from "vite-plus/test";
 import {
+  activeGap,
   buildScan,
   coverageOf,
   foldFacts,
@@ -343,6 +344,32 @@ describe("foldFacts", () => {
       peakUsedPercent: 90,
       reached: 1,
     });
+  });
+
+  it("sums active seconds into the token cell, and leaves cells without any as they were", () => {
+    const tally = foldFacts("h", [
+      { ...tokens("2026-11-20", "main", 1), activeSeconds: 0 },
+      { ...tokens("2026-11-20", "main", 1), activeSeconds: 40 },
+      { ...tokens("2026-11-20", "main", 1), activeSeconds: 120, requests: 2 },
+      { ...tokens("2026-11-20", "subagent", 1), activeSeconds: 5 },
+      { ...tokens("2026-11-21", "main", 1), via: "app" },
+    ]);
+    expect(
+      tally.usage!.tokens.map(({ day, thread, activeSeconds }) => [day, thread, activeSeconds]),
+    ).toEqual([
+      ["2026-11-20", "main", 160],
+      ["2026-11-20", "subagent", 5],
+      ["2026-11-21", "main", undefined],
+    ]);
+    expect(sumTallies([tally, tally]).usage!.tokens[0]!.activeSeconds).toBe(320);
+  });
+
+  it("counts a gap of work only when it is at most 300 seconds", () => {
+    expect(activeGap(undefined, 1_000)).toBe(0);
+    expect(activeGap(0, 299_600)).toBe(300);
+    expect(activeGap(0, 300_000)).toBe(300);
+    expect(activeGap(0, 300_001)).toBe(0);
+    expect(activeGap(5_000, 1_000)).toBe(0);
   });
 
   it("sums unsplit tokens on their own, and leaves cells without any as they were", () => {

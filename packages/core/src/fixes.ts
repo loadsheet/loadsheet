@@ -14,7 +14,7 @@ const shellPath = (path: string) =>
 const baseName = (path: string) => path.replace(/\/+$/u, "").split("/").pop() ?? path;
 
 /** A skill's SKILL.md: its path when that is a file, else the file in its folder. */
-const skillFile = (path: string) => (path.endsWith(".md") ? path : `${path}/SKILL.md`);
+export const skillFile = (path: string) => (path.endsWith(".md") ? path : `${path}/SKILL.md`);
 
 /** The change that keeps one install from the model, without a machine. */
 type Change = Omit<Fix, "machine">;
@@ -40,7 +40,8 @@ const CONFIG_DIR = /^(.*?)\/(?:skills|commands|agents|rules|plugins)\//u;
 const claudeConfigDir = (path: string) => CONFIG_DIR.exec(path)?.[1] ?? "~/.claude";
 
 /** Claude Code's settings file on the machine of an install. */
-export const claudeSettingsPath = (item: Item) => `${claudeConfigDir(item.path)}/settings.json`;
+export const claudeSettingsPath = ({ path }: Pick<Item, "path">) =>
+  `${claudeConfigDir(path)}/settings.json`;
 
 /**
  * Claude Code's user settings file on a machine: in the config directory one of its user or plugin
@@ -319,15 +320,20 @@ export const dedupeFixes = (sheet: RuleSheet, installs: Install[], unfiltered: U
   );
 };
 
-/** Shortens the file that holds a skill's description, for each of these installs. */
-export const shortenFixes = (installs: Install[]): Fix[] =>
-  uniqueFixes(
-    installs.map(({ machine, item }) => ({
-      machine,
-      action: "shorten",
-      path: skillFile(item.path),
-    })),
-  );
+/** Shortens each installed skill file once, retaining the harnesses that need the edit. */
+export const shortenFixes = (groups: { sheet: RuleSheet; installs: Install[] }[]): Fix[] => {
+  const fixes = new Map<string, Fix & { harnesses: string[] }>();
+  for (const { sheet, installs } of groups) {
+    for (const { machine, item } of installs) {
+      const path = skillFile(item.path);
+      const key = JSON.stringify([machine, path]);
+      const fix = fixes.get(key);
+      if (!fix) fixes.set(key, { machine, action: "shorten", path, harnesses: [sheet.harness] });
+      else if (!fix.harnesses.includes(sheet.harness)) fix.harnesses.push(sheet.harness);
+    }
+  }
+  return [...fixes.values()];
+};
 
 /** Whether every install of a line lists it bare by the user's own setting. */
 export const bareByChoice = (sheet: RuleSheet, line: Line) => {

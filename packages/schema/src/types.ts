@@ -247,6 +247,8 @@ export interface UsageTokenCell {
   cacheRewrite: number;
   /** Tokens whose split into input, output and cache is unknown, counted in no other counter. Absent means 0. */
   unsplit?: number;
+  /** Seconds of work before these requests: each request adds the time since its conversation's previous request when that is at most 300 seconds. Absent means 0. */
+  activeSeconds?: number;
 }
 
 /** Additive turn counters for one project, harness, day, entrypoint and thread. A turn is one prompt and the work the agent did for it. */
@@ -560,6 +562,8 @@ export interface Sheet {
 export interface Fix {
   /** The machine to change; absent in pack mode, where the change goes to the pack's source. */
   machine?: string;
+  /** Harnesses this edit applies to, when recorded per edit rather than only on the finding. */
+  harnesses?: string[];
   /** What to do. */
   action: "remove" | "hide-from-model" | "shorten" | "dedupe" | "set";
   /** The file or folder to change, relative to the home directory or the project. */

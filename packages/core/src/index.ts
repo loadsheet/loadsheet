@@ -46,3 +46,17 @@ export {
   type UsageTotals,
   type UsageViewOptions,
 } from "./usage-view.ts";
+export {
+  cellUsd,
+  fixPrompt,
+  PRICES,
+  PRIVATE_PROJECT,
+  shareableWrapped,
+  wrappedData,
+  wrappedFixes,
+  type ModelPrice,
+  type PriceTable,
+  type WrappedData,
+  type WrappedFix,
+  type WrappedOptions,
+} from "./wrapped.ts";

@@ -24,6 +24,8 @@ Change nothing until I accept a fix.
      there. A fix with no `machine` (a pack's Report) goes to the pack's own files.
    - `path`: `~/` is my home directory. Any other path is absolute, or, in a pack's Report,
      relative to the pack's folder.
+   - `harnesses` lists which harnesses this edit applies to. If omitted (as in older or pack
+     Reports), identify the applicable harness from the target and installation when needed.
    - `run`: show me the exact command first, then run it. Never alter it.
    - `set`: write `key` = `value` into the file at `path`, keeping the value's JSON type (the
      string "24000" stays a string). `key` is a dotted path in the file's own format:
@@ -42,13 +44,13 @@ Change nothing until I accept a fix.
      the lines you changed, and nothing else from a file that holds keys or tokens.
    - `hide-from-model` carries a `set` (apply it as above): the model stops invoking the
      skill on its own, and I can still call it by name.
-   - `shorten`: rewrite the skill's `description` in that SKILL.md so it says when to use the
-     skill in fewer characters (the rule's limit is in `evidence.maxChars` or the Report's
-     `config.rules`). Show me the new text and wait for my approval. First find the item's line
-     in `sheet[].lines` (same `item`): if its `managedBy` is not `hand`, the file belongs to an
-     installer or plugin (`pack` names it) and my edit would be overwritten; say so and suggest
-     raising it with its author instead. Not in a pack's Report (`mode` is `pack`): there the
-     files are the pack's own source, so edit them.
+   - `shorten`: say when to use the skill in fewer characters in its SKILL.md `description`
+     (limit: `evidence.maxChars` or `config.rules`). Before proposing text, check `managedBy`
+     in `sheet[].lines` for the same item, exact file or containing skill folder, machine,
+     and applicable harness. If ownership is unclear, verify locally or ask me. For a copy
+     not managed by `hand`, name its installer (`pack` if present) and suggest asking its author
+     instead. Skip the installer check when `mode` is `pack`: those are the pack's source files.
+     Show me the new text and wait for my approval before editing.
    - `remove` with a `run`: before running it, look for links that point into `path` and for
      work in it that exists nowhere else (`git status`, unpushed commits). If you find either,
      stop and ask me.

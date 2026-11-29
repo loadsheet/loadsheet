@@ -72,8 +72,9 @@ const ownerOf = (path: string) => {
   );
 };
 
-const fixesFor = (finding: Finding, harness: string) =>
+export const fixesFor = (finding: Finding, harness: string) =>
   finding.fixes.filter((fix) => {
+    if (fix.harnesses !== undefined) return fix.harnesses.includes(harness);
     const owner = ownerOf(fix.path);
     return owner === undefined || owner === harness;
   });
@@ -224,16 +225,22 @@ const ACTION: Record<Fix["action"], string> = {
 };
 
 /** Rules whose fix takes the whole line out of the context, so it saves the line's tokens. */
-const REMOVES = new Set(["dead-skill", "dead-pack", "manual-only", "idle-mcp", "harness-mismatch"]);
+export const REMOVES = new Set([
+  "dead-skill",
+  "dead-pack",
+  "manual-only",
+  "idle-mcp",
+  "harness-mismatch",
+]);
 
 /** Rules that say nothing to change. */
 const SILENT = new Set(["drift"]);
 
 /** Rules about a harness's settings, not its context: they show only with a change to make. */
-const SETTINGS = new Set(["cache-ttl", "cache-off", "short-history"]);
+export const SETTINGS = new Set(["cache-ttl", "cache-off", "short-history"]);
 
 /** The lines still installed on the harness that a finding is about. */
-const linesOf = (finding: Finding, sheet: Sheet) =>
+export const linesOf = (finding: Finding, sheet: Sheet) =>
   installed(sheet).filter((line) =>
     finding.item !== undefined
       ? line.item === finding.item
@@ -241,7 +248,7 @@ const linesOf = (finding: Finding, sheet: Sheet) =>
   );
 
 /** Whether a finding asks for a change to the harness's context as it is now. */
-const concerns = (finding: Finding, sheet: Sheet) =>
+export const concerns = (finding: Finding, sheet: Sheet) =>
   !SILENT.has(finding.rule) &&
   (!SETTINGS.has(finding.rule) || finding.fixes.length > 0) &&
   finding.level !== "info" &&
@@ -251,7 +258,7 @@ const concerns = (finding: Finding, sheet: Sheet) =>
     : linesOf(finding, sheet).length > 0);
 
 /** Items and the tokens a session of the harness would save, counting each item once. */
-const tally = (findings: Finding[], sheet: Sheet) => {
+export const tally = (findings: Finding[], sheet: Sheet) => {
   const items = new Map<string, number>();
   let other = 0;
   for (const finding of findings) {

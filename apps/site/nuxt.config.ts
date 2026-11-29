@@ -101,6 +101,7 @@ export default defineNuxtConfig({
     // A shared Report lives in the URL fragment, so these pages render only in the browser.
     "/report": { ssr: false },
     "/report/**": { ssr: false },
+    "/wrapped": { ssr: false },
   },
   hooks: {
     // The JSON Schemas at https://loadsheet.dev/schema/*.json, the URLs their `$id`s name.

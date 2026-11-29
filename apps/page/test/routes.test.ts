@@ -31,7 +31,7 @@ describe("the page's routes", () => {
   });
 
   it("name every route the views link to", () => {
-    for (const name of ["home", "report", "fixes", "usage", "pack"])
+    for (const name of ["home", "report", "fixes", "usage", "wrapped", "pack"])
       expect(r.hasRoute(name)).toBe(true);
   });
 });

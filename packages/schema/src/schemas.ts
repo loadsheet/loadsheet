@@ -541,6 +541,11 @@ const UsageTokenCellSchema = v.pipe(
         "Tokens whose split into input, output and cache is unknown, counted in no other counter. Absent means 0.",
       ),
     ),
+    activeSeconds: v.optional(
+      count(
+        "Seconds of work before these requests: each request adds the time since its conversation's previous request when that is at most 300 seconds. Absent means 0.",
+      ),
+    ),
   }),
   v.check((cell) => cell.reasoning <= cell.output, "reasoning must not exceed output"),
   v.check(
@@ -1006,6 +1011,12 @@ const FixSchema = v.pipe(
     machine: v.optional(
       nonEmpty(
         "The machine to change; absent in pack mode, where the change goes to the pack's source.",
+      ),
+    ),
+    harnesses: v.optional(
+      describe(
+        v.array(v.pipe(v.string(), v.minLength(1))),
+        "Harnesses this edit applies to, when recorded per edit rather than only on the finding.",
       ),
     ),
     action: describe(

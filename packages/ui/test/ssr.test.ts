@@ -13,6 +13,7 @@ import {
   Report,
   ReportShell,
   Usage,
+  Wrapped,
   bundledPacks,
   createLoadsheet,
   exampleReport,
@@ -34,6 +35,7 @@ async function render(url: string, pack?: Record<string, unknown>, report?: Repo
           { path: "usage", name: "usage", component: Usage },
         ],
       },
+      { path: "/wrapped", name: "wrapped", component: Wrapped },
       { path: "/pack/:slug+", name: "pack", component: Pack, props: () => pack ?? {} },
       { path: "/:rest(.*)*", component: NotFound },
     ],
@@ -74,6 +76,19 @@ describe("the views on a server", () => {
     expect(html).toContain("opencode.db");
     expect(html).not.toContain("No sessions found");
   });
+  it("render Wrapped's place on the server, and the story only in the browser", async () => {
+    // the example is not the user's, and a shared report carries no usage: both get the command
+    expect(await render("/wrapped")).toContain("Wrapped stays on your machines");
+    const own = { ...exampleReport };
+    const html = await render("/wrapped", undefined, own);
+    expect(html).toContain('class="wrapped"');
+    expect(html).not.toContain("vh-empty");
+    expect(await render("/report/usage", undefined, own)).toContain('href="/wrapped"');
+    const none = { ...exampleReport, usage: { ...exampleReport.usage!, tokens: [] } };
+    expect(await render("/wrapped", undefined, none)).toContain("Nothing to wrap yet");
+    expect(await render("/report/usage", undefined, none)).not.toContain('href="/wrapped"');
+  });
+
   it("run where there is no document", () => {
     expect(typeof document).toBe("undefined");
   });

@@ -94,7 +94,7 @@ const FOLDER = (path: string) =>
 // The Claude provider threads whose transcript this scan did not list, with their T3 thread's
 // project and lineage. `known` supplies metadata for cache-backed sessions, and `gone_sessions`
 // supplies the sessions SQLite alone fills in. Use the T3 thread's model only for its current provider.
-const CLAUDE_CTES = `cached AS MATERIALIZED (SELECT ${["s", "sub", "dir", "day", "start", "model", "u", "c", "w", "w1h", "rw", "o", "r", "n", "hour"].map(CACHED).join(", ")}
+const CLAUDE_CTES = `cached AS MATERIALIZED (SELECT ${["s", "sub", "dir", "day", "start", "model", "u", "c", "w", "w1h", "rw", "o", "r", "n", "hour", "a"].map(CACHED).join(", ")}
 FROM json_each($scanCache)),
 claude AS MATERIALIZED (SELECT ${NATIVE_ID} AS id, pth.provider_thread_id, pth.thread_id, pth.provider,
   ${NATIVE_ID} IN (SELECT s FROM cached WHERE sub = 0) AS has_main_cache,
@@ -144,7 +144,8 @@ SELECT 'turn' AS kind, pth.provider AS provider,
   ${USAGE("cacheCreationTokens")} AS cacheWrite, ${USAGE("outputTokens")} AS output,
   ${USAGE("reasoningTokens")} AS reasoning, NULL AS compactions, NULL AS cacheWrite1h,
   NULL AS cacheRewrite, NULL AS requests, 1 AS t3,
-  pt.started_at AS startedAt, pt.completed_at AS completedAt, pt.status AS status, NULL AS hour
+  pt.started_at AS startedAt, pt.completed_at AS completedAt, pt.status AS status, NULL AS hour,
+  NULL AS active
 FROM orchestration_v2_projection_threads t
 CROSS JOIN orchestration_v2_projection_provider_turns pt ON pt.thread_id = t.thread_id
 JOIN orchestration_v2_projection_provider_threads pth ON pth.provider_thread_id = pt.provider_thread_id
@@ -155,7 +156,7 @@ UNION ALL
 SELECT 'thread', t.default_provider, t.created_at, ${THREAD},
   NULL, NULL, NULL, NULL, NULL,
   (SELECT count(*) FROM orchestration_v2_projection_turn_items ti
-    WHERE ti.thread_id = t.thread_id AND ti.type = 'compaction'), NULL, NULL, NULL, 1, NULL, NULL, NULL, NULL
+    WHERE ti.thread_id = t.thread_id AND ti.type = 'compaction'), NULL, NULL, NULL, 1, NULL, NULL, NULL, NULL, NULL
 FROM orchestration_v2_projection_threads t
 LEFT JOIN projection_projects p ON p.project_id = t.project_id
 WHERE t.default_provider NOT IN (${NATIVE_LIST}) AND t.created_at >= $since
@@ -163,19 +164,19 @@ UNION ALL
 SELECT CASE WHEN g.has_main_cache THEN 'activity' ELSE 'turn' END,
   g.provider, coalesce(pt.completed_at, pt.started_at), g.model, g.cwd, g.subagent,
   ${["inputTokens", "cachedInputTokens", "cacheCreationTokens", "outputTokens", "reasoningTokens"].map((field) => `CASE WHEN NOT g.has_main_cache THEN ${USAGE(field)} END`).join(", ")},
-  NULL, NULL, NULL, NULL, 1, pt.started_at, pt.completed_at, pt.status, NULL
+  NULL, NULL, NULL, NULL, 1, pt.started_at, pt.completed_at, pt.status, NULL, NULL
 FROM claude g
 CROSS JOIN orchestration_v2_projection_provider_turns pt ON pt.provider_thread_id = g.provider_thread_id
 WHERE coalesce(pt.completed_at, pt.started_at) >= $since
 UNION ALL
 SELECT 'thread', g.provider, g.created, g.model, g.cwd, g.subagent, NULL, NULL, NULL, NULL, NULL,
-  g.compactions, NULL, NULL, NULL, 1, NULL, NULL, NULL, NULL
+  g.compactions, NULL, NULL, NULL, 1, NULL, NULL, NULL, NULL, NULL
 FROM gone_sessions g
 WHERE g.first_row = 1 AND g.created >= $since
 UNION ALL
 SELECT CASE WHEN start THEN 'thread' WHEN hour IS NOT NULL THEN 'hour' ELSE 'cached' END,
   '${CLAUDE}', day, model, cwd, subagent,
-  u, c, w, o, r, CASE WHEN start AND NOT sub THEN compactions END, w1h, rw, n, t3, NULL, NULL, NULL, hour
+  u, c, w, o, r, CASE WHEN start AND NOT sub THEN compactions END, w1h, rw, n, t3, NULL, NULL, NULL, hour, a
 FROM filled`;
 
 /** A provider as a harness id: loadsheet's name for it, else its own, lowercased and hyphenated. */
@@ -241,7 +242,17 @@ const rowFacts = (row: StoreRow, place: Place): StoreFact[] => {
     };
     const requests = count(row.requests);
     if (!requests && noTokens(tokens)) return [];
-    return [{ type: "usage-tokens", ...base, model: modelName(row.model), requests, ...tokens }];
+    const activeSeconds = count(row.active);
+    return [
+      {
+        type: "usage-tokens",
+        ...base,
+        model: modelName(row.model),
+        requests,
+        ...tokens,
+        ...(activeSeconds ? { activeSeconds } : {}),
+      },
+    ];
   }
   const facts = turnFacts(row, base);
   // A turn T3 has no usage for, such as one that failed before the provider answered.

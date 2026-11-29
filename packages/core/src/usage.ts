@@ -92,6 +92,8 @@ export const sumUsage = (
       else {
         for (const count of TOKEN_COUNTS) known[count] += cell[count];
         if (cell.unsplit) known.unsplit = (known.unsplit ?? 0) + cell.unsplit;
+        if (cell.activeSeconds)
+          known.activeSeconds = (known.activeSeconds ?? 0) + cell.activeSeconds;
       }
     }
     sumInto(turns, usage.turns, turnKey, TURN_COUNTS, keep);

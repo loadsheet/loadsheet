@@ -9,6 +9,7 @@ npx loadsheet [options]                         # report this machine
 npx loadsheet usage [options]                   # sessions, compactions and tokens per project
 npx loadsheet <folder | GitHub URL> [options]   # weigh a skill pack
 npx loadsheet --ui [--port <n>] [options]       # serve the report on 127.0.0.1
+npx loadsheet wrapped [--port <n>] [options]    # serve it open at Wrapped
 npx loadsheet build [--out <folder>] [options]  # write the report as a web page
 npx loadsheet fleet [command] [options]         # run fleetrc
 npx loadsheet mcp <url | file> [options]        # check an MCP server's tools
@@ -35,7 +36,7 @@ npx loadsheet mcp <url | file> [options]        # check an MCP server's tools
 | `--fleet`                  | Also read every other machine of your fleet over ssh. See [Several machines](/docs/guide/fleet).           |
 | `--timeout <seconds>`      | With `--fleet`, how long to wait for each machine. Default 300.                                            |
 | `--scan`                   | Print this machine's [Scan](/docs/reference/schemas#scan) as JSON.                                         |
-| `--port <n>`               | With `--ui`, the port to serve on.                                                                         |
+| `--port <n>`               | With `--ui` or `wrapped`, the port to serve on.                                                            |
 | `--out <folder>`           | With `build`, the folder to write. Default `./loadsheet-report`.                                           |
 | `-v`, `--version`          | Print the version.                                                                                         |
 | `-h`, `--help`             | Print the help.                                                                                            |

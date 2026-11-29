@@ -77,6 +77,13 @@ const percent = (row: UsageRow) =>
           </h1>
           <p class="sub">{{ sub }}</p>
         </div>
+        <RouterLink
+          v-if="!shared && report.usage.tokens?.length"
+          data-slot="button"
+          data-size="lg"
+          :to="{ name: 'wrapped' }"
+          >See your Wrapped</RouterLink
+        >
       </div>
       <div class="ccard">
         <table class="ctable ut">

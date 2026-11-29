@@ -14,14 +14,15 @@
 // version throws, so that the store reading it is listed as unread rather than guessed at.
 //
 // `reduceScanCache` keeps the files of one provider that no listed transcript file holds, and sums
-// their records per session, file kind, UTC day and model. A file counts from its own transcript
+// their records per session, file kind, UTC day and model, with the seconds of work before each
+// record (`activeGap` between the file's records in time order). A file counts from its own transcript
 // when this scan listed it, else from the cache: a session whose main transcript is gone and whose
 // subagents' remain takes its main conversation from here and its subagents from theirs. T3 counts a dedupe key once
 // across every file, since Claude copies a session's requests into the transcript that resumes
 // it: copies keep each counter's maximum, in the first copy's file. A key a listed transcript
 // also holds counts there, so its copies here are dropped. The rows hold session ids and the
 // project folder's name, so they are bound into a store's query and never reach a Fact.
-import type { StoreRow } from "@loadsheet/kit";
+import { activeGap, type StoreRow } from "@loadsheet/kit";
 import type { Day } from "@loadsheet/schema";
 import { claudeSessionId } from "./claude-code-machine.ts";
 import { codexSessionId } from "./codex-transcripts.ts";
@@ -61,6 +62,8 @@ export interface ScanCacheRow {
   readonly r?: number;
   /** Requests. */
   readonly n?: number;
+  /** Seconds of work before the requests. */
+  readonly a?: number;
 }
 
 /** The cache rows without any enrichment from a companion database. */
@@ -83,6 +86,7 @@ export const standaloneCacheRows = (value: unknown, sinceMs: number): StoreRow[]
       output: row.o ?? null,
       reasoning: row.r ?? null,
       requests: row.n ?? null,
+      active: row.a ?? null,
     }));
 };
 
@@ -122,6 +126,8 @@ interface Usage {
   r: number;
   n: number;
   rw: number;
+  /** Seconds of work since the file's previous record. */
+  a: number;
   file: CacheFile;
 }
 
@@ -129,8 +135,9 @@ const COUNTERS = ["u", "c", "w", "w1h", "rw", "o", "r", "n"] as const;
 type Counter = (typeof COUNTERS)[number];
 const usageSignature = (record: Usage) =>
   JSON.stringify([record.at, record.model, ...COUNTERS.map((counter) => record[counter])]);
-const zero = () => ({ u: 0, c: 0, w: 0, w1h: 0, rw: 0, o: 0, r: 0, n: 0 });
-type Sum = Pick<ScanCacheRow, "s" | "sub" | "dir" | "day" | "model"> & Record<Counter, number>;
+const zero = () => ({ u: 0, c: 0, w: 0, w1h: 0, rw: 0, o: 0, r: 0, n: 0, a: 0 });
+type Sum = Pick<ScanCacheRow, "s" | "sub" | "dir" | "day" | "model"> &
+  Record<Counter | "a", number>;
 
 const REWRITE_MINUTES = [5, 60] as const;
 const MINUTE_MS = 60_000;
@@ -164,6 +171,7 @@ const decode = (
     r: tokens(r),
     n: calls === undefined ? 1 : Math.trunc(tokens(calls)),
     rw: 0,
+    a: 0,
     file,
   };
 };
@@ -234,6 +242,11 @@ export const reduceScanCache = (
     }
     if (records.length === 0) continue;
     records.sort((a, b) => a.at - b.at);
+    let previous: number | undefined;
+    for (const record of records) {
+      record.a = activeGap(previous, record.at);
+      previous = record.at;
+    }
     if (options.rewrites) {
       let minute: number | undefined;
       let model: string | undefined;
@@ -354,6 +367,7 @@ export const reduceScanCache = (
         hours.push(row);
       }
     }
+    sum.a += record.a;
   };
   for (const record of kept) add(record);
   for (const record of held.values()) add(record);

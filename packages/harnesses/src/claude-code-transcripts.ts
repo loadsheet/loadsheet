@@ -2,6 +2,7 @@
 // 2.1 transcripts: `attachment` lines carry what a session listed, `assistant` lines the model's
 // tool calls and usage, `user` lines slash commands, `system` lines compactions.
 import {
+  activeGap,
   toolName,
   type Fact,
   type LineBytes,
@@ -48,6 +49,8 @@ export interface ClaudeState {
   last?: string;
   /** The UTC minute, since the epoch, of the last request counted. */
   minute?: number;
+  /** The epoch milliseconds of the conversation's latest request, for its active time. */
+  at?: number;
   requestModel?: string;
   /** The conversation compacted at least once. */
   compacted?: boolean;
@@ -633,8 +636,9 @@ const skip = (line: LineBytes, state: ClaudeState): boolean => {
 };
 
 /**
- * One request's tokens, from an assistant message's usage, dated by its line's time. Moves the
- * state's last request minute to it.
+ * One request's tokens, from an assistant message's usage, dated by its line's time, with
+ * the seconds of work since the conversation's previous request. Moves the state's last request
+ * minute and time to it.
  */
 const usageTokens = (
   usage: Json,
@@ -650,8 +654,12 @@ const usageTokens = (
   const details = isRecord(usage.output_tokens_details) ? usage.output_tokens_details : {};
   let day = state.day!;
   let cacheRewrite = 0;
+  let activeSeconds: number | undefined;
   if (!Number.isNaN(time)) {
     day = new Date(time).toISOString().slice(0, 10);
+    activeSeconds = activeGap(state.at, time);
+    // A line written out of order adds no time and leaves the latest request where it was.
+    if (state.at === undefined || time > state.at) state.at = time;
     const minute = Math.floor(time / MINUTE_MS);
     if (state.minute !== undefined && modelName !== undefined && modelName === state.requestModel) {
       const gap = minute - state.minute;
@@ -677,6 +685,7 @@ const usageTokens = (
     cacheWrite5m,
     cacheWrite1h: count(split.ephemeral_1h_input_tokens),
     cacheRewrite,
+    ...(activeSeconds === undefined ? {} : { activeSeconds }),
   };
 };
 

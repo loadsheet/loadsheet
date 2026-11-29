@@ -1,4 +1,4 @@
-import { Fixes, Landing, NotFound, Pack, Report, ReportShell, Usage } from "@loadsheet/ui";
+import { Fixes, Landing, NotFound, Pack, Report, ReportShell, Usage, Wrapped } from "@loadsheet/ui";
 import type { RouteLocation, RouteLocationRaw, RouteRecordRaw } from "vue-router";
 
 /**
@@ -29,6 +29,7 @@ export function routes(home?: RouteLocationRaw): RouteRecordRaw[] {
         })),
       ],
     },
+    { path: "/wrapped", name: "wrapped", component: Wrapped },
     // owner/repo, or owner/repo/dir for a pack that lives in a folder of a bigger repository.
     { path: "/pack/:slug+", name: "pack", component: Pack },
     { path: "/:rest(.*)*", component: NotFound },

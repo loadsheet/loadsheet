@@ -380,7 +380,23 @@ describe("Claude Code usage", () => {
       cacheWrite5m: 0,
       cacheWrite1h: 0,
       cacheRewrite: 0,
+      activeSeconds: 0,
     });
+  });
+
+  it("counts the seconds since the request before when at most 300", () => {
+    const { facts, state } = parseLines(
+      [
+        request("a", "2026-03-02T10:58:00Z", { input_tokens: 1 }),
+        request("b", "2026-03-02T11:00:30Z", { input_tokens: 1 }),
+        // A gap over 300 seconds is a pause, not work.
+        request("c", "2026-03-02T11:05:31Z", { input_tokens: 1 }),
+        request("d", "2026-03-02T11:10:31Z", { input_tokens: 1 }),
+      ],
+      jo,
+    );
+    expect(tokens(facts).map(({ activeSeconds }) => activeSeconds)).toEqual([0, 150, 0, 300]);
+    expect(state.at).toBe(Date.parse("2026-03-02T11:10:31Z"));
   });
 
   it("skips <synthetic> messages, which never reached the API", () => {
