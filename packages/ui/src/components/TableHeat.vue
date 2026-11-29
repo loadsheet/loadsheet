@@ -4,7 +4,7 @@ import { heatOf, type Better } from "../lib/table";
 
 /**
   A rate cell: the rate, tinted by how far it sits from the All row's, teal where it is better and amber where it is
-  worse, with the difference written out. A row with too few samples (`low`) shows the rate untinted.
+  worse, with the difference written out. A rate from too few samples (`low`) shows untinted and muted.
 */
 const props = withDefaults(
   defineProps<{
@@ -30,7 +30,7 @@ const heat = computed(() =>
 <template>
   <td
     class="r num heat"
-    :class="heat.tone"
+    :class="[heat.tone, { low }]"
     :style="heat.tone ? { '--heat': heat.level.toFixed(2) } : undefined"
   >
     {{ label }}<span v-if="heat.delta" class="dl">{{ heat.delta }}</span>

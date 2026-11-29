@@ -197,7 +197,6 @@ const threadsRest = computed(() => {
                         all: r.key === 'all',
                         h: r.key.startsWith('all:'),
                         nr: r.row.name === NO_REPOSITORY,
-                        low: low(r),
                       },
                     ]"
                     :tabindex="r.t === 'grp' && r.canOpen ? 0 : undefined"

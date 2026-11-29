@@ -86,6 +86,9 @@ describe("the usage page", () => {
     expect(sorted?.[0]).toContain("Tokens");
     // acme compacts 21% of its sessions against 18% for all, but has fewer than 30 sessions: no tint.
     expect(html).not.toMatch(/class="r num heat (up|dn)"/);
+    // Only the rate is muted; acme's counts, bars and sparkline stay at full strength.
+    expect(html).toContain('class="r num heat low"');
+    expect(html).not.toMatch(/<tr[^>]*class="[^"]*\blow\b/);
   });
 
   it("asks one question per tab and keeps the tab in the address", async () => {

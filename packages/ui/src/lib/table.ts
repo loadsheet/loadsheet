@@ -5,7 +5,7 @@ import { reactive } from "vue";
   row has too few samples to read a rate from. DESIGN.md, "Tables and charts", says which cell takes which part.
 */
 
-/** Rows with fewer samples than this show their numbers dimmed, and their rates get no tint. */
+/** A rate from fewer samples than this gets no tint and a muted number; the row's counts stay as they are. */
 export const LOW_SAMPLE = 30;
 
 /** Whether a rate is better above the All row's or below it. */

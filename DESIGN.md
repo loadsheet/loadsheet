@@ -76,7 +76,7 @@ Every table on the report pages is built from the same cells, in `components/` w
 - Never a bar and a tint in one cell. Say which way is better for each rate (`better="higher"` or `"lower"`); the full tint is the largest distance in the column (`spreadOf`).
 - The All row is last, under a 1px `--foreground` rule, with plain numbers.
 - Headers of number columns sort (`SortHeader`, `useSort`): heaviest first, pressed again to flip.
-- A row with fewer than `LOW_SAMPLE` (30) samples shows its numbers dimmed and its rates untinted.
+- A rate from fewer than `LOW_SAMPLE` (30) samples shows untinted, its number in `--muted-foreground`. The row's counts, bars and sparkline stay at full strength: a count is exact however small, only a rate from few samples is unreliable.
 - A list shows its top five, then one full-width "Show N more" row.
 - Under 760px the tracks, the sparklines and the written difference hide; the numbers and the tint stay.
 - A chart sits above a table only when it shows what the columns can't, such as how two rates of the same rows relate. Colours are `--acc`, `--s-warn` and `--k-dead` for never used; kind and harness colours go only on kinds and harnesses. No colour per org or project, no share strip.

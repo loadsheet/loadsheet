@@ -2088,12 +2088,9 @@
 :where(.loadsheet) .ctable td.heat.dn .dl {
   color: var(--s-warn);
 }
-/* Too few samples to read a rate from. */
-:where(.loadsheet) .ctable tr.low td:not(:first-child) {
-  color: var(--ui-text-dimmed);
-}
-:where(.loadsheet) .ctable tr.low .trk i {
-  opacity: 0.45;
+/* A rate from too few samples to read; the counts beside it stay at full strength. */
+:where(.loadsheet) .ctable td.heat.low {
+  color: var(--muted-foreground);
 }
 /* The All row closes the table under a dark rule. */
 :where(.loadsheet) .ctable tr.all td {
@@ -2148,9 +2145,6 @@
 }
 :where(.loadsheet) .spark polyline {
   stroke: var(--acc);
-}
-:where(.loadsheet) .ctable tr.low .spark {
-  opacity: 0.45;
 }
 /* On a phone the tracks, the sparklines and the written difference go first; the numbers and the tint stay. */
 @media (max-width: 760px) {
