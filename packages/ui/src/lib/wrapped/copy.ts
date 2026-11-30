@@ -122,8 +122,8 @@ export const COPY = {
     },
     compactions: {
       head: "{n|time|times} a chat\ncompacted",
-      body: "{compacted} of your {sessions} sessions ran out of room and compacted.",
-      bodyAll: "Every session you started ran out of room and compacted.",
+      body: "{compacted} of your {sessions} sessions compacted at least once.",
+      bodyAll: "Every session you started compacted at least once.",
     },
     quadrant: {
       head: "{n|skill|skills} you\nnever used",

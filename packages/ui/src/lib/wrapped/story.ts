@@ -152,7 +152,8 @@ const WD = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "S
 const dt = (s: string) => new Date(s + "T12:00:00Z");
 const dayN = (s: string) => Math.round(dt(s).getTime() / 864e5);
 // a day chart's axis: first and last day dimmed, the marked day bright under its bar. An end label the
-// marked one would overlap gives way, and a marked day near the right edge ends at its bar's right edge.
+// marked one would overlap, or that names the same date, gives way, and a marked day near the right edge
+// ends at its bar's right edge.
 const dayAxis = (
   x0: number,
   span: number,
@@ -166,11 +167,12 @@ const dayAxis = (
     at = x0 + mark * slot,
     right = at + LABEL > x0 + span;
   return [
-    mark > 0 && at - x0 >= LABEL && { k: "m", x: x0 + 0.02, y, t: shortDate(days[0]!.day), o: 0.6 },
+    days[0]!.day !== markDay &&
+      at - x0 >= LABEL && { k: "m", x: x0 + 0.02, y, t: shortDate(days[0]!.day), o: 0.6 },
     right
       ? { k: "m", x: at + slot, y, a: "r", t: shortDate(markDay) }
       : { k: "m", x: at + 0.02, y, t: shortDate(markDay) },
-    mark < days.length - 1 &&
+    days[days.length - 1]!.day !== markDay &&
       x0 + span - (right ? at + slot : at + LABEL) >= LABEL && {
         k: "m",
         x: x0 + span,
@@ -590,10 +592,13 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
         const cleanup = D.doctor.settingsFixes.some(
             (f) => f.harness === "claude-code" && f.rule === "short-history",
           ),
+          // `--days` cut usage history, so the first chat here need not be the oldest on the machine, and
+          // the cleanup can't explain what the cut dropped from other harnesses
+          full = W0.usageDays !== undefined,
           trimmed =
-            cleanup && HARNESS_ROWS.some((r) => r.h === "claude-code" && r.n >= 28 && r.n <= 31),
-          // `--days` cut usage history, so the first chat here need not be the oldest on the machine
-          full = W0.usageDays !== undefined;
+            !full &&
+            cleanup &&
+            HARNESS_ROWS.some((r) => r.h === "claude-code" && r.n >= 28 && r.n <= 31);
         const x0 = 5.5,
           span = 5.9,
           d0 = dayN(W0.firstDay),
