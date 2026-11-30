@@ -9,11 +9,13 @@ import {
   type McpCheck,
   type McpCheckError,
   type McpProblem as McpProblemGroup,
+  type McpSignIn,
   anchorOf,
   andList,
   clientStatus,
   hostOf,
   localCommand,
+  mcpAuthPrompt,
   mcpFailure,
   mcpFixPrompt,
   mcpHash,
@@ -28,16 +30,19 @@ import { copied, copy, esc, hideTip, tipUnder } from "../lib/ui";
 
 /**
   Checks an MCP server against every client. The host runs the check: it gets `check` with the URL, then passes the
-  `url` it checked with `pending`, then `result` or `error`. A URL fragment such as `#MCP0001-get-blog-post`
-  (`mcpAnchor()`) scrolls to that diagnostic once the result is on screen and marks it.
+  `url` it checked with `pending`, then `result` or `error`. When a server that wants a token offers an OAuth sign-in
+  (`error.oauth`), the host says through `signIn` whether this browser can do it, and gets `signIn` when the visitor
+  presses the button. A URL fragment such as `#MCP0001-get-blog-post` (`mcpAnchor()`) scrolls to that diagnostic once
+  the result is on screen and marks it.
 */
 const props = defineProps<{
   url?: string;
   pending?: boolean;
   result?: McpCheck;
   error?: McpCheckError;
+  signIn?: McpSignIn;
 }>();
-const emit = defineEmits<{ check: [url: string] }>();
+const emit = defineEmits<{ check: [url: string]; signIn: [] }>();
 
 // What happens in a client that has a problem, beside its name.
 const SAYS: Record<string, string> = { warn: "problem", error: "breaks" };
@@ -117,9 +122,15 @@ function link(anchor: string) {
 const failed = computed(() => (props.pending ? undefined : props.error));
 const failure = computed(() => (failed.value ? mcpFailure(failed.value) : undefined));
 const host = computed(() => (props.url ? hostOf(props.url) : ""));
-const ask = computed(
-  () =>
-    `Run \`${failed.value?.command}\` with my token for ${host.value} in TOKEN, then fix what it reports in my MCP server's tools/list.`,
+// The sign-in states, once the host says where signing in stands; without OAuth or `signIn`, the token command.
+const oauth = computed(() => (failed.value?.oauth ? props.signIn : undefined));
+const refused = computed(() =>
+  failed.value?.status
+    ? `${host.value} answered HTTP ${failed.value.status}.`
+    : `${host.value} won't answer without a token.`,
+);
+const ask = computed(() =>
+  mcpAuthPrompt(failed.value?.command ?? "", host.value, oauth.value === "blocked"),
 );
 </script>
 
@@ -203,6 +214,9 @@ const ask = computed(
               </ul>
               <span v-if="hit.length">{{ fine.length }} fine</span>
             </div>
+            <p v-if="r.signedIn" class="mc-small">
+              Read in this tab with your sign-in. Nothing was sent to loadsheet.dev.
+            </p>
             <details v-if="r.ci" class="mc-fold">
               <summary>Run in CI</summary>
               <Cmd :fix="{ type: 'cmd', text: r.ci }" />
@@ -240,11 +254,59 @@ const ask = computed(
           </div>
         </div>
 
+        <div
+          v-else-if="failed?.code === 'auth-required' && failed.command && oauth"
+          class="mc-state"
+        >
+          <h2 class="px">This server needs a sign-in</h2>
+          <p v-if="oauth === 'checking'" class="mc-small">
+            Checking whether this browser can sign in…
+          </p>
+          <template v-else-if="oauth === 'blocked'">
+            <p>
+              {{ host }} doesn't let a web page sign in, so run the check on your machine, which
+              opens the sign-in in your browser:
+            </p>
+            <Cmd :fix="{ type: 'cmd', text: failed.command }" />
+            <div>
+              <button
+                type="button"
+                data-slot="button"
+                :data-done="copied.key === ask || undefined"
+                @click="copy(ask, 'Prompt copied, paste it into your agent')"
+              >
+                <CopyIcon :done="copied.key === ask" />Copy prompt for your agent
+              </button>
+            </div>
+          </template>
+          <template v-else>
+            <p>
+              You sign in between this tab and {{ host }}, and the token stays in this tab, never
+              reaching loadsheet.dev.
+            </p>
+            <div>
+              <button
+                type="button"
+                data-slot="button"
+                data-variant="solid"
+                :disabled="oauth === 'signing-in'"
+                @click="emit('signIn')"
+              >
+                {{ oauth === "signing-in" ? "Signing in…" : `Sign in to ${host}` }}
+              </button>
+            </div>
+            <details class="mc-fold">
+              <summary>Or run it on your machine</summary>
+              <Cmd :fix="{ type: 'cmd', text: failed.command }" />
+            </details>
+          </template>
+        </div>
+
         <div v-else-if="failed?.code === 'auth-required' && failed.command" class="mc-state">
           <h2 class="px">This server needs a token</h2>
           <p>
-            {{ host }} answered HTTP 401. loadsheet.dev never asks for your token, so run the same
-            check on your machine:
+            {{ refused }} loadsheet.dev never asks for your token, so run the same check on your
+            machine:
           </p>
           <Cmd :fix="{ type: 'cmd', text: failed.command }" />
           <p class="mc-small">
