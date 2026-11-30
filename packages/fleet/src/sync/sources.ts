@@ -69,7 +69,7 @@ import {
   zipEntries,
   tildify,
   type Places,
-} from "./io/index.ts";
+} from "../io/index.ts";
 import {
   dropEmptyKind,
   type FileEntry,

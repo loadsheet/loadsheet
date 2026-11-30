@@ -9,7 +9,7 @@ import {
   promptOnlyHooks,
 } from "./agenthooks.ts";
 import { agentTargets, aliasOf, codexLegacyDir } from "./agents.ts";
-import { conflictLines } from "./edits.ts";
+import { conflictLines, loadState, type State, teamGitProblem } from "./sync/index.ts";
 import {
   exec,
   git,
@@ -26,11 +26,9 @@ import {
 } from "./io/index.ts";
 import { claudePluginName } from "./definitions/index.ts";
 import { loadManifest, readConfig, remoteManifest, type Source, updateConfig } from "./manifest.ts";
-import { teamGitProblem } from "./teamurl.ts";
 import { claudeHome, paths, places } from "./paths.ts";
 import { cliName } from "./name.ts";
 import { installedBuild, installedCli, launcherNode, launcherPath } from "./selfinstall.ts";
-import { loadState, type State } from "./state.ts";
 import { manifestSpec } from "./run-sync.ts";
 import {
   formatTimerStatus,

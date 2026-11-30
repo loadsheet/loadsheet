@@ -1,4 +1,4 @@
-import type { TargetReport } from "./io/index.ts";
+import type { TargetReport } from "../io/index.ts";
 import type { SourceResult } from "./sources.ts";
 
 export interface HookRun {

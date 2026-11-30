@@ -2,7 +2,7 @@
 // rewrites git's config applies.
 import { isIPv4 } from "node:net";
 import { hostname, networkInterfaces, tmpdir } from "node:os";
-import { git, gitUrl, NO_GIT_REDIRECTS } from "./io/index.ts";
+import { git, gitUrl, NO_GIT_REDIRECTS } from "../io/index.ts";
 
 /** A URL git fetches over the network: http, https, git or ssh, or ssh's `[user@]host:path`. */
 const remoteTransport = (url: string) =>

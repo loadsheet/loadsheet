@@ -23,12 +23,17 @@ import { doctor, formatChecks } from "./doctor.ts";
 import {
   adoptSkill,
   conflictLines,
+  diffEntry,
   diffPending,
   diffSkill,
   forkLines,
   forkSkill,
+  isMcpEntryId,
+  loadState,
   mergeSkill,
-} from "./edits.ts";
+  type Report,
+  withSyncLock,
+} from "./sync/index.ts";
 import {
   copiedFiles,
   errorText,
@@ -87,8 +92,6 @@ import { migrationNeeded } from "./legacy.ts";
 import { paths, places, stateDir } from "./paths.ts";
 import { formatReport } from "./report-format.ts";
 import { manifestForkEdits, manifestToEdit, type ManifestTarget } from "./forks.ts";
-import type { Report } from "./report.ts";
-import { diffEntry, isMcpEntryId } from "./entrysync.ts";
 import { AGENT_KINDS } from "./kinds.ts";
 import {
   commandOnPath,
@@ -101,9 +104,7 @@ import {
   timerEnv,
 } from "./selfinstall.ts";
 import { staleSessions } from "./sessions.ts";
-import { loadState } from "./state.ts";
 import { manifestSpec, syncManifest, type SyncOptions } from "./run-sync.ts";
-import { withSyncLock } from "./sync.ts";
 import { cliName } from "./name.ts";
 import {
   foreignTimer,

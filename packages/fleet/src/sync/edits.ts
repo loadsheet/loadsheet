@@ -52,7 +52,7 @@ import {
   tildify,
   type Places,
   placePaths,
-} from "./io/index.ts";
+} from "../io/index.ts";
 import { itemName, itemPath, parseItemId } from "./files.ts";
 import {
   type Fork,

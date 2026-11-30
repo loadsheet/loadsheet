@@ -20,10 +20,13 @@ import {
 } from "./manifest.ts";
 import { cliName } from "./name.ts";
 import { places } from "./paths.ts";
-import type { SyncHost } from "./plan.ts";
-import type { Report } from "./report.ts";
-import type { State } from "./state.ts";
-import { sync, type SyncOptions as EngineOptions } from "./sync.ts";
+import {
+  type Report,
+  type State,
+  sync,
+  type SyncHost,
+  type SyncOptions as EngineOptions,
+} from "./sync/index.ts";
 import { scheduleDrift } from "./timer.ts";
 import { version } from "./version.ts";
 

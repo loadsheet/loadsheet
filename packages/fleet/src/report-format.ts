@@ -1,5 +1,5 @@
 import { tildify } from "./io/index.ts";
-import type { Report } from "./report.ts";
+import type { Report } from "./sync/index.ts";
 
 /** A report as fleetrc writes it: the engine's, with the version under the program's name. */
 export type FleetrcReport = Report & { fleetrc: string };

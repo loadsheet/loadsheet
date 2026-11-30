@@ -41,7 +41,7 @@ import {
   tildify,
   type Places,
   placePaths,
-} from "./io/index.ts";
+} from "../io/index.ts";
 import {
   type FileEntry,
   findFileItems,
@@ -68,7 +68,7 @@ import {
   McpFileError,
   type McpServer,
   parseMcpFile,
-} from "./definitions/index.ts";
+} from "../definitions/index.ts";
 import { type AgentKinds, isVendored, type McpCell, type Plan, type Source } from "./plan.ts";
 import { loadState, type OwnedEntry, type State } from "./state.ts";
 
@@ -398,12 +398,12 @@ function syncHookProfile(
 ) {
   const cell = kinds[agent]?.agentHooks;
   const prefix = `agentHooks/${agent}/`;
-  const dir =
-    agent === "claude-code"
-      ? join(kinds["claude-code"]!.home(), "skills", claudePluginName(places))
-      : cell?.style === "files"
-        ? cell.dir()
-        : undefined;
+  const claude = agent === "claude-code" ? kinds["claude-code"] : undefined;
+  const dir = claude
+    ? join(claude.home(), "skills", claudePluginName(places))
+    : cell?.style === "files"
+      ? cell.dir()
+      : undefined;
   const file = cell?.style === "file" || cell?.style === "entries" ? cell.file() : undefined;
   const active = dict<OwnedEntry>();
   const matches = (id: string, record: OwnedEntry) =>
@@ -702,7 +702,10 @@ function claudePlugin(
   ledger: Ledger,
   dryRun: boolean,
 ) {
-  const dir = join(kinds["claude-code"]!.home(), "skills", claudePluginName(places));
+  // A host that names no Claude Code has no plugin folder to keep.
+  const claude = kinds["claude-code"];
+  if (!claude) return;
+  const dir = join(claude.home(), "skills", claudePluginName(places));
   const prefix = "agentHooks/claude-code/";
   const recorded = ledger.ids(prefix);
   // The plugin is one folder for every source: when one of its sources did not sync, it stays.

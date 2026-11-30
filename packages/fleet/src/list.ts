@@ -5,7 +5,7 @@
 // other change.
 import { isRecord, readJsonOrNothing } from "./io/index.ts";
 import { paths } from "./paths.ts";
-import { skillRecord } from "./skill-record.ts";
+import { skillRecord } from "./sync/index.ts";
 
 export interface ListedSkill {
   name: string;

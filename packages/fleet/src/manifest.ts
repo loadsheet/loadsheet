@@ -9,7 +9,22 @@ import {
 } from "node:fs";
 import { basename, dirname, join, normalize, sep } from "node:path";
 import { distance } from "fastest-levenshtein";
-import { getSupportedAgents } from "./skills.ts";
+import {
+  FILE_KINDS,
+  type FileSpecs,
+  type Fork,
+  getSupportedAgents,
+  type Hook,
+  isRemoteGit,
+  ITEM_KINDS,
+  type Plan,
+  type PlanRoot,
+  type Source,
+  type SourceCommon,
+  teamGitProblem,
+  teamUrlProblem,
+  type VendoredSource,
+} from "./sync/index.ts";
 import {
   dict,
   editJsonText,
@@ -40,19 +55,6 @@ import { cronProblem, timeZoneProblem } from "./timer.ts";
 import { LEGACY_MANIFEST_DIR, legacyWarning } from "./legacy.ts";
 import { HOOK_DEF_AGENTS } from "./definitions/index.ts";
 import { agentsWith, defaultAgents } from "./kinds.ts";
-import {
-  FILE_KINDS,
-  type FileSpecs,
-  type Fork,
-  type Hook,
-  ITEM_KINDS,
-  type Plan,
-  type PlanRoot,
-  type Source,
-  type SourceCommon,
-  type VendoredSource,
-} from "./plan.ts";
-import { isRemoteGit, teamGitProblem, teamUrlProblem } from "./teamurl.ts";
 
 export type {
   CloneSource,
@@ -68,8 +70,8 @@ export type {
   SourceCommon,
   UpdateMode,
   VendoredSource,
-} from "./plan.ts";
-export { isVendored, isVendoredKind } from "./plan.ts";
+} from "./sync/index.ts";
+export { isVendored, isVendoredKind } from "./sync/index.ts";
 
 /** A manifest `extends` names, and what the extending manifest leaves out of it. */
 export interface Extends {

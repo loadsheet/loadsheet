@@ -12,6 +12,7 @@ const CORE = [
   { dist: ["io.mjs", "io.d.mts"], src: "src/io" },
   { dist: ["definitions.mjs", "definitions.d.mts"], src: "src/definitions" },
   { dist: ["hosts.mjs", "hosts.d.mts"], src: "src/hosts" },
+  { dist: ["sync.mjs", "sync.d.mts"], src: "src/sync" },
 ];
 
 /** Names that belong to fleetrc, the program, and its old name. */
@@ -80,4 +81,21 @@ describe("core boundary", () => {
       expect(outside).toEqual([]);
     });
   }
+
+  it("top-level modules import the core only through each folder's index.ts", () => {
+    const core = CORE.map((entry) => join(fleetDir, entry.src));
+    const top = readdirSync(join(fleetDir, "src"), { withFileTypes: true })
+      .filter((entry) => entry.isFile() && entry.name.endsWith(".ts"))
+      .map((entry) => join(entry.parentPath, entry.name));
+    const around = top.flatMap((file) =>
+      relativeImports(readFileSync(file, "utf8"))
+        .filter((specifier) => {
+          const target = resolve(dirname(file), specifier);
+          const folder = core.find((dir) => target.startsWith(dir + sep));
+          return folder !== undefined && target !== join(folder, "index.ts");
+        })
+        .map((specifier) => `${relative(fleetDir, file)} imports ${specifier}`),
+    );
+    expect(around).toEqual([]);
+  });
 });

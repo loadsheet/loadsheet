@@ -48,13 +48,13 @@ import {
   type Places,
   placePaths,
   envName,
-} from "./io/index.ts";
+} from "../io/index.ts";
 import { activeMergeRecovery, checkForks, unresolvedFiles } from "./edits.ts";
 import { syncEntries } from "./entrysync.ts";
 import { adoptFileCopyEdits, itemId, itemName, itemPath, linkFiles, parseItemId } from "./files.ts";
 import { isVendoredKind, ITEM_KINDS, type Plan, type Source, type SyncHost } from "./plan.ts";
 import type { HookRun, Report } from "./report.ts";
-import { claudePluginName } from "./definitions/index.ts";
+import { claudePluginName } from "../definitions/index.ts";
 import {
   failedResult,
   prefetchGitSources,

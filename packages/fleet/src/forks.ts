@@ -10,7 +10,7 @@ import {
   type LoadedManifest,
   remoteManifest,
 } from "./manifest.ts";
-import type { ForkChange, PlanEdit } from "./plan.ts";
+import type { ForkChange, PlanEdit } from "./sync/index.ts";
 
 /** The file a command changes: the root manifest, or a working clone of the repository it is in. */
 export interface ManifestTarget {

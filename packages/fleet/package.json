@@ -35,6 +35,7 @@
     "./definitions": "./dist/definitions.mjs",
     "./hosts": "./dist/hosts.mjs",
     "./io": "./dist/io.mjs",
+    "./sync": "./dist/sync.mjs",
     "./package.json": "./package.json"
   },
   "publishConfig": {

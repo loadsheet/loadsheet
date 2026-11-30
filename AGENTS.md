@@ -21,7 +21,7 @@ The dependencies in each `package.json` are the layering, and `vp lint` rejects 
 - `@loadsheet/mcp` runs in a Worker and the browser. It imports no Node builtin, no other loadsheet package and no Ajv at runtime, and it never compiles code with `eval` or `new Function`.
 - `loadsheet` is the only package that parses argv, apart from fleet's own commands.
 - `@loadsheet/fleet` knows nothing of loadsheet. `fleetrc` is the bin npm users already run, so it keeps behaving as before.
-- fleet's core, `@loadsheet/fleet/io`, `/definitions` and `/hosts` (`src/io/`, `src/definitions/`, `src/hosts/`), knows nothing of fleetrc either: it imports nothing outside those folders, and every name it writes (scratch files, records, git refs, `<PROGRAM>_*` variables, `hosts.json`) comes from the `Places` its caller passes. fleetrc's own names live in the top-level modules, which import the core only through each folder's `index.ts`, and `test/core-boundary.test.ts` checks both rules.
+- fleet's core, `@loadsheet/fleet/io`, `/definitions`, `/hosts` and `/sync` (`src/io/`, `src/definitions/`, `src/hosts/`, `src/sync/`), knows nothing of fleetrc either: it imports nothing outside those folders, and every name it writes (scratch files, records, git refs, `<PROGRAM>_*` variables, `hosts.json`) comes from the `Places` its caller passes. fleetrc's own names live in the top-level modules, which import the core only through each folder's `index.ts`, and `test/core-boundary.test.ts` checks both rules.
 - loadsheet imports `@loadsheet/fleet` and `@loadsheet/fleet/hosts` only; a lint rule refuses the other entries in `packages/loadsheet/src`.
 - `@loadsheet/fixtures` is for tests and scripts only.
 

@@ -6,7 +6,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { normalize } from "node:path";
 import { agentLocations } from "@loadsheet/harnesses/locations";
-import { type AgentHooksCell, type AgentKinds, FILE_KINDS, type FileKind } from "./plan.ts";
+import { type AgentHooksCell, type AgentKinds, FILE_KINDS, type FileKind } from "./sync/index.ts";
 
 export const currentPlace = () => ({ home: homedir(), env: process.env, cwd: process.cwd() });
 

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import { agentsWith } from "../src/kinds.ts";
-import { FILE_KINDS } from "../src/plan.ts";
+import { FILE_KINDS } from "../src/sync/index.ts";
 import { loadManifest, parseManifest } from "../src/manifest.ts";
 
 it("limits root hook globs without dropping sources from extensions that ignore those hooks", async () => {

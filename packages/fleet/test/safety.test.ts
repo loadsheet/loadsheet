@@ -19,7 +19,7 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 import { jsonTemp } from "../src/io/fs.ts";
 import { whereabouts } from "../src/io/process.ts";
 import { LockHeldError, takeLock } from "../src/io/lock.ts";
-import { sweepJsonTemps } from "../src/sync.ts";
+import { sweepJsonTemps } from "../src/sync/index.ts";
 import {
   cli,
   http,

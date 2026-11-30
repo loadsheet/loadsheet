@@ -10,9 +10,18 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, parse, relative } from "node:path";
-import { listSkills } from "./skills.ts";
+import {
+  cloneAt,
+  confine,
+  confirmCloneSkills,
+  isFileKind,
+  listSkills,
+  personalSkillsDir,
+  personalSource,
+  type Report,
+  type SourceResult,
+} from "./sync/index.ts";
 import { agentTargets, aliasOf, codexLegacyDir } from "./agents.ts";
-import { confine, personalSkillsDir, personalSource } from "./edits.ts";
 import {
   type DesiredLink,
   dict,
@@ -35,7 +44,6 @@ import {
   UserError,
   tildify,
 } from "./io/index.ts";
-import { isFileKind } from "./plan.ts";
 import {
   defaultSourceId,
   editManifest,
@@ -50,9 +58,7 @@ import {
   writeConfig,
 } from "./manifest.ts";
 import { paths, places } from "./paths.ts";
-import type { Report } from "./report.ts";
 import { claudePluginName } from "./definitions/index.ts";
-import { cloneAt, confirmCloneSkills, type SourceResult } from "./sources.ts";
 import { syncManifest } from "./run-sync.ts";
 
 export type Migration =

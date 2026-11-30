@@ -5,7 +5,7 @@ import { gzipSync } from "node:zlib";
 import { describe, expect, it } from "vite-plus/test";
 import { globBase, matchesGlob } from "../src/io/glob.ts";
 import { parseManifest } from "../src/manifest.ts";
-import { select } from "../src/sources.ts";
+import { select } from "../src/sync/index.ts";
 import { readTgz, tarFileSizes } from "../src/io/tar.ts";
 import {
   http,

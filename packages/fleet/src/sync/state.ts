@@ -11,7 +11,7 @@ import {
   tildify,
   type Places,
   placePaths,
-} from "./io/index.ts";
+} from "../io/index.ts";
 import {
   FILE_KINDS,
   type FileKind,

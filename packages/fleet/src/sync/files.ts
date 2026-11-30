@@ -33,7 +33,7 @@ import {
   sha256,
   tildify,
   type Places,
-} from "./io/index.ts";
+} from "../io/index.ts";
 import {
   type AgentKinds,
   type FileKind,

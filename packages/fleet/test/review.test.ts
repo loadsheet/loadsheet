@@ -20,8 +20,14 @@ import { pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { changedFiles, hashDir } from "../src/io/fs.ts";
-import { isRemoteGit, rewriteUrl, teamUrlProblem } from "../src/teamurl.ts";
-import { loadState, saveState, type State } from "../src/state.ts";
+import {
+  isRemoteGit,
+  loadState,
+  rewriteUrl,
+  saveState,
+  type State,
+  teamUrlProblem,
+} from "../src/sync/index.ts";
 import { type LockHolder, LockHeldError, takeLock } from "../src/io/lock.ts";
 import {
   clone,

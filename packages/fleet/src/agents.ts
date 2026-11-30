@@ -2,9 +2,14 @@ import { lstatSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { agentLocations, isAgentId } from "@loadsheet/harnesses/locations";
-import { type AgentInfo, detectAgents, getSupportedAgents } from "./skills.ts";
+import {
+  type AgentInfo,
+  type AgentTarget,
+  detectAgents,
+  type FileKind,
+  getSupportedAgents,
+} from "./sync/index.ts";
 import { agentKindPaths, currentPlace } from "./kinds.ts";
-import type { AgentTarget, FileKind } from "./plan.ts";
 import type { Manifest } from "./manifest.ts";
 
 export type { AgentTarget };
