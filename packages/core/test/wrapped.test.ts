@@ -240,6 +240,18 @@ describe("wrappedData", () => {
     expect(wrappedFixes(withEdit, "codex")).toEqual([]);
   });
 
+  it("marks skill use as unmeasured when the harness records no skill calls", () => {
+    expect(data.derived.perHarness["claude-code"]!.usesMeasured).toBe(true);
+    const blind = wrappedData({
+      ...report,
+      coverage: report.coverage.map((row) => ({
+        ...row,
+        signals: { ...row.signals, modelUse: "none" as const },
+      })),
+    })!;
+    expect(blind.derived.perHarness["claude-code"]!.usesMeasured).toBe(false);
+  });
+
   it("reads the skills and fixes of the harnesses with sessions, the one with most tokens first", () => {
     expect(data.derived.headlineHarness).toBe("claude-code");
     expect(Object.keys(data.derived.perHarness)).toEqual(["claude-code", "codex"]);

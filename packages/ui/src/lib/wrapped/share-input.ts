@@ -87,7 +87,7 @@ export function shareInputFromWrapped(d: WrappedData, opt: ShareInputOptions = {
       ? { name: name(top.model), share: top.share, logo: logo(provider(top.model)) }
       : null,
     setup:
-      harness && setup?.contextBack
+      harness && setup?.usesMeasured && setup.contextBack
         ? {
             harness: opt.harness || HARNESS_NAMES[harness] || harness,
             unusedSkills: setup.neverUsed.count,

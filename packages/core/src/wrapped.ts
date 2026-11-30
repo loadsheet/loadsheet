@@ -266,6 +266,8 @@ export interface WrappedDerivedHarness {
     top: { name: string; tokens: number }[];
   };
   topUsedSkills: { name: string; uses: number; tokens: number }[];
+  /** Whether the harness records skill calls; without it, zero uses means unmeasured, not unused. */
+  usesMeasured: boolean;
   contextBack: WrappedContextBack;
 }
 
@@ -1183,6 +1185,12 @@ export const wrappedData = (
         .sort((a, b) => b.uses - a.uses || a.name.localeCompare(b.name))
         .slice(0, TOP)
         .map(({ name, uses, tokens }) => ({ name, uses, tokens })),
+      usesMeasured: report.coverage.some(
+        (row) =>
+          row.harness === doc.harness &&
+          row.signals.modelUse !== "none" &&
+          row.signals.userUse !== "none",
+      ),
       contextBack: {
         tokensPerChat: doc.applyFixes.tokensPerChat,
         pct200k: doc.applyFixes.pct200k,

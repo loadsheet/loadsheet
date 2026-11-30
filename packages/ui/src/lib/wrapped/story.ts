@@ -484,7 +484,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
     // a busiest day needs more than one day to beat
     busiest: D.perDay.length > 1,
     projects: D.projects.length > 0,
-    quadrant: !!HD && installed.length > 0 && installed.some((s) => s.tokens > 0),
+    quadrant: !!HD?.usesMeasured && installed.length > 0 && installed.some((s) => s.tokens > 0),
     doctor: !!BACK && BACK.contextWindow > 0 && BACK.tokensPerChat > 0,
     // a limit slide about a harness that took under a tenth of your tokens is about someone else's habits
     limits:
@@ -2086,6 +2086,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
             w: 9,
             o: 0.8,
             html: fixRows()
+              .filter((r) => r.saves > 0)
               .slice(0, 2)
               .map(
                 (r) =>
