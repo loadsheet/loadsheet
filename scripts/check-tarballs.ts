@@ -248,13 +248,25 @@ try {
       `npx loadsheet build wrote a page with ${page || "no"} sessions, exit ${build.status}: ${build.stderr}`,
     );
 
-  const fleet = npx("fleet", "--help");
-  if (fleet.status !== 0 || !fleet.stdout.includes("Usage: loadsheet fleet"))
-    problem(`npx loadsheet fleet --help exited ${fleet.status}: ${fleet.stderr}`);
+  // `loadsheet fleet` moved to fleetrc: it names the command to run, exit 2.
+  const fleet = npx("fleet", "sync");
+  if (fleet.status !== 2 || !fleet.stderr.includes("`npx fleetrc sync`"))
+    problem(`npx loadsheet fleet sync exited ${fleet.status}: ${fleet.stderr}`);
+
+  // The library's four entries load in plain Node, with their dependencies from npm.
+  const entries = ["io", "definitions", "hosts", "sync"].map(
+    (entry) => `@loadsheet/fleet/${entry}`,
+  );
+  const loaded = run(
+    process.execPath,
+    ["--input-type=module", "-e", entries.map((entry) => `await import("${entry}");`).join("")],
+    { cwd: project, env },
+  );
+  if (loaded.status !== 0) problem(`@loadsheet/fleet's entries do not load: ${loaded.stderr}`);
 
   if (problems.length) throw new Error("the installed packages do not run");
   console.log(
-    `npm installed them together: --version ${version}, --json a Report (sessions: ${harnesses}), build a page with that Report, fleet --help ok`,
+    `npm installed them together: --version ${version}, --json a Report (sessions: ${harnesses}), build a page with that Report, fleet points to fleetrc, @loadsheet/fleet's entries load`,
   );
 } catch (error) {
   for (const text of problems) console.error(`- ${text}`);
