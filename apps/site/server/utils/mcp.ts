@@ -144,11 +144,20 @@ export type McpScanInput =
   | { kind: "url"; url: string; clients?: McpClient[] }
   | { kind: "json"; toolList: unknown; clients?: McpClient[] };
 
-/** Reads `{ url }` or `{ toolList }`, with optional `clients`, from a parsed request body. */
+/**
+  Reads `{ url }` or `{ toolList }`, with optional `clients`, from a parsed request body. A body with `calls`, at the
+  top or inside `toolList`, is refused: recorded answers hold the server's data, so the page checks sessions in the
+  visitor's browser and the Worker never sees one.
+*/
 export function parseMcpScanInput(body: unknown): McpScanInput {
   if (!body || typeof body !== "object" || Array.isArray(body))
     throw new McpScanError("invalid-input", "Send a JSON object: { url } or { toolList }.");
   const { url, toolList, clients } = body as Record<string, unknown>;
+  if (Object.hasOwn(body, "calls") || carriesCalls(toolList))
+    throw new McpScanError(
+      "invalid-input",
+      "Sessions with `calls` are checked in your browser on loadsheet.dev/mcp, or with `npx loadsheet mcp <file>`; send only `url` or `toolList` here.",
+    );
   const picked = parseClients(clients);
   if ((url === undefined) === (toolList === undefined))
     throw new McpScanError("invalid-input", "Send either `url` or `toolList`, not both.");
@@ -169,6 +178,18 @@ export function parseMcpScanInput(body: unknown): McpScanInput {
     }
   }
   return { kind: "json", toolList: list, ...(picked ? { clients: picked } : {}) };
+}
+
+function carriesCalls(toolList: unknown): boolean {
+  let list = toolList;
+  if (typeof list === "string") {
+    try {
+      list = JSON.parse(list);
+    } catch {
+      return false;
+    }
+  }
+  return !!list && typeof list === "object" && !Array.isArray(list) && Object.hasOwn(list, "calls");
 }
 
 function parseClients(value: unknown): McpClient[] | undefined {

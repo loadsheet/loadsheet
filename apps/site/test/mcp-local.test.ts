@@ -1,0 +1,332 @@
+// @vitest-environment happy-dom
+import type { McpCheck } from "@loadsheet/ui";
+import { afterEach, describe, expect, test, vi } from "vite-plus/test";
+import { useMcpCheck, type McpCheckDeps } from "../app/utils/mcpCheck.ts";
+import { checkSession, sampleArguments, sampleMcp } from "../app/utils/mcpLocal.ts";
+import * as signInModule from "../app/utils/mcpSignIn.ts";
+import {
+  answerMcpFixture,
+  findMcpFixture,
+  mcpAnswersFixture,
+} from "../server/utils/mcp-fixtures.ts";
+
+const FIXTURE = "https://loadsheet.dev/api/fixtures/mcp/answers";
+const MCP = "https://mcp.example.com/mcp";
+const ISSUER = "https://auth.example.com";
+const PRM = "https://mcp.example.com/.well-known/oauth-protected-resource/mcp";
+const TOKEN = "secret-access-token-0123456789";
+const COMMAND = `npx loadsheet mcp ${MCP} --login`;
+
+// Not `instanceof`: under happy-dom, `@loadsheet/mcp` may hand over a URL from Node's realm.
+const href = (input: RequestInfo | URL) =>
+  typeof input === "object" && "url" in input ? input.url : String(input);
+
+/** The served answers fixture, reached as the browser would, recording every tools/call name. */
+function fixtureFetch(authorization?: string) {
+  const called: string[] = [];
+  const auths: (string | null)[] = [];
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    const request = new Request(href(input), init);
+    auths.push(request.headers.get("authorization"));
+    if (authorization && request.headers.get("authorization") !== authorization)
+      return new Response(null, {
+        status: 401,
+        headers: { "www-authenticate": `Bearer resource_metadata="${PRM}"` },
+      });
+    if (request.method === "POST") {
+      const message = (await request.clone().json()) as {
+        method?: string;
+        params?: { name?: string };
+      };
+      if (message.method === "tools/call") called.push(message.params?.name ?? "");
+    }
+    return answerMcpFixture(findMcpFixture("answers"), request);
+  };
+  return { fetch, called, auths };
+}
+
+/** A recorded session of the answers fixture: its tools and one `search_orders` call. */
+const session = () =>
+  JSON.stringify({
+    initialize: mcpAnswersFixture.initialize,
+    tools: mcpAnswersFixture.tools,
+    calls: [
+      {
+        name: "search_orders",
+        arguments: { query: "demo" },
+        result: mcpAnswersFixture.answers!.search_orders,
+      },
+    ],
+  });
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe("a pasted session", () => {
+  test("is checked in the tab without a request to /api/mcp or anywhere", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>();
+    vi.stubGlobal("fetch", fetch);
+    const scan = vi.fn<McpCheckDeps["scan"]>();
+    const load = vi.fn<McpCheckDeps["load"]>();
+    const check = useMcpCheck(
+      {
+        scan,
+        load,
+        local: () => import("../app/utils/mcpLocal.ts"),
+        env: () => ({ origin: "https://loadsheet.dev", storage: sessionStorage }),
+        replaceQuery: () => {},
+        assign: () => {},
+      },
+      "",
+    );
+    await check.paste(session());
+    expect(check.error.value).toBeUndefined();
+    expect(check.result.value?.answers?.map((a) => a.tool)).toEqual(["search_orders"]);
+    expect(check.result.value?.toolCount).toBe(2);
+    expect(check.url.value).toBe("");
+    expect(check.canSample.value).toBe(false);
+    expect(scan).not.toHaveBeenCalled();
+    expect(load).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  test("says what's wrong with input that isn't one", async () => {
+    const check = useMcpCheck(
+      {
+        scan: vi.fn(),
+        load: vi.fn(),
+        local: () => import("../app/utils/mcpLocal.ts"),
+        env: () => ({ origin: "https://loadsheet.dev", storage: sessionStorage }),
+        replaceQuery: () => {},
+        assign: () => {},
+      },
+      "",
+    );
+    await check.paste("{ not json");
+    expect(check.error.value).toEqual({ code: "invalid-session", message: "That isn't JSON." });
+    await check.paste(JSON.stringify({ tools: [], calls: [{ result: {} }] }));
+    expect(check.error.value).toMatchObject({ code: "invalid-session" });
+    expect(check.error.value?.message).toMatch(/calls\[0\]/);
+  });
+
+  test("takes a bare tools/list too", () => {
+    expect(checkSession(JSON.stringify(mcpAnswersFixture.tools)).toolCount).toBe(2);
+  });
+});
+
+describe("sample calls from the tab", () => {
+  test("call search_orders on the served fixture and refuse cancel_order by name", async () => {
+    const net = fixtureFetch();
+    const outcome = await sampleMcp(FIXTURE, { fetch: net.fetch });
+    if (outcome.state !== "done") throw new Error(`expected done, got ${outcome.state}`);
+    expect(net.called).toEqual(["search_orders"]);
+    expect(outcome.report.answers?.map((a) => a.tool)).toEqual(["search_orders"]);
+    expect(outcome.report.answers?.[0]?.causes.length).toBeGreaterThan(0);
+    expect(outcome.refused).toEqual([{ name: "cancel_order", reason: "not-read-only" }]);
+  });
+
+  test("refuse a read-only tool whose required arguments can't be made up", async () => {
+    const tool = (inputSchema: Record<string, unknown>) => ({ name: "t", inputSchema });
+    expect(
+      sampleArguments(tool({ type: "object", properties: { q: { type: "string" } } })),
+    ).toEqual({});
+    expect(
+      sampleArguments(
+        tool({
+          type: "object",
+          properties: {
+            q: { type: "string", minLength: 2 },
+            limit: { type: "integer", minimum: 1, maximum: 50 },
+            sort: { enum: ["asc", "desc"] },
+            ids: { type: "array", items: { type: "integer" }, minItems: 1 },
+            when: { type: "string", format: "date" },
+            filter: { $ref: "#/$defs/filter" },
+            exact: { type: ["boolean", "null"] },
+          },
+          required: ["q", "limit", "sort", "ids", "when", "filter", "exact"],
+          $defs: {
+            filter: {
+              type: "object",
+              properties: { status: { const: "open" } },
+              required: ["status"],
+            },
+          },
+        }),
+      ),
+    ).toEqual({
+      q: "aa",
+      limit: 1,
+      sort: "asc",
+      ids: [0],
+      when: "2025-01-01",
+      filter: { status: "open" },
+      exact: false,
+    });
+    const patterned = tool({
+      type: "object",
+      properties: { sku: { type: "string", pattern: "^[A-Z]{3}$" } },
+      required: ["sku"],
+    });
+    expect(sampleArguments(patterned)).toBeUndefined();
+    expect(sampleArguments(tool({ type: "object", required: ["missing"] }))).toBeUndefined();
+
+    const fixture = findMcpFixture("answers")!;
+    const withPattern = {
+      ...fixture,
+      tools: [
+        ...fixture.tools,
+        {
+          name: "find_sku",
+          annotations: { readOnlyHint: true },
+          inputSchema: patterned.inputSchema,
+        },
+      ],
+    };
+    const bodies: string[] = [];
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      bodies.push(typeof init?.body === "string" ? init.body : "");
+      return answerMcpFixture(withPattern, new Request(href(input), init));
+    };
+    const outcome = await sampleMcp(FIXTURE, { fetch });
+    if (outcome.state !== "done") throw new Error(`expected done, got ${outcome.state}`);
+    expect(outcome.refused).toEqual([
+      { name: "cancel_order", reason: "not-read-only" },
+      { name: "find_sku", reason: "no-arguments" },
+    ]);
+    expect(bodies.filter((body) => body.includes('"tools/call"'))).toHaveLength(1);
+    expect(outcome.report.answers?.map((a) => a.tool)).toEqual(["search_orders"]);
+  });
+
+  test("say why when the tab can't reach the server", async () => {
+    const outcome = await sampleMcp(FIXTURE, {
+      fetch: async () => Promise.reject(new TypeError("Failed to fetch")),
+    });
+    expect(outcome).toEqual({ state: "failed", reason: "network" });
+  });
+
+  test("puts the answers and the refused list in the report, keeping its CI command", async () => {
+    const net = fixtureFetch();
+    vi.stubGlobal("fetch", net.fetch);
+    const scan = vi.fn(async () => ({ ...checkSession(session()), ci: "npx loadsheet mcp x" }));
+    const check = useMcpCheck(
+      {
+        scan: scan as McpCheckDeps["scan"],
+        load: vi.fn(),
+        local: () => import("../app/utils/mcpLocal.ts"),
+        env: () => ({ origin: "https://loadsheet.dev", storage: sessionStorage }),
+        replaceQuery: () => {},
+        assign: () => {},
+      },
+      "",
+    );
+    await check.scan(FIXTURE);
+    expect(check.canSample.value).toBe(true);
+    await check.sample();
+    expect(scan).toHaveBeenCalledTimes(1);
+    expect(net.called).toEqual(["search_orders"]);
+    expect(net.auths.every((auth) => auth === null)).toBe(true);
+    expect(check.result.value?.ci).toBe("npx loadsheet mcp x");
+    expect(check.refused.value).toEqual([{ name: "cancel_order", reason: "not-read-only" }]);
+    expect(check.sampling.value).toBe(false);
+  });
+});
+
+describe("the sign-in's token", () => {
+  test("stays in tab memory for sampling and never reaches storage, a cookie, IndexedDB or the URL", async () => {
+    const setItem = vi.spyOn(Storage.prototype, "setItem");
+    const cookie = vi.spyOn(document, "cookie", "set");
+    const open = vi.fn();
+    vi.stubGlobal("indexedDB", { open });
+
+    const mcp = fixtureFetch(`Bearer ${TOKEN}`);
+    const routes: Record<string, () => Response> = {
+      [PRM]: () => Response.json({ resource: MCP, authorization_servers: [ISSUER] }),
+      [`${ISSUER}/.well-known/oauth-authorization-server`]: () =>
+        Response.json({
+          issuer: ISSUER,
+          authorization_endpoint: `${ISSUER}/authorize`,
+          token_endpoint: `${ISSUER}/token`,
+          registration_endpoint: `${ISSUER}/register`,
+          code_challenge_methods_supported: ["S256"],
+          authorization_response_iss_parameter_supported: true,
+        }),
+      [`${ISSUER}/register`]: () => Response.json({ client_id: "dcr-client" }, { status: 201 }),
+      [`${ISSUER}/token`]: () => Response.json({ access_token: TOKEN, token_type: "Bearer" }),
+    };
+    const seen: string[] = [];
+    const counted: string[] = [];
+    vi.stubGlobal("fetch", (async (input, init) => {
+      const url = href(input);
+      // The sign-in counter: its body is the event name and nothing else.
+      if (url === "/api/mcp/event") {
+        counted.push(typeof init?.body === "string" ? init.body : "");
+        return new Response(null, { status: 204 });
+      }
+      seen.push(url);
+      if (url === MCP) return mcp.fetch(input, init);
+      const route = routes[url];
+      return route ? route() : new Response("not found", { status: 404 });
+    }) as typeof globalThis.fetch);
+
+    const queries: Record<string, string>[] = [];
+    const assigned: string[] = [];
+    const deps: McpCheckDeps = {
+      scan: async () =>
+        Promise.reject({
+          status: 401,
+          data: { error: "auth-required", command: COMMAND, status: 401, oauth: true },
+        }),
+      load: async () => signInModule,
+      local: () => import("../app/utils/mcpLocal.ts"),
+      env: () => ({ origin: "http://localhost:4391", storage: sessionStorage }),
+      replaceQuery: (query) => void queries.push(query),
+      assign: (url) => void assigned.push(url),
+    };
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    const before = useMcpCheck(deps, "");
+    await before.scan(MCP);
+    await vi.waitFor(() => expect(before.signIn.value).toBe("ready"));
+    await before.startSignIn();
+    const authorize = new URL(assigned[0]!);
+
+    // Back from the authorization server: a fresh page, as after the redirect.
+    const after = useMcpCheck(deps, "");
+    after.returned(
+      new URLSearchParams({
+        code: "the-code",
+        state: authorize.searchParams.get("state")!,
+        iss: ISSUER,
+      }),
+    );
+    await vi.waitFor(() => expect(after.result.value?.signedIn).toBe(true));
+    expect(after.canSample.value).toBe(true);
+    await after.sample();
+    await settle();
+
+    expect(mcp.called).toEqual(["search_orders"]);
+    expect(after.refused.value).toEqual([{ name: "cancel_order", reason: "not-read-only" }]);
+    expect((after.result.value as McpCheck).signedIn).toBe(true);
+    // The sign-in read and the sampling session both carried the token from tab memory.
+    expect(mcp.auths.filter((auth) => auth === `Bearer ${TOKEN}`).length).toBeGreaterThan(3);
+
+    for (const [, value] of setItem.mock.calls) expect(value).not.toContain(TOKEN);
+    expect(cookie).not.toHaveBeenCalled();
+    expect(document.cookie).toBe("");
+    expect(open).not.toHaveBeenCalled();
+    expect(localStorage.length).toBe(0);
+    expect(sessionStorage.length).toBe(0);
+    expect(JSON.stringify(queries)).not.toContain(TOKEN);
+    expect(location.href).not.toContain(TOKEN);
+    expect(JSON.stringify(after.result.value)).not.toContain(TOKEN);
+    expect(seen.some((url) => url.includes("/api/mcp") || url.includes("loadsheet.dev"))).toBe(
+      false,
+    );
+    expect(counted).toEqual([
+      JSON.stringify({ event: "oauth-ready" }),
+      JSON.stringify({ event: "oauth-done" }),
+    ]);
+  });
+});

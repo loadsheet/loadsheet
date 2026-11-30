@@ -188,6 +188,9 @@ describe("the MCP check's reading of its own advice", () => {
       "The call failed (timeout)",
     );
     expect(refusalText({ name: "t", reason: "failed" })).toBe("The call failed");
+    expect(refusalText({ name: "t", reason: "no-arguments" })).toBe(
+      "Needs arguments loadsheet can't make up, so never called",
+    );
   });
 });
 

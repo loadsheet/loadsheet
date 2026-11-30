@@ -1010,7 +1010,7 @@
 :where(.loadsheet) .mc > * {
   min-width: 0;
 }
-:where(.loadsheet) .mc > :is(.mc-check, .mc-try) {
+:where(.loadsheet) .mc > :is(.mc-check, .mc-try, .mc-paste) {
   max-width: 820px;
 }
 :where(.loadsheet) .mc h1 {
@@ -1032,6 +1032,16 @@
   flex: 1;
   height: 40px;
   font-size: 14px;
+}
+:where(.loadsheet) .mc-paste form {
+  display: grid;
+  gap: 8px;
+}
+:where(.loadsheet) .mc-paste .inp {
+  height: auto;
+  padding: 10px 12px;
+  font-size: 13px;
+  resize: vertical;
 }
 :where(.loadsheet) .mc-try {
   display: flex;

@@ -37,11 +37,12 @@ import { copied, copy, esc, hideTip, tipUnder } from "../lib/ui";
   Checks an MCP server against every client. The host runs the check: it gets `check` with the URL, then passes the
   `url` it checked with `pending`, then `result` or `error`. When a server that wants a token offers an OAuth sign-in
   (`error.oauth`), the host says through `signIn` whether this browser can do it, and gets `signIn` when the visitor
-  presses the button. A URL fragment such as `#MCP0001-get-blog-post` (`mcpAnchor()`) scrolls to that diagnostic once
+  presses the button. Instead of a URL, the visitor can paste or drop a recorded session; the view emits `paste` with its
+  text and the host checks it and passes `result` with no `url`. A URL fragment such as `#MCP0001-get-blog-post` (`mcpAnchor()`) scrolls to that diagnostic once
   the result is on screen and marks it. Under the problems sit loadsheet's advice on the tools list, the tokens it costs
   before any call, and each recorded call's answer, when `result` has them. When the host can call tools from this tab
   (`canSample`) or has tried (`refused`), the sample calls follow; the view emits `sample` when the visitor asks for
-  them, and the host passes `sampling` while it calls.
+  them, and the host passes `sampling` while it calls, then `sampleFailed` when it couldn't call at all.
 */
 const props = defineProps<{
   url?: string;
@@ -52,8 +53,14 @@ const props = defineProps<{
   refused?: McpRefusedCall[];
   canSample?: boolean;
   sampling?: boolean;
+  sampleFailed?: { reason: string; status?: number };
 }>();
-const emit = defineEmits<{ check: [url: string]; signIn: []; sample: [] }>();
+const emit = defineEmits<{
+  check: [url: string];
+  paste: [session: string];
+  signIn: [];
+  sample: [];
+}>();
 
 // What happens in a client that has a problem, beside its name.
 const SAYS: Record<string, string> = { warn: "problem", error: "breaks" };
@@ -69,6 +76,18 @@ function check(value = draft.value) {
   const url = mcpUrl(value);
   draft.value = url;
   emit("check", url);
+}
+
+const session = ref("");
+function paste() {
+  if (session.value.trim()) emit("paste", session.value);
+}
+/** A dropped file's text goes into the box, then gets checked. */
+async function dropped(event: DragEvent) {
+  const file = event.dataTransfer?.files[0];
+  if (!file) return;
+  session.value = await file.text();
+  paste();
 }
 
 const r = computed(() => (props.pending ? undefined : props.result));
@@ -87,7 +106,7 @@ const notes = computed(() => problems.value.filter((p) => p.severity === "info")
 const verdict = computed(() => (r.value ? mcpVerdict(r.value) : undefined));
 const sampled = computed(() => r.value?.answers?.map((a) => a.tool) ?? []);
 const prompt = computed(() =>
-  r.value && props.url ? mcpFixPrompt(r.value, props.url, problems.value) : "",
+  r.value ? mcpFixPrompt(r.value, props.url || undefined, problems.value) : "",
 );
 const serverLine = computed(() => {
   const s = r.value?.server;
@@ -179,10 +198,37 @@ const ask = computed(() =>
           {{ shortUrl(u) }}
         </button>
       </p>
+      <details class="mc-fold mc-paste">
+        <summary>Or paste a recorded session</summary>
+        <p class="mc-small">
+          A tools/list result, or <code>{ initialize, tools, calls }</code>. It's checked in this
+          tab and never sent to loadsheet.dev.
+        </p>
+        <form @submit.prevent="paste">
+          <label for="mcp-session" class="sr">Session JSON</label>
+          <textarea
+            id="mcp-session"
+            v-model="session"
+            class="inp"
+            rows="6"
+            placeholder="Paste or drop the JSON here"
+            spellcheck="false"
+            autocomplete="off"
+            autocapitalize="off"
+            @dragover.prevent
+            @drop.prevent="dropped"
+          />
+          <div>
+            <button data-slot="button" :disabled="pending || !session.trim()">Check JSON</button>
+          </div>
+        </form>
+      </details>
 
       <div aria-live="polite">
         <div v-if="pending" class="mc-loading">
-          <span class="mc-sp" aria-hidden="true" />Reading tools/list from {{ host }}…
+          <span class="mc-sp" aria-hidden="true" />{{
+            host ? `Reading tools/list from ${host}…` : "Checking the pasted JSON…"
+          }}
         </div>
 
         <div v-else-if="r && verdict" class="mc-res">
@@ -281,6 +327,8 @@ const ask = computed(() =>
               :refused="refused"
               :can-sample="canSample"
               :sampling="sampling"
+              :failed="sampleFailed"
+              :signed-in="r.signedIn"
               @sample="emit('sample')"
             />
           </div>

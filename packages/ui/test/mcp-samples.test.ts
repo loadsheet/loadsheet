@@ -1,14 +1,37 @@
 // @vitest-environment happy-dom
 import { createApp, h, nextTick } from "vue";
-import { describe, expect, it } from "vite-plus/test";
+import { RouterView, createMemoryHistory, createRouter } from "vue-router";
+import { describe, expect, it, vi } from "vite-plus/test";
 import McpBudget from "../src/components/McpBudget.vue";
 import McpSamples from "../src/components/McpSamples.vue";
+import { Landing, Mcp, createLoadsheet } from "../src/index";
 import type { McpCheckBudget } from "../src/lib/mcp";
 
 function mount(component: unknown, props: Record<string, unknown>) {
   const root = document.createElement("div");
   document.body.append(root);
   createApp({ render: () => h(component as never, props) }).mount(root);
+  return root;
+}
+
+/** The whole MCP view, under the router and state it needs. */
+async function mountView(props: Record<string, unknown>) {
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: "/", name: "home", component: Landing },
+      { path: "/mcp", name: "mcp", component: { render: () => h(Mcp, props) } },
+    ],
+  });
+  const root = document.createElement("div");
+  document.body.append(root);
+  createApp({ render: () => h(RouterView) })
+    .use(createLoadsheet({ shareBase: () => "https://loadsheet.dev/" }))
+    .use(router)
+    .mount(root);
+  await router.push("/mcp");
+  await router.isReady();
+  await nextTick();
   return root;
 }
 
@@ -20,6 +43,36 @@ describe("the MCP check's sample calls and budget in the browser", () => {
     expect(button.textContent!.trim()).toBe("Call read-only tools");
     button.click();
     expect(asked).toHaveLength(1);
+  });
+
+  it("says why when the host couldn't call at all", () => {
+    const root = mount(McpSamples, {
+      sampled: [],
+      canSample: true,
+      failed: { reason: "network" },
+    });
+    expect(root.textContent).toContain("This tab couldn't reach the server");
+    expect(root.textContent).not.toContain("with your sign-in");
+  });
+
+  it("hands a pasted or dropped session to the host", async () => {
+    const pasted: string[] = [];
+    const root = await mountView({ onPaste: (text: string) => pasted.push(text) });
+    const box = root.querySelector<HTMLTextAreaElement>(".mc-paste textarea")!;
+    const check = root.querySelector<HTMLButtonElement>(".mc-paste button")!;
+    expect(check.disabled).toBe(true);
+    box.value = '{"tools":[]}';
+    box.dispatchEvent(new Event("input"));
+    await nextTick();
+    check.click();
+    expect(pasted).toEqual(['{"tools":[]}']);
+
+    const file = new File(['{"tools":[],"calls":[]}'], "session.json");
+    const drop = new Event("drop", { cancelable: true }) as DragEvent;
+    Object.defineProperty(drop, "dataTransfer", { value: { files: [file] } });
+    box.dispatchEvent(drop);
+    await vi.waitFor(() => expect(pasted).toHaveLength(2));
+    expect(pasted[1]).toBe('{"tools":[],"calls":[]}');
   });
 
   it("opens the rest of the budget and keeps the button below it as Show less", async () => {

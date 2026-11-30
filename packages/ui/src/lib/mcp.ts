@@ -97,11 +97,12 @@ export interface McpCheck {
 
 /**
   A sample call that wasn't made or gave no answer, as `fetchMcpSession` names it: the tool isn't listed, isn't marked
-  read-only, or the call failed, with the failure's reason and HTTP status.
+  read-only, or the call failed, with the failure's reason and HTTP status. loadsheet.dev adds `no-arguments` for a
+  read-only tool whose required arguments it can't make up from the input schema.
 */
 export interface McpRefusedCall {
   name: string;
-  reason: "not-listed" | "not-read-only" | "failed";
+  reason: "not-listed" | "not-read-only" | "no-arguments" | "failed";
   error?: string;
   status?: number;
 }
@@ -289,10 +290,10 @@ export function mcpVerdict(r: McpCheck) {
 }
 
 /** The request that hands every problem to the user's agent, with the command that confirms the fix. */
-export function mcpFixPrompt(r: McpCheck, url: string, problems = mcpProblems(r)): string {
+export function mcpFixPrompt(r: McpCheck, url?: string, problems = mcpProblems(r)): string {
   const label = Object.fromEntries(r.clients.map((c) => [c.id, c.label]));
   const lines = [
-    `Fix my MCP server's tools/list. loadsheet.dev checked it at ${url} against ${r.clients.length} MCP clients and found these problems, worst first:`,
+    `Fix my MCP server's tools/list. loadsheet.dev checked it${url ? ` at ${url}` : ""} against ${r.clients.length} MCP clients and found these problems, worst first:`,
     "",
   ];
   let n = 0;
@@ -309,7 +310,9 @@ export function mcpFixPrompt(r: McpCheck, url: string, problems = mcpProblems(r)
   lines.push(
     "",
     "Only change what each fix names. Where a fix asks you to choose (for example readOnlyHint), check what the tool does first.",
-    `Then run \`${localCommand(url)}\` and confirm no errors or warnings remain.`,
+    url
+      ? `Then run \`${localCommand(url)}\` and confirm no errors or warnings remain.`
+      : "Then save the server's tools/list as JSON, run `npx loadsheet mcp <file>` on it, and confirm no errors or warnings remain.",
   );
   return lines.join("\n");
 }
@@ -336,6 +339,8 @@ export function mcpFailure(e: McpCheckError): {
   said?: string;
 } {
   const plain = failureText(e.code);
+  // A pasted session's problem is the input's, said by the parser, not by a server.
+  if (e.code === "invalid-session" && e.message) return { ...plain, text: e.message };
   const said =
     e.message && !QUIET.has(e.code) && !plain.text.includes(e.message) ? e.message : undefined;
   return said ? { ...plain, said } : plain;
@@ -382,6 +387,11 @@ function failureText(code: string): { title: string; text: string; local?: boole
       };
     case "rate-limited":
       return { title: "Too many checks", text: "Wait a minute and try again." };
+    case "invalid-session":
+      return {
+        title: "That isn't a tools/list or a session",
+        text: "Paste a tools/list result, or { initialize, tools, calls } with each call as { name, arguments, result }.",
+      };
     default:
       return { title: "Something went wrong", text: "Try again in a minute." };
   }
@@ -469,9 +479,22 @@ export function refusalText(r: McpRefusedCall): string {
       return "Not marked read-only, so never called";
     case "not-listed":
       return "Not in tools/list";
+    case "no-arguments":
+      return "Needs arguments loadsheet can't make up, so never called";
     default:
       return r.status !== undefined
         ? `The call failed with HTTP ${r.status}`
         : `The call failed${r.error ? ` (${r.error})` : ""}`;
   }
+}
+
+/**
+  Why the sample calls couldn't be made at all: the read of tools/list from this tab failed. A `network` failure is
+  usually a server that doesn't let web pages call it.
+*/
+export function sampleFailureText(f: { reason: string; status?: number }): string {
+  if (f.reason === "network")
+    return "This tab couldn't reach the server; it may not let web pages call it.";
+  if (f.status !== undefined) return `The server answered HTTP ${f.status}.`;
+  return `The calls couldn't be made (${f.reason}).`;
 }

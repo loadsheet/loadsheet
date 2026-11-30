@@ -1,6 +1,8 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { checkMcpToolList, mcpObservations } from "@loadsheet/mcp";
+import { H3 } from "h3";
 import { describe, expect, test, vi } from "vite-plus/test";
+import mcpScan from "../server/api/mcp.post.ts";
 import {
   MCP_SIGN_IN_EVENTS,
   McpScanError,
@@ -27,6 +29,8 @@ vi.mock("vite-hub/database", () => ({
     },
   }),
 }));
+
+vi.mock("vite-hub/rate-limit", () => ({ requireRateLimit: async () => {} }));
 
 const fixture = (name: string): { initialize: unknown; tools: unknown[] } =>
   JSON.parse(
@@ -97,6 +101,40 @@ describe("a pasted tools/list", () => {
       /Unknown client/,
     );
     expect(() => parseMcpScanInput({})).toThrow(McpScanError);
+  });
+});
+
+describe("a session with calls", () => {
+  const api = new H3().post("/api/mcp", mcpScan);
+  const post = (body: unknown) =>
+    api.fetch(
+      new Request("https://loadsheet.dev/api/mcp", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+    );
+
+  test.each([
+    ["at the top", { url: "https://mcp.deepwiki.com/mcp", calls: [] }],
+    ["in toolList", { toolList: { tools: [], calls: [] } }],
+    ["in a toolList string", { toolList: JSON.stringify({ tools: [], calls: [] }) }],
+  ])("gets 400 %s, and is never read", async (_where, body) => {
+    const fetch = vi.spyOn(globalThis, "fetch");
+    const response = await post(body);
+    expect(response.status).toBe(400);
+    const answer = (await response.json()) as { error: string; message: string };
+    expect(answer.error).toBe("invalid-input");
+    expect(answer.message).toMatch(/checked in your browser/);
+    expect(fetch).not.toHaveBeenCalled();
+    fetch.mockRestore();
+  });
+
+  test("a tools/list without calls still passes", () => {
+    expect(parseMcpScanInput({ toolList: { tools: [] } })).toEqual({
+      kind: "json",
+      toolList: { tools: [] },
+    });
   });
 });
 

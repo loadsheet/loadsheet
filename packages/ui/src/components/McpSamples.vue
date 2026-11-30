@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { type McpRefusedCall, refusalText } from "../lib/mcp";
+import { type McpRefusedCall, refusalText, sampleFailureText } from "../lib/mcp";
 
 /**
   The sample calls: which tools were called, which were refused and why, and, when the host can call tools from this
@@ -14,6 +14,10 @@ const props = defineProps<{
   canSample?: boolean;
   /** True while the host is calling. */
   sampling?: boolean;
+  /** Why the host couldn't call at all. */
+  failed?: { reason: string; status?: number };
+  /** The tab calls with the visitor's sign-in. */
+  signedIn?: boolean;
 }>();
 defineEmits<{ sample: [] }>();
 
@@ -25,9 +29,13 @@ const called = computed(() => [...new Set(props.sampled)]);
     <h3 id="mc-samples" class="mc-sh">Sample calls</h3>
     <template v-if="canSample">
       <p class="mc-small">
-        Calls each tool marked read-only once from this tab, with your sign-in, to measure its
-        answer. Tools that aren't marked read-only are never called.
+        Calls each tool marked read-only once from this tab{{
+          signedIn ? ", with your sign-in," : ""
+        }}
+        with the fewest arguments its schema takes, to measure its answer. Tools that aren't marked
+        read-only are never called, and nothing goes to loadsheet.dev.
       </p>
+      <p v-if="failed" class="mc-small">{{ sampleFailureText(failed) }}</p>
       <div>
         <button
           type="button"
