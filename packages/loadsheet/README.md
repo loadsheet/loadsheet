@@ -15,7 +15,7 @@ npx loadsheet --ui       # the same page, served on 127.0.0.1
 npx loadsheet mcp <url>  # what each MCP client does with a server's tools
 ```
 
-`npx loadsheet --help` lists every option. To have your agent apply the fixes you accept, paste it the prompt in [`docs/agent-prompt.md`](https://github.com/loadsheet/loadsheet/blob/main/docs/agent-prompt.md).
+`npx loadsheet --help` lists every option. To have your agent apply the fixes you accept, paste it the prompt in [`docs/agent-prompt.md`](https://github.com/words-with-agents/loadsheet/blob/main/docs/agent-prompt.md).
 
 The first run reads every transcript and can take a minute; it prints its progress on stderr, and later runs read only what changed.
 
