@@ -59,6 +59,7 @@ export interface LineFormat<State, Entry> {
     place?: Place,
     parentNames?: ReadonlySet<string>,
   ): readonly Entry[];
+  provisional?(state: State): readonly Entry[];
   readonly parent?: TranscriptParent;
 }
 
@@ -74,7 +75,7 @@ export interface ReadPosition {
 export interface ReadResult<Entry> {
   /** Records from complete lines. */
   readonly records: Entry[];
-  /** Records from an unterminated last line; reread next time and never part of `position`. */
+  /** Records from an unterminated last line or derived provisionally from the end state. */
   readonly tail: Entry[];
   readonly position: ReadPosition;
   readonly resumed: boolean;
@@ -376,15 +377,19 @@ class LineSplitter<State, Entry> {
 
   /**
    * Parses an unterminated last line into `tail`, against a copy of the state so the state
-   * returned covers complete lines only.
+   * returned covers complete lines only. Adds provisional records from the resulting end state.
    */
   finish(): { tail: Entry[]; state: State } {
     const tail: Entry[] = [];
-    if (this.#oversized || this.#end === this.#start) return { tail, state: this.#state };
-    const text = this.#decode(this.#window.subarray(this.#start, this.#end));
-    if (text === undefined) return { tail, state: this.#state };
-    const state = structuredClone(this.#state);
-    for (const record of this.#format.parse(text, state)) tail.push(record);
+    const text =
+      this.#oversized || this.#end === this.#start
+        ? undefined
+        : this.#decode(this.#window.subarray(this.#start, this.#end));
+    const state = text === undefined ? this.#state : structuredClone(this.#state);
+    if (text !== undefined) {
+      for (const record of this.#format.parse(text, state)) tail.push(record);
+    }
+    for (const record of this.#format.provisional?.(state) ?? []) tail.push(record);
     return { tail, state: this.#state };
   }
 
@@ -630,6 +635,7 @@ const placed = <State, Entry>(
   initial: () => format.initial(),
   ...(format.skip ? { skip: (line: LineBytes, state: State) => format.skip!(line, state) } : {}),
   parse: (line, state) => format.parse(line, state, place, parentNames),
+  ...(format.provisional ? { provisional: (state: State) => format.provisional!(state) } : {}),
 });
 
 /** The state to start from: the resumed position's, or the format's initial one, copied either way. */

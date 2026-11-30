@@ -123,6 +123,12 @@ describe("the MCP check's reading of an answer", () => {
     expect(prompt).toContain("run `npx loadsheet mcp <file>` on it");
   });
 
+  it("includes sign-in in the verification command for a signed-in report", () => {
+    expect(mcpFixPrompt({ ...check, signedIn: true }, URL)).toContain(
+      `npx loadsheet mcp ${URL} --login`,
+    );
+  });
+
   it("shows the parser's own words for a paste that isn't a session", () => {
     expect(mcpFailure({ code: "invalid-session", message: "That isn't JSON." })).toEqual({
       title: "That isn't a tools/list or a session",

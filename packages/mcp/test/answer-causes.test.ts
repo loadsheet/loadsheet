@@ -14,6 +14,23 @@ const textCall = (name: string, text: string): McpCall => ({
 });
 const percent = (share: number) => Math.round(share * 1000) / 10;
 
+test.each(['{"total":1.00}', '{"value":1e-6}', String.raw`{"text":"space \" here \u0061"}`])(
+  "does not count compact JSON spellings as indentation: %s",
+  (text) => {
+    expect(answerCauses(textCall("search", text), context)).toEqual({
+      causes: [],
+      removable: { chars: 0, tokens: 0 },
+    });
+  },
+);
+
+test("counts only whitespace outside JSON strings", () => {
+  const text = '{\r\n\t"note": "with spaces", "amount": 1e-6\r\n}';
+  expect(answerCauses(textCall("search", text), context).causes).toMatchObject([
+    { cause: "indent", chars: 8, count: 2 },
+  ]);
+});
+
 describe("each cause", () => {
   for (const cause of MCP_ANSWER_CAUSES) {
     test(`${cause}: the fail fixture trips only ${cause}, the pass fixture nothing`, () => {

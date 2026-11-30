@@ -86,17 +86,17 @@ export interface McpSampleCall {
 
 export interface FetchMcpSessionOptions extends FetchMcpToolListOptions {
   /** The calls to make, in order, after `tools/list`; only tools listed with `readOnlyHint: true` are called. */
-  calls: readonly McpSampleCall[];
+  calls: readonly McpSampleCall[] | ((list: McpToolList) => readonly McpSampleCall[]);
 }
 
 /**
  * Why a sample call was not made or gave no result: the tool is `not-listed`, is `not-read-only`
- * (its `annotations.readOnlyHint` is not `true`), or the call `failed` at the transport or JSON-RPC
- * level, with `error` saying how.
+ * (its `annotations.readOnlyHint` is not `true`), was skipped because the response byte budget was
+ * exhausted, or `failed` at the transport or JSON-RPC level, with `error` saying how.
  */
 export interface McpRefusedCall {
   name: string;
-  reason: "not-listed" | "not-read-only" | "failed";
+  reason: "not-listed" | "not-read-only" | "budget-exhausted" | "failed";
   /** For `failed`: the read's failure reason, and `status` for an HTTP answer. */
   error?: McpFetchErrorReason;
   status?: number;
@@ -123,7 +123,7 @@ export async function fetchMcpSession(
       );
     const made: McpCall[] = [];
     const refused: McpRefusedCall[] = [];
-    for (const call of calls) {
+    for (const call of typeof calls === "function" ? calls(list) : calls) {
       const isReadOnly = readOnly.get(call.name);
       if (isReadOnly === undefined) {
         refused.push({ name: call.name, reason: "not-listed" });
@@ -131,6 +131,10 @@ export async function fetchMcpSession(
       }
       if (!isReadOnly) {
         refused.push({ name: call.name, reason: "not-read-only" });
+        continue;
+      }
+      if (!requester.hasBudget()) {
+        refused.push({ name: call.name, reason: "budget-exhausted" });
         continue;
       }
       const params = { name: call.name, arguments: call.arguments ?? {} };
@@ -307,7 +311,7 @@ function createRequester(url: URL, options: FetchMcpToolListOptions) {
       );
     }
   }
-  return { request, close };
+  return { request, close, hasBudget: () => budget.left > 0 };
 }
 
 function cancelBody(response: Response): void {

@@ -102,9 +102,21 @@ export interface McpCheck {
 */
 export interface McpRefusedCall {
   name: string;
-  reason: "not-listed" | "not-read-only" | "no-arguments" | "failed";
+  reason:
+    | "not-listed"
+    | "not-read-only"
+    | "no-arguments"
+    | "arguments-changed"
+    | "not-selected"
+    | "budget-exhausted"
+    | "failed";
   error?: string;
   status?: number;
+}
+
+export interface McpSamplePreview {
+  name: string;
+  arguments: Record<string, unknown>;
 }
 
 /**
@@ -311,7 +323,7 @@ export function mcpFixPrompt(r: McpCheck, url?: string, problems = mcpProblems(r
     "",
     "Only change what each fix names. Where a fix asks you to choose (for example readOnlyHint), check what the tool does first.",
     url
-      ? `Then run \`${localCommand(url)}\` and confirm no errors or warnings remain.`
+      ? `Then run \`${localCommand(url)}${r.signedIn ? " --login" : ""}\` and confirm no errors or warnings remain.`
       : "Then save the server's tools/list as JSON, run `npx loadsheet mcp <file>` on it, and confirm no errors or warnings remain.",
   );
   return lines.join("\n");
@@ -481,6 +493,12 @@ export function refusalText(r: McpRefusedCall): string {
       return "Not in tools/list";
     case "no-arguments":
       return "Needs arguments loadsheet can't make up, so never called";
+    case "arguments-changed":
+      return "The confirmed arguments could not be verified against the current schema; preview again";
+    case "not-selected":
+      return "Not selected";
+    case "budget-exhausted":
+      return "Session response byte budget exhausted";
     default:
       return r.status !== undefined
         ? `The call failed with HTTP ${r.status}`

@@ -2,6 +2,7 @@ import { readFile, stat } from "node:fs/promises";
 import { availableParallelism, homedir, hostname } from "node:os";
 import { posix } from "node:path";
 import {
+  ACTIVITY_SECONDS,
   SIGNALS,
   type Backfill,
   type Day,
@@ -14,6 +15,7 @@ import {
   buildScan,
   relabelTally,
   sumTallies,
+  threadHash,
   type Files,
   type Harness,
   type HarnessScan,
@@ -129,10 +131,13 @@ const normal = (path: string) => posix.normalize(path).replace(/(?<=.)\/+$/u, ""
 
 /** `path` keyed `~/...` under `home`, and absolute elsewhere. */
 const homeKey = (path: string, home: string) => {
-  const root = normal(home);
-  const at = normal(path);
-  if (at === root) return "~";
-  return at.startsWith(`${root}/`) ? `~/${at.slice(root.length + 1)}` : at;
+  const windows = /^[A-Za-z]:[\\/]/u.test(home);
+  const root = normal(windows ? home.replaceAll("\\", "/") : home);
+  const at = normal(windows ? path.replaceAll("\\", "/") : path);
+  const base = windows ? root.toLowerCase() : root;
+  const key = windows ? at.toLowerCase() : at;
+  if (key === base) return "~";
+  return key.startsWith(`${base}/`) ? `~/${at.slice(base.length + 1)}` : at;
 };
 
 /** A source file a harness names, such as `~/.claude.json`, which grows with use past MAX_FILE_BYTES. */
@@ -252,6 +257,7 @@ const usageOnly = (tally: Tally): Tally => ({
 interface TranscriptPlan {
   readonly harness: string;
   readonly format: TranscriptFormat<unknown>;
+  readonly drivenByThread: ReadonlyMap<string, string>;
   readonly cache: HarnessCache | undefined;
   readonly kept: Map<string, CachedFile>;
   readonly keptParents: Map<string, ParentContext>;
@@ -365,6 +371,7 @@ const planTranscripts = async (
   return {
     harness,
     format,
+    drivenByThread: new Map([...(driven ?? [])].map(([id, via]) => [threadHash(id), via])),
     cache,
     kept,
     keptParents,
@@ -392,6 +399,17 @@ const drivenVia = (
   if (!driven?.size) return undefined;
   const slash = id.indexOf("/");
   return driven.get(id) ?? (slash > 0 ? driven.get(id.slice(0, slash)) : undefined);
+};
+
+/** Attribute undriven transcripts' subagent lanes to the driver of their Activity parent. */
+const inheritActivityVia = (tally: Tally, drivenByThread: ReadonlyMap<string, string>): Tally => {
+  const usage = tally.usage;
+  if (!drivenByThread.size || !usage?.activity) return tally;
+  const activity = usage.activity.map((cell) => {
+    const via = cell.agent === undefined ? undefined : drivenByThread.get(cell.id);
+    return via === undefined ? cell : { ...cell, via };
+  });
+  return { ...tally, usage: { ...usage, activity } };
 };
 
 /**
@@ -448,7 +466,9 @@ const readPlans = async (
       // The cache keeps the transcript's own via; a driver's is the Scan's alone.
       const counted = [committed, result.tail].map((tally) => {
         const part = old ? usageOnly(tally) : tally;
-        return via === undefined ? part : relabelTally(part, via);
+        return via === undefined
+          ? inheritActivityVia(part, plan.drivenByThread)
+          : relabelTally(part, via);
       });
       plan.tallies.push(...counted);
       if (key !== undefined) {
@@ -456,10 +476,8 @@ const readPlans = async (
           size: file.size,
           mtimeMs: file.mtimeMs,
           ctimeMs: file.ctimeMs,
-          // A compressed file is read in full, so only its tail Facts make it worth reading again.
-          hasTail: file.path.endsWith(".zst")
-            ? result.tailFacts
-            : result.position.offset < file.size,
+          hasTail:
+            result.tailFacts || (!file.path.endsWith(".zst") && result.position.offset < file.size),
           position: result.position,
           tally: committed,
         });
@@ -478,14 +496,17 @@ const readPlans = async (
 const herePlace = (): Place => ({ home: homedir(), env: process.env, cwd: process.cwd() });
 
 /**
- * Whether a harness is installed here, and the files of its sources. An inventory-only harness that
- * is not installed has none: it claims nothing, though it would find skills in a folder it shares
- * with others, such as `~/.agents/skills`.
+ * Whether a harness is installed here, and the files of its sources. A harness with explicit
+ * install roots must have one before it can claim shared files. Without explicit roots, only
+ * transcript-capable harnesses may inventory files when the default home is missing.
  */
 const harnessFiles = async (machine: MachineReader<unknown>, place: Place) => {
-  const installed = await exists(machine.home(place));
+  const roots = machine.installRoots?.(place);
+  const installed = roots
+    ? (await Promise.all(roots.map(exists))).some(Boolean)
+    : await exists(machine.home(place));
   const files =
-    installed || machine.transcripts
+    installed || (roots === undefined && machine.transcripts)
       ? await sourceFiles(machine.sources(place), place.home)
       : undefined;
   return { installed, files };
@@ -629,9 +650,19 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
       const plan = plans.get(harness.id);
       const tallies = plan ? plan.tallies : [];
       if (plan?.cache && plan.fromCache.length)
-        tallies.push(plan.cache.sum(plan.fromCache, window, usage.window));
+        tallies.push(
+          inheritActivityVia(
+            plan.cache.sum(plan.fromCache, window, usage.window),
+            plan.drivenByThread,
+          ),
+        );
       if (plan?.cache && plan.fromCacheOld.length)
-        tallies.push(plan.cache.sum(plan.fromCacheOld, false, usage.window));
+        tallies.push(
+          inheritActivityVia(
+            plan.cache.sum(plan.fromCacheOld, false, usage.window),
+            plan.drivenByThread,
+          ),
+        );
       if (plan?.cache) {
         // Summed once per via and age, then relabeled.
         const groups = new Map<string, { via: string; old: boolean; files: CachedFile[] }>();
@@ -690,7 +721,37 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
   });
   const summed = stored.usage && sumUsage(built.usage, stored.usage, usage.window);
   const scan = summed ? { ...built, usage: summed } : built;
-  return resolveProjects(scan, hints, place);
+  return resolveProjects(recentActivity(scan, now), hints, place);
+};
+
+/**
+ * `scan` with the activity runs that end in the `ACTIVITY_SECONDS` before `now` and the types of
+ * the subagents they keep: the cache holds every run, the Scan only the last days'.
+ */
+export const recentActivity = (scan: Scan, now: Date): Scan => {
+  if (!scan.usage?.activity) return scan;
+  const since = Math.floor(now.getTime() / 1000) - ACTIVITY_SECONDS;
+  const { activity, agents, ...usage } = scan.usage;
+  const kept = activity.flatMap((cell) => {
+    const runs: number[] = [];
+    for (let index = 0; index + 2 < cell.runs.length; index += 3) {
+      if (cell.runs[index + 1]! >= since)
+        runs.push(cell.runs[index]!, cell.runs[index + 1]!, cell.runs[index + 2]!);
+    }
+    return runs.length ? [{ ...cell, runs }] : [];
+  });
+  const lanes = new Set(kept.map((cell) => `${cell.harness} ${cell.id} ${cell.agent ?? ""}`));
+  const types = (agents ?? []).filter((each) =>
+    lanes.has(`${each.harness} ${each.id} ${each.agent}`),
+  );
+  return {
+    ...scan,
+    usage: {
+      ...usage,
+      ...(kept.length ? { activity: kept } : {}),
+      ...(types.length ? { agents: types } : {}),
+    },
+  };
 };
 
 const NO_SIGNALS = Object.fromEntries(SIGNALS.map((signal) => [signal, "none"])) as Record<
@@ -864,7 +925,7 @@ export const resolveProjects = (scan: Scan, hints: readonly ProjectHint[], place
   if (!scan.usage) return scan;
   const resolve = createProjectResolver({ home: place.home, hints });
   const counters = new Accumulator();
-  const { sessions, tokens, turns, skills, threads, ...rest } = scan.usage;
+  const { sessions, tokens, turns, skills, threads, activity, ...rest } = scan.usage;
   counters.usage({
     ...rest,
     sessions: sessions.map((cell) => ({ ...cell, project: resolve(cell.project) })),
@@ -875,6 +936,9 @@ export const resolveProjects = (scan: Scan, hints: readonly ProjectHint[], place
       : {}),
     ...(threads
       ? { threads: threads.map((cell) => ({ ...cell, project: resolve(cell.project) })) }
+      : {}),
+    ...(activity
+      ? { activity: activity.map((cell) => ({ ...cell, project: resolve(cell.project) })) }
       : {}),
   });
   // A store names every thread it has, read or not: only the titles of counted threads stay.

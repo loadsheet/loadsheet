@@ -136,7 +136,7 @@ npx loadsheet mcp check-result --tool search_orders --tools tools.json < result.
 
 [loadsheet.dev/mcp](/mcp) checks a pasted `tools/list` or session in your browser tab. The paste never reaches loadsheet.dev, and `POST /api/mcp` rejects a body with `calls`.
 
-After you [sign in](#on-loadsheetdev) to a server, the page can make sample calls from the tab. It calls each tool marked read-only once, with the smallest arguments its input schema accepts, and names every tool it didn't call and why. The answers are checked in the tab and never reach loadsheet.dev. For a server checked by URL without signing in, loadsheet.dev reads only `tools/list` and never calls a tool.
+After you [sign in](#on-loadsheetdev) to a server, choose **Preview sample calls** to review tool names and generated arguments without calling any tools. Read-only is the server's claim, not a guarantee. Select only calls you trust, then choose **Call selected tools**. The tab checks that the exact approved arguments still match the calling session's schema and skips schemas it cannot sample safely. It names skipped tools and explains why. The answers are checked in the tab and never reach loadsheet.dev. Without sign-in, loadsheet.dev reads only `tools/list` and never calls a tool.
 
 ## Diagnostic Codes
 

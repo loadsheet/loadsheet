@@ -36,13 +36,41 @@ async function mountView(props: Record<string, unknown>) {
 }
 
 describe("the MCP check's sample calls and budget in the browser", () => {
-  it("asks the host to call the read-only tools", () => {
-    const asked: number[] = [];
-    const root = mount(McpSamples, { sampled: [], canSample: true, onSample: () => asked.push(1) });
+  it("asks the host to preview without selecting tools", () => {
+    const asked: (string[] | undefined)[] = [];
+    const root = mount(McpSamples, {
+      sampled: [],
+      canSample: true,
+      onSample: (selected?: string[]) => asked.push(selected),
+    });
     const button = root.querySelector<HTMLButtonElement>("button")!;
-    expect(button.textContent!.trim()).toBe("Call read-only tools");
+    expect(button.textContent!.trim()).toBe("Preview sample calls");
     button.click();
-    expect(asked).toHaveLength(1);
+    expect(asked).toEqual([undefined]);
+  });
+
+  it("shows arguments and sends only selected tools after confirmation", async () => {
+    const asked = vi.fn();
+    const root = mount(McpSamples, {
+      sampled: [],
+      canSample: true,
+      signedIn: true,
+      onSample: asked,
+      preview: [
+        { name: "search", arguments: { query: "a" } },
+        { name: "list", arguments: {} },
+      ],
+    });
+    expect(root.textContent).toContain('"query":"a"');
+    expect(root.textContent).toContain("could change your data");
+    const submit = root.querySelector<HTMLButtonElement>("form button")!;
+    expect(submit.disabled).toBe(true);
+    root.querySelectorAll<HTMLInputElement>("input")[1]!.click();
+    await nextTick();
+    expect(submit.disabled).toBe(false);
+    expect(asked).not.toHaveBeenCalled();
+    root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    expect(asked).toHaveBeenCalledExactlyOnceWith(["list"]);
   });
 
   it("says why when the host couldn't call at all", () => {

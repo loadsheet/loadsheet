@@ -1,9 +1,11 @@
 // Usage counters summed over machines. core cannot import kit's Accumulator, so this sums the
 // cells a Scan already holds; the cells are additive, so summing them is all a Report needs, but
 // for the limits, a gauge that keeps the latest reading.
-import { mergeUsageLimit } from "@loadsheet/schema";
+import { joinRuns, mergeUsageLimit } from "@loadsheet/schema";
 import type {
   Usage,
+  UsageActivityCell,
+  UsageAgent,
   UsageHourCell,
   UsageLimitCell,
   UsagePullCell,
@@ -31,6 +33,12 @@ const skillKey = (cell: UsageSkillCell) =>
 const threadKey = (cell: UsageThreadCell) =>
   [cell.day, cell.harness, cell.via, cell.project, cell.id].join(SEP);
 const titleKey = (cell: { harness: string; id: string }) => [cell.harness, cell.id].join(SEP);
+const activityKey = (cell: UsageActivityCell) =>
+  [cell.harness, cell.id, cell.via, cell.agent ?? "", cell.project, cell.model].join(SEP);
+const agentKey = (cell: { harness: string; id: string; agent?: string }) =>
+  [cell.harness, cell.id, cell.agent ?? ""].join(SEP);
+/** The UTC day of a time in seconds since the epoch, as the Accumulator dates a run. */
+const dayOfSeconds = (seconds: number) => new Date(seconds * 1000).toISOString().slice(0, 10);
 const limitKey = (cell: UsageLimitCell) =>
   [cell.day, cell.harness, String(cell.windowMinutes).padStart(9, "0")].join(SEP);
 
@@ -134,6 +142,8 @@ export const sumUsage = (
   const threads = new Map<string, UsageThreadCell>();
   const titles = new Map<string, UsageTitle>();
   const pulls = new Map<string, UsagePullCell>();
+  const activity = new Map<string, UsageActivityCell>();
+  const agents = new Map<string, UsageAgent>();
   for (const usage of usages) {
     if (!usage) continue;
     sumInto(sessions, usage.sessions, sessionKey, SESSION_COUNTS, keep, ["spoke", "yelled"]);
@@ -174,11 +184,27 @@ export const sumUsage = (
     sumInto(pulls, usage.pulls, pullKey, PULL_COUNTS, keep);
     sumInto(threads, usage.threads, threadKey, THREAD_COUNTS, keep);
     for (const title of usage.titles ?? []) titles.set(titleKey(title), { ...title });
+    // `keep` sees each run on the day it ended, as the Accumulator keeps runs.
+    for (const cell of usage.activity ?? []) {
+      const runs: number[] = [];
+      for (let index = 0; index + 2 < cell.runs.length; index += 3) {
+        const day = dayOfSeconds(cell.runs[index + 1]!);
+        if (keep({ day, harness: cell.harness, via: cell.via }))
+          runs.push(cell.runs[index]!, cell.runs[index + 1]!, cell.runs[index + 2]!);
+      }
+      if (!runs.length) continue;
+      const id = activityKey(cell);
+      const known = activity.get(id);
+      activity.set(id, { ...cell, runs: known ? joinRuns(known.runs, runs) : runs });
+    }
+    for (const agent of usage.agents ?? []) agents.set(agentKey(agent), { ...agent });
   }
-  // A title stays with its thread: one whose cells `keep` dropped goes too.
-  const counted = new Set([...threads.values()].map(titleKey));
+  // A title stays with its thread, and a subagent's type with its runs: what `keep` dropped goes.
+  const counted = new Set([...threads.values(), ...activity.values()].map(titleKey));
   for (const key of titles.keys()) if (!counted.has(key)) titles.delete(key);
-  const parts = [sessions, tokens, turns, hours, tools, skills, limits, threads, pulls];
+  const ran = new Set([...activity.values()].map(agentKey));
+  for (const key of agents.keys()) if (!ran.has(key)) agents.delete(key);
+  const parts = [sessions, tokens, turns, hours, tools, skills, limits, threads, pulls, activity];
   if (parts.every((part) => part.size === 0)) return undefined;
   return {
     sessions: sorted(sessions),
@@ -191,6 +217,8 @@ export const sumUsage = (
     ...(pulls.size ? { pulls: sorted(pulls) } : {}),
     ...(threads.size ? { threads: sorted(threads) } : {}),
     ...(titles.size ? { titles: sorted(titles) } : {}),
+    ...(activity.size ? { activity: sorted(activity) } : {}),
+    ...(agents.size ? { agents: sorted(agents) } : {}),
   };
 };
 
@@ -261,8 +289,10 @@ export const REPORT_THREADS = 500;
 export const heaviestThreads = (usage: Usage, limit = REPORT_THREADS): Usage => {
   if (!usage.threads) return usage;
   const kept = new Set(threadTotals(usage).slice(0, limit).map(titleKey));
+  // The threads on the Activity page keep their titles too, however light, but not their cells.
+  const named = new Set([...kept, ...(usage.activity ?? []).map(titleKey)]);
   const { threads, titles, ...rest } = usage;
-  const keptTitles = (titles ?? []).filter((each) => kept.has(titleKey(each)));
+  const keptTitles = (titles ?? []).filter((each) => named.has(titleKey(each)));
   return {
     ...rest,
     threads: threads.filter((cell) => kept.has(titleKey(cell))),

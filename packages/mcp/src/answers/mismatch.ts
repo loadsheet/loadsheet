@@ -5,6 +5,8 @@ import { answerText } from "./answer.ts";
 /** Keys that tell the model there is more to fetch, or how much there is. */
 const PAGING_KEY =
   /^(?:has_?more|has_?next(?:_?page)?|next_?cursor|cursor|next|next_?page(?:_?token)?|page(?:_?token)?|page_?size|per_?page|offset|next_?offset|limit|total|total_?count|total_?pages|truncated|is_?truncated|more|remaining|pagination|page_?info)$/i;
+const PAGING_SUMMARY =
+  /^(?:has_?more|has_?next(?:_?page)?|page_?size|per_?page|limit|total|total_?count|total_?pages|truncated|is_?truncated|more|remaining)$/i;
 
 /** Prose that says there is more, standing in for a paging key. */
 const MORE_TEXT =
@@ -114,7 +116,12 @@ function carried(
 ): boolean {
   if (typeof value === "object" && subtrees.has(JSON.stringify(value))) return true;
   if (typeof value === "string" && value && text.includes(value)) return true;
-  if (PAGING_KEY.test(key) && MORE_TEXT.test(text)) return true;
+  if (
+    PAGING_SUMMARY.test(key) &&
+    (typeof value === "boolean" || typeof value === "number") &&
+    MORE_TEXT.test(text)
+  )
+    return true;
   // A list or object written out another way: some of its strings appear in the text.
   if (leafStrings(value, 200).some((leaf) => leaf.length >= 4 && text.includes(leaf))) return true;
   if (json) return false;
@@ -123,7 +130,7 @@ function carried(
     new RegExp(`(?<![\\d.])${String(value).replace(".", "\\.")}(?![\\d.])`).test(text)
   )
     return true;
-  return namesKey(key, text);
+  return (!PAGING_KEY.test(key) || PAGING_SUMMARY.test(key)) && namesKey(key, text);
 }
 
 /** The key as a word, in any case, with `_`, `-` or a camelCase break read as a space. */

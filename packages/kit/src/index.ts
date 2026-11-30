@@ -129,6 +129,24 @@ export interface UsageTokensFact extends FactOfThread {
   readonly activeSeconds?: number;
   /** The thread the requests belong to, as `threadHash` gives it; a subagent's is its parent's. */
   readonly threadId?: string;
+  /** A subagent's own conversation, as `threadHash` gives it; absent for the main conversation. */
+  readonly agent?: string;
+  /**
+   * When the request was made, in whole seconds since the epoch. With `threadId`, it adds the
+   * requests to the thread's activity runs.
+   */
+  readonly at?: number;
+}
+
+/** A subagent's type, as the conversation that started it names it. The latest one read wins. */
+export interface UsageAgentFact {
+  readonly type: "usage-agent";
+  /** The parent's thread, as `threadHash` gives it. */
+  readonly threadId: string;
+  /** The subagent's own conversation, as `threadHash` gives it. */
+  readonly agent: string;
+  /** A plain name, such as `Explore`. */
+  readonly agentType: string;
 }
 
 /**
@@ -371,7 +389,8 @@ export type Fact =
   | UsageSkillFact
   | UsageLimitFact
   | UsageTitleFact
-  | UsagePullFact;
+  | UsagePullFact
+  | UsageAgentFact;
 
 /**
  * One transcript line's bytes, before they are decoded: a view the reader points at each line in
@@ -421,6 +440,8 @@ export interface TranscriptFormat<State> {
     place?: Place,
     parentNames?: ReadonlySet<string>,
   ): readonly Fact[];
+  /** Facts for the current end of the log. Must not mutate state; recomputed rather than cached. */
+  provisional?(state: State): readonly Fact[];
   /** Verified names a child can inherit from the main transcript of its session. */
   readonly parent?: TranscriptParent;
 }
@@ -636,8 +657,10 @@ export interface ProjectHint {
 
 /** What a harness keeps on a machine. Paths are absolute and joined with `/`. */
 export interface MachineReader<State> {
-  /** The harness's home directory; the harness counts as installed when it exists. */
+  /** The harness's home directory and default install probe. */
   home(place: Place): string;
+  /** When supplied, require one of these paths for inventory, but not for transcript discovery. */
+  installRoots?(place: Place): readonly string[];
   /**
    * The directories and files that hold what is installed for the user. kit reads them into one
    * Files, keyed `~/...` under the home directory and by absolute path elsewhere.

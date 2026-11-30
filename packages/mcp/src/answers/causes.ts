@@ -73,6 +73,7 @@ export function answerCauses(call: McpCall, context: McpAnswerContext): McpAnswe
   const analysis: Analysis = { acceptsIds: context.tools ? acceptsIds(context.tools) : undefined };
 
   const causes: McpAnswerCause[] = [];
+  const indent = indentation(parts);
   const add = (cause: McpAnswerCauseId, chars: number, count: number, keys: string[]) => {
     if (chars <= 0) return;
     // The answer's tokens are an estimate at one ratio, so a cause can't count for more than all of it.
@@ -90,7 +91,7 @@ export function answerCauses(call: McpCall, context: McpAnswerContext): McpAnswe
 
   for (const cause of MCP_ANSWER_CAUSES) {
     if (cause === "indent") {
-      add(cause, indentChars(parts), indentCount(parts), []);
+      add(cause, indent.chars, indent.lines, []);
       continue;
     }
     let chars = 0;
@@ -120,9 +121,8 @@ export function answerCauses(call: McpCall, context: McpAnswerContext): McpAnswe
       value = removal.value;
     }
   }
-  const indent = indentChars(parts);
-  chars += indent;
-  tokens += indent / RATIO.indent;
+  chars += indent.chars;
+  tokens += indent.chars / RATIO.indent;
   return { causes, removable: { chars, tokens: Math.min(Math.round(tokens), total) } };
 }
 
@@ -451,22 +451,25 @@ export function acceptsIds(tools: readonly McpTool[]): boolean {
   return false;
 }
 
-/** Pretty-printing: what each JSON text item loses when sent compact. */
-function indentChars(parts: Part[]): number {
+/** Count JSON whitespace without changing number or string spellings. */
+function indentation(parts: Part[]) {
   let chars = 0;
-  for (const part of parts)
-    if (part.text !== undefined) chars += part.text.length - size(part.data);
-  return chars;
-}
-
-/** Line breaks in the pretty-printed JSON items, one per indented line. */
-function indentCount(parts: Part[]): number {
-  let count = 0;
+  let lines = 0;
   for (const part of parts) {
-    if (part.text === undefined || part.text.length === size(part.data)) continue;
-    count += part.text.match(/\n/g)?.length ?? 0;
+    const text = part.text;
+    if (text === undefined) continue;
+    let quoted = false;
+    for (let index = 0; index < text.length; index++) {
+      const char = text[index];
+      if (quoted && char === "\\") index++;
+      else if (char === '"') quoted = !quoted;
+      else if (!quoted && (char === " " || char === "\t" || char === "\r" || char === "\n")) {
+        chars++;
+        if (char === "\n" || (char === "\r" && text[index + 1] !== "\n")) lines++;
+      }
+    }
   }
-  return count;
+  return { chars, lines };
 }
 
 function walkObjects(value: unknown, visit: (node: JsonObject) => void): void {

@@ -282,6 +282,7 @@ function renderMcpText(
 const REFUSED: Record<McpRefusedCall["reason"], (call: McpRefusedCall) => string> = {
   "not-listed": () => "not in tools/list",
   "not-read-only": () => "not marked read-only (annotations.readOnlyHint is not true)",
+  "budget-exhausted": () => "session response byte budget exhausted",
   failed: (call) =>
     `the call failed${call.error ? ` (${call.error}${call.status ? ` ${call.status}` : ""})` : ""}`,
 };

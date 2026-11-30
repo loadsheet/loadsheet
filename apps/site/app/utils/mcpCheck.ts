@@ -1,5 +1,11 @@
 import type { McpAuthDiscovery } from "@loadsheet/mcp";
-import type { McpCheck, McpCheckError, McpRefusedCall, McpSignIn } from "@loadsheet/ui";
+import type {
+  McpCheck,
+  McpCheckError,
+  McpRefusedCall,
+  McpSamplePreview,
+  McpSignIn,
+} from "@loadsheet/ui";
 import { computed, ref } from "vue";
 import type { SignInEvent, SignInOutcome, SignInProbe } from "./mcpSignIn";
 import { takeSignIn, type SignInStorage, type StoredSignIn } from "./mcpSignInStore";
@@ -11,7 +17,10 @@ export type SignInModule = Pick<
 >;
 
 /** The parts of `mcpLocal.ts` the page calls: checking a pasted session and sampling calls, both in the tab. */
-export type LocalModule = Pick<typeof import("./mcpLocal"), "checkSession" | "sampleMcp">;
+export type LocalModule = Pick<
+  typeof import("./mcpLocal"),
+  "checkSession" | "previewMcp" | "sampleMcp"
+>;
 
 export interface McpCheckDeps {
   /** POSTs the URL to `/api/mcp`, rejecting with `$fetch`'s error. */
@@ -44,6 +53,8 @@ export function useMcpCheck(deps: McpCheckDeps, initialUrl: string) {
   const signIn = ref<McpSignIn>();
   const refused = ref<McpRefusedCall[]>();
   const sampling = ref(false);
+  const samplePreview = ref<McpSamplePreview[]>();
+  let sampleController: AbortController | undefined;
   const sampleFailed = ref<{ reason: string; status?: number }>();
   // A report read from a server, by the Worker or by this tab after a sign-in, not one from a paste.
   const sampleable = ref(false);
@@ -74,6 +85,8 @@ export function useMcpCheck(deps: McpCheckDeps, initialUrl: string) {
 
   /** Clears the report and everything that came with it, for a new check. */
   function reset() {
+    sampleController?.abort();
+    samplePreview.value = undefined;
     result.value = error.value = signIn.value = discovery = undefined;
     refused.value = sampleFailed.value = undefined;
     sampleable.value = sampling.value = false;
@@ -252,28 +265,47 @@ export function useMcpCheck(deps: McpCheckDeps, initialUrl: string) {
     }
   }
 
-  /**
-    Calls the checked server's read-only tools from the tab, once each, and puts their answers in the report. The
-    sign-in's token goes along when the report came from one.
-  */
-  async function sample() {
+  /** Read a preview without calling tools, or use it once to dispatch only selected calls. */
+  async function sample(selected?: string[]) {
     if (!canSample.value || sampling.value) return;
+    if (selected && !samplePreview.value) return;
+    const approved = samplePreview.value?.filter((call) => selected?.includes(call.name));
+    if (selected && !approved?.length) return;
+    const declined: McpRefusedCall[] = (samplePreview.value ?? [])
+      .filter((call) => selected && !selected.includes(call.name))
+      .map(({ name }) => ({ name, reason: "not-selected" }));
+    samplePreview.value = undefined;
     const id = run;
     const server = url.value;
     const before = result.value!;
     sampling.value = true;
     sampleFailed.value = undefined;
+    const controller = new AbortController();
+    sampleController = controller;
     const module = await deps.local().catch(() => undefined);
     const headers = before.signedIn ? (await load())?.signedInHeaders(server) : undefined;
-    const outcome = module
-      ? await module.sampleMcp(server, headers ? { headers } : {}).catch(() => undefined)
-      : undefined;
     if (id !== run) return;
+    const options = { headers, signal: controller.signal };
+    const outcome =
+      module && headers
+        ? await (
+            approved?.length
+              ? module.sampleMcp(server, approved, options)
+              : module.previewMcp(server, options)
+          ).catch(() => undefined)
+        : undefined;
+    if (id !== run) return;
+    sampleController = undefined;
     sampling.value = false;
-    if (outcome?.state !== "done") {
+    if (!outcome || outcome.state === "failed") {
       sampleFailed.value = outcome
         ? { reason: outcome.reason, ...(outcome.status ? { status: outcome.status } : {}) }
         : { reason: "unknown" };
+      return;
+    }
+    if (outcome.state === "ready") {
+      samplePreview.value = outcome.calls.length ? outcome.calls : undefined;
+      refused.value = outcome.refused;
       return;
     }
     result.value = {
@@ -281,7 +313,11 @@ export function useMcpCheck(deps: McpCheckDeps, initialUrl: string) {
       ...(before.ci ? { ci: before.ci } : {}),
       ...(before.signedIn ? { signedIn: true } : {}),
     };
-    refused.value = outcome.refused;
+    refused.value = [...(refused.value ?? []), ...declined, ...outcome.refused];
+  }
+
+  function cancelSample() {
+    samplePreview.value = undefined;
   }
 
   /** Back from the authorization server through the browser's Back button, with the page restored as it was left. */
@@ -297,11 +333,13 @@ export function useMcpCheck(deps: McpCheckDeps, initialUrl: string) {
     signIn,
     refused,
     sampling,
+    samplePreview,
     sampleFailed,
     canSample,
     scan,
     paste,
     sample,
+    cancelSample,
     startSignIn,
     returned,
     pageShown,

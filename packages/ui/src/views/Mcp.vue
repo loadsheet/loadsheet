@@ -14,6 +14,7 @@ import {
   type McpCheckError,
   type McpProblem as McpProblemGroup,
   type McpRefusedCall,
+  type McpSamplePreview,
   type McpSignIn,
   anchorOf,
   andList,
@@ -53,13 +54,15 @@ const props = defineProps<{
   refused?: McpRefusedCall[];
   canSample?: boolean;
   sampling?: boolean;
+  samplePreview?: McpSamplePreview[];
   sampleFailed?: { reason: string; status?: number };
 }>();
 const emit = defineEmits<{
   check: [url: string];
   paste: [session: string];
   signIn: [];
-  sample: [];
+  sample: [selected?: string[]];
+  cancelSample: [];
 }>();
 
 // What happens in a client that has a problem, beside its name.
@@ -327,9 +330,11 @@ const ask = computed(() =>
               :refused="refused"
               :can-sample="canSample"
               :sampling="sampling"
+              :preview="samplePreview"
               :failed="sampleFailed"
               :signed-in="r.signedIn"
-              @sample="emit('sample')"
+              @sample="emit('sample', $event)"
+              @cancel="emit('cancelSample')"
             />
           </div>
         </div>

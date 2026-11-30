@@ -134,7 +134,7 @@ describe("the MCP check page's own advice", () => {
       ],
     });
     const text = section(html, "Sample calls");
-    expect(text).toContain("Call them again");
+    expect(text).toContain("Preview sample calls");
     expect(text).toMatch(/Called search_orders get_order unlisted_tool Not called/);
     expect(text).toContain("delete_order Not marked read-only, so never called");
     expect(text).toContain("nope Not in tools/list");
@@ -144,11 +144,11 @@ describe("the MCP check page's own advice", () => {
       await render({ result: { ...result, answers: [] }, canSample: true }),
       "Sample calls",
     );
-    expect(fresh).toContain("Call read-only tools");
+    expect(fresh).toContain("Preview sample calls");
     expect(fresh).not.toContain("Called");
     expect(
       section(await render({ result, sampling: true, canSample: true }), "Sample calls"),
-    ).toContain("Calling…");
+    ).toContain("Working…");
   });
 
   it("keeps an old answer without the new sections as it was", async () => {

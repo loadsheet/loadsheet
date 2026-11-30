@@ -60,3 +60,19 @@ test("several text items are read one by one", () => {
   );
   expect(advice).toEqual([]);
 });
+
+test("paging prose can carry a flag or total but not a continuation token", () => {
+  const advice = answerMismatchAdvice(
+    {
+      name: "list_products",
+      result: {
+        content: [{ type: "text", text: "Showing 2 of 9 products. See next cursor." }],
+        structuredContent: { total: 9, hasMore: true, nextCursor: "opaque-token" },
+      },
+    },
+    context,
+  );
+  expect(advice).toMatchObject([
+    { keys: ["nextCursor"], pointer: "/structuredContent/nextCursor" },
+  ]);
+});

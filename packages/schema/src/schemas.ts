@@ -24,6 +24,8 @@ import type {
   UsageSessionCell,
   UsageTokenCell,
   UsageSkillCell,
+  UsageActivityCell,
+  UsageAgent,
   UsageThreadCell,
   UsageTitle,
   UsageToolCell,
@@ -100,20 +102,27 @@ const windowOf = (text: string) =>
     v.description(text),
   );
 
-// A home directory written out in full: /home/<user>, /Users/<user>, /var/home/<user>, /root, or a
-// Windows drive, however its slashes are written (`//home/`, `/./home/`). The schema cannot know a
-// machine's home, so this catches the usual places; the writer replaces the real one with ~.
+// The writer replaces the machine's actual home with ~. At the schema boundary, paths may still
+// name locations outside home, but names, ids and project keys do not accept raw drive paths.
 const SEP = String.raw`(?:/(?:\.{1,2}(?=/))?)+`;
-const HOME = String.raw`(?:${SEP}(?:home|Users|var${SEP}home)${SEP}|${SEP}root(?:/|$)|[A-Za-z]:[\\/])`;
+const POSIX_HOME = String.raw`${SEP}(?:home|Users|var${SEP}home)${SEP}|${SEP}root(?:/|$)`;
+const DRIVE = String.raw`[A-Za-z]:[\\/]`;
+const HOME = `(?:${POSIX_HOME}|${DRIVE})`;
 const NOT_HOME = new RegExp(`^(?!${HOME})`);
+const WIN_SEP = String.raw`(?:[\\/](?:\.{1,2}(?=[\\/]))?)+`;
+const foldCase = (word: string) =>
+  word.replace(/[a-z]/gu, (letter) => `[${letter}${letter.toUpperCase()}]`);
+const WIN_HOME = `[A-Za-z]:${WIN_SEP}(?:${foldCase("users")}|${foldCase("documents and settings")})${WIN_SEP}`;
+const NOT_HOME_PATH = new RegExp(`^(?!(?:${POSIX_HOME}|${WIN_HOME}))`);
 const RULE_SLUG = "[a-z][a-z0-9-]*";
-const relativePath = (text: string) =>
+const relativePath = (text: string, guard: RegExp = NOT_HOME) =>
   v.pipe(
     v.string(),
     v.minLength(1),
-    v.regex(NOT_HOME, "must be relative to the home directory (~/...), not an absolute home path"),
+    v.regex(guard, "must be relative to the home directory (~/...), not an absolute home path"),
     v.description(text),
   );
+const inventoryPath = (text: string) => relativePath(text, NOT_HOME_PATH);
 const ruleId = (text: string) =>
   v.pipe(
     v.string(),
@@ -247,13 +256,13 @@ const ItemSchema = v.pipe(
     scope: describe(ScopeSchema, "Where it is installed."),
     pack: v.optional(name("Where it came from: a plugin name, `owner/repo`, or a fleetrc source.")),
     managedBy: describe(ManagedBySchema, "What installed it."),
-    path: relativePath(
+    path: inventoryPath(
       "Its file or folder, relative to the home directory (`~/...`) or to the project.",
     ),
     reaches: v.optional(
       v.pipe(
         v.array(
-          relativePath(
+          inventoryPath(
             "Its file or folder, relative to the home directory (`~/...`) or to the project.",
           ),
         ),
@@ -826,6 +835,42 @@ const UsagePullCellSchema = v.pipe(
   ),
 );
 
+const UsageActivityCellSchema = v.pipe(
+  v.looseObject({
+    harness: nonEmpty("The harness id."),
+    id: nonEmpty("The thread, as a thread cell's `id`."),
+    via: nonEmpty("The entrypoint, as a session cell's."),
+    agent: v.optional(
+      nonEmpty(
+        "A hash of the subagent's own id when a subagent made the requests; absent for the thread's main conversation.",
+      ),
+    ),
+    project: nonEmpty("The project, as a session cell's."),
+    model: nonEmpty("The model, as the harness names it."),
+    runs: v.pipe(
+      // At most the last second a JavaScript Date can hold, so every time is a valid one.
+      v.array(v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(8_640_000_000_000))),
+      v.check((runs) => runs.length % 3 === 0, "must hold whole runs of three numbers"),
+      v.description(
+        "Runs of requests at most 300 seconds apart, oldest first, flattened: the first request's time, the last request's time, both in seconds since the epoch, and the requests made.",
+      ),
+    ),
+  }),
+  v.description(
+    "One conversation's work in the last three days of a scan, as runs of model requests: what the Activity page draws.",
+  ),
+);
+
+const UsageAgentSchema = v.pipe(
+  v.looseObject({
+    harness: nonEmpty("The harness id."),
+    id: nonEmpty("The thread, as a thread cell's `id`."),
+    agent: nonEmpty("The subagent, as an activity cell's `agent`."),
+    type: nonEmpty("Its type, such as `Explore`."),
+  }),
+  v.description("A subagent's type, as its parent conversation named it."),
+);
+
 const UsageSchema = v.pipe(
   v.looseObject({
     sessions: describe(v.array(UsageSessionCellSchema), "Session counters."),
@@ -876,6 +921,18 @@ const UsageSchema = v.pipe(
       describe(
         v.array(UsagePullCellSchema),
         "Pull requests agents opened; absent when no app read reports them.",
+      ),
+    ),
+    activity: v.optional(
+      describe(
+        v.array(UsageActivityCellSchema),
+        "Each conversation's runs of requests in the scan's last three days; absent when no harness read times its requests. A Scan keeps only those days, and a Report the runs of its Scans.",
+      ),
+    ),
+    agents: v.optional(
+      describe(
+        v.array(UsageAgentSchema),
+        "The types of the subagents in `activity` whose parent named one.",
       ),
     ),
   }),
@@ -1123,7 +1180,7 @@ const LineSchema = v.pipe(
     ),
     machines: strings("Machines where it is installed or was seen; empty in pack mode."),
     path: v.optional(
-      relativePath(
+      inventoryPath(
         "Its file or folder, relative to the home directory or the project; absent when it is no longer installed on any machine read.",
       ),
     ),
@@ -1215,7 +1272,7 @@ const FixSchema = v.pipe(
       v.picklist(["remove", "hide-from-model", "shorten", "dedupe", "set"]),
       "What to do.",
     ),
-    path: relativePath(
+    path: inventoryPath(
       "The file or folder to change, relative to the home directory or the project.",
     ),
     run: v.optional(nonEmpty("The exact command, when one exists.")),
@@ -1422,6 +1479,8 @@ export type SchemasMatchTypes = [
   Assert<Same<v.InferOutput<typeof UsageThreadCellSchema>, UsageThreadCell>>,
   Assert<Same<v.InferOutput<typeof UsageTitleSchema>, UsageTitle>>,
   Assert<Same<v.InferOutput<typeof UsagePullCellSchema>, UsagePullCell>>,
+  Assert<Same<v.InferOutput<typeof UsageActivityCellSchema>, UsageActivityCell>>,
+  Assert<Same<v.InferOutput<typeof UsageAgentSchema>, UsageAgent>>,
   Assert<Same<v.InferOutput<typeof LineSchema>, Line>>,
   Assert<Same<v.InferOutput<typeof ResolvedConfigSchema>, ResolvedConfig>>,
   Assert<Same<v.InferOutput<typeof configSchema>, Config>>,

@@ -1,4 +1,5 @@
 import {
+  Activity,
   Fixes,
   Landing,
   MySkills,
@@ -27,6 +28,7 @@ export function routes(home?: RouteLocationRaw): RouteRecordRaw[] {
         { path: "", name: "report", component: Report },
         { path: "fixes", name: "fixes", component: Fixes },
         { path: "usage", name: "usage", component: Usage },
+        { path: "activity", name: "activity", component: Activity },
         { path: "skills", name: "my-skills", component: MySkills },
         // Links from older pages: Overview and Map are the Report, the List its table.
         { path: "overview", redirect: (to) => ({ name: "report", query: to.query }) },

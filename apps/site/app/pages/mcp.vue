@@ -33,11 +33,13 @@ const {
   signIn,
   refused,
   sampling,
+  samplePreview,
   sampleFailed,
   canSample,
   scan,
   paste,
   sample,
+  cancelSample,
   startSignIn,
   returned,
   pageShown,
@@ -120,10 +122,12 @@ function pasted(text: string) {
     :refused="refused"
     :can-sample="canSample"
     :sampling="sampling"
+    :sample-preview="samplePreview"
     :sample-failed="sampleFailed"
     @check="check"
     @paste="pasted"
     @sign-in="startSignIn"
     @sample="sample"
+    @cancel-sample="cancelSample"
   />
 </template>

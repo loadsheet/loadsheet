@@ -2,7 +2,7 @@
 import type { McpCheck } from "@loadsheet/ui";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import { useMcpCheck, type McpCheckDeps } from "../app/utils/mcpCheck.ts";
-import { checkSession, sampleArguments, sampleMcp } from "../app/utils/mcpLocal.ts";
+import { checkSession, previewMcp, sampleArguments, sampleMcp } from "../app/utils/mcpLocal.ts";
 import * as signInModule from "../app/utils/mcpSignIn.ts";
 import {
   answerMcpFixture,
@@ -119,12 +119,15 @@ describe("a pasted session", () => {
 describe("sample calls from the tab", () => {
   test("call search_orders on the served fixture and refuse cancel_order by name", async () => {
     const net = fixtureFetch();
-    const outcome = await sampleMcp(FIXTURE, { fetch: net.fetch });
+    const preview = await previewMcp(FIXTURE, { fetch: net.fetch });
+    if (preview.state !== "ready") throw new Error("expected preview");
+    expect(net.called).toEqual([]);
+    const outcome = await sampleMcp(FIXTURE, preview.calls, { fetch: net.fetch });
     if (outcome.state !== "done") throw new Error(`expected done, got ${outcome.state}`);
     expect(net.called).toEqual(["search_orders"]);
     expect(outcome.report.answers?.map((a) => a.tool)).toEqual(["search_orders"]);
     expect(outcome.report.answers?.[0]?.causes.length).toBeGreaterThan(0);
-    expect(outcome.refused).toEqual([{ name: "cancel_order", reason: "not-read-only" }]);
+    expect(preview.refused).toEqual([{ name: "cancel_order", reason: "not-read-only" }]);
   });
 
   test("refuse a read-only tool whose required arguments can't be made up", async () => {
@@ -176,6 +179,10 @@ describe("sample calls from the tab", () => {
       sampleArguments(tool({ type: "object", properties: { q }, required: ["q"] }));
     expect(huge({ type: "string", minLength: 4e8 })).toBeUndefined();
     expect(huge({ type: "array", items: { type: "integer" }, minItems: 1e9 })).toBeUndefined();
+    expect(
+      huge({ type: "array", items: { enum: ["a", "b"] }, minItems: 2, uniqueItems: true }),
+    ).toBeUndefined();
+    expect(huge({ type: "string", minLength: 2, maxLength: 1 })).toBeUndefined();
 
     const fixture = findMcpFixture("answers")!;
     const withPattern = {
@@ -194,9 +201,11 @@ describe("sample calls from the tab", () => {
       bodies.push(typeof init?.body === "string" ? init.body : "");
       return answerMcpFixture(withPattern, new Request(href(input), init));
     };
-    const outcome = await sampleMcp(FIXTURE, { fetch });
+    const preview = await previewMcp(FIXTURE, { fetch });
+    if (preview.state !== "ready") throw new Error("expected preview");
+    const outcome = await sampleMcp(FIXTURE, preview.calls, { fetch });
     if (outcome.state !== "done") throw new Error(`expected done, got ${outcome.state}`);
-    expect(outcome.refused).toEqual([
+    expect(preview.refused).toEqual([
       { name: "cancel_order", reason: "not-read-only" },
       { name: "find_sku", reason: "no-arguments" },
     ]);
@@ -211,7 +220,7 @@ describe("sample calls from the tab", () => {
       tools: [
         ...fixture.tools,
         { name: "cancel_order", annotations: { readOnlyHint: true } },
-        { name: "search_orders", annotations: { readOnlyHint: true } },
+        fixture.tools.find((tool) => tool.name === "search_orders")!,
       ],
     };
     const bodies: string[] = [];
@@ -219,19 +228,61 @@ describe("sample calls from the tab", () => {
       bodies.push(typeof init?.body === "string" ? init.body : "");
       return answerMcpFixture(twice, new Request(href(input), init));
     };
-    const outcome = await sampleMcp(FIXTURE, { fetch });
+    const preview = await previewMcp(FIXTURE, { fetch });
+    if (preview.state !== "ready") throw new Error("expected preview");
+    const outcome = await sampleMcp(FIXTURE, preview.calls, { fetch });
     if (outcome.state !== "done") throw new Error(`expected done, got ${outcome.state}`);
-    expect(outcome.refused).toEqual([{ name: "cancel_order", reason: "not-read-only" }]);
+    expect(preview.refused).toEqual([{ name: "cancel_order", reason: "not-read-only" }]);
     const calls = bodies.filter((body) => body.includes('"tools/call"'));
     expect(calls).toHaveLength(1);
     expect(calls[0]).toContain('"search_orders"');
   });
 
   test("say why when the tab can't reach the server", async () => {
-    const outcome = await sampleMcp(FIXTURE, {
+    const outcome = await previewMcp(FIXTURE, {
       fetch: async () => Promise.reject(new TypeError("Failed to fetch")),
     });
     expect(outcome).toEqual({ state: "failed", reason: "network" });
+  });
+
+  test("refuses an approved sample if its arguments don't match the calling session", async () => {
+    const fixture = findMcpFixture("answers")!;
+    const called: string[] = [];
+    const network =
+      (type: string): typeof globalThis.fetch =>
+      async (input, init) => {
+        const request = new Request(href(input), init);
+        if (request.method === "POST") {
+          const message = (await request.clone().json()) as { method: string };
+          if (message.method === "tools/call") called.push(type);
+        }
+        return answerMcpFixture(
+          {
+            ...fixture,
+            tools: [
+              {
+                name: "search_orders",
+                annotations: { readOnlyHint: true },
+                inputSchema: {
+                  type: "object",
+                  required: ["query"],
+                  properties: { query: { type } },
+                },
+              },
+            ],
+          },
+          request,
+        );
+      };
+    const preview = await previewMcp(FIXTURE, { fetch: network("string") });
+    if (preview.state !== "ready") throw new Error("expected preview");
+    expect(preview.calls).toEqual([{ name: "search_orders", arguments: { query: "" } }]);
+    const outcome = await sampleMcp(FIXTURE, preview.calls, { fetch: network("integer") });
+    expect(outcome).toMatchObject({
+      state: "done",
+      refused: [{ name: "search_orders", reason: "arguments-changed" }],
+    });
+    expect(called).toEqual([]);
   });
 
   test("offers no sampling after a check without sign-in, so a shared link calls no tool", async () => {
@@ -329,6 +380,9 @@ describe("the sign-in's token", () => {
     await vi.waitFor(() => expect(after.result.value?.signedIn).toBe(true));
     expect(after.canSample.value).toBe(true);
     await after.sample();
+    expect(mcp.called).toEqual([]);
+    expect(after.samplePreview.value?.map(({ name }) => name)).toEqual(["search_orders"]);
+    await after.sample(["search_orders"]);
     await settle();
 
     expect(mcp.called).toEqual(["search_orders"]);

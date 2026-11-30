@@ -450,3 +450,28 @@ test("fetchMcpSession fails like fetchMcpToolList when the list can't be read", 
     reason: "invalid-url",
   });
 });
+
+test("fetchMcpSession does not dispatch later calls after exhausting the response budget", async () => {
+  const called: string[] = [];
+  const fetch: typeof globalThis.fetch = async (_url, init) => {
+    const message = JSON.parse(typeof init?.body === "string" ? init.body : "{}");
+    if (message.method === "notifications/initialized") return new Response(null, { status: 202 });
+    const respond = (result: unknown) => Response.json({ jsonrpc: "2.0", id: message.id, result });
+    if (message.method === "initialize") return respond(initialize);
+    if (message.method === "tools/list") return respond({ tools: sampleTools });
+    called.push(message.params.name);
+    return respond({
+      content: [{ type: "text", text: message.params.name === "search" ? "x".repeat(4096) : "ok" }],
+    });
+  };
+  const { refused } = await fetchMcpSession("https://example.test/mcp", {
+    fetch,
+    maxBytes: 2048,
+    calls: [{ name: "search" }, { name: "fetch_page" }],
+  });
+  expect(called).toEqual(["search"]);
+  expect(refused).toEqual([
+    { name: "search", reason: "failed", error: "too-large" },
+    { name: "fetch_page", reason: "budget-exhausted" },
+  ]);
+});
