@@ -114,6 +114,8 @@ describe("parsing", () => {
     "/root/.codex/skills/x",
     "/root",
     "C:\\Users\\ada\\x",
+    "D:/./uSeRs\\ada/x",
+    "D:\\Documents and Settings\\ada\\x",
   ])("rejects the absolute home path %s in Item.path and Fix.path", (path) => {
     const scan = clone(example("scan.example.json")) as { items: { path: string }[] };
     scan.items[0]!.path = path;
@@ -129,11 +131,14 @@ describe("parsing", () => {
     ]);
   });
 
-  it("accepts a path outside any home, such as a project under /srv", () => {
-    const scan = clone(example("scan.example.json")) as { items: { path: string }[] };
-    scan.items[0]!.path = "/srv/app/.claude/skills/x";
-    expect(() => parseScan(scan)).not.toThrow();
-  });
+  it.each(["/srv/app/.claude/skills/x", "D:/Portable/user-data/User/mcp.json"])(
+    "accepts an external inventory path: %s",
+    (path) => {
+      const scan = clone(example("scan.example.json")) as { items: { path: string }[] };
+      scan.items[0]!.path = path;
+      expect(() => parseScan(scan)).not.toThrow();
+    },
+  );
 
   it("rejects an absolute home path in a name, an id and a pack", () => {
     const scan = clone(example("scan.example.json")) as Scan;
@@ -555,6 +560,24 @@ describe("examples/report.example.json is coherent", () => {
 
 describe("examples/report.pack.example.json reads no machine", () => {
   const report = parseReport(example("report.pack.example.json"));
+
+  it.each(["D:/Profiles/Synthetic/private-pack", "D:\\Profiles\\Synthetic\\private-pack"])(
+    "rejects an absolute drive path as the pack source: %s",
+    (source) => {
+      const pack = { ...report, source };
+      expect(issuesOf(() => parseReport(pack)).map((issue) => issue.path)).toEqual(["$.source"]);
+      expect(validators.get("report.v1.json")!(pack)).toBe(false);
+    },
+  );
+
+  it.each(["public-pack", "https://github.com/example/public-pack"])(
+    "accepts a public pack source: %s",
+    (source) => {
+      const pack = { ...report, source };
+      expect(shareableReport(parseReport(pack)).source).toBe(source);
+      expect(validators.get("report.v1.json")!(pack)).toBe(true);
+    },
+  );
 
   it("names no machine in machines, coverage, where or fixes", () => {
     expect(report.mode).toBe("pack");

@@ -109,6 +109,8 @@ describe("the inventory-only harnesses", () => {
       "claude-code",
       "codex",
       "grok",
+      "copilot",
+      "copilot-chat",
       "pi",
       "opencode",
       "cursor",

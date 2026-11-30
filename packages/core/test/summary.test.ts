@@ -266,6 +266,15 @@ describe("renderSummary", () => {
 describe("renderSummary for one harness", () => {
   const text = renderSummary(local(), { harness: "claude-code" });
 
+  it("links to Copilot Chat even when the Copilot CLI is absent", () => {
+    const report = local();
+    const chat = { ...report, sheet: [{ ...report.sheet[0]!, harness: "copilot-chat" }] };
+    expect(renderSummary(chat)).toContain("More detail    npx loadsheet copilot-chat\n");
+    expect(renderSummary(chat, { harness: "copilot-chat" })).toContain(
+      "npx loadsheet copilot-chat --all\n",
+    );
+  });
+
   it("opens on the harness it breaks down", () => {
     expect(rows(text).slice(0, 5)).toEqual([
       "loadsheet 1.2.3",

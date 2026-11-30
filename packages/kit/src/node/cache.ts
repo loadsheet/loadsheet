@@ -24,7 +24,7 @@ export interface CachedFile {
   readonly size: number;
   readonly mtimeMs: number;
   readonly ctimeMs: number;
-  /** Whether it ended in an unterminated line, which is read again every run. */
+  /** Whether it has an unterminated line or provisional facts to recompute. */
   readonly hasTail: boolean;
   /** Where reading stopped, after the last complete line. */
   readonly position: ReadPosition;
@@ -93,7 +93,7 @@ const storedDocument = (bytes: Buffer): unknown => {
   return JSON.parse(document.toString("utf8")) as unknown;
 };
 
-/** Changes when the harness's parser or its `skip` does, so a new format starts cold. */
+/** Changes with the transcript format, so a new format starts cold. */
 const formatFingerprint = (format: TranscriptFormat<unknown>) => {
   const skip = (format as { skip?: unknown }).skip;
   return sha256(
@@ -105,6 +105,7 @@ const formatFingerprint = (format: TranscriptFormat<unknown>) => {
       format.parent?.markers,
       format.parent?.path.toString(),
       format.parent?.collect.toString(),
+      ...(format.provisional ? [format.provisional.toString()] : []),
     ]),
   );
 };

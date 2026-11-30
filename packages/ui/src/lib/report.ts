@@ -79,6 +79,8 @@ const HARNESS: Record<string, string> = {
   cursor: "Cursor",
   gemini: "Gemini CLI",
   grok: "Grok",
+  copilot: "Copilot CLI",
+  "copilot-chat": "Copilot Chat",
   antigravity: "Antigravity",
   kiro: "Kiro",
   pi: "Pi",

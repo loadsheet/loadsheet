@@ -102,20 +102,27 @@ const windowOf = (text: string) =>
     v.description(text),
   );
 
-// A home directory written out in full: /home/<user>, /Users/<user>, /var/home/<user>, /root, or a
-// Windows drive, however its slashes are written (`//home/`, `/./home/`). The schema cannot know a
-// machine's home, so this catches the usual places; the writer replaces the real one with ~.
+// The writer replaces the machine's actual home with ~. At the schema boundary, paths may still
+// name locations outside home, but names, ids and project keys do not accept raw drive paths.
 const SEP = String.raw`(?:/(?:\.{1,2}(?=/))?)+`;
-const HOME = String.raw`(?:${SEP}(?:home|Users|var${SEP}home)${SEP}|${SEP}root(?:/|$)|[A-Za-z]:[\\/])`;
+const POSIX_HOME = String.raw`${SEP}(?:home|Users|var${SEP}home)${SEP}|${SEP}root(?:/|$)`;
+const DRIVE = String.raw`[A-Za-z]:[\\/]`;
+const HOME = `(?:${POSIX_HOME}|${DRIVE})`;
 const NOT_HOME = new RegExp(`^(?!${HOME})`);
+const WIN_SEP = String.raw`(?:[\\/](?:\.{1,2}(?=[\\/]))?)+`;
+const foldCase = (word: string) =>
+  word.replace(/[a-z]/gu, (letter) => `[${letter}${letter.toUpperCase()}]`);
+const WIN_HOME = `[A-Za-z]:${WIN_SEP}(?:${foldCase("users")}|${foldCase("documents and settings")})${WIN_SEP}`;
+const NOT_HOME_PATH = new RegExp(`^(?!(?:${POSIX_HOME}|${WIN_HOME}))`);
 const RULE_SLUG = "[a-z][a-z0-9-]*";
-const relativePath = (text: string) =>
+const relativePath = (text: string, guard: RegExp = NOT_HOME) =>
   v.pipe(
     v.string(),
     v.minLength(1),
-    v.regex(NOT_HOME, "must be relative to the home directory (~/...), not an absolute home path"),
+    v.regex(guard, "must be relative to the home directory (~/...), not an absolute home path"),
     v.description(text),
   );
+const inventoryPath = (text: string) => relativePath(text, NOT_HOME_PATH);
 const ruleId = (text: string) =>
   v.pipe(
     v.string(),
@@ -249,13 +256,13 @@ const ItemSchema = v.pipe(
     scope: describe(ScopeSchema, "Where it is installed."),
     pack: v.optional(name("Where it came from: a plugin name, `owner/repo`, or a fleetrc source.")),
     managedBy: describe(ManagedBySchema, "What installed it."),
-    path: relativePath(
+    path: inventoryPath(
       "Its file or folder, relative to the home directory (`~/...`) or to the project.",
     ),
     reaches: v.optional(
       v.pipe(
         v.array(
-          relativePath(
+          inventoryPath(
             "Its file or folder, relative to the home directory (`~/...`) or to the project.",
           ),
         ),
@@ -1173,7 +1180,7 @@ const LineSchema = v.pipe(
     ),
     machines: strings("Machines where it is installed or was seen; empty in pack mode."),
     path: v.optional(
-      relativePath(
+      inventoryPath(
         "Its file or folder, relative to the home directory or the project; absent when it is no longer installed on any machine read.",
       ),
     ),
@@ -1265,7 +1272,7 @@ const FixSchema = v.pipe(
       v.picklist(["remove", "hide-from-model", "shorten", "dedupe", "set"]),
       "What to do.",
     ),
-    path: relativePath(
+    path: inventoryPath(
       "The file or folder to change, relative to the home directory or the project.",
     ),
     run: v.optional(nonEmpty("The exact command, when one exists.")),
