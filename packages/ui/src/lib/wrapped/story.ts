@@ -1607,7 +1607,8 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
           pct = rate * 100;
         const blocks: Record<string, any> = {},
           text: any[] = [];
-        hs.forEach(({ h, rate }, i) => {
+        // one harness would only repeat the big number, so the rows show only when there are two to compare
+        (hs.length > 1 ? hs : []).forEach(({ h, rate }, i) => {
           const w = Math.max(0.15, (rate / top) * maxW),
             y = y0 + i * rh;
           blocks[ids[i]!] = {

@@ -33,9 +33,9 @@ export const COPY = {
     },
     tokens: {
       head: "tokens",
-      body: "About {novels} {novels|novel|novels} at 100k tokens each. {sessions} {sessions|session|sessions} from you, {subagents} from your agents.",
+      body: "About {novels} {novels|novel|novels} at 100k tokens each. You started {sessions} {sessions|session|sessions}, and your agents started {subagents} more on their own.",
       bodySmall:
-        "Less than a novel at 100k tokens. {sessions} {sessions|session|sessions} from you, {subagents} from your agents.",
+        "Less than a novel at 100k tokens. You started {sessions} {sessions|session|sessions}, and your agents started {subagents} more on their own.",
     },
     dollars: {
       head: "at public\nAPI prices",
