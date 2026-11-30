@@ -197,7 +197,7 @@ export function mountShareModal(root: HTMLElement, input: ShareInput, copy: any)
 .lss-toast{position:fixed;left:50%;bottom:32px;transform:translate(-50%,16px);opacity:0;background:var(--fg);color:var(--bg);font:600 15px/1.2 ${SANS};padding:14px 20px;border-radius:10px;pointer-events:none;transition:opacity .2s,transform .25s cubic-bezier(.2,.8,.2,1);z-index:2}
 .lss-toast.on{opacity:1;transform:translate(-50%,0)}
 @media (max-width:960px){.lss{padding:0;place-items:start stretch}.lss-in{padding:20px 16px;border-radius:0;min-height:100%}}
-@media (max-width:640px){.lss-cards{gap:6px}.lss-card{padding:4px;gap:6px;font-size:13px}.lss-thumb{border-radius:4px}.lss-acts .solid{flex:1;min-width:0}.lss-nets{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media (max-width:640px){.lss-cards{gap:6px}.lss-card{padding:4px;gap:6px;font-size:13px}.lss-thumb{border-radius:4px}.lss-acts .solid{flex:1;min-width:0}.lss-nets{grid-template-columns:repeat(auto-fit,minmax(88px,1fr))}.lss-nets button{padding:0 4px;gap:6px;font-size:14px}}
 @media (prefers-reduced-motion:reduce){.lss *{transition:none!important}}
 </style>
 <div class="lss-in">
@@ -687,9 +687,11 @@ export function mountShareModal(root: HTMLElement, input: ShareInput, copy: any)
     toastTimer = window.setTimeout(() => toastEl.classList.remove("on"), 3200);
   }
   const openTab = (url: string) => window.open(url, "_blank", "noopener");
-  // Copies the image, or downloads it when the clipboard refuses or stalls.
+  // Copies the image, or downloads it when the clipboard refuses or stalls. False when the dialog closed or
+  // a redraw replaced `pending` meanwhile: that image is stale, so nothing was handed off.
   async function copyStep() {
     const card = snapshot();
+    const current = () => !destroyed && card.blob === pending;
     const ok = await Promise.race([
       copyImage(card).then(
         () => true,
@@ -697,19 +699,22 @@ export function mountShareModal(root: HTMLElement, input: ShareInput, copy: any)
       ),
       new Promise<boolean>((r) => setTimeout(() => r(false), 1500)),
     ]);
-    // a redraw while copying replaced `pending`: this image is stale, so leave the steps to the current one
-    if (card.blob !== pending) return;
-    if (!ok) await download(card);
+    if (!current()) return false;
+    if (!ok) {
+      await card.blob;
+      if (!current()) return false;
+      await download(card);
+    }
     if (ok) state.copied = true; // a redraw resets it
     renderSteps();
     toast(ok ? T.copied : T.copyFailed);
+    return true;
   }
-  // Intents can't carry an image, so step 2 puts it on the clipboard. A post that skips step 2 copies first:
-  // a new tab steals focus and Chrome rejects clipboard writes from an unfocused page.
+  // Intents can't carry an image, so every post copies it again (the clipboard may hold something else by now),
+  // before opening: a new tab steals focus and Chrome rejects clipboard writes from an unfocused page.
   async function postTo(net: "x" | "bluesky" | "linkedin") {
     const url = intents()[net];
-    if (!state.copied) await copyStep();
-    openTab(url);
+    if (await copyStep()) openTab(url);
   }
 
   root.addEventListener("click", (e) => {
