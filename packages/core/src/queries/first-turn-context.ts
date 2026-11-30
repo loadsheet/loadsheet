@@ -4,7 +4,7 @@ import { defineQuery, periods, titled, type QueryRow } from "./query.ts";
 export const firstTurnContext = defineQuery({
   id: "first-turn-context",
   title: "First-turn context",
-  why: "How many input tokens a main session's first request carries before any work: what every new session pays for instructions, tools and listings.",
+  why: "How many input tokens a recorded session's first request carries before any work, including subagent sessions where the harness records them.",
   when: "After adding or trimming instructions, skills or MCP servers, with --split-at the day of the change.",
   related: ["skill-weight", "spend-share"],
   run: (tables, options) => {
@@ -31,7 +31,7 @@ export const firstTurnContext = defineQuery({
           mean: each.measured ? Math.round(each.tokens / each.measured) : null,
         }));
       return {
-        title: titled("Main sessions", name),
+        title: titled("Recorded sessions", name),
         columns: [
           { key: "harness", label: "harness" },
           { key: "sessions", label: "sessions", format: "count" as const },
@@ -45,7 +45,7 @@ export const firstTurnContext = defineQuery({
       sections,
       coverage: [
         {
-          join: "main sessions that reported their first request's tokens",
+          join: "recorded sessions that reported their first request's tokens",
           matched: measured,
           total: sessions,
           unit: "sessions",

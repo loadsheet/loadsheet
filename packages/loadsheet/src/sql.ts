@@ -30,7 +30,7 @@ export const runSql = async (tables: QueryTables, sql: string): Promise<SqlResul
   }
   const { DatabaseSync, constants } = sqlite;
   if (typeof DatabaseSync.prototype.setAuthorizer !== "function")
-    throw new SqlError("--sql needs a Node whose node:sqlite has setAuthorizer, such as Node 24");
+    throw new SqlError("node:sqlite with setAuthorizer is required (for example, Node 24.10+)");
   if (!withoutComments(sql).trim()) throw new SqlError("--sql takes one SELECT statement");
   const db = new DatabaseSync(":memory:");
   try {
@@ -47,7 +47,7 @@ export const runSql = async (tables: QueryTables, sql: string): Promise<SqlResul
         insert.run(...columns.map(([name]) => row[name] ?? null));
     }
     db.exec("COMMIT");
-    db.exec("PRAGMA query_only = ON");
+    db.exec("PRAGMA temp_store = MEMORY; PRAGMA query_only = ON");
     const allowed = new Set([
       constants.SQLITE_SELECT,
       constants.SQLITE_READ,

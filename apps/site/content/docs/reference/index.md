@@ -24,11 +24,11 @@ npx loadsheet mcp <url | file> [options]        # check an MCP server's tools
 
 `loadsheet usage query` with no id lists the named queries, each with why and when to run it. `loadsheet usage query <id>` runs one:
 
-| Query                | What it answers                                                                                         |
-| -------------------- | ------------------------------------------------------------------------------------------------------- |
-| `spend-share`        | Requests, tokens and list-price dollars by model, and by thread (main conversation or subagent).        |
-| `skill-weight`       | Each skill's loads times its installed body: how much context its loads took, in tokens.                |
-| `first-turn-context` | The mean input tokens of a main session's first request, by harness. A mean: the cache keeps no spread. |
+| Query                | What it answers                                                                                  |
+| -------------------- | ------------------------------------------------------------------------------------------------ |
+| `spend-share`        | Requests, tokens and list-price dollars by model, and by thread (main conversation or subagent). |
+| `skill-weight`       | Each skill's loads times its installed body: how much context its loads took, in tokens.         |
+| `first-turn-context` | Mean first-request input tokens by harness, including subagent sessions where recorded.          |
 
 Every answer ends with its coverage: how much of each join found its other side, such as the skill loads that matched an installed skill or the tokens of models with a list price. A row that matched nothing shows `–`, never 0.
 
@@ -42,9 +42,9 @@ Every answer ends with its coverage: how much of each join found its other side,
 | `--json`                  | Print the answer as JSON.                                                              |
 | `--no-cache`              | Read every transcript in full and write no cache.                                      |
 
-The tables come from loadsheet's scan cache and the skills installed now, and hold only what the cache holds: counters, days, model and harness names, projects and item names. They are `tokens` (requests and tokens by day, harness, entrypoint, project, thread and model, with `usd` at list prices), `conversations` (conversations started and compactions), `sessions` (main sessions and their first requests' tokens), `skill_calls` (skill invocations) and `items` (installed items and their sizes in characters). `loadsheet usage query --help` lists every column. Days are UTC: tokens count on the day of the request, sessions, skill calls and first turns on the day the session started. A project is as the transcript has it, a folder such as `~/work/site` or `owner/repo`, not resolved to its repository as `loadsheet usage` does. Stores that fill in gone sessions (see [usage](/docs/guide/reading)) add nothing to these tables.
+The tables come from loadsheet's scan cache and the skills installed now, and hold only what the cache holds: counters, days, model and harness names, projects and item names. They are `tokens` (requests and tokens by day, harness, entrypoint, project, thread and model, with `usd` at list prices), `conversations` (conversations started and compactions), `sessions` (recorded sessions and their first requests' tokens, including subagents where the harness counts them), `skill_calls` (skill invocations) and `items` (installed items and their sizes in characters). `loadsheet usage query --help` lists every column. Days are UTC: tokens count on the day of the request, sessions, skill calls and first turns on the day the session started. A project is as the transcript has it, a folder such as `~/work/site` or `owner/repo`, not resolved to its repository as `loadsheet usage` does. Stores that fill in gone sessions (see [usage](/docs/guide/reading)) add nothing to these tables.
 
-`--sql` runs in an in-memory SQLite database that holds only these tables and is never written to disk. It takes one statement, and SQLite's authorizer lets it only select, read and call functions: a write, `ATTACH`, `PRAGMA` or a second statement fails with exit 2. Its tables and columns may change in any release.
+`--sql` requires `node:sqlite` with `setAuthorizer` (for example, Node 24.10 or later). Named queries do not have this additional requirement. SQL runs in an in-memory SQLite database that holds only these tables, with temporary query data also kept in memory. It takes one statement, and SQLite's authorizer lets it only select, read and call functions: a write, `ATTACH`, `PRAGMA` or a second statement fails with exit 2. Its tables and columns may change in any release.
 
 ```sh
 npx loadsheet usage query spend-share --since 2026-11-09 --split-at 2026-11-20

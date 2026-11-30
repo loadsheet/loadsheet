@@ -37,6 +37,7 @@ Options:
   --split-at <YYYY-MM-DD>  Count the days before it and from it apart, such as the day of a change
   --harness <id>           Only this harness, repeatable
   --sql "<select>"         One read-only SELECT over the tables below, in an in-memory database.
+                           Requires node:sqlite with setAuthorizer (for example, Node 24.10+).
                            Experimental: tables and columns may change in any release
   --json                   Print the answer as JSON
   --no-cache               Read every transcript in full and write no cache
@@ -63,7 +64,8 @@ const daysFrom = (since: string, until: string) =>
 
 const dayFlag = (name: string, value: string | undefined) => {
   if (value === undefined) return undefined;
-  if (!DAY.test(value) || Number.isNaN(Date.parse(`${value}T00:00:00Z`)))
+  const date = new Date(`${value}T00:00:00Z`);
+  if (!DAY.test(value) || Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value)
     fail(`--${name} takes a day as YYYY-MM-DD, got ${value}`);
   return value;
 };
@@ -136,11 +138,12 @@ export async function run(argv: string[]): Promise<void> {
   for (const harness of values.harness ?? [])
     if (!harnesses.some((each) => each.id === harness)) fail(`Unknown harness ${harness}`);
 
-  const until = dayFlag("until", values.until) ?? today();
+  const currentDay = today();
+  const until = dayFlag("until", values.until) ?? currentDay;
   const since = dayFlag("since", values.since) ?? daysBefore(until, DEFAULT_DAYS - 1);
   const splitAt = dayFlag("split-at", values["split-at"]);
   if (since > until) fail(`--since ${since} is after --until ${until}`);
-  const days = Math.max(1, daysFrom(since, today()));
+  const days = Math.max(1, daysFrom(since, currentDay));
 
   let parts: TallyPart[] = [];
   const progress = scanProgress();
@@ -150,7 +153,6 @@ export async function run(argv: string[]): Promise<void> {
       harnesses,
       drivers: sessionDrivers,
       days,
-      usageDays: days,
       tool: `loadsheet@${pkg.version}`,
       onProgress: progress.update,
       worker: new URL(
@@ -202,7 +204,7 @@ export async function run(argv: string[]): Promise<void> {
           run: () => answer,
         },
         answer,
-        { tool: `loadsheet ${pkg.version}`, range: `${since} to ${until}` },
+        { tool: `loadsheet ${pkg.version}`, range: `${since} to ${until}`, layout: "full" },
         style,
       ),
     );

@@ -1,5 +1,13 @@
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,6 +22,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 // CLI, so `pnpm build` comes first.
 const cli = fileURLToPath(new URL("../dist/cli.mjs", import.meta.url));
 const stub = fileURLToPath(new URL("fixtures/web/", import.meta.url));
+const sqlite = await import("node:sqlite").catch(() => undefined);
+const hasSqlAuthorizer = typeof sqlite?.DatabaseSync.prototype.setAuthorizer === "function";
 
 const C = {
   home: "CANARY-LS-home-path",
@@ -408,7 +418,97 @@ describe("no canary leaves the machine", () => {
     ]);
   });
 
-  it("usage query --sql, every row of every table", () => {
+  it("usage query preserves cache entries outside its date range", () => {
+    const path = join(home, ".claude", "projects", home.replaceAll("/", "-"), "older.jsonl");
+    const timestamp = new Date(Date.now() - 61 * 86_400_000);
+    write(
+      path,
+      jsonl([
+        {
+          type: "user",
+          entrypoint: "cli",
+          sessionId: "older",
+          timestamp: timestamp.toISOString(),
+          cwd: home,
+          message: { role: "user", content: [{ type: "text", text: "hello" }] },
+        },
+      ]),
+    );
+    utimesSync(path, timestamp, timestamp);
+    const cacheFile = join(cache, "loadsheet", "claude-code.json");
+    try {
+      expect(run("usage").status).toBe(0);
+      const warm = readFileSync(cacheFile, "utf8");
+      expect(Object.keys(JSON.parse(warm).doc.files)).toHaveLength(2);
+      expect(run("usage", "query", "spend-share", ...since).status).toBe(0);
+      expect(readFileSync(cacheFile, "utf8")).toBe(warm);
+    } finally {
+      rmSync(path);
+    }
+  });
+
+  it.each(["since", "until", "split-at"])("usage query rejects a nonexistent --%s day", (flag) => {
+    const result = run("usage", "query", "spend-share", `--${flag}`, "2026-02-31");
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain(`--${flag} takes a day as YYYY-MM-DD`);
+  });
+
+  it("usage query labels Codex main and subagent first turns as recorded sessions", () => {
+    const timestamp = new Date().toISOString();
+    const path = join(home, ".codex", "sessions", "2026", "11", "20", "rollout-subagent.jsonl");
+    write(
+      path,
+      jsonl([
+        {
+          type: "session_meta",
+          timestamp,
+          payload: {
+            id: "subagent",
+            timestamp,
+            cwd: home,
+            originator: "codex_cli_rs",
+            thread_source: "subagent",
+          },
+        },
+        {
+          type: "event_msg",
+          timestamp,
+          payload: { type: "token_count", info: { last_token_usage: { input_tokens: 9100 } } },
+        },
+      ]),
+    );
+    try {
+      const result = run(
+        "usage",
+        "query",
+        "first-turn-context",
+        "--harness",
+        "codex",
+        ...since,
+        "--json",
+      );
+      expect(result.status).toBe(0);
+      const answer = JSON.parse(result.stdout);
+      expect(answer.sections[0]).toMatchObject({
+        title: "Recorded sessions",
+        rows: [expect.objectContaining({ sessions: 2, measured: 2, mean: 5000 })],
+      });
+      expect(answer.coverage[0].join).toContain("recorded sessions");
+    } finally {
+      rmSync(path);
+    }
+  });
+
+  it.skipIf(hasSqlAuthorizer)("usage query --sql explains the missing runtime capability", () => {
+    const result = run("usage", "query", ...since, "--sql", "select 1");
+    expect(result.status).toBe(2);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toMatch(
+      /--sql: .*needs node:sqlite|--sql: node:sqlite with setAuthorizer is required/u,
+    );
+  });
+
+  it.runIf(hasSqlAuthorizer)("usage query --sql, every row of every table", () => {
     for (const table of ["tokens", "conversations", "sessions", "skill_calls", "items"]) {
       const result = run("usage", "query", ...since, "--sql", `select * from ${table}`, "--json");
       expect(result.status).toBe(0);
@@ -427,21 +527,42 @@ describe("no canary leaves the machine", () => {
       "select model, sum(requests) from tokens group by model",
     );
     expect(text.status).toBe(0);
+    expect(text.stdout).toContain("model\tsum(requests)");
     expect(text.stdout).toContain("claude-opus");
     expect(leaks(text.stdout + text.stderr)).toEqual([]);
   });
 
-  it.each([
-    "drop table tokens",
-    "select 1; drop table tokens",
-    "insert into items (id) values ('x')",
-    "attach database 'x.db' as x",
-    "pragma table_info(tokens)",
-    "select * from pragma_table_info('tokens')",
-  ])("usage query --sql refuses %s", (sql) => {
+  it.runIf(hasSqlAuthorizer)(
+    "usage query --sql preserves a single column's heading and full values",
+    () => {
+      const label = "full project name";
+      const prefix = "a-long-shared-project-name-prefix";
+      const result = run(
+        "usage",
+        "query",
+        ...since,
+        "--sql",
+        `select '${prefix}-one' as "${label}" union all select '${prefix}-two'`,
+      );
+      expect(result.status).toBe(0);
+      expect(result.stdout).toContain(`\n${label}\n${prefix}-one\n${prefix}-two\n`);
+    },
+  );
+
+  it
+    .runIf(hasSqlAuthorizer)
+    .each([
+      "drop table tokens",
+      "select 1; drop table tokens",
+      "insert into items (id) values ('x')",
+      "attach database 'x.db' as x",
+      "pragma table_info(tokens)",
+      "select * from pragma_table_info('tokens')",
+    ])("usage query --sql refuses %s", (sql) => {
     const result = run("usage", "query", ...since, "--sql", sql);
     expect(result.status).toBe(2);
     expect(result.stdout).toBe("");
+    expect(result.stderr).toMatch(/not authorized|prohibited|takes one SELECT statement/u);
     expect(readdirSync(home)).not.toContain("x.db");
   });
 

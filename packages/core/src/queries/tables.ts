@@ -57,7 +57,7 @@ export interface ConversationRow {
   manualCompactions: number;
 }
 
-/** Main sessions started, by day, harness and entrypoint, with their first requests' input tokens. */
+/** Recorded sessions (including subagents where counted), by day, harness and entrypoint. */
 export interface SessionRow {
   day: Day;
   harness: string;

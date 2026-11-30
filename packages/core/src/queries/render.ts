@@ -47,6 +47,7 @@ export interface QueryHeader {
   tool: string;
   /** The days the tables span, `2026-11-09 to 2026-11-30`. */
   range: string;
+  layout?: "full";
 }
 
 /** The text `loadsheet usage query <id>` prints. */
@@ -58,6 +59,15 @@ export const renderQuery = (
 ): string => {
   const out = [header.tool, "", `${query.title}, ${header.range}, on this machine.`];
   for (const section of answer.sections) {
+    if (header.layout === "full") {
+      out.push("", style("bold", section.title));
+      out.push(style("dim", section.columns.map(({ label }) => visible(label)).join("\t")));
+      for (const row of section.rows) {
+        out.push(section.columns.map(({ key }) => visible(String(row[key] ?? "–"))).join("\t"));
+      }
+      if (!section.rows.length) out.push("  (none)");
+      continue;
+    }
     const [name, ...numbers] = section.columns;
     let head = section.title;
     let styled = style("bold", head);
