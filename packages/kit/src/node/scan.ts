@@ -14,6 +14,7 @@ import {
   buildScan,
   relabelTally,
   sumTallies,
+  threadHash,
   type Files,
   type Harness,
   type HarnessScan,
@@ -252,6 +253,7 @@ const usageOnly = (tally: Tally): Tally => ({
 interface TranscriptPlan {
   readonly harness: string;
   readonly format: TranscriptFormat<unknown>;
+  readonly drivenByThread: ReadonlyMap<string, string>;
   readonly cache: HarnessCache | undefined;
   readonly kept: Map<string, CachedFile>;
   readonly keptParents: Map<string, ParentContext>;
@@ -365,6 +367,7 @@ const planTranscripts = async (
   return {
     harness,
     format,
+    drivenByThread: new Map([...(driven ?? [])].map(([id, via]) => [threadHash(id), via])),
     cache,
     kept,
     keptParents,
@@ -392,6 +395,17 @@ const drivenVia = (
   if (!driven?.size) return undefined;
   const slash = id.indexOf("/");
   return driven.get(id) ?? (slash > 0 ? driven.get(id.slice(0, slash)) : undefined);
+};
+
+/** Attribute undriven transcripts' subagent lanes to the driver of their Activity parent. */
+const inheritActivityVia = (tally: Tally, drivenByThread: ReadonlyMap<string, string>): Tally => {
+  const usage = tally.usage;
+  if (!drivenByThread.size || !usage?.activity) return tally;
+  const activity = usage.activity.map((cell) => {
+    const via = cell.agent === undefined ? undefined : drivenByThread.get(cell.id);
+    return via === undefined ? cell : { ...cell, via };
+  });
+  return { ...tally, usage: { ...usage, activity } };
 };
 
 /**
@@ -448,7 +462,9 @@ const readPlans = async (
       // The cache keeps the transcript's own via; a driver's is the Scan's alone.
       const counted = [committed, result.tail].map((tally) => {
         const part = old ? usageOnly(tally) : tally;
-        return via === undefined ? part : relabelTally(part, via);
+        return via === undefined
+          ? inheritActivityVia(part, plan.drivenByThread)
+          : relabelTally(part, via);
       });
       plan.tallies.push(...counted);
       if (key !== undefined) {
@@ -605,9 +621,19 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
       const plan = plans.get(harness.id);
       const tallies = plan ? plan.tallies : [];
       if (plan?.cache && plan.fromCache.length)
-        tallies.push(plan.cache.sum(plan.fromCache, window, usage.window));
+        tallies.push(
+          inheritActivityVia(
+            plan.cache.sum(plan.fromCache, window, usage.window),
+            plan.drivenByThread,
+          ),
+        );
       if (plan?.cache && plan.fromCacheOld.length)
-        tallies.push(plan.cache.sum(plan.fromCacheOld, false, usage.window));
+        tallies.push(
+          inheritActivityVia(
+            plan.cache.sum(plan.fromCacheOld, false, usage.window),
+            plan.drivenByThread,
+          ),
+        );
       if (plan?.cache) {
         // Summed once per via and age, then relabeled.
         const groups = new Map<string, { via: string; old: boolean; files: CachedFile[] }>();
