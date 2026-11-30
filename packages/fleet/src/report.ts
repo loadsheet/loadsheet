@@ -1,4 +1,4 @@
-import type { TargetReport } from "./linker.ts";
+import type { TargetReport } from "./io/index.ts";
 import { tildify } from "./paths.ts";
 import type { SourceResult } from "./sources.ts";
 

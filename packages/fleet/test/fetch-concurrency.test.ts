@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
-import { cloneKey } from "../src/gitcache.ts";
+import { cloneKey } from "../src/io/gitcache.ts";
 import { cli, isWindows, machine, names, pathWith, remote, skillMd, skills } from "./fixture.ts";
 
 /**

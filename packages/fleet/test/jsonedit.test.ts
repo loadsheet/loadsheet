@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { editJsonText } from "../src/jsonedit.ts";
+import { editJsonText } from "../src/io/jsonedit.ts";
 
 /** Applies `change` to the parsed text and returns the edited text, which must parse to the result. */
 function edit(text: string, change: (raw: Record<string, unknown>) => void) {

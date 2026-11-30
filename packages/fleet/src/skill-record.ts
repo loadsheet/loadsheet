@@ -1,4 +1,4 @@
-import { isRecord } from "./fs.ts";
+import { isRecord } from "./io/index.ts";
 
 export interface SkillRecord {
   source: string;

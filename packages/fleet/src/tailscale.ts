@@ -1,7 +1,5 @@
 import { join } from "node:path";
-import { exec } from "./exec.ts";
-import { isRecord } from "./fs.ts";
-import { notInstalled, program } from "./program.ts";
+import { exec, isRecord, notInstalled, program } from "./io/index.ts";
 import { LEGACY_CAPABILITY, legacyWarning } from "./legacy.ts";
 
 /** The capability a tailnet policy's `nodeAttrs` grants to hand machines the manifest's location. */

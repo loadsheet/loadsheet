@@ -22,7 +22,7 @@ import { pathToFileURL } from "node:url";
 import { crc32 } from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import { fleet, formatFleet } from "../src/fleet.ts";
-import { editJsonText } from "../src/jsonedit.ts";
+import { editJsonText } from "../src/io/jsonedit.ts";
 import { editManifest, isRemoteGit, loadManifest, teamGitProblem } from "../src/manifest.ts";
 import {
   clone,

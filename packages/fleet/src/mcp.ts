@@ -4,7 +4,7 @@
 //
 // Secrets are never distributed: a value that may hold one is written as `${VAR}`, and each agent
 // gets the reference in its own syntax, so it reads the variable from its environment.
-import { dict, isRecord, jsonErrorAt } from "./fs.ts";
+import { dict, isRecord, jsonErrorAt } from "./io/index.ts";
 
 /** Agents fleetrc writes MCP servers for. */
 export const MCP_AGENTS = [

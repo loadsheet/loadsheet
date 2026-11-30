@@ -11,38 +11,45 @@ import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { setImmediate as yieldToWatchdog } from "node:timers/promises";
 import { agentTargets, formerTargets } from "./agents.ts";
-import { UserError } from "./errors.ts";
-import { checkForks, unresolvedFiles } from "./edits.ts";
-import { exec, stopAll } from "./exec.ts";
-import { syncEntries } from "./entrysync.ts";
-import { adoptFileCopyEdits, itemId, itemName, itemPath, linkFiles, parseItemId } from "./files.ts";
-import { ITEM_KINDS } from "./kinds.ts";
 import {
   changedFiles,
+  type DesiredLink,
   dict,
+  errorText,
+  exec,
+  globFilter,
+  GlobWorkLimitError,
   hashDir,
   inside,
   isRecord,
   isRunning,
   jsonTempWriter,
   linkOnPath,
+  linkTargetDir,
+  LOCK_MAX_AGE_MS,
+  LockHeldError,
+  lockText,
   lstat,
+  MANIFEST_FILE,
   moveDir,
+  nameKey,
   readJsonOrNothing,
+  readLock,
+  readTargetManifest,
   resolvedHashes,
   sameTree,
-  tempOwner,
-  writeJson,
-} from "./fs.ts";
-import { globFilter, GlobWorkLimitError, splitHookPattern } from "./glob.ts";
-import {
-  type DesiredLink,
-  errorText,
-  linkTargetDir,
-  MANIFEST_FILE,
-  readTargetManifest,
+  splitHookPattern,
+  stopAll,
+  takeLock,
   type TargetReport,
-} from "./linker.ts";
+  tempOwner,
+  UserError,
+  writeJson,
+} from "./io/index.ts";
+import { checkForks, unresolvedFiles } from "./edits.ts";
+import { syncEntries } from "./entrysync.ts";
+import { adoptFileCopyEdits, itemId, itemName, itemPath, linkFiles, parseItemId } from "./files.ts";
+import { ITEM_KINDS } from "./kinds.ts";
 import {
   checkedOutPath,
   DEFAULT_MANIFEST,
@@ -58,9 +65,7 @@ import {
   tailnetManifestSpec,
   writeConfig,
 } from "./manifest.ts";
-import { nameKey } from "./names.ts";
 import { paths, tildify } from "./paths.ts";
-import { LOCK_MAX_AGE_MS, LockHeldError, lockText, readLock, takeLock } from "./lock.ts";
 import type { HookRun, Report } from "./report.ts";
 import { CLAUDE_PLUGIN_NAME } from "./hookdefs.ts";
 import {

@@ -35,7 +35,7 @@ import {
   writeJson,
 } from "./fs.ts";
 import { nameKey, segmentProblem } from "./names.ts";
-import { tildify } from "./paths.ts";
+import { tildify } from "../paths.ts";
 
 export const MANIFEST_FILE = ".fleetrc-manifest.json";
 

@@ -13,9 +13,27 @@ import { basename, dirname, isAbsolute, join, parse, relative } from "node:path"
 import { listSkills } from "skills";
 import { agentTargets, aliasOf, codexLegacyDir } from "./agents.ts";
 import { confine, personalSkillsDir, personalSource } from "./edits.ts";
-import { UserError } from "./errors.ts";
-import { dict, hashDir, inside, isRecord, lstat, moveDir, readJsonFile, sha256 } from "./fs.ts";
-import { type DesiredLink, linkTarget, readTargetManifest, removeLink } from "./linker.ts";
+import {
+  type DesiredLink,
+  dict,
+  fetchClone,
+  git,
+  GitError,
+  gitUrl,
+  hashDir,
+  inside,
+  isRecord,
+  linkTarget,
+  lstat,
+  moveDir,
+  nameKey,
+  readJsonFile,
+  readTargetManifest,
+  removeLink,
+  segmentProblem,
+  sha256,
+  UserError,
+} from "./io/index.ts";
 import {
   defaultSourceId,
   editManifest,
@@ -29,12 +47,9 @@ import {
   remoteManifest,
   writeConfig,
 } from "./manifest.ts";
-import { nameKey, segmentProblem } from "./names.ts";
 import { paths, tildify } from "./paths.ts";
 import type { Report } from "./report.ts";
 import { CLAUDE_PLUGIN_NAME } from "./hookdefs.ts";
-import { git, GitError } from "./exec.ts";
-import { fetchClone, gitUrl } from "./gitcache.ts";
 import { cloneAt, confirmCloneSkills, type SourceResult } from "./sources.ts";
 import { sync } from "./sync.ts";
 

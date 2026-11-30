@@ -16,8 +16,8 @@ import {
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
-import { processStartedAt } from "../src/process.ts";
-import { LockHeldError, takeLock } from "../src/lock.ts";
+import { processStartedAt } from "../src/io/process.ts";
+import { LockHeldError, takeLock } from "../src/io/lock.ts";
 import {
   cli,
   clone,

@@ -17,7 +17,7 @@ import {
 import { dirname, join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vite-plus/test";
-import { listedPath } from "../src/linker.ts";
+import { listedPath } from "../src/io/linker.ts";
 import type { SkillList } from "../src/list.ts";
 import {
   clone,

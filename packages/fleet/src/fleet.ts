@@ -4,10 +4,17 @@ import { isIP } from "node:net";
 import { homedir, hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { exec, type ExecResult } from "./exec.ts";
-import { dict, isRecord, readJsonOrNothing, writeJson } from "./fs.ts";
+import {
+  dict,
+  exec,
+  type ExecResult,
+  isRecord,
+  notInstalled,
+  program,
+  readJsonOrNothing,
+  writeJson,
+} from "./io/index.ts";
 import { paths } from "./paths.ts";
-import { notInstalled, program } from "./program.ts";
 import { tailscaleStatus } from "./tailscale.ts";
 import type { Report } from "./report.ts";
 import { LEGACY_FLEET, reportVersion } from "./legacy.ts";

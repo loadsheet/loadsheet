@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { create } from "tar";
 import { expect, it, onTestFinished } from "vite-plus/test";
-import { fetchNpm } from "../src/npm.ts";
+import { fetchNpm } from "../src/io/npm.ts";
 
 function registry(root: string, base: string, value: string, rejectedStatus?: number) {
   const tarball = join(root, "package.tgz");

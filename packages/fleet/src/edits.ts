@@ -23,16 +23,21 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, posix, relative, sep } from "node:path";
-import { UserError } from "./errors.ts";
-import { git, GitError } from "./exec.ts";
 import {
   changedFiles,
   changedModes,
   copyDir,
   copyExecuteBits,
   executables,
+  fetchClone,
+  findName,
+  git,
+  GitError,
+  gitUrl,
+  globBase,
   hashDir,
   inside,
+  isCommitRef,
   isErrno,
   isMergeScratch,
   isRecord,
@@ -42,11 +47,11 @@ import {
   moveDir,
   readMergeRecoveryPointer,
   registerMergeWorkspace,
+  repoKey,
   sha256,
-} from "./fs.ts";
+  UserError,
+} from "./io/index.ts";
 import { itemName, itemPath, parseItemId } from "./files.ts";
-import { fetchClone, gitUrl, isCommitRef, repoKey } from "./gitcache.ts";
-import { globBase } from "./glob.ts";
 import {
   checkedOutPath,
   defaultSourceId,
@@ -60,7 +65,6 @@ import {
   teamGitProblem,
   type Source,
 } from "./manifest.ts";
-import { findName } from "./names.ts";
 import { paths, tildify } from "./paths.ts";
 import { pendingGitBase, storePaths } from "./sources.ts";
 import type { ItemKind } from "./kinds.ts";

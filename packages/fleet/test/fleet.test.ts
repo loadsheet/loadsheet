@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vite-plus/test";
-import * as execution from "../src/exec.ts";
+import * as execution from "../src/io/exec.ts";
 import {
   fleet,
   formatFleet,

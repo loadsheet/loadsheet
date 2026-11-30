@@ -3,10 +3,10 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { describe, expect, it } from "vite-plus/test";
-import { globBase, matchesGlob } from "../src/glob.ts";
+import { globBase, matchesGlob } from "../src/io/glob.ts";
 import { parseManifest } from "../src/manifest.ts";
 import { select } from "../src/sources.ts";
-import { readTgz, tarFileSizes } from "../src/tar.ts";
+import { readTgz, tarFileSizes } from "../src/io/tar.ts";
 import {
   http,
   type Http,

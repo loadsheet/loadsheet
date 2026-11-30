@@ -1,7 +1,14 @@
 import { chmodSync, copyFileSync, mkdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { dict, type Hashes, isRecord, JsonFileError, readJson, writeJson } from "./fs.ts";
-import type { EntryRecord } from "./entries.ts";
+import {
+  dict,
+  type EntryRecord,
+  type Hashes,
+  isRecord,
+  JsonFileError,
+  readJson,
+  writeJson,
+} from "./io/index.ts";
 import { FILE_KINDS, type FileKind, ITEM_KINDS, type ItemKind } from "./kinds.ts";
 import { isVendoredKind, type Source } from "./manifest.ts";
 import { paths, tildify } from "./paths.ts";

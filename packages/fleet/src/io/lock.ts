@@ -4,7 +4,7 @@ import { linkSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } 
 import { basename, dirname, join } from "node:path";
 import { UserError } from "./errors.ts";
 import { isErrno, isRecord, sha256 } from "./fs.ts";
-import { paths, tildify } from "./paths.ts";
+import { paths, tildify } from "../paths.ts";
 import {
   sameBoot as bootsMatch,
   processAge,

@@ -27,7 +27,7 @@ import {
   withHook,
   withoutHooks,
 } from "../src/agenthooks.ts";
-import { create, LockHeldError, lockText, takeLock } from "../src/lock.ts";
+import { create, LockHeldError, lockText, takeLock } from "../src/io/lock.ts";
 import {
   cli,
   isWindows,

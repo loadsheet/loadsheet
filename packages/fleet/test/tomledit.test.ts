@@ -1,6 +1,6 @@
 import { parse } from "smol-toml";
 import { describe, expect, it } from "vite-plus/test";
-import { readTomlTable, setTomlTable } from "../src/tomledit.ts";
+import { readTomlTable, setTomlTable } from "../src/io/tomledit.ts";
 
 // Shaped like ~/.codex/config.toml: comments, other tables, an array of tables, a multi-line array.
 const codex = `# Codex config

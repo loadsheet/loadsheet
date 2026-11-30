@@ -3,10 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, it, vi } from "vite-plus/test";
-import { exec } from "../src/exec.ts";
+import { exec } from "../src/io/exec.ts";
 import { fleet, notInFleet, resolveFleet, type FleetAction } from "../src/fleet.ts";
 
-vi.mock("../src/exec.ts", () => ({ exec: vi.fn() }));
+vi.mock("../src/io/exec.ts", () => ({ exec: vi.fn() }));
 
 /** The script a remote command carries in base64. */
 const script = (command = "") =>

@@ -23,7 +23,7 @@ import {
   parseConfigText,
   readConfigFile,
   valueAt,
-} from "../src/configfile.ts";
+} from "../src/io/configfile.ts";
 
 const isWindows = process.platform === "win32";
 const dirs: string[] = [];

@@ -9,10 +9,16 @@
 import { existsSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { readText, replaceIfUnchanged } from "./configfile.ts";
-import { isRecord, JsonFileError, lstat, readJson } from "./fs.ts";
+import {
+  editJsonText,
+  isRecord,
+  JsonFileError,
+  lstat,
+  readJson,
+  readText,
+  replaceIfUnchanged,
+} from "./io/index.ts";
 import { HOOK_AGENTS, type HookAgent } from "./hook.ts";
-import { editJsonText } from "./jsonedit.ts";
 import { eitherName, LEGACY_DISABLED } from "./legacy.ts";
 import { claudeHome, tildify } from "./paths.ts";
 import { installedCli, launcherPath, linkedNode, stableNode } from "./selfinstall.ts";

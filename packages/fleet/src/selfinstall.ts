@@ -18,8 +18,7 @@ import {
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { hashDir, isErrno, lstat, sameTree, sha256 } from "./fs.ts";
-import { removeLink } from "./linker.ts";
+import { hashDir, isErrno, lstat, removeLink, sameTree, sha256 } from "./io/index.ts";
 import { paths, tildify, xdgDir } from "./paths.ts";
 
 /** The launcher the timer and `fleet` run: an absolute node path and fleetrc's own copy. */

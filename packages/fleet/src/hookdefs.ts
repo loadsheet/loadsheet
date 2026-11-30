@@ -8,8 +8,7 @@
 //   - Gemini CLI: matcher groups under `hooks` in ~/.gemini/settings.json, and Cursor: scripts under
 //     `hooks` in ~/.cursor/hooks.json, each marked as fleetrc's (entrysync.ts).
 // No hook is trusted on the user's behalf: Codex asks for each new or changed one in /hooks.
-import { dict, isRecord, jsonErrorAt } from "./fs.ts";
-import { segmentProblem } from "./names.ts";
+import { dict, isRecord, jsonErrorAt, segmentProblem } from "./io/index.ts";
 
 /** Agents whose hooks fleetrc syncs. */
 export const HOOK_DEF_AGENTS = ["claude-code", "codex", "grok", "gemini-cli", "cursor"] as const;

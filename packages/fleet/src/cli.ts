@@ -23,8 +23,19 @@ import {
   type ManifestTarget,
   mergeSkill,
 } from "./edits.ts";
-import { UserError } from "./errors.ts";
-import { GitError } from "./exec.ts";
+import {
+  errorText,
+  findName,
+  GitError,
+  gitUrl,
+  isRecord,
+  JsonFileError,
+  LockHeldError,
+  nameKey,
+  readJsonOrNothing,
+  UserError,
+  writeJson,
+} from "./io/index.ts";
 import {
   commandLine,
   fleet,
@@ -41,11 +52,8 @@ import {
   tagProblem,
   unpublished,
 } from "./fleet.ts";
-import { isRecord, JsonFileError, readJsonOrNothing, writeJson } from "./fs.ts";
 import { HOOK_AGENTS, type HookAgent, runHook } from "./hook.ts";
 import { applyPlan, applySkillBackups, cloneBeforeAdopt, formatPlan, planInit } from "./init.ts";
-import { gitUrl } from "./gitcache.ts";
-import { errorText } from "./linker.ts";
 import { skillList } from "./list.ts";
 import {
   canonicalManifestSpec,
@@ -64,7 +72,6 @@ import {
   updateConfig,
   webPage,
 } from "./manifest.ts";
-import { findName, nameKey } from "./names.ts";
 import { migrationNeeded } from "./legacy.ts";
 import { paths, stateDir, tildify } from "./paths.ts";
 import { formatReport, type Report } from "./report.ts";
@@ -81,7 +88,6 @@ import {
 } from "./selfinstall.ts";
 import { staleSessions } from "./sessions.ts";
 import { loadState } from "./state.ts";
-import { LockHeldError } from "./lock.ts";
 import { manifestSpec, sync, type SyncOptions, withSyncLock } from "./sync.ts";
 import { cliName } from "./name.ts";
 import {

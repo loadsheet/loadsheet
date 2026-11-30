@@ -9,8 +9,7 @@ import {
   uninstallOsSchedule,
 } from "@vite-hub/schedule/os";
 import { parseCronExpression } from "cron-schedule";
-import { exec } from "./exec.ts";
-import { isRecord, readJsonOrNothing, writeJson } from "./fs.ts";
+import { exec, isRecord, readJsonOrNothing, writeJson } from "./io/index.ts";
 import { paths, stateDir, tildify, xdgDir } from "./paths.ts";
 import { findOnPath, launcherPath, timerEnv } from "./selfinstall.ts";
 

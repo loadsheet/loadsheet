@@ -3,7 +3,7 @@
 // reads state.json alone, with no manifest and no network, so entry.ts runs it without the rest of
 // the CLI. The shape is a contract: a later version only adds fields, and bumps `version` for any
 // other change.
-import { isRecord, readJsonOrNothing } from "./fs.ts";
+import { isRecord, readJsonOrNothing } from "./io/index.ts";
 import { paths } from "./paths.ts";
 import { skillRecord } from "./skill-record.ts";
 

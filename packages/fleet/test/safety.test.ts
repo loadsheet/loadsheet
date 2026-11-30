@@ -16,9 +16,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vite-plus/test";
-import { jsonTemp } from "../src/fs.ts";
-import { whereabouts } from "../src/process.ts";
-import { LockHeldError, takeLock } from "../src/lock.ts";
+import { jsonTemp } from "../src/io/fs.ts";
+import { whereabouts } from "../src/io/process.ts";
+import { LockHeldError, takeLock } from "../src/io/lock.ts";
 import { sweepJsonTemps } from "../src/sync.ts";
 import {
   cli,

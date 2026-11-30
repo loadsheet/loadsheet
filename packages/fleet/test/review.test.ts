@@ -19,10 +19,10 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vite-plus/test";
-import { changedFiles, hashDir } from "../src/fs.ts";
+import { changedFiles, hashDir } from "../src/io/fs.ts";
 import { isRemoteGit, rewriteUrl, teamUrlProblem } from "../src/manifest.ts";
 import { loadState, saveState, type State } from "../src/state.ts";
-import { type LockHolder, LockHeldError, takeLock } from "../src/lock.ts";
+import { type LockHolder, LockHeldError, takeLock } from "../src/io/lock.ts";
 import {
   clone,
   http,

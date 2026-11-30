@@ -20,7 +20,7 @@ import {
 } from "node:fs";
 import { hostname } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
-import { paths } from "./paths.ts";
+import { paths } from "../paths.ts";
 
 export type Hashes = Record<string, string>;
 

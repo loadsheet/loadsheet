@@ -18,8 +18,21 @@ import { join, relative, resolve, sep } from "node:path";
 import { getSupportedAgents } from "skills";
 import { codexLegacyDir, sharedSkillsDir } from "./agents.ts";
 import { AGENT_NAMES, installedHooks, installHooks } from "./agenthooks.ts";
-import { UserError } from "./errors.ts";
-import { isRecord, lstat, readJsonOrNothing, writeJson } from "./fs.ts";
+import {
+  isRecord,
+  linkTarget,
+  lockText,
+  lstat,
+  makeLink,
+  MANIFEST_FILE,
+  readJsonOrNothing,
+  readLock,
+  readRecordsFrom,
+  removeLink,
+  takeLock,
+  UserError,
+  writeJson,
+} from "./io/index.ts";
 import {
   LEGACY_LAUNCHERS,
   LEGACY_NAME,
@@ -29,8 +42,6 @@ import {
   legacyStateDir,
   MIGRATION_MARKER,
 } from "./legacy.ts";
-import { lockText, readLock, takeLock } from "./lock.ts";
-import { linkTarget, makeLink, MANIFEST_FILE, readRecordsFrom, removeLink } from "./linker.ts";
 import { updateConfig } from "./manifest.ts";
 import { claudeHome, configDir, paths, readPlacesFrom, stateDir, tildify } from "./paths.ts";
 import { commandOnPath, selfInstall } from "./selfinstall.ts";

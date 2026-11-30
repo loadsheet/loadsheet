@@ -16,7 +16,7 @@ import { basename, dirname, join, relative, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
 import { describe, expect, it } from "vite-plus/test";
-import { jsonTemp } from "../src/fs.ts";
+import { jsonTemp } from "../src/io/fs.ts";
 import {
   cli,
   clone,
@@ -809,7 +809,7 @@ describe("fleet over ssh", () => {
 
 describe("hooks and commands", () => {
   it("H1. a command that times out returns on time even when it left a child holding its output", async () => {
-    const { exec } = await import("../src/exec.ts");
+    const { exec } = await import("../src/io/exec.ts");
     const started = Date.now();
     // A shell command whose child starts a grandchild that inherits its output, then both wait 6s.
     const child = `require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 6000)'], { stdio: 'inherit' }); setTimeout(() => {}, 6000)`;
@@ -822,7 +822,7 @@ describe("hooks and commands", () => {
   });
 
   it("H2. a hook that prints without end is not buffered whole in memory", async () => {
-    const { exec } = await import("../src/exec.ts");
+    const { exec } = await import("../src/io/exec.ts");
     // 64 MB is enough to show exec keeps everything; the real risk is a hook printing gigabytes.
     const print = `const block = Buffer.alloc(1 << 20, 120); for (let i = 0; i < 64; i++) process.stdout.write(block)`;
     const run = await exec(`"${process.execPath}" -e "${print}"`, [], {

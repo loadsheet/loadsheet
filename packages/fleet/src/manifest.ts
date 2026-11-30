@@ -12,23 +12,30 @@ import { hostname, networkInterfaces, tmpdir } from "node:os";
 import { basename, dirname, join, normalize, sep } from "node:path";
 import { distance } from "fastest-levenshtein";
 import { getSupportedAgents } from "skills";
-import { git } from "./exec.ts";
-import { isTag, tagProblem } from "./fleet.ts";
-import { fetchClone, gitUrl, hasCachedClone, NO_GIT_REDIRECTS, splitRepoPath } from "./gitcache.ts";
 import {
   dict,
+  editJsonText,
+  fetchClone,
+  git,
+  gitUrl,
+  hasCachedClone,
   inside,
   isRecord,
+  MAX_GLOB_LENGTH,
+  nameKey,
+  NO_GIT_REDIRECTS,
   readJson,
   readJsonFile,
   readJsonOrNothing,
+  registryUrl,
   sha256,
+  sourceIdProblem,
+  splitHookPattern,
+  splitRepoPath,
+  urlOrigin,
   writeJson,
-} from "./fs.ts";
-import { MAX_GLOB_LENGTH, splitHookPattern } from "./glob.ts";
-import { editJsonText } from "./jsonedit.ts";
-import { nameKey, sourceIdProblem } from "./names.ts";
-import { registryUrl, urlOrigin } from "./npm.ts";
+} from "./io/index.ts";
+import { isTag, tagProblem } from "./fleet.ts";
 import { expandPath, paths, tildify } from "./paths.ts";
 import { tailscaleManifest } from "./tailscale.ts";
 import { cronProblem, timeZoneProblem } from "./timer.ts";

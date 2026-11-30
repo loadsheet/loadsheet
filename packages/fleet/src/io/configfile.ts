@@ -31,7 +31,7 @@ import {
 } from "jsonc-parser/lib/esm/main.js";
 import { sameValue } from "./entries.ts";
 import { dict, isErrno, isRecord, lstat } from "./fs.ts";
-import { tildify } from "./paths.ts";
+import { tildify } from "../paths.ts";
 
 export type ConfigFormat = "json" | "jsonc";
 

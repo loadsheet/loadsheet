@@ -17,33 +17,57 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, posix, relative, sep } from "node:path";
 import { installSkills, isDiagnostic, resolveSource, type SkillSource } from "skills";
-import { git, GitError, gitOut } from "./exec.ts";
 import {
+  assertSegment,
+  type CachedClone,
   changedFiles,
   changedModes,
+  cloneKey,
+  collisions,
   copyExecuteBits,
   copyResolved,
-  type Hashes,
   countCopies,
   dict,
   executables,
+  type FetchBudget,
+  fetchClone,
+  fetchNpm,
+  git,
+  GIT_FOLDER,
+  GitError,
+  gitOut,
+  gitUrl,
+  globBase,
+  globFilter,
+  guardedFetch,
   hashDir,
+  type Hashes,
   inside,
+  isCommitRef,
   isRecord,
   listFiles,
+  nameKey,
+  parseNpmSpec,
   readJsonOrNothing,
   recoverReplaced,
+  type Refusal,
+  refusals,
   removeUnchanged,
   renameFolder,
   replaceDir,
   replaceUnchanged,
   sameTree,
+  segmentProblem,
   sha256,
   SKILL_LIMITS,
   skillBudget,
   SkillTooLargeError,
+  tarFileSizes,
+  withCappedFetch,
+  withGitTree,
   writeJson,
-} from "./fs.ts";
+  zipEntries,
+} from "./io/index.ts";
 import {
   dropEmptyKind,
   type FileEntry,
@@ -57,18 +81,6 @@ import {
   targetPath,
   treeLister,
 } from "./files.ts";
-import {
-  type CachedClone,
-  cloneKey,
-  collisions,
-  fetchClone,
-  gitUrl,
-  isCommitRef,
-  type Refusal,
-  refusals,
-  withGitTree,
-} from "./gitcache.ts";
-import { globBase, globFilter } from "./glob.ts";
 import { isFileKind, ITEM_KINDS, type ItemKind } from "./kinds.ts";
 import {
   type CloneSource,
@@ -79,10 +91,7 @@ import {
   teamUrlProblem,
   type VendoredSource,
 } from "./manifest.ts";
-import { assertSegment, GIT_FOLDER, nameKey, segmentProblem } from "./names.ts";
-import { type FetchBudget, fetchNpm, guardedFetch, parseNpmSpec, withCappedFetch } from "./npm.ts";
 import { tildify } from "./paths.ts";
-import { tarFileSizes, zipEntries } from "./tar.ts";
 import type { FileItems, PendingUpdate, SourceState, State } from "./state.ts";
 
 export interface SkillEntry {

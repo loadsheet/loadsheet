@@ -1,9 +1,14 @@
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { exec } from "./exec.ts";
-import { isRecord, readJsonOrNothing, sha256, writeJson } from "./fs.ts";
-import { create } from "./lock.ts";
-import { nameKey } from "./names.ts";
+import {
+  create,
+  exec,
+  isRecord,
+  nameKey,
+  readJsonOrNothing,
+  sha256,
+  writeJson,
+} from "./io/index.ts";
 import { claudeHome, paths } from "./paths.ts";
 import type { State } from "./state.ts";
 

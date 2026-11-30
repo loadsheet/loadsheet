@@ -17,23 +17,28 @@ import { mkdtempSync, realpathSync, rmdirSync, rmSync, statSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { dirname, join, posix } from "node:path";
 import {
-  editConfigFile,
-  type KeyEdit,
-  lockFile,
-  readConfigFile,
-  readText,
-  replaceIfUnchanged,
-  valueAt,
-} from "./configfile.ts";
-import {
   decideEntry,
+  dict,
+  editConfigFile,
   type EntryDecision,
   type EntryRecord,
+  git,
+  GitError,
   hashValue,
+  isRecord,
+  type KeyEdit,
+  listFiles,
+  lockFile,
+  lstat,
+  readConfigFile,
+  readText,
+  readTomlTable,
+  replaceIfUnchanged,
   sameValue,
-} from "./entries.ts";
-import { UserError } from "./errors.ts";
-import { git, GitError } from "./exec.ts";
+  setTomlTable,
+  UserError,
+  valueAt,
+} from "./io/index.ts";
 import {
   type FileEntry,
   findFileItems,
@@ -42,7 +47,6 @@ import {
   pathsLister,
   treeLister,
 } from "./files.ts";
-import { dict, isRecord, listFiles, lstat } from "./fs.ts";
 import {
   CLAUDE_PLUGIN_NAME,
   claudePluginFiles,
@@ -68,7 +72,6 @@ import {
 } from "./mcp.ts";
 import { claudeHome, paths, tildify } from "./paths.ts";
 import { loadState, type OwnedEntry, type State } from "./state.ts";
-import { readTomlTable, setTomlTable } from "./tomledit.ts";
 
 export interface EntriesReport {
   /** Entries fleetrc owns after this sync. */

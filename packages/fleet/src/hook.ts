@@ -15,7 +15,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { isRecord, lstat, readJsonOrNothing } from "./fs.ts";
+import { isRecord, lstat, readJsonOrNothing } from "./io/index.ts";
+import type { lockText, readLock, takeLock } from "./io/index.ts";
 import { migrationNeeded } from "./legacy.ts";
 import { adoptInstalledPlaces, claudeHome, paths, stateDir } from "./paths.ts";
 
@@ -52,7 +53,10 @@ function attemptedRecently(): boolean {
  * its holder, a claim whose holder is gone is broken by one breaker at a time, and it is let go
  * only while it is still this hook's. Returns the release, or undefined when another hook holds it.
  */
-function claim(file: string, lock: typeof import("./lock.ts")): (() => void) | undefined {
+function claim(
+  file: string,
+  lock: { lockText: typeof lockText; readLock: typeof readLock; takeLock: typeof takeLock },
+): (() => void) | undefined {
   const { lockText, readLock, takeLock } = lock;
   const mine = lockText("hook");
   try {
@@ -132,9 +136,10 @@ function markRan(agent: HookAgent) {
  */
 async function syncIfStale(why: string) {
   if (attemptedRecently()) return;
-  const [lock, self] = await Promise.all([import("./lock.ts"), import("./selfinstall.ts")]);
+  const { lockText, readLock, syncRunning, takeLock } = await import("./io/index.ts");
+  const self = await import("./selfinstall.ts");
   mkdirSync(stateDir(), { recursive: true });
-  const release = claim(`${paths.hookAttempt()}.claim`, lock);
+  const release = claim(`${paths.hookAttempt()}.claim`, { lockText, readLock, takeLock });
   if (!release) return;
   try {
     // For tests: hold the claim a while, so hooks that started together meet it.
@@ -146,7 +151,7 @@ async function syncIfStale(why: string) {
     writeFileSync(stamp, String(Date.now()));
     renameSync(stamp, paths.hookAttempt());
     // A running sync brings the skills up to date itself.
-    if (!lock.syncRunning()) startSync(why, self);
+    if (!syncRunning()) startSync(why, self);
   } finally {
     release();
   }
@@ -191,7 +196,7 @@ export async function runHook(agent: HookAgent, promptOnly = false) {
         : undefined;
     if (agent === "claude-code" && name === "UserPromptSubmit") {
       const { promptHook } = await import("./sessions.ts");
-      const { readTargetManifest, samePath } = await import("./linker.ts");
+      const { readTargetManifest, samePath } = await import("./io/index.ts");
       const dir = join(claudeHome(), "skills");
       const { links } = readTargetManifest(dir);
       const state = readJsonOrNothing(paths.state());

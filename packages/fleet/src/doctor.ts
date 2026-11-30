@@ -10,11 +10,20 @@ import {
 } from "./agenthooks.ts";
 import { agentTargets, aliasOf, codexLegacyDir } from "./agents.ts";
 import { conflictLines } from "./edits.ts";
-import { exec, git } from "./exec.ts";
-import { isErrno, isRecord, lstat, readJsonOrNothing, sha256 } from "./fs.ts";
+import {
+  exec,
+  git,
+  gitUrl,
+  isErrno,
+  isRecord,
+  linkTarget,
+  lstat,
+  NO_GIT_REDIRECTS,
+  readJsonOrNothing,
+  samePath,
+  sha256,
+} from "./io/index.ts";
 import { CLAUDE_PLUGIN_NAME } from "./hookdefs.ts";
-import { gitUrl, NO_GIT_REDIRECTS } from "./gitcache.ts";
-import { linkTarget, samePath } from "./linker.ts";
 import {
   loadManifest,
   readConfig,
