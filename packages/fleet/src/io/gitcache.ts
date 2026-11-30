@@ -369,7 +369,12 @@ async function fetchCommit(
     url,
     `+${ref ?? "HEAD"}:${refs}/incoming`,
   ];
-  const fetched = await runGit(args, { cwd: repo, allowFail: true, timeoutMs: 600_000 });
+  const fetched = await runGit(args, {
+    cwd: repo,
+    allowFail: true,
+    timeoutMs: 600_000,
+    keepTerminal: true,
+  });
   if (fetched.code === 0) {
     const parsed = await runGit(["rev-parse", "--verify", "FETCH_HEAD^{commit}"], { cwd: repo });
     const commit = parsed.stdout.trim();
@@ -396,7 +401,7 @@ async function fetchCommit(
       `+refs/heads/*:${refs}/heads/*`,
       `+refs/tags/*:${refs}/tags/*`,
     ],
-    { cwd: repo, timeoutMs: 600_000 },
+    { cwd: repo, timeoutMs: 600_000, keepTerminal: true },
   );
   const found = await runGit(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], {
     cwd: repo,

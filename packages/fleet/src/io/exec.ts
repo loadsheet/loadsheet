@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
 
 const execScope = new AsyncLocalStorage<{ signal: AbortSignal; pending: Set<Promise<void>> }>();
@@ -118,6 +118,7 @@ function killGroup(pid: number, signal: NodeJS.Signals) {
 
 /** Every command running now, so a sync stopped for taking too long stops them too. */
 const running = new Set<ChildProcess>();
+const foreground = new Set<ChildProcess>();
 
 /** Kills every command `exec` started that is still running, and what they started. */
 export function stopAll() {
@@ -127,6 +128,7 @@ export function stopAll() {
 function killTree(child: ChildProcess) {
   if (child.pid === undefined) return;
   if (groups.has(child.pid)) killGroup(child.pid, "SIGKILL");
+  else if (foreground.has(child)) killForegroundTree(child.pid);
   else if (process.platform === "win32") {
     spawn("taskkill", ["/pid", String(child.pid), "/t", "/f"], {
       windowsHide: true,
@@ -134,6 +136,42 @@ function killTree(child: ChildProcess) {
     }).on("error", () => {});
     child.kill("SIGKILL");
   } else child.kill("SIGKILL");
+}
+
+/** Freeze the foreground Git tree before killing it, without signaling the caller's group. */
+function killForegroundTree(root: number) {
+  const signal = (pid: number, name: NodeJS.Signals) => {
+    try {
+      process.kill(pid, name);
+    } catch {}
+  };
+  const stopped = new Set([root]);
+  signal(root, "SIGSTOP");
+  try {
+    for (let previous = 0; previous < stopped.size;) {
+      previous = stopped.size;
+      const { stdout } = spawnSync("/bin/ps", ["-A", "-o", "pid=", "-o", "ppid="], {
+        encoding: "utf8",
+      });
+      const children = new Map<number, number[]>();
+      for (const line of (stdout ?? "").trim().split("\n")) {
+        const [pid, parent] = line.trim().split(/\s+/).map(Number);
+        if (!pid || parent === undefined) continue;
+        const siblings = children.get(parent);
+        if (siblings) siblings.push(pid);
+        else children.set(parent, [pid]);
+      }
+      for (const parent of stopped) {
+        for (const pid of children.get(parent) ?? []) {
+          if (stopped.has(pid)) continue;
+          signal(pid, "SIGSTOP");
+          stopped.add(pid);
+        }
+      }
+    }
+  } finally {
+    for (const pid of [...stopped].reverse()) signal(pid, "SIGKILL");
+  }
 }
 
 /**
@@ -159,6 +197,7 @@ export function exec(command: string, args: readonly string[], options: ExecOpti
     };
     const child = spawn(command, args, spawnOptions);
     running.add(child);
+    if (options.keepTerminal && process.platform !== "win32") foreground.add(child);
     const max = options.maxOutput ?? DEFAULT_MAX_OUTPUT;
     const stdout = new Tail(max);
     const stderr = new Tail(max, options.stderrHead);
@@ -174,6 +213,7 @@ export function exec(command: string, args: readonly string[], options: ExecOpti
       if (done) return;
       done = true;
       running.delete(child);
+      foreground.delete(child);
       clearTimeout(timer);
       signal?.removeEventListener("abort", abort);
       if (child.pid !== undefined && groups.delete(child.pid) && groups.size === 0)
@@ -289,6 +329,7 @@ export async function git(
     indexFile?: string;
     noFetch?: boolean;
     signal?: AbortSignal;
+    keepTerminal?: boolean;
   } = {},
 ): Promise<ExecResult> {
   const env: NodeJS.ProcessEnv = { ...process.env, ...GIT_ENV };
@@ -315,7 +356,10 @@ export async function git(
     timeoutMs: options.timeoutMs ?? 120_000,
     signal: options.signal,
     keepTerminal:
-      options.signal === undefined && execSignal() !== undefined && hasControllingTerminal(),
+      options.keepTerminal === true &&
+      options.signal === undefined &&
+      execSignal() !== undefined &&
+      hasControllingTerminal(),
     env,
     // File lists are parsed whole; a cut one would be wrong, not just short.
     maxOutput: Number.POSITIVE_INFINITY,

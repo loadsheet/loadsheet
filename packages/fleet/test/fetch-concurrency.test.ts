@@ -68,6 +68,20 @@ function mostAtOnce(events: string[]) {
   return most;
 }
 
+function runInTerminal(cwd: string, env: NodeJS.ProcessEnv, ...args: string[]) {
+  return spawnSync(
+    "script",
+    [
+      "-q",
+      "-e",
+      "-c",
+      `${args.map((arg) => `'${arg.replaceAll("'", "'\\''")}'`).join(" ")} </dev/null >stdout 2>stderr`,
+      "/dev/null",
+    ],
+    { cwd, env, timeout: 10_000 },
+  );
+}
+
 describe.skipIf(isWindows)("fetching git sources", () => {
   it("fetches git sources a few at a time instead of one after another", async () => {
     const m = machine();
@@ -152,16 +166,14 @@ describe.skipIf(isWindows)("fetching git sources", () => {
       });
       expect(unattended.status).toBe(1);
       expect(slow.fetches()).toEqual(["start"]);
-      const interactive = spawnSync(
-        "script",
-        [
-          "-q",
-          "-e",
-          "-c",
-          `sh ${args.map((arg) => `'${arg.replaceAll("'", "'\\''")}'`).join(" ")}`,
-          "/dev/null",
-        ],
-        { cwd: m.root, env, timeout: 10_000 },
+      const interactive = runInTerminal(
+        m.root,
+        env,
+        process.execPath,
+        cli,
+        "sync",
+        "--manifest",
+        manifest,
       );
       expect(interactive.status, readFileSync(join(m.root, "stderr"), "utf8")).toBe(0);
       expect(slow.fetches()).toEqual(["start", "start", "start", "end"]);
@@ -194,6 +206,53 @@ describe.skipIf(isWindows)("fetching git sources", () => {
     const recovered = await m.run("sync", "--manifest", spec);
     expect(recovered.code, recovered.stderr).toBe(0);
   });
+
+  it.skipIf(process.platform !== "linux")(
+    "stops a foreground Git helper before unlocking the manifest cache",
+    async () => {
+      const m = machine();
+      const team = remote(m, "team", {
+        ".fleetrc/manifest.json": JSON.stringify({ agents: ["claude-code"], sources: [] }),
+      });
+      const spec = `${team.url}//.fleetrc/manifest.json`;
+      const seeded = await m.run("sync", "--manifest", spec);
+      expect(seeded.code, seeded.stderr).toBe(0);
+      const repo = join(m.stateDir, "cache", "manifests", `${cloneKey(team.url)}.git`);
+      const pidFile = join(m.root, "helper.pid");
+      const slow = slowFetches(m.root, m.env, 0, {
+        before: `(: </dev/tty) || exit 1
+touch shallow.lock
+sh -c 'echo "$$" > "$1"; exec sleep 20' sh "${pidFile}" &
+wait`,
+      });
+      const stopped = runInTerminal(
+        m.root,
+        { ...m.env, PATH: slow.PATH, FLEETRC_SYNC_TIMEOUT_MS: "2000" },
+        process.execPath,
+        cli,
+        "sync",
+        "--manifest",
+        spec,
+      );
+      const pid = Number(readFileSync(pidFile, "utf8"));
+      const status = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" });
+      try {
+        expect(stopped.status).toBe(1);
+        expect(readFileSync(join(m.root, "stderr"), "utf8")).toContain(
+          "while loading the manifest",
+        );
+        expect(existsSync(join(m.stateDir, "sync.lock"))).toBe(false);
+        expect(existsSync(join(repo, "shallow.lock"))).toBe(false);
+        expect(status.stdout.trim()).toMatch(/^(?:Z.*)?$/);
+      } finally {
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {}
+      }
+      const recovered = await m.run("sync", "--manifest", spec);
+      expect(recovered.code, recovered.stderr).toBe(0);
+    },
+  );
 
   it.each([true, false])("honors maintenance.auto=%s after successful prefetches", async (auto) => {
     const m = machine();
