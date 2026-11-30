@@ -31,7 +31,6 @@ import {
   takeLock,
   UserError,
   writeJson,
-  claudeHome,
   tildify,
 } from "./io/index.ts";
 import {
@@ -44,7 +43,7 @@ import {
   MIGRATION_MARKER,
 } from "./legacy.ts";
 import { updateConfig } from "./manifest.ts";
-import { configDir, paths, places, readPlacesFrom, stateDir } from "./paths.ts";
+import { claudeHome, configDir, paths, places, readPlacesFrom, stateDir } from "./paths.ts";
 import { commandOnPath, selfInstall } from "./selfinstall.ts";
 import {
   installedSchedule,

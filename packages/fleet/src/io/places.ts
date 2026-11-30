@@ -51,10 +51,9 @@ const windowsInstalledState = new Map<string, string>();
  * Per-machine state: explicit XDG state, existing Windows state or the installed copy, then the
  * platform default. The Windows installed choice stays fixed for the invocation.
  */
-function standardState(program: string): string {
+function standardState(program: string, installed?: string): string {
   const xdg = xdgDir("XDG_STATE_HOME");
   if (xdg) return join(xdg, program);
-  const installed = installedStateDir();
   const appData = process.platform === "win32" && process.env.LOCALAPPDATA;
   if (appData) {
     const local = join(appData, program);
@@ -70,11 +69,11 @@ function standardState(program: string): string {
   return installed ?? join(homedir(), ".local", "state", program);
 }
 
-/** The folders `program` uses on this machine now, read from the environment on each call. */
-export function standardPlaces(program: string): Places {
+/** Resolve a program's folders from the environment, with an opt-in fallback to its installed state. */
+export function standardPlaces(program: string, installedState?: string): Places {
   return Object.freeze({
     program,
-    state: standardState(program),
+    state: standardState(program, installedState),
     config: standardConfig(program),
   });
 }

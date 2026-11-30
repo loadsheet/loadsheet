@@ -83,7 +83,7 @@ export {
   MAX_GLOB_LENGTH,
   splitHookPattern,
 } from "./glob.ts";
-export { claudeHome, expandPath, tildify, xdgDir } from "./home.ts";
+export { expandPath, tildify, xdgDir } from "./home.ts";
 export { editJsonText } from "./jsonedit.ts";
 export {
   type DesiredLink,
@@ -115,13 +115,13 @@ export {
   sourceIdProblem,
 } from "./names.ts";
 export {
+  createCappedFetch,
   type FetchBudget,
   fetchNpm,
   guardedFetch,
   parseNpmSpec,
   registryUrl,
   urlOrigin,
-  withCappedFetch,
 } from "./npm.ts";
 export { envName, installedStateDir, placePaths, type Places, standardPlaces } from "./places.ts";
 export { notInstalled, program } from "./program.ts";

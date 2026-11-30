@@ -7,6 +7,9 @@ import {
   readJsonOrNothing,
   standardPlaces,
 } from "./io/index.ts";
+import { AGENT_KINDS } from "./kinds.ts";
+
+export const claudeHome = AGENT_KINDS["claude-code"]!.home;
 
 /** The name fleetrc's folders, records, git refs and environment variables carry. */
 const PROGRAM = "fleetrc";
@@ -23,7 +26,7 @@ export function readPlacesFrom(from: Places) {
 }
 
 /** fleetrc's places on this machine now, which the io functions are given. */
-export const places = (): Places => override ?? standardPlaces(PROGRAM);
+export const places = (): Places => override ?? standardPlaces(PROGRAM, installedStateDir());
 
 /** Where `config.json` lives: XDG config, else %APPDATA% on Windows, else ~/.config. */
 export const configDir = (): string => places().config;

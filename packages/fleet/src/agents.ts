@@ -1,8 +1,9 @@
 import { lstatSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { agentLocations, isAgentId } from "@loadsheet/harnesses/locations";
 import { type AgentInfo, detectAgents, getSupportedAgents } from "skills";
-import { agentKindPaths, type FileKind } from "./kinds.ts";
+import { agentKindPaths, currentPlace, type FileKind } from "./kinds.ts";
 import type { Manifest } from "./manifest.ts";
 
 export interface AgentTarget {
@@ -18,8 +19,19 @@ export interface AgentTarget {
 export const sharedSkillsDir = () => resolve(join(homedir(), ".agents", "skills"));
 
 /** A universal agent that also reads ~/.agents/skills, so linking its own folder too shows each skill twice. */
-const readsSharedDir = (agent: AgentInfo) =>
-  agent.universal && !__SKILLS_OWN_GLOBAL_FOLDER__.includes(agent.id);
+const skillLocations = (agent: AgentInfo) =>
+  isAgentId(agent.id) ? agentLocations(agent.id, currentPlace()).skills : undefined;
+
+const skillDir = (agent: AgentInfo) => {
+  const dir = skillLocations(agent)?.dir ?? agent.globalSkillsDir;
+  return dir ? resolve(dir) : undefined;
+};
+
+const readsSharedDir = (agent: AgentInfo, shared: string) => {
+  const locations = skillLocations(agent);
+  if (locations) return locations.also?.some((dir) => resolve(dir) === shared);
+  return agent.universal && !__SKILLS_OWN_GLOBAL_FOLDER__.includes(agent.id);
+};
 
 /**
  * The global skills folders of the manifest's agents, one entry per folder. `all` means every
@@ -40,14 +52,13 @@ export async function agentTargets(agents: Manifest["agents"]): Promise<AgentTar
     chosen = supported.filter((agent) => agents.includes(agent.id));
   }
   const shared = sharedSkillsDir();
-  const sharing = chosen.some(
-    (agent) => agent.globalSkillsDir && resolve(agent.globalSkillsDir) === shared,
-  );
+  const sharing = chosen.some((agent) => skillDir(agent) === shared);
   const byDir = new Map<string, AgentTarget>();
   const folders = agentFolders();
   for (const agent of chosen) {
-    if (!agent.globalSkillsDir) continue;
-    const named = sharing && readsSharedDir(agent) ? shared : resolve(agent.globalSkillsDir);
+    const own = skillDir(agent);
+    if (!own) continue;
+    const named = sharing && readsSharedDir(agent, shared) ? shared : own;
     // A folder that links to another agent folder is that folder: link into it once.
     const dir = folders.get(named) ?? named;
     const target = byDir.get(dir) ?? { dir, agents: [] };
@@ -84,8 +95,10 @@ const isLink = (path: string) => {
  */
 export function agentFolders(): Map<string, string> {
   const all = new Set([sharedSkillsDir(), resolve(codexLegacyDir())]);
-  for (const agent of getSupportedAgents())
-    if (agent.globalSkillsDir) all.add(resolve(agent.globalSkillsDir));
+  for (const agent of getSupportedAgents()) {
+    const dir = skillDir(agent);
+    if (dir) all.add(dir);
+  }
   const realFolders = new Map<string, string>();
   for (const dir of all) {
     if (isLink(dir)) continue;
@@ -113,14 +126,17 @@ export const aliasOf = (dir: string): string | undefined => agentFolders().get(r
 export function formerTargets(targets: readonly AgentTarget[]): string[] {
   const current = new Set(targets.map((target) => target.dir));
   const dirs = new Set<string>();
-  for (const agent of getSupportedAgents())
+  for (const agent of getSupportedAgents()) {
+    const dir = skillDir(agent);
+    if (dir) dirs.add(dir);
     if (agent.globalSkillsDir) dirs.add(resolve(agent.globalSkillsDir));
+  }
   return [...dirs].filter((dir) => !current.has(dir)).sort();
 }
 
 /** Codex's deprecated folder, which fleetrc empties during `init` instead of writing to. */
 export const codexLegacyDir = () =>
-  join(process.env.CODEX_HOME ?? join(homedir(), ".codex"), "skills");
+  resolve(agentLocations("codex", currentPlace()).skills!.also![0]!);
 
 export interface AgentRow {
   id: string;
@@ -146,7 +162,10 @@ export async function agentRows(agents?: Manifest["agents"]): Promise<AgentRow[]
   return getSupportedAgents().map((agent) => ({
     id: agent.id,
     name: agent.name,
-    ...(agent.globalSkillsDir ? { dir: resolve(agent.globalSkillsDir) } : {}),
+    ...(() => {
+      const dir = skillDir(agent);
+      return dir ? { dir } : {};
+    })(),
     detected: detected.has(agent.id),
     ...(() => {
       const target = targets.find((candidate) => candidate.agents.includes(agent.id));

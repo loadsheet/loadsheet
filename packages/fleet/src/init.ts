@@ -35,6 +35,7 @@ import {
   UserError,
   tildify,
 } from "./io/index.ts";
+import { isFileKind } from "./kinds.ts";
 import {
   defaultSourceId,
   editManifest,
@@ -833,6 +834,9 @@ export function applySkillBackups(
   const backups = plan.migrations.filter((migration) => migration.kind === "backup");
   if (!backups.some((backup) => backup.replacement)) return false;
   const skills = results.flatMap((result) => result.skills.map((skill) => ({ ...skill, result })));
+  const files = results.flatMap((result) =>
+    result.files.map((entry) => ({ entry, result, resolution: resolutionPaths(entry.file) })),
+  );
   const protectedPaths: string[] = [];
   const protectedDirectories = new Set<string>();
   let moved = false;
@@ -850,6 +854,30 @@ export function applySkillBackups(
         realpathSync(skill.dir) !== real,
     );
     const winnerPaths = winner && resolutionPaths(join(winner.dir, "SKILL.md"));
+    const wouldMove = (resolution: ReturnType<typeof resolutionPaths>) =>
+      resolution !== undefined &&
+      ((identity !== undefined && resolution.directories.has(identity)) ||
+        resolution.paths.some((path) => inside(backup.path, path) || (real && inside(real, path))));
+    const replacementFiles: NonNullable<ReturnType<typeof resolutionPaths>>[] = [];
+    const filesReplaced = files.every(({ entry, resolution }) => {
+      if (!existsSync(entry.file) || !wouldMove(resolution)) return true;
+      if (!isFileKind(entry.kind)) return false;
+      const substitute = files.find(
+        (candidate) =>
+          candidate.result === winner?.result &&
+          candidate.entry.kind === entry.kind &&
+          candidate.entry.path === entry.path &&
+          entry.agents.every(({ agent, rel }) =>
+            candidate.entry.agents.some((target) => target.agent === agent && target.rel === rel),
+          ) &&
+          candidate.resolution !== undefined &&
+          existsSync(candidate.entry.file) &&
+          !wouldMove(candidate.resolution),
+      )?.resolution;
+      if (!substitute) return false;
+      replacementFiles.push(substitute);
+      return true;
+    });
     if (
       winner?.name === replacement.name &&
       !winner.retainedRemoval &&
@@ -862,6 +890,7 @@ export function applySkillBackups(
       winner.result.status !== "offline" &&
       real !== undefined &&
       winnerPaths !== undefined &&
+      filesReplaced &&
       (identity === undefined ||
         (!protectedDirectories.has(identity) && !winnerPaths.directories.has(identity))) &&
       ![...protectedPaths, ...winnerPaths.paths].some(
@@ -871,8 +900,10 @@ export function applySkillBackups(
     ) {
       checkMoves([backup]);
       done.push(backUp(backup.path, backupRoot));
-      protectedPaths.push(...winnerPaths.paths);
-      for (const directory of winnerPaths.directories) protectedDirectories.add(directory);
+      for (const { paths, directories } of [winnerPaths, ...replacementFiles]) {
+        protectedPaths.push(...paths);
+        for (const directory of directories) protectedDirectories.add(directory);
+      }
       moved = true;
     } else {
       plan.migrations = plan.migrations.filter((migration) => migration !== backup);

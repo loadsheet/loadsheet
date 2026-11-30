@@ -38,7 +38,6 @@ import {
   setTomlTable,
   UserError,
   valueAt,
-  claudeHome,
   tildify,
 } from "./io/index.ts";
 import {
@@ -72,7 +71,7 @@ import {
   type McpServer,
   parseMcpFile,
 } from "./mcp.ts";
-import { paths, places } from "./paths.ts";
+import { claudeHome, paths, places } from "./paths.ts";
 import { loadState, type OwnedEntry, type State } from "./state.ts";
 
 export interface EntriesReport {

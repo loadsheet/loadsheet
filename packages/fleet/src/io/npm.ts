@@ -87,7 +87,7 @@ export function fetchLimits(places: Places) {
 }
 
 /**
- * What a source's downloads may hold: `withCappedFetch` refuses a download it gives a reason for.
+ * What a source's downloads may hold: `createCappedFetch` refuses a download it gives a reason for.
  * The budget reports its own refusals; they do not go into `refused`.
  */
 export interface FetchBudget {
@@ -98,22 +98,17 @@ export interface FetchBudget {
 }
 
 /**
- * Runs `work` with every fetch it makes read whole under the tarball limit, and a gzip body
- * unpacked once under the unpack limit, before `work` sees a byte. Each fetch is stopped when the
- * server takes longer than `fetchLimits` allows, and so is every fetch once `work` has spent
- * `sourceMs`. The `skills` package downloads and unpacks index archives without a limit or a
- * timeout, and drops the skill when its fetch fails, so why a download was refused goes into
- * `refused`. At most `fetchLimits(places).concurrent` downloads run at once, and `budget` may refuse one
- * before it starts or once its body is in.
+ * Returns a fetch function that reads each body under the tarball limit and checks gzip bodies
+ * against the unpack limit before returning a response. Each wrapper has its own source deadline,
+ * concurrency limit, and optional budget. Download failures go into `refused`.
  */
-export async function withCappedFetch<T>(
+export function createCappedFetch(
   places: Places,
-  work: () => Promise<T>,
   refused: string[],
   budget?: FetchBudget,
-): Promise<T> {
+  original: typeof fetch = globalThis.fetch,
+): typeof fetch {
   const limits = fetchLimits(places);
-  const original = globalThis.fetch;
   const source = AbortSignal.timeout(limits.sourceMs);
   let running = 0;
   const waiting: (() => void)[] = [];
@@ -127,7 +122,7 @@ export async function withCappedFetch<T>(
     if (next) next();
     else running--;
   };
-  globalThis.fetch = async (input, init) => {
+  return async (input, init) => {
     const url = input instanceof Request ? input.url : String(input);
     const early = budget?.before(url);
     if (early) throw new Error(`${url} ${early}`);
@@ -179,11 +174,6 @@ export async function withCappedFetch<T>(
     Object.defineProperty(capped, "url", { value: response.url });
     return capped;
   };
-  try {
-    return await work();
-  } finally {
-    globalThis.fetch = original;
-  }
 }
 
 function verify(bytes: Uint8Array, dist: Record<string, unknown>, label: string) {

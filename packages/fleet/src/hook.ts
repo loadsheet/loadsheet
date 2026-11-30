@@ -15,10 +15,10 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { isRecord, lstat, readJsonOrNothing, claudeHome } from "./io/index.ts";
+import { isRecord, lstat, readJsonOrNothing } from "./io/index.ts";
 import type { lockText, readLock, takeLock } from "./io/index.ts";
 import { migrationNeeded } from "./legacy.ts";
-import { adoptInstalledPlaces, paths, places, stateDir } from "./paths.ts";
+import { adoptInstalledPlaces, claudeHome, paths, places, stateDir } from "./paths.ts";
 
 export const HOOK_AGENTS = ["claude-code", "codex"] as const;
 export type HookAgent = (typeof HOOK_AGENTS)[number];

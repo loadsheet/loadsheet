@@ -1,15 +1,18 @@
 // Where each agent reads an instruction file, subagents and commands, and the manifest keys that
 // send files there.
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve, win32 } from "node:path";
+import { agentLocations } from "@loadsheet/harnesses/locations";
 import { afterEach, describe, expect, it } from "vite-plus/test";
-import { agentKindPaths, agentsWith, defaultAgents, kindPath } from "../src/kinds.ts";
+import { agentTargets } from "../src/agents.ts";
+import { AGENT_KINDS, agentKindPaths, agentsWith, defaultAgents, kindPath } from "../src/kinds.ts";
 import { parseManifest } from "../src/manifest.ts";
 
 const OVERRIDES = [
   "CLAUDE_CONFIG_DIR",
   "CODEX_HOME",
   "GROK_HOME",
+  "GEMINI_CLI_HOME",
   "COPILOT_HOME",
   "XDG_CONFIG_HOME",
 ];
@@ -48,16 +51,49 @@ describe("kindPath", () => {
     process.env.CLAUDE_CONFIG_DIR = "/x/claude";
     process.env.CODEX_HOME = "/x/codex";
     process.env.GROK_HOME = "/x/grok";
+    process.env.GEMINI_CLI_HOME = "relative/gemini";
     process.env.COPILOT_HOME = "/x/copilot";
     process.env.XDG_CONFIG_HOME = "/x/config";
     expect(kindPath("claude-code", "instructions")).toBe(join("/x/claude", "CLAUDE.md"));
     expect(kindPath("codex", "subagents")).toBe(join("/x/codex", "agents"));
     expect(kindPath("grok", "subagents")).toBe(join("/x/grok", "agents"));
+    const gemini = resolve("relative/gemini/.gemini");
+    expect(kindPath("gemini-cli", "instructions")).toBe(join(gemini, "GEMINI.md"));
+    expect(AGENT_KINDS["gemini-cli"]!.mcp?.file()).toBe(join(gemini, "settings.json"));
     expect(kindPath("github-copilot", "instructions")).toBe(
       join("/x/copilot", "copilot-instructions.md"),
     );
     expect(kindPath("opencode", "commands")).toBe(join("/x/config", "opencode", "commands"));
   });
+
+  it("keeps agents with relocated skills separate from Codex's shared target", async () => {
+    clear();
+    process.env.GEMINI_CLI_HOME = "relative/gemini";
+    process.env.COPILOT_HOME = "~/custom-copilot";
+    expect(await agentTargets(["codex", "gemini-cli", "github-copilot"])).toEqual(
+      expect.arrayContaining([
+        { dir: join(homedir(), ".agents", "skills"), agents: ["codex"] },
+        { dir: resolve("relative/gemini/.gemini/skills"), agents: ["gemini-cli"] },
+        { dir: join(homedir(), "custom-copilot", "skills"), agents: ["github-copilot"] },
+      ]),
+    );
+  });
+
+  it.each([String.raw`\\nas\profiles\copilot`, "//nas/profiles/copilot"])(
+    "keeps the Windows share in the Copilot writer path for %s",
+    (home) => {
+      const expected = String.raw`\\nas\profiles\copilot\copilot-instructions.md`;
+      const row = agentLocations("github-copilot", {
+        home: "C:/Users/jo",
+        env: { COPILOT_HOME: home },
+      });
+      expect(win32.normalize(row.instructions!.file)).toBe(expected);
+      if (process.platform === "win32") {
+        process.env.COPILOT_HOME = home;
+        expect(kindPath("github-copilot", "instructions")).toBe(expected);
+      }
+    },
+  );
 
   it("has no path for a kind an agent does not read, or for an unknown agent", () => {
     expect(kindPath("cursor", "commands")).toBeUndefined();

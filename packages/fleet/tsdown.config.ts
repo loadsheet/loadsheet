@@ -19,9 +19,10 @@ export default definePackage({
   },
   define: skillsAgentTable(),
   deps: {
-    alwaysBundle: ["skills", "@vite-hub/schedule"],
+    alwaysBundle: ["skills", "@vite-hub/schedule", "@loadsheet/harnesses/locations"],
     onlyBundle: [
       "skills",
+      "@loadsheet/harnesses/locations",
       "yaml",
       "nostics",
       "tar",

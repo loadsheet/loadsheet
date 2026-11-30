@@ -8,9 +8,8 @@ import {
   readJsonOrNothing,
   sha256,
   writeJson,
-  claudeHome,
 } from "./io/index.ts";
-import { paths } from "./paths.ts";
+import { claudeHome, paths } from "./paths.ts";
 import type { State } from "./state.ts";
 
 /**

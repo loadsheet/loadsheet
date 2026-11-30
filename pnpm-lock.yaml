@@ -368,6 +368,9 @@ importers:
 
   packages/fleet:
     devDependencies:
+      '@loadsheet/harnesses':
+        specifier: workspace:*
+        version: link:../harnesses
       '@vite-hub/schedule':
         specifier: 'catalog:'
         version: https://pkg.pr.new/vite-hub/vitehub/@vite-hub/schedule@6b1390a(crossws@0.4.17(srvx@1.0.8))(ocache@0.3.2)(typescript@7.0.2)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))

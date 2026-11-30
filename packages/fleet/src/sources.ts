@@ -63,7 +63,7 @@ import {
   skillBudget,
   SkillTooLargeError,
   tarFileSizes,
-  withCappedFetch,
+  createCappedFetch,
   withGitTree,
   writeJson,
   zipEntries,
@@ -1834,6 +1834,21 @@ function nothingNew(
   );
 }
 
+// The skills CLI's index reader uses global fetch. Only fleetrc's sequential sync needs this adapter.
+async function withCappedFetch<T>(
+  work: () => Promise<T>,
+  refused: string[],
+  budget: FetchBudget,
+): Promise<T> {
+  const original = globalThis.fetch;
+  globalThis.fetch = createCappedFetch(places(), refused, budget, original);
+  try {
+    return await work();
+  } finally {
+    globalThis.fetch = original;
+  }
+}
+
 export async function syncVendored(
   source: VendoredSource,
   state: SourceState,
@@ -1846,7 +1861,6 @@ export async function syncVendored(
   const budget = indexBudget();
   const out = await withTeamHosts(source, () =>
     withCappedFetch(
-      places(),
       () =>
         withDigestCheck(
           () => fetchVendored(source, state, ctx, mismatched, refused, budget.skipped),

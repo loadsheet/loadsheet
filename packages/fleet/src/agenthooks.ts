@@ -17,10 +17,10 @@ import {
   readJson,
   readText,
   replaceIfUnchanged,
-  claudeHome,
   tildify,
 } from "./io/index.ts";
 import { HOOK_AGENTS, type HookAgent } from "./hook.ts";
+import { AGENT_KINDS } from "./kinds.ts";
 import { eitherName, LEGACY_DISABLED } from "./legacy.ts";
 import { installedCli, launcherPath, linkedNode, stableNode } from "./selfinstall.ts";
 import { places } from "./paths.ts";
@@ -36,10 +36,7 @@ export const AGENT_NAMES: Record<HookAgent, string> = {
 };
 
 /** The agent's config folder, whose presence means the agent is installed here. */
-export function agentHome(agent: HookAgent): string {
-  if (agent === "claude-code") return claudeHome();
-  return process.env.CODEX_HOME?.trim() || join(homedir(), ".codex");
-}
+export const agentHome = (agent: HookAgent): string => AGENT_KINDS[agent]!.home();
 
 /** The file that holds the agent's hooks. */
 export const hookFile = (agent: HookAgent) =>
