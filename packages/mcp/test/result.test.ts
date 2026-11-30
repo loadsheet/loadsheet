@@ -5,39 +5,20 @@ import {
   type CheckMcpToolResultOptions,
   type McpToolResult,
 } from "../src/index.ts";
+import { mcpFixtures } from "../src/fixtures.ts";
 
 const text = (length: number, fields: Partial<McpToolResult> = {}): McpToolResult => ({
   content: [{ type: "text", text: "x".repeat(length) }],
   ...fields,
 });
 
-interface Case {
-  fail: McpToolResult;
-  pass: McpToolResult;
-  options?: CheckMcpToolResultOptions;
-}
-
-const cases: Record<string, Case> = {
-  "claude-code/result-saved-to-file": { fail: text(50_001), pass: text(50_000) },
-  "claude-code/error-result-truncated": {
-    fail: text(11_025, { isError: true }),
-    pass: text(11_024, { isError: true }),
-  },
-  "claude-code/result-token-warning": { fail: text(40_002), pass: text(40_001) },
-  "claude/result-size": { fail: text(150_001), pass: text(150_000) },
-  "codex/structured-content-replaces-text": {
-    fail: { content: [{ type: "text", text: "Found 2 pages." }], structuredContent: { count: 2 } },
-    pass: { content: [{ type: "text", text: '{"count":2}' }], structuredContent: { count: 2 } },
-  },
-  "vscode/structured-content-replaces-text": {
-    fail: { content: [{ type: "text", text: "Found 2 pages." }], structuredContent: { count: 2 } },
-    pass: { content: [{ type: "text", text: "Found 2 pages." }] },
-  },
-  "cursor/structured-content-without-content": {
-    fail: { content: [], structuredContent: { count: 2 } },
-    pass: { content: [{ type: "text", text: '{"count":2}' }], structuredContent: { count: 2 } },
-  },
-};
+const cases = Object.fromEntries(
+  Object.values(mcpFixtures)
+    .filter(
+      ({ rule }) => mcpClientRules.find((candidate) => candidate.rule === rule)?.scope === "result",
+    )
+    .map(({ rule, fail, pass, options }) => [rule, { fail, pass, options }]),
+);
 
 function hits(rule: string, result: unknown, options: CheckMcpToolResultOptions = {}) {
   const client = mcpClientRules.find((candidate) => candidate.rule === rule)!.client;

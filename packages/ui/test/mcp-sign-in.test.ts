@@ -1,13 +1,13 @@
 // @vitest-environment happy-dom
 import { createApp, h, nextTick, reactive } from "vue";
 import { RouterView, createMemoryHistory, createRouter } from "vue-router";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { Landing, Mcp, type McpCheckError, type McpSignIn, createLoadsheet } from "../src/index";
 
 const URL = "https://mcp.example.com/mcp";
 const COMMAND = `npx loadsheet mcp ${URL}`;
 
-async function mount(signIn: McpSignIn) {
+async function mount(signIn?: McpSignIn) {
   const props = reactive({
     url: URL,
     error: { code: "auth-required", command: COMMAND, status: 401, oauth: true } as McpCheckError,
@@ -75,6 +75,28 @@ describe("signing in to an MCP server from the page", () => {
       code.textContent?.replace(/^\$/u, ""),
     );
     expect(commands).toEqual([`${COMMAND} --login`, tokenCommand]);
+  });
+
+  it("preserves the issuer refusal and copies a prompt for the manual token command", async () => {
+    const { root, props } = await mount();
+    const command = `${COMMAND} --header "Authorization: Bearer $TOKEN"`;
+    const message = "The callback didn't identify the expected issuer.";
+    props.error = { code: "auth-required", command, message };
+    await nextTick();
+    expect(root.querySelector(".mc-state")!.textContent).toContain(message);
+    expect(root.querySelector(".mc-state .cmd code")!.textContent).toContain(command);
+    const clipboard = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+    try {
+      const copyPrompt = [...root.querySelectorAll<HTMLButtonElement>(".mc-state button")].find(
+        (button) => button.textContent!.includes("Copy prompt for your agent"),
+      );
+      copyPrompt!.click();
+      expect(clipboard).toHaveBeenCalledWith(
+        expect.stringContaining(`Run \`${command}\` with my token`),
+      );
+    } finally {
+      clipboard.mockRestore();
+    }
   });
 
   it("says why the last sign-in didn't finish, under the explanation", async () => {

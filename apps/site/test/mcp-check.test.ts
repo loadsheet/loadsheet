@@ -131,6 +131,19 @@ describe("coming back from the authorization server", () => {
     expect(check.error.value).toMatchObject({ code: "auth-required", command: COMMAND });
   });
 
+  test("offers the manual token command, not CLI sign-in, after an issuer refusal", async () => {
+    const message = "The callback didn't identify the expected issuer.";
+    const env = page({}, { finishSignIn: async () => ({ state: "manual-token", message }) });
+    storeSignIn(env.items);
+    const stored = JSON.parse(env.items.get(SIGN_IN_KEY)!);
+    env.items.set(SIGN_IN_KEY, JSON.stringify({ ...stored, tokenCommand: TOKEN_COMMAND }));
+    const check = useMcpCheck(env.deps, "");
+    check.returned(new URLSearchParams({ code: "c", state: "the-state" }));
+    await settle();
+    expect(check.signIn.value).toBeUndefined();
+    expect(check.error.value).toEqual({ code: "auth-required", command: TOKEN_COMMAND, message });
+  });
+
   test("ignores an error with another state: nothing declined, the pending sign-in kept", async () => {
     let loaded = 0;
     const env = page({

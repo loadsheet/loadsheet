@@ -115,6 +115,7 @@ export async function beginSignIn(
 export type SignInOutcome =
   | { state: "done"; report: McpCheck }
   | { state: "ready"; message: string }
+  | { state: "manual-token"; message: string }
   | { state: "blocked"; message?: string };
 
 /**
@@ -139,7 +140,8 @@ export async function finishSignIn(
     return { state: "done", report: { ...mcpReport(list, { url: stored.url }), signedIn: true } };
   } catch (error) {
     if (error instanceof McpAuthError) {
-      if (error.code === "issuer-mismatch") return { state: "blocked", message: error.message };
+      if (error.code === "issuer-mismatch")
+        return { state: "manual-token", message: error.message };
       const again = AGAIN[error.code];
       return again ? { state: "ready", message: again } : { state: "blocked" };
     }

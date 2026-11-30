@@ -202,3 +202,27 @@ Pass `clients: ["claude-code", "vscode"]` to check only the clients you support,
 | Copilot Studio                   | `$ref`, numeric `exclusiveMinimum`, type arrays, `enum` (documented for the standard harness; numeric `exclusiveMinimum` worked on the Microsoft Copilot harness)                            | [Copilot Studio MCP troubleshooting](https://learn.microsoft.com/en-us/microsoft-copilot-studio/mcp-troubleshooting#known-issues-and-workarounds)                                                                                                                                                          |
 
 Each finding in `--json` cites its client's source by URL with the date it was checked.
+
+## Fixtures
+
+Every client rule has a public MCP server on loadsheet.dev that carries that one problem, so you can see what a client really does with it:
+
+```txt
+https://loadsheet.dev/api/fixtures/mcp/<client>/<rule>
+```
+
+`<client>/<rule>` is the rule id from `--json`, such as `vscode/tool-count` or `claude-code/error-result-truncated`. `https://loadsheet.dev/api/fixtures/mcp/control` serves only the clean tool, for a baseline.
+
+Each fixture serves `probe_control`, a clean tool with one required integer `x`, and a probe tool with the problem, usually `probe_<rule>`. A rule about names puts the problem in the probe's name instead, and a rule about the whole server, such as tool count or instructions, puts it in the server. Calling any tool echoes `{ tool, arguments }`: the wire name and arguments that reached the server, not what the model saw. On a rule about results, calling the probe returns the problem result, which ends in `LOADSHEET_SENTINEL_END`. Results probing head-and-tail truncation also carry `LOADSHEET_SENTINEL_MIDDLE` halfway.
+
+To test a client:
+
+1. Add the fixture URL as a Streamable HTTP server. It needs no auth and keeps no session.
+2. Ask the agent to call the probe with `x=1`, then `probe_control` with `x=1`.
+3. Check the observation that matches the rule:
+   - Dropped tool or failed server: look at the client's tool list for a missing probe, and at its connection status or logs for a failed server. A call that fails or waits for confirmation proves neither: ChatGPT, for example, lists `probe_missing_read_only_hint` but asks before calling it when the plugin's permissions are set to "Allow read-only tools". The default, "Allow low-risk tools", runs it without asking, so set that permission before testing that rule. Record a blocked call as blocked, and treat it as inconclusive when the tool list and connection status aren't visible.
+   - A warning shown to the user: some rules, such as `claude-code/result-token-warning`, change only what the client shows, not what the model gets. Both markers arrive intact, so check the client's transcript or UI for the warning.
+   - Renamed tool or rewritten schema: the echo can't show these, since a client can rename a tool for the model and still send the original name. Look at the tool name and schema the client shows: its debug output, its tool list, or ask the agent to quote the tool's name and schema exactly as it was given.
+   - Cut result: check that both `LOADSHEET_SENTINEL_MIDDLE` and `LOADSHEET_SENTINEL_END` arrived when both were sent. A client that keeps the head and the tail keeps the end marker and drops the middle one.
+
+The fixture handler writes no logs, counters or storage. loadsheet.dev's hosting keeps its standard request logs (method, URL, status), as for any other request to the site.

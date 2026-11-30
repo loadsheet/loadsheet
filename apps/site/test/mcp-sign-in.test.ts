@@ -266,7 +266,7 @@ describe("coming back from the authorization server", () => {
     const pending = takeSignIn(mem.storage, state(authorize))!;
     const params = new URLSearchParams({ code: "the-code", state: state(authorize)! });
     expect(await finishSignIn(pending, params, net)).toMatchObject({
-      state: "blocked",
+      state: "manual-token",
       message: expect.stringContaining("matching issuer"),
     });
     expect(net.seen).not.toContain(`${ISSUER}/token`);

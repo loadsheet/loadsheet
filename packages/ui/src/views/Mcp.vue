@@ -316,6 +316,7 @@ const ask = computed(() =>
 
         <div v-else-if="failed?.code === 'auth-required' && failed.command" class="mc-state">
           <h2 class="px">This server needs a token</h2>
+          <p v-if="failed.message">{{ failed.message }}</p>
           <p>
             {{ refused }} loadsheet.dev never asks for your token, so run the same check on your
             machine:

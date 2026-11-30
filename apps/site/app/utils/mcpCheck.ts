@@ -172,7 +172,17 @@ export function useMcpCheck(deps: McpCheckDeps, initialUrl: string) {
       module?.countSignIn("oauth-done");
       return;
     }
-    if (outcome.state === "blocked") {
+    if (outcome.state === "manual-token" && stored.tokenCommand) {
+      error.value = {
+        code: "auth-required",
+        command: stored.tokenCommand,
+        message: outcome.message,
+      };
+      signIn.value = undefined;
+      if (module) count(module, "oauth-blocked", stored.url);
+      return;
+    }
+    if (outcome.state === "blocked" || outcome.state === "manual-token") {
       error.value = {
         code: "auth-required",
         command: stored.command,
