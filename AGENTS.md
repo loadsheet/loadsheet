@@ -36,6 +36,7 @@ Real transcripts are private. Read them a few lines at a time. Make a fixture wi
 
 ## Harnesses
 
+- Agent paths live in one table, `packages/harnesses/src/locations.ts`; adapters and fleetrc both read it, so change a path there and nowhere else.
 - Antigravity is not Gemini. Antigravity CLI keeps its config in `~/.gemini/config` and its sessions as SQLite files in `~/.gemini/antigravity-cli/conversations`.
 - Readers copied from `vite-hub/t3code` keep its MIT notice as a header comment.
 

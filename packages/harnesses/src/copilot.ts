@@ -34,6 +34,7 @@ import {
   trimSlash,
   type FoundSkill,
 } from "./inventory.ts";
+import { agentLocations } from "./locations.ts";
 import { skillsLockPath } from "./managed.ts";
 import { packInventory } from "./pack.ts";
 import { normalPath } from "./path.ts";
@@ -42,8 +43,7 @@ import { readSkillMd } from "./skill-md.ts";
 const HARNESS = "copilot";
 
 /** Copilot CLI's home: `COPILOT_HOME`, else `~/.copilot`. */
-export const copilotHome = (place: Place) =>
-  envDir(place, "COPILOT_HOME") ?? `${trimSlash(place.home)}/.copilot`;
+export const copilotHome = (place: Place) => agentLocations("github-copilot", place).home;
 
 /** Where a plugin's manifest may sit, in the order Copilot looks. */
 const MANIFESTS = [

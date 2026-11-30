@@ -45,13 +45,14 @@ import {
   skillItem,
   trimSlash,
 } from "./inventory.ts";
+import { agentLocations } from "./locations.ts";
 import { skillsLockPath } from "./managed.ts";
 import { packInventory } from "./pack.ts";
 import { splitFrontmatter, type SkillMd } from "./skill-md.ts";
 
 const HARNESS = "windsurf";
 
-const windsurfHome = (place: Place) => `${trimSlash(place.home)}/.codeium/windsurf`;
+const windsurfHome = (place: Place) => agentLocations(HARNESS, place).home;
 
 /** The editor's user settings: `$XDG_CONFIG_HOME/Devin` on Linux, `~/Library/Application Support/Devin` on macOS. */
 const settingsPaths = (place: Place) => [

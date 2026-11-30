@@ -26,13 +26,14 @@ import {
   skillItem,
   trimSlash,
 } from "./inventory.ts";
+import { agentLocations } from "./locations.ts";
 import { skillsLockPath } from "./managed.ts";
 import { packInventory } from "./pack.ts";
 import { splitFrontmatter } from "./skill-md.ts";
 
 const HARNESS = "kiro";
 
-const kiroHome = (place: Place) => `${trimSlash(place.home)}/.kiro`;
+const kiroHome = (place: Place) => agentLocations("kiro-cli", place).home;
 
 /** What a steering file costs by its `inclusion`: `always` (the default) every session, `auto` its entry, the others only when they load. */
 const steeringChars = (file: string, source: string) => {

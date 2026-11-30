@@ -18,7 +18,6 @@
 import { defineHarness, type Files, type Place } from "@loadsheet/kit";
 import type { Item } from "@loadsheet/schema";
 import {
-  envDir,
   envFlag,
   findSkills,
   instructionItem,
@@ -36,6 +35,7 @@ import {
   trimSlash,
   type FoundSkill,
 } from "./inventory.ts";
+import { agentLocations } from "./locations.ts";
 import { skillsLockPath } from "./managed.ts";
 import { opencodeDb } from "./opencode-db.ts";
 import { packInventory } from "./pack.ts";
@@ -49,8 +49,7 @@ const DEPTH = 6;
 const CONFIG_FILES = ["opencode.json", "opencode.jsonc"];
 
 /** OpenCode's config folder: `$XDG_CONFIG_HOME/opencode`, else `~/.config/opencode`. */
-const configDir = (place: Place) =>
-  `${envDir(place, "XDG_CONFIG_HOME") ?? `${trimSlash(place.home)}/.config`}/opencode`;
+const configDir = (place: Place) => agentLocations(HARNESS, place).home;
 
 /**
  * Whether OpenCode lists the skill for the model: `metadata.opencode/autoinvoke` when it is a
