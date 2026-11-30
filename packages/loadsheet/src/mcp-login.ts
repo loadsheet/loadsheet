@@ -9,7 +9,6 @@ import {
   finishMcpAuthorization,
   McpFetchError,
   parseWwwAuthenticate,
-  type McpToolList,
 } from "@loadsheet/mcp";
 
 /** The fixed port cli-client.json lists, so a client metadata URL works without loopback port variance. */
@@ -43,10 +42,10 @@ export function wantsSignIn(error: McpFetchError): boolean {
  * Reads the server without a token first and signs in only when it asks for one. `read` sends
  * the extra headers along with the user's own.
  */
-export async function readWithLogin(
+export async function readWithLogin<T>(
   url: string,
-  read: (headers?: Record<string, string>) => Promise<McpToolList>,
-): Promise<McpToolList> {
+  read: (headers?: Record<string, string>) => Promise<T>,
+): Promise<T> {
   let refused: McpFetchError;
   try {
     return await read();

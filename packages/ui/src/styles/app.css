@@ -1010,7 +1010,7 @@
 :where(.loadsheet) .mc > * {
   min-width: 0;
 }
-:where(.loadsheet) .mc > :is(.mc-check, .mc-try) {
+:where(.loadsheet) .mc > :is(.mc-check, .mc-try, .mc-paste) {
   max-width: 820px;
 }
 :where(.loadsheet) .mc h1 {
@@ -1032,6 +1032,16 @@
   flex: 1;
   height: 40px;
   font-size: 14px;
+}
+:where(.loadsheet) .mc-paste form {
+  display: grid;
+  gap: 8px;
+}
+:where(.loadsheet) .mc-paste .inp {
+  height: auto;
+  padding: 10px 12px;
+  font-size: 13px;
+  resize: vertical;
 }
 :where(.loadsheet) .mc-try {
   display: flex;
@@ -1197,21 +1207,21 @@
   outline: 2px solid var(--acc);
   outline-offset: 2px;
 }
-:where(.loadsheet) .mc-notes {
+:where(.loadsheet) :is(.mc-notes, .mc-sh) {
   padding-top: 18px;
   border-top: 1px solid var(--border);
   color: var(--muted-foreground);
   font-size: 13px;
   font-weight: 500;
 }
-/* Notes change nothing on their own, so they sit a step quieter than the problems above them. */
-:where(.loadsheet) .mc-notes + .mc-probs {
+/* Notes and advice change nothing on their own, so they sit a step quieter than the problems above them. */
+:where(.loadsheet) :is(.mc-notes, .mc-sh) + .mc-probs {
   gap: 20px;
 }
-:where(.loadsheet) .mc-notes + .mc-probs .mc-prob + .mc-prob {
+:where(.loadsheet) :is(.mc-notes, .mc-sh) + .mc-probs .mc-prob + .mc-prob {
   padding-top: 18px;
 }
-:where(.loadsheet) .mc-notes + .mc-probs .mc-fix {
+:where(.loadsheet) :is(.mc-notes, .mc-sh) + .mc-probs .mc-fix {
   color: var(--muted-foreground);
   font-size: 13px;
 }
@@ -1406,6 +1416,109 @@
   overflow-wrap: anywhere;
 }
 
+/* ─── The MCP check's own advice: the tools list's advice, its tokens, each answer and the sample calls ─── */
+:where(.loadsheet) .mc-sec {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+:where(.loadsheet) .mc-sec > .mc-sh + .mc-small {
+  margin-top: -4px;
+}
+:where(.loadsheet) .mc-rule {
+  color: var(--muted-foreground);
+  font-size: 12px;
+  white-space: nowrap;
+}
+:where(.loadsheet) :is(.mc-key, .mc-where, .mc-own) {
+  margin-left: 6px;
+}
+:where(.loadsheet) .mc-key {
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--muted);
+  font: 400 0.9em var(--font-mono);
+}
+:where(.loadsheet) .mc-where,
+:where(.loadsheet) .mc-unv {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+:where(.loadsheet) .mc-own {
+  display: block;
+  margin: 2px 0 0;
+  color: var(--muted-foreground);
+}
+:where(.loadsheet) .mc-unv {
+  margin-left: 2px;
+  font-size: 11px;
+  font-weight: 400;
+}
+:where(.loadsheet) .ctable :is(.mc-na, .mc-out) {
+  color: var(--muted-foreground);
+}
+:where(.loadsheet) .ctable td .mc-tn {
+  font-size: 12.5px;
+}
+:where(.loadsheet) .ctable .mc-err {
+  margin-left: 8px;
+  padding: 3px 5px;
+  color: var(--s-warn);
+  font-size: 11px;
+}
+/* A cause sits under its answer like a project under its org; its share is of the whole answer, never stacked. */
+:where(.loadsheet) .ctable tr.mc-cause td {
+  padding-top: 5px;
+  padding-bottom: 5px;
+  font-size: 12.5px;
+}
+:where(.loadsheet) .ctable tr.mc-cause td:first-child {
+  padding-left: 28px;
+}
+:where(.loadsheet) .ctable tr.mc-anote td {
+  max-width: none;
+  padding: 4px 10px 10px 28px;
+  white-space: normal;
+}
+:where(.loadsheet) .mc-anote ul {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  line-height: 1.5;
+  list-style: none;
+}
+:where(.loadsheet) .mc-anote li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: 8px;
+}
+:where(.loadsheet) .mc-anote li b {
+  margin-right: 4px;
+  color: var(--foreground);
+  font-weight: 500;
+}
+:where(.loadsheet) .mc-anote a {
+  margin-left: 6px;
+  color: var(--acc);
+}
+:where(.loadsheet) .mc-anote code {
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--muted);
+  font-size: 0.9em;
+  overflow-wrap: anywhere;
+}
+:where(.loadsheet) .mc-sec .mc-per code {
+  overflow-wrap: anywhere;
+}
+:where(.loadsheet) .mc-adv .mc-per li > span:last-child {
+  color: var(--muted-foreground);
+}
+
 :where(.loadsheet) .mc-state {
   display: grid;
   gap: 12px;
@@ -1478,6 +1591,15 @@
   }
   :where(.loadsheet) .mc-state h2 {
     font-size: 22px;
+  }
+}
+/* The answers' Tokens is their third column, which phone tables otherwise drop. */
+@media (max-width: 640px) {
+  :where(.loadsheet) .ctable.mc-at :is(th, td):nth-child(3) {
+    display: table-cell;
+  }
+  :where(.loadsheet) .ctable.mc-at tr.mc-anote td {
+    padding-left: 10px;
   }
 }
 

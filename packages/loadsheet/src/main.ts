@@ -46,6 +46,9 @@ Usage: loadsheet [options]                     Scan this machine's sessions: how
                                                \`loadsheet fleet --help\` lists its commands
        loadsheet mcp <url | file> [options]    Check an MCP server's tools/list against what each
                                                client does with it; \`loadsheet mcp --help\`
+       loadsheet mcp check-result --tool <name>
+                                               Check one tools/call result piped on stdin;
+                                               \`loadsheet mcp check-result --help\`
        loadsheet build [--out <dir>] [options] Write the report as a web page to <dir>
                                                (default ./loadsheet-report)
        loadsheet --ui [--port <n>] [options]   Serve the report as a web page on 127.0.0.1

@@ -39,7 +39,15 @@ export {
   shareLink,
 } from "./lib/report";
 export { fromShareCode, shareCode } from "./lib/share";
-export { type McpCheck, type McpCheckError, type McpSignIn, mcpUrl, shortUrl } from "./lib/mcp";
+export {
+  type McpCheck,
+  type McpCheckError,
+  type McpRefusedCall,
+  type McpSamplePreview,
+  type McpSignIn,
+  mcpUrl,
+  shortUrl,
+} from "./lib/mcp";
 export {
   type SkillCatalog,
   type SkillFiles,
