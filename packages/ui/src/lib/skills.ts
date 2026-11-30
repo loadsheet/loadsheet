@@ -124,3 +124,67 @@ export const skillCompareRoute = (job: string) => ({ name: "skill-compare", para
 /** The packs a comparison covers, in the order of its packs. */
 export const packsFor = (c: SkillCatalog, job: string) =>
   c.packs.filter((p) => p.jobs.includes(job));
+
+/** SKILL.md's front matter: the part every session reads. */
+export const FRONT_MATTER = /^---\r?\n[\s\S]*?\r?\n---\r?\n?/;
+
+/** One file the file browser lists. */
+export interface SourceFile {
+  /** Its path from the root the tree shows, with `/` separators. */
+  path: string;
+  size: number;
+  binary?: true;
+  /** Its text, when the source has it already. */
+  text?: string;
+}
+/** What `components/SkillFiles.vue` browses: a pack's repository on GitHub, or one skill's folder on disk. */
+export interface FileSource {
+  /** Changes when the browser should start over at `first`. */
+  id: string;
+  label: string;
+  files: SourceFile[];
+  /** Files past the source's limit, listed nowhere. */
+  more?: number;
+  /** The skills among the files: each one's folder (`""` at the root), its main file, and its listing cost. */
+  skills: { dir: string; main: string; tokens: number; long: boolean }[];
+  /**
+    Whether a skill listed at 0 tokens is one you call with a slash. A pack's manifest says so; on disk a 0 can also be
+    a skill the harness turned off.
+  */
+  slashOnly?: boolean;
+  /** The file open first. */
+  first?: string;
+  /** Fetches a file the source sent without its text; absent when every text came along. */
+  load?: (path: string) => Promise<string>;
+  /** Where a file can be read when it can't be shown here. */
+  away?: (path: string) => { href: string; label: string };
+  /** What the viewer says while `load` runs, and when it fails. */
+  loading?: string;
+  failed?: string;
+}
+
+/** A pack's files for `components/SkillFiles.vue`: each text comes from GitHub at the commit the pack was measured at. */
+export function packSource(p: SkillPack, files: SkillFiles): FileSource {
+  const skills = p.items.map((s) => {
+    const dir = s.path === "SKILL.md" ? "" : s.path;
+    const main = dir ? `${dir}/SKILL.md` : "SKILL.md";
+    return { dir, main, tokens: s.tokens, long: isLong(p, s.name) };
+  });
+  return {
+    id: p.slug,
+    label: "Skill files",
+    files: files.files,
+    skills,
+    slashOnly: true,
+    // The heaviest skill's SKILL.md is open when the page loads.
+    first: skills[0]?.main,
+    load: async (path) => {
+      const res = await fetch(rawUrl(p, path));
+      if (!res.ok) throw new Error(String(res.status));
+      return res.text();
+    },
+    away: (path) => ({ href: blobUrl(p, path), label: "Open it on GitHub" }),
+    loading: "Loading from GitHub…",
+    failed: "GitHub didn’t send this file.",
+  };
+}

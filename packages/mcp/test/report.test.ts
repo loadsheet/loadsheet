@@ -28,6 +28,35 @@ test("mcpReport checks only the clients it is given", () => {
   expect(report.diagnostics).toEqual(checkMcpToolList(list, { clients: ["codex"] }));
 });
 
+test.each([{ type: "integer", exclusiveMinimum: 0 }, { $ref: "#/$defs/value" }])(
+  "scopes Copilot Studio breaks to the standard harness: %j",
+  (property) => {
+    const list = {
+      tools: [
+        {
+          name: "search",
+          inputSchema: {
+            type: "object",
+            properties: { value: property },
+            $defs: { value: { type: "integer" } },
+          },
+        },
+      ],
+    };
+    const unscoped = mcpReport(list, { clients: ["copilot-studio"] });
+    expect(unscoped.copilotStudioStandardBreaks).toBe(true);
+    expect(unscoped.matrix.tools[0]?.clients["copilot-studio"]?.status).toBe("warn");
+    expect(unscoped.diagnostics).toMatchObject([
+      { code: "MCP0005", severity: "warn", findings: [{ standardHarnessSeverity: "error" }] },
+    ]);
+    const standard = mcpReport(list, { clients: ["copilot-studio"], copilotStudioStandard: true });
+    expect(standard.copilotStudioStandardBreaks).toBeUndefined();
+    expect(standard.copilotStudioHarness).toBe("standard");
+    expect(standard.matrix.tools[0]?.clients["copilot-studio"]?.status).toBe("error");
+    expect(standard.diagnostics).toMatchObject([{ code: "MCP0005", severity: "error" }]);
+  },
+);
+
 test("mcpReport combines the Directory warning and ChatGPT info in MCP0002", () => {
   const report = mcpReport(
     { tools: [{ name: "search" }] },

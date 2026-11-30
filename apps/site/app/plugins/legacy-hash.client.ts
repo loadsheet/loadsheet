@@ -6,7 +6,6 @@ const OLD_REPORT_VIEWS: Record<string, string> = {
   "/report/overview": "/report",
   "/report/map": "/report",
   "/report/list": "/report?view=table",
-  "/report/skills": "/report?view=table",
 };
 
 export function legacyTarget(hash: string): string | undefined {

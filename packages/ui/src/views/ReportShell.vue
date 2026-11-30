@@ -22,9 +22,9 @@ import { copied, copy } from "../lib/ui";
 const h = useHarness();
 const route = useRoute();
 const router = useRouter();
-// The switch changes Setup and its fixes; the usage page counts every harness at once.
+// The switch changes Setup, its fixes and Skills; Usage and Activity count every harness at once.
 const shown = computed(() =>
-  route.name !== "report" && route.name !== "fixes"
+  route.name !== "report" && route.name !== "fixes" && route.name !== "my-skills"
     ? []
     : h.all.value.filter((x) => x.hasReport || x.id === h.current.value),
 );
@@ -38,14 +38,23 @@ const running = computed(() => {
   const a = activityOf(report.value);
   return a.liveChats + a.liveSubs;
 });
+/** Whether any harness lists an installed skill, which the Skills page needs. */
+const hasSkills = computed(() =>
+  report.value.sheet.some((sheet) => sheet.lines.some((l) => l.ref.kind === "skill" && l.scope)),
+);
 /**
-  The report's pages. Setup is the report and its fixes; Usage is there only when the report holds usage, and
-  Activity only when it holds the last days' activity, with how many are running beside its name.
+  The report's pages. Setup is the report and its fixes; Usage needs usage, Activity needs recent activity
+  and shows the running count, and Skills needs installed skills.
 */
 const pages = computed(() => {
   const keep = { query: { h: route.query.h, r: route.query.r }, hash: route.hash };
   return [
-    { label: "Setup", to: { name: "report", ...keep }, on: !everyHarness.value, running: 0 },
+    {
+      label: "Setup",
+      to: { name: "report", ...keep },
+      on: !everyHarness.value && route.name !== "my-skills",
+      running: 0,
+    },
     ...(report.value.usage
       ? [{ label: "Usage", to: { name: "usage", ...keep }, on: route.name === "usage", running: 0 }]
       : []),
@@ -56,6 +65,16 @@ const pages = computed(() => {
             to: { name: "activity", ...keep },
             on: route.name === "activity",
             running: running.value,
+          },
+        ]
+      : []),
+    ...(hasSkills.value
+      ? [
+          {
+            label: "Skills",
+            to: { name: "my-skills", ...keep },
+            on: route.name === "my-skills",
+            running: 0,
           },
         ]
       : []),

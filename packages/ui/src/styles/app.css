@@ -2200,39 +2200,39 @@
   border-top: 1px solid var(--foreground);
 }
 /* A header that sorts its column. */
-:where(.loadsheet) .ctable th[aria-sort] {
+:where(.loadsheet) :is(.ctable, .sk-t) th[aria-sort] {
   color: var(--foreground);
 }
-:where(.loadsheet) .ctable th .sh {
+:where(.loadsheet) :is(.ctable, .sk-t) th .sh {
   display: inline-flex;
   align-items: center;
   gap: 3px;
   color: inherit;
   font: inherit;
 }
-:where(.loadsheet) .ctable th .sh .sa {
+:where(.loadsheet) :is(.ctable, .sk-t) th .sh .sa {
   opacity: 0;
   transition:
     opacity 0.12s,
     rotate 0.15s var(--ease);
 }
-:where(.loadsheet) .ctable th .sh.on .sa {
+:where(.loadsheet) :is(.ctable, .sk-t) th .sh.on .sa {
   opacity: 1;
 }
-:where(.loadsheet) .ctable th .sh .sa.up {
+:where(.loadsheet) :is(.ctable, .sk-t) th .sh .sa.up {
   rotate: 180deg;
 }
-:where(.loadsheet) .ctable th .sh:active {
+:where(.loadsheet) :is(.ctable, .sk-t) th .sh:active {
   scale: 0.96;
 }
 @media (hover: hover) and (pointer: fine) {
-  :where(.loadsheet) .ctable th .sh:hover {
+  :where(.loadsheet) :is(.ctable, .sk-t) th .sh:hover {
     color: var(--foreground);
   }
-  :where(.loadsheet) .ctable th .sh:hover .sa {
+  :where(.loadsheet) :is(.ctable, .sk-t) th .sh:hover .sa {
     opacity: 0.5;
   }
-  :where(.loadsheet) .ctable th .sh.on:hover .sa {
+  :where(.loadsheet) :is(.ctable, .sk-t) th .sh.on:hover .sa {
     opacity: 1;
   }
 }
@@ -2303,7 +2303,7 @@
     padding-left: 6px;
   }
   /* Only the sorted column keeps its arrow, so the names keep the room. */
-  :where(.loadsheet) .ctable th .sh:not(.on) .sa {
+  :where(.loadsheet) :is(.ctable, .sk-t) th .sh:not(.on) .sa {
     display: none;
   }
   :where(.loadsheet) .ctable.ut tr.it td:first-child {

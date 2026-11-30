@@ -2,6 +2,7 @@ import {
   Activity,
   Fixes,
   Landing,
+  MySkills,
   NotFound,
   Pack,
   Report,
@@ -28,16 +29,17 @@ export function routes(home?: RouteLocationRaw): RouteRecordRaw[] {
         { path: "fixes", name: "fixes", component: Fixes },
         { path: "usage", name: "usage", component: Usage },
         { path: "activity", name: "activity", component: Activity },
-        // Links from older pages: Overview and Map are the Report, the List and Skills its table.
+        { path: "skills", name: "my-skills", component: MySkills },
+        // Links from older pages: Overview and Map are the Report, the List its table.
         { path: "overview", redirect: (to) => ({ name: "report", query: to.query }) },
         { path: "map", redirect: (to) => ({ name: "report", query: to.query }) },
-        ...["list", "skills"].map((path) => ({
-          path,
+        {
+          path: "list",
           redirect: (to: RouteLocation) => ({
             name: "report",
             query: { ...to.query, view: "table" },
           }),
-        })),
+        },
       ],
     },
     { path: "/wrapped", name: "wrapped", component: Wrapped },

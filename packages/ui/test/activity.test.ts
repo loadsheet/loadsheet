@@ -123,6 +123,7 @@ async function render(url: string, report: ReportData) {
           { path: "fixes", name: "fixes", component: { render: () => null } },
           { path: "usage", name: "usage", component: { render: () => null } },
           { path: "activity", name: "activity", component: Activity },
+          { path: "skills", name: "my-skills", component: { render: () => null } },
         ],
       },
     ],
@@ -146,6 +147,12 @@ describe("the Activity page", () => {
 
   it("lists each project's chats and says how many are running", async () => {
     const html = await render("/report/activity", withActivity);
+    const nav = html.match(/<nav class="pages"[^]*?<\/nav>/)?.[0] ?? "";
+    expect(nav).toMatch(/aria-current="page" href="\/report\/activity"/);
+    expect(nav).not.toMatch(/aria-current="page" href="\/report"/);
+    expect(nav).toMatch(
+      /href="\/report\/usage".*href="\/report\/activity".*href="\/report\/skills"/,
+    );
     expect(html).toContain("agent running now");
     expect(html).toContain("2 chats and 1 subagent in the last 3 days");
     expect(html).toContain("Fix the build");
@@ -160,6 +167,8 @@ describe("a link shared from a usage page", () => {
       const link = await shareLink(withActivity, "https://loadsheet.dev/", path, "codex");
       expect(link).toMatch(/^https:\/\/loadsheet\.dev\/#\/report\?h=codex&r=\S+$/);
     }
-    expect(sharePath({ name: "skills", path: "/report/skills" }, "/report")).toBe("/report/skills");
+    expect(sharePath({ name: "my-skills", path: "/report/skills" }, "/report")).toBe(
+      "/report/skills",
+    );
   });
 });

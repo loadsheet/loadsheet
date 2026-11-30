@@ -277,7 +277,15 @@ function clientLimitDiagnostic(
     tool === undefined
       ? `MCP server ${JSON.stringify(label)}`
       : `Tool \`${tool}\` of MCP server ${JSON.stringify(label)}`;
-  const clients = [...new Set(findings.map((finding) => MCP_CLIENT_LABELS[finding.client]))];
+  const clients = [
+    ...new Set(
+      findings.map((finding) =>
+        finding.standardHarnessSeverity === undefined
+          ? MCP_CLIENT_LABELS[finding.client]
+          : "Copilot Studio's standard harness",
+      ),
+    ),
+  ];
   const details = findings.map((finding) => `${finding.message}${measured(finding)}`).join(" ");
   return {
     code: limit.code,
