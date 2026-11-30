@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { checkMcpToolList } from "@loadsheet/mcp";
+import { checkMcpToolList, mcpObservations } from "@loadsheet/mcp";
 import { describe, expect, test } from "vite-plus/test";
 import {
   McpScanError,
@@ -163,4 +163,18 @@ describe("a URL", () => {
     expect(error.code).toBe("not-mcp");
     expect(error.message).toMatch(/redirects are not followed/);
   });
+});
+
+test("the docs list every client test", () => {
+  const docs = readFileSync(new URL("../content/docs/reference/mcp.md", import.meta.url), "utf8")
+    .split("## Tested in clients")[1]!
+    .split("\n## ")[0]!;
+  const rows = docs.split("\n").filter((line) => line.startsWith("| `"));
+  expect(rows).toHaveLength(mcpObservations.length);
+  for (const [index, observation] of mcpObservations.entries()) {
+    const row = rows[index]!;
+    expect(row).toContain(`\`${observation.rule}\``);
+    expect(row).toContain(`${observation.version}, ${observation.date}`);
+    expect(row).toContain(observation.outcome === "confirmed" ? "Confirmed" : "Not reproduced");
+  }
 });
