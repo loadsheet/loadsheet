@@ -27,6 +27,7 @@ export interface McpCheck {
   toolCount: number;
   clients: { id: string; label: string }[];
   diagnostics: McpCheckDiagnostic[];
+  copilotStudioStandardBreaks?: true;
   matrix: {
     server: Record<string, { status: McpStatus }>;
     tools: { tool: string; clients: Record<string, { status: McpStatus }> }[];
@@ -193,6 +194,13 @@ export function mcpVerdict(r: McpCheck) {
   const st = clientStatus(r);
   const total = r.clients.length;
   const errs = r.clients.filter((c) => st[c.id] === "error").length;
+  if (r.copilotStudioStandardBreaks) {
+    const harness = "Copilot Studio's standard harness can break";
+    return {
+      breaks: true,
+      title: errs ? `Breaks in ${errs} of ${total} clients; ${harness}` : harness,
+    };
+  }
   return errs
     ? { breaks: true, title: `Breaks in ${errs} of ${total} clients` }
     : { breaks: false, title: `Works in all ${total} clients` };

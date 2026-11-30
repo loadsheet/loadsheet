@@ -111,6 +111,29 @@ describe("loadsheet mcp", () => {
     expect(report.clients).toEqual([{ id: "codex", label: "Codex" }]);
   });
 
+  it("fails CI on standard-harness breaks only when targeting that harness", async () => {
+    const file = await writeList("copilot-studio", [
+      {
+        ...search,
+        inputSchema: {
+          type: "object",
+          properties: { count: { type: "integer", exclusiveMinimum: 0 } },
+        },
+      },
+    ]);
+    const args = [file, "--client", "copilot-studio"];
+    const unscoped = await run(...args);
+    expect(unscoped.status).toBe(0);
+    expect(unscoped.stdout).toContain("Copilot Studio's standard harness can break");
+    const standard = await run(...args, "--copilot-studio-standard", "--json");
+    expect(standard.status).toBe(1);
+    expect(JSON.parse(standard.stdout)).toMatchObject({
+      copilotStudioHarness: "standard",
+      diagnostics: [{ code: "MCP0005", severity: "error" }],
+    });
+    expect((await run(file, "--client", "codex", "--copilot-studio-standard")).status).toBe(2);
+  });
+
   it("reports ChatGPT confirmation as info without failing the warning gate", async () => {
     const file = await writeList("chatgpt", [search]);
     const args = [file, "--client", "chatgpt", "--max-warnings", "0"];
