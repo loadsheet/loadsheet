@@ -1620,15 +1620,17 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
         const blocks: Record<string, any> = {},
           text: any[] = [];
         hs.forEach(({ h, rate }, i) => {
-          const w = Math.max(0.15, (rate / top) * maxW),
+          // every harness tied for the top rate gets the bright bar
+          const lead = rate === hs[0]!.rate,
+            w = Math.max(0.15, (rate / top) * maxW),
             y = y0 + i * rh;
           blocks[ids[i]!] = {
             r: [x0, y, w, rh],
-            c: i ? "deadbg" : "ink",
+            c: lead ? "ink" : "deadbg",
             rad: 5,
             from: [x0, y, 0, rh],
             delay: i * 50,
-            z: i ? 2 : 3,
+            z: lead ? 3 : 2,
           };
           const inside = w > 3.2;
           text.push({
@@ -1637,12 +1639,13 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
             s: 17,
             x: inside ? x0 + 0.25 : x0 + w + 0.15,
             y: y + rh / 2,
-            c: inside ? (i ? "dead" : "paper") : "paper",
+            c: inside ? (lead ? "paper" : "dead") : "paper",
             html: `${logo(h)}${nm(HARNESS[h] || h)}<b>${fRate(rate)}</b>`,
           });
         });
         const best = hs[0]!,
-          calm = hs.at(-1)!;
+          calm = hs.at(-1)!,
+          tie = hs.length > 1 && best.rate === calm.rate;
         text.push(
           {
             id: "n",
@@ -1685,12 +1688,18 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
                 ),
               ),
               // counts next to the rate, so a harness you barely use reads as a few sessions, not a habit
-              fill(esc(hs.length > 1 ? C.harness : best.rate ? C.harnessOnly : C.calmNever), {
-                harness: nm(HARNESS[best.h] || best.h),
-                yelled: comma(T.perHarness[best.h]!.sessionsYelled),
-                sessions: comma(T.perHarness[best.h]!.sessions),
-              }),
-              hs.length > 1 &&
+              // equal rates get one line, and a rate shared with the runner-up names no hardest or easiest
+              tie && esc(best.rate ? C.same : C.sameNever),
+              !tie &&
+                (hs.length === 1 || best.rate > hs[1]!.rate) &&
+                fill(esc(hs.length > 1 ? C.harness : best.rate ? C.harnessOnly : C.calmNever), {
+                  harness: nm(HARNESS[best.h] || best.h),
+                  yelled: comma(T.perHarness[best.h]!.sessionsYelled),
+                  sessions: comma(T.perHarness[best.h]!.sessions),
+                }),
+              !tie &&
+                hs.length > 1 &&
+                calm.rate < hs.at(-2)!.rate &&
                 fill(esc(calm.rate ? C.calm : C.calmNever), {
                   harness: nm(HARNESS[calm.h] || calm.h),
                   yelled: comma(T.perHarness[calm.h]!.sessionsYelled),

@@ -123,6 +123,8 @@ export const COPY = {
       harnessOnly: "{harness} heard it in {yelled} of its {sessions} sessions.",
       calm: "{harness} got off easiest, {yelled} of {sessions}.",
       calmNever: "You never yelled at {harness}, not once in {sessions} sessions.",
+      same: "You yelled at every harness equally often.",
+      sameNever: "None of these harnesses heard you yell.",
       thanks: "You also said please or thanks in {thanks} {thanks|prompt|prompts}.",
     },
     compactions: {
