@@ -8,6 +8,7 @@ import {
   viaT3,
   threadHash,
   toolName,
+  wakeKind,
   type Fact,
   type LineBytes,
   type Place,
@@ -718,14 +719,16 @@ const taskEnd = (payload: Record<string, unknown>, state: CodexState): Fact[] =>
 };
 
 /**
- * A task's prompt, when the user wrote it: its tone on the task's turn, and the session's first
- * such prompt and first yell. A delegated task's brief came from the agent that sent it.
+ * Date the task's human prompt, with tone and spoken counters only for text. Generated messages
+ * start a task but are not human prompts.
  */
-const promptFacts = (text: string, state: CodexState, time: number): Fact[] => {
+const promptFacts = (text: string | undefined, state: CodexState, time: number): Fact[] => {
   const task = state.task!;
   task.prompted = true;
-  if (byAgent(text, viaT3(state.via))) return [];
+  const t3 = viaT3(state.via);
+  if (text !== undefined && (byAgent(text, t3) || (t3 && wakeKind(text) !== undefined))) return [];
   if (!Number.isNaN(time)) state.prompt = Math.floor(time / 1000);
+  if (text === undefined) return [];
   const tone = promptTone(text);
   const where = {
     via: state.via!,
@@ -1084,6 +1087,14 @@ export const codexTranscripts: TranscriptFormat<CodexState> = {
             usedSkill(name, "user");
           }
         }
+      }
+      if (
+        payload.role === "user" &&
+        awaitsPrompt(state) &&
+        Array.isArray(payload.content) &&
+        payload.content.some((part) => record(part)?.type === "input_image")
+      ) {
+        facts.push(...promptFacts(undefined, state, Date.parse(value.timestamp as string)));
       }
       return facts;
     }

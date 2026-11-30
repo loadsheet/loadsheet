@@ -713,7 +713,9 @@ const checkTally = (raw: unknown, decoder: Decoder): EncodedTally => {
   const flatSpend = decoder.tuples(spend, SPEND_STRIDE);
   for (let index = 0; index < flatSpend.length; index += SPEND_STRIDE) {
     for (let at = 0; at < SPEND_REFS; at += 1) decoder.text(flatSpend[index + at]);
-    for (let at = SPEND_REFS; at < SPEND_STRIDE; at += 1) decoder.count(flatSpend[index + at]);
+    for (let at = SPEND_REFS; at < SPEND_STRIDE - 1; at += 1) decoder.count(flatSpend[index + at]);
+    const since = flatSpend[index + SPEND_STRIDE - 1];
+    if (since !== -1) decoder.count(since);
   }
   const flatFirsts = decoder.tuples(firsts, FIRST_STRIDE);
   for (let index = 0; index < flatFirsts.length; index += FIRST_STRIDE) {

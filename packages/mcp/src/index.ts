@@ -1,13 +1,23 @@
+export { answerChars, answerText } from "./answers/answer.ts";
+export { answerCauses, type McpAnswerCauses } from "./answers/causes.ts";
+export { answerErrorAdvice } from "./answers/errors.ts";
+export { answerMismatchAdvice } from "./answers/mismatch.ts";
+export { mcpBudget } from "./budget.ts";
 export { checkMcpClientLimits, type CheckMcpClientLimitsOptions } from "./check.ts";
 export { mcpClientRules } from "./clients/index.ts";
 export { isMcpHeaderName, mcpEndpointLabel, parseMcpEndpoint } from "./endpoint.ts";
 export {
+  fetchMcpSession,
   fetchMcpToolList,
   McpFetchError,
+  type FetchMcpSessionOptions,
   type FetchMcpToolListOptions,
   type McpFetchErrorReason,
+  type McpRefusedCall,
+  type McpSampleCall,
 } from "./fetch.ts";
-export { normalizeToolList } from "./input.ts";
+export { normalizeSession, normalizeToolList, normalizeToolResult } from "./input.ts";
+export { listAdvice } from "./list-rules.ts";
 export { MCP_CLIENT_VARIANTS, mcpObservations } from "./observations.ts";
 export {
   beginMcpAuthorization,
@@ -27,8 +37,10 @@ export {
   type McpProtectedResourceMetadata,
 } from "./oauth.ts";
 export {
+  checkMcpAnswer,
   mcpDocsUrl,
   mcpReport,
+  type CheckMcpAnswerOptions,
   type McpCellStatus,
   type McpMatrixCell,
   type McpReport,
@@ -36,6 +48,7 @@ export {
 } from "./report.ts";
 export { checkMcpToolResult, type CheckMcpToolResultOptions } from "./result.ts";
 export { walkSchema, type SchemaNode } from "./schema.ts";
+export { claudeTokens, MCP_CHARS_PER_TOKEN } from "./tokens.ts";
 export {
   annotationsProblem,
   checkMcpToolList,

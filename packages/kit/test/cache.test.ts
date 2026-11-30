@@ -317,6 +317,27 @@ const writeStored = async (stored: Stored, sum?: string) => {
 };
 
 describe("the scan cache file", () => {
+  it("round-trips spend with unknown and not-yet-started prompt times", async () => {
+    const file = cachedFile(1);
+    const time = at("2026-11-22T10:00:00Z");
+    const run = {
+      harness: "fake",
+      id: "session",
+      via: "cli",
+      project: "unknown",
+      model: "model",
+    };
+    const tally = {
+      ...file.tally,
+      spend: [
+        { ...run, runs: [time, time, 1, 100, 80, 0] },
+        { ...run, agent: "worker", runs: [time, time, 1, 200, 150, -1] },
+      ],
+    };
+    await (await open()).save(new Map([["one", { ...file, tally }]]));
+    expect((await open()).get("one")?.tally.spend).toEqual(tally.spend);
+  });
+
   it("gives back the CachedFiles it saved, state included", async () => {
     const first = await open();
     const one = cachedFile(1);
