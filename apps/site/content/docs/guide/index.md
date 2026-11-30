@@ -23,7 +23,7 @@ npx loadsheet --harness claude-code  # only Claude Code's sheet
 npx loadsheet --json                 # the Report as JSON, for scripts and agents
 ```
 
-`--harness` takes `claude-code`, `codex`, `grok`, `pi`, `opencode`, `cursor`, `gemini`, `kiro` or `windsurf`, and you can repeat it. loadsheet still reads every harness, because a fix that removes a file has to know every harness that loads it. The flag only picks which sheets the report shows.
+`--harness` takes `claude-code`, `codex`, `grok`, `copilot`, `copilot-chat`, `pi`, `opencode`, `cursor`, `gemini`, `kiro` or `windsurf`, and you can repeat it. loadsheet still reads every harness, because a fix that removes a file has to know every harness that loads it. The flag only picks which sheets the report shows.
 
 ## Exit codes
 

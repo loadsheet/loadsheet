@@ -1,5 +1,7 @@
 import { claudeCode } from "./claude-code.ts";
 import { codex } from "./codex.ts";
+import { copilot } from "./copilot.ts";
+import { copilotChat } from "./copilot-chat.ts";
 import { cursor } from "./cursor.ts";
 import { gemini } from "./gemini.ts";
 import { grok } from "./grok.ts";
@@ -28,6 +30,10 @@ export {
 } from "./managed.ts";
 export { codex, codexDescription, codexListedChars, codexMcpName } from "./codex.ts";
 export { readCodexConfig, type CodexConfig } from "./codex-toml.ts";
+export { copilot, copilotHome, copilotListedChars } from "./copilot.ts";
+export { copilotChat, copilotChatListedChars, vscodeDataDirs } from "./copilot-chat.ts";
+export { copilotChatTranscripts } from "./copilot-chat-transcripts.ts";
+export { copilotTranscripts } from "./copilot-transcripts.ts";
 export { cursor } from "./cursor.ts";
 export { gemini } from "./gemini.ts";
 export { grok } from "./grok.ts";
@@ -59,6 +65,8 @@ export const harnesses = [
   claudeCode,
   codex,
   grok,
+  copilot,
+  copilotChat,
   pi,
   opencode,
   cursor,

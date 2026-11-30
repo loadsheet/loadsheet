@@ -39,6 +39,8 @@ const NAMES: Record<string, string> = {
   cursor: "Cursor",
   gemini: "Gemini CLI",
   grok: "Grok",
+  copilot: "Copilot CLI",
+  "copilot-chat": "Copilot Chat",
   opencode: "OpenCode",
   antigravity: "Antigravity",
   kiro: "Kiro",
@@ -50,8 +52,12 @@ const NAMES: Record<string, string> = {
 export const harnessName = (harness: string) =>
   (Object.hasOwn(NAMES, harness) ? NAMES[harness] : undefined) ?? harness;
 
-/** What a person types after `loadsheet` to name a harness: the part of its id before the dash. */
-const shortId = (harness: string) => harness.split("-")[0]!;
+/**
+ * What a person types after `loadsheet` to name a harness: the part of its id before the dash, or
+ * the whole id when that part is another harness's id (`copilot-chat`, as `copilot` is the CLI's).
+ */
+const shortId = (harness: string) =>
+  harness === "copilot-chat" ? harness : harness.split("-")[0]!;
 
 /** `npx loadsheet` with arguments, as a command to copy. */
 const command = (report: Report, args: string) =>

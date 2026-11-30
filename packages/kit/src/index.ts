@@ -440,6 +440,8 @@ export interface TranscriptFormat<State> {
     place?: Place,
     parentNames?: ReadonlySet<string>,
   ): readonly Fact[];
+  /** Facts for the current end of the log. Must not mutate state; recomputed rather than cached. */
+  provisional?(state: State): readonly Fact[];
   /** Verified names a child can inherit from the main transcript of its session. */
   readonly parent?: TranscriptParent;
 }
@@ -655,8 +657,10 @@ export interface ProjectHint {
 
 /** What a harness keeps on a machine. Paths are absolute and joined with `/`. */
 export interface MachineReader<State> {
-  /** The harness's home directory; the harness counts as installed when it exists. */
+  /** The harness's home directory and default install probe. */
   home(place: Place): string;
+  /** When supplied, require one of these paths for inventory, but not for transcript discovery. */
+  installRoots?(place: Place): readonly string[];
   /**
    * The directories and files that hold what is installed for the user. kit reads them into one
    * Files, keyed `~/...` under the home directory and by absolute path elsewhere.
