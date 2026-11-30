@@ -606,24 +606,14 @@ scan.items.push({ ...item, id: "skill:box-notes", ref: { kind: "skill", name: "b
 process.stdout.write(JSON.stringify(scan));
 `,
     );
-    const config = join(root, "fleet-config");
-    const manifest = join(root, "fleet-manifest", ".fleetrc", "manifest.json");
-    mkdirSync(join(root, "fleet-manifest", ".fleetrc"), { recursive: true });
-    writeFileSync(
-      manifest,
-      JSON.stringify({ agents: ["claude-code"], sources: [], fleet: ["box"] }),
-    );
-    mkdirSync(join(config, "fleetrc"), { recursive: true });
-    writeFileSync(join(config, "fleetrc", "config.json"), JSON.stringify({ manifest }));
 
     const cwd = mkdtempSync(join(root, "fleet-cwd-"));
     const {
       child,
       port: started,
       exited,
-    } = startUi(["--fleet"], cwd, "--ui", home, {
+    } = startUi(["--fleet=box"], cwd, "--ui", home, {
       PATH: `${bin}:${env.PATH}`,
-      XDG_CONFIG_HOME: config,
       LOADSHEET_FLEET_COMMAND: `${process.execPath} ${remote}`,
     });
     const port = await started;
