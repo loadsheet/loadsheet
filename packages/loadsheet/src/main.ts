@@ -39,11 +39,16 @@ Usage: loadsheet [options]                     Scan this machine's sessions: how
        loadsheet <harness> [--all] [options]   The same for one harness, item by item
        loadsheet usage [options]               Sessions, compactions and tokens per project
                                                and org, and the settings behind them
+       loadsheet usage query [<id>] [options]  Answer a question from the scan cache, such as
+                                               spend-share; \`loadsheet usage query --help\`
        loadsheet <dir | GitHub URL> [options]  Weigh a skill pack, with no usage data
        loadsheet fleet [command] [options]     Run fleetrc, which keeps a fleet's skills in sync;
                                                \`loadsheet fleet --help\` lists its commands
        loadsheet mcp <url | file> [options]    Check an MCP server's tools/list against what each
                                                client does with it; \`loadsheet mcp --help\`
+       loadsheet mcp check-result --tool <name>
+                                               Check one tools/call result piped on stdin;
+                                               \`loadsheet mcp check-result --help\`
        loadsheet build [--out <dir>] [options] Write the report as a web page to <dir>
                                                (default ./loadsheet-report)
        loadsheet --ui [--port <n>] [options]   Serve the report as a web page on 127.0.0.1

@@ -63,3 +63,30 @@ export {
   type WrappedFix,
   type WrappedOptions,
 } from "./wrapped.ts";
+export { findQuery, queries } from "./queries/index.ts";
+export {
+  defineQuery,
+  type ColumnFormat,
+  type JoinCoverage,
+  type NamedQuery,
+  type QueryAnswer,
+  type QueryColumn,
+  type QueryOptions,
+  type QueryRow,
+  type QuerySection,
+  type QueryValue,
+} from "./queries/query.ts";
+export { coverageLine, renderQuery, renderQueryList, type QueryHeader } from "./queries/render.ts";
+export {
+  QUERY_TABLES,
+  queryTables,
+  type ColumnType,
+  type ConversationRow,
+  type ItemRow,
+  type QueryTables,
+  type SessionRow,
+  type SkillCallRow,
+  type TableRange,
+  type TallyPart,
+  type TokenRow,
+} from "./queries/tables.ts";

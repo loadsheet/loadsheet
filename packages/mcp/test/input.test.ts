@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
-import { checkMcpClientLimits, checkMcpToolResult } from "../src/index.ts";
+import { checkMcpClientLimits, checkMcpToolResult, normalizeSession } from "../src/index.ts";
 
 const tool = { name: "search", description: "Search.", inputSchema: { type: "object" } };
 const rules = (input: unknown) =>
@@ -68,9 +68,62 @@ describe("tools/call input", () => {
   test("rejects a JSON-RPC error response instead of passing it as an empty result", () => {
     const error = { jsonrpc: "2.0", id: 1, error: { code: -32602, message: "Unknown tool" } };
     expect(() => checkMcpToolResult(error)).toThrow(
-      "Expected a JSON-RPC tools/call result, got an error response -32602: Unknown tool.",
+      "Expected a JSON-RPC tools/call result, got an error response -32602.",
+    );
+    // The server's error text can be private, and callers print this message.
+    expect(() => normalizeSession({ ...error, error: { code: 1, message: "SECRET" } })).toThrow(
+      /^(?!.*SECRET)/su,
     );
     expect(() => checkMcpClientLimits(error)).toThrow(/tools\/list result, got an error response/);
     expect(() => checkMcpToolResult({ jsonrpc: "2.0", id: 1 })).toThrow(TypeError);
+  });
+});
+
+describe("session input", () => {
+  const call = { name: "search", arguments: { q: "x" }, result: { content: [] } };
+
+  test("accepts every tools/list shape, without calls", () => {
+    const expected = { tools: [tool] };
+    expect(normalizeSession([tool])).toEqual(expected);
+    expect(normalizeSession({ tools: [tool] })).toEqual(expected);
+    expect(normalizeSession({ jsonrpc: "2.0", id: 2, result: { tools: [tool] } })).toEqual(
+      expected,
+    );
+    expect(normalizeSession({ initialize: { instructions: "i" }, tools: [tool] })).toEqual({
+      initialize: { instructions: "i" },
+      ...expected,
+    });
+  });
+
+  test("reads calls and unwraps a JSON-RPC tools/call response", () => {
+    const result = { content: [{ type: "text", text: "ok" }], isError: false };
+    expect(
+      normalizeSession({
+        tools: [tool],
+        calls: [call, { name: "search", result: { jsonrpc: "2.0", id: 3, result } }],
+      }),
+    ).toEqual({ tools: [tool], calls: [call, { name: "search", result }] });
+    expect(normalizeSession({ tools: [tool], calls: [] })).toEqual({ tools: [tool], calls: [] });
+  });
+
+  test("names the call it rejects", () => {
+    const session = (calls: unknown) => () => normalizeSession({ tools: [tool], calls });
+    expect(session("calls")).toThrow("`calls` must be an array.");
+    expect(session([call, { result: {} }])).toThrow(/calls\[1\] is not a tools\/call/);
+    expect(session([{ ...call, arguments: ["x"] }])).toThrow(
+      "calls[0].arguments must be an object.",
+    );
+    expect(session([{ name: "search", result: { content: "x" } }])).toThrow(
+      /^calls\[0\]\.result: /,
+    );
+    expect(
+      session([
+        {
+          name: "search",
+          result: { jsonrpc: "2.0", id: 1, error: { code: -32602, message: "No" } },
+        },
+      ]),
+    ).toThrow(/calls\[0\]\.result: .*error response -32602/);
+    expect(() => normalizeSession({ calls: [call] })).toThrow(TypeError);
   });
 });
