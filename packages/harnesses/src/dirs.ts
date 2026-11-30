@@ -1,5 +1,6 @@
-// Spelling paths and reading the variables that move a folder. Pure string work with no imports, so
+// Spelling paths and reading the variables that move a folder. Pure string work with no runtime imports, so
 // the agent locations table (`locations.ts`) builds into a chunk of its own.
+import type { Place } from "@loadsheet/kit";
 
 export const trimSlash = (path: string) => (path.length > 1 ? path.replace(/\/+$/u, "") : path);
 
@@ -29,17 +30,13 @@ export const normalPath = (path: string, windows = false): string => {
   return `${root}${joined}` || ".";
 };
 
-interface PathPlace {
-  readonly home: string;
-  readonly cwd?: string;
-}
-
-interface EnvPlace extends PathPlace {
-  readonly env: Readonly<Record<string, string | undefined>>;
-}
+type PathPlace = Pick<Place, "home" | "cwd" | "pathStyle">;
 
 const windowsRoot = (path: string) => drive.test(path) || path.startsWith("\\\\");
-const windowsPlace = (place: PathPlace) => windowsRoot(place.home) || windowsRoot(place.cwd ?? "");
+const windowsPlace = (place: PathPlace) =>
+  place.pathStyle === undefined
+    ? windowsRoot(place.home) || windowsRoot(place.cwd ?? "")
+    : place.pathStyle === "win32";
 
 /** Forward-slash UNC roots are meaningful for Windows locations, not POSIX scan keys. */
 export const resolveLocation = (place: PathPlace, path: string, base = place.home): string => {
@@ -51,7 +48,7 @@ export const resolveLocation = (place: PathPlace, path: string, base = place.hom
  * A directory an environment variable names: `~` expanded, and a relative one taken under home.
  * Undefined when the variable is unset or blank.
  */
-export const envDir = (place: EnvPlace, name: string, base = place.home): string | undefined => {
+export const envDir = (place: Place, name: string, base = place.home): string | undefined => {
   const value = place.env[name]?.trim();
   if (!value) return undefined;
   if (value === "~" || value.startsWith("~/")) {
