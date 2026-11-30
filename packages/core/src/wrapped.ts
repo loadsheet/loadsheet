@@ -666,22 +666,22 @@ const TONE_HARNESS_SESSIONS = 30;
 
 const toneOf = (turns: UsageTurnCell[], sessions: UsageSessionCell[]): WrappedTone | undefined => {
   const counts = new Map<string, WrappedToneCount>();
+  const kinds = new Map<string, { shouted: number; swore: number; thanked: number }>();
   const countOf = (harness: string) => {
     const count = counts.get(harness) ?? { prompts: 0, yelled: 0, sessions: 0, sessionsYelled: 0 };
     counts.set(harness, count);
     return count;
   };
-  let shouted = 0;
-  let swore = 0;
-  let thanked = 0;
   for (const cell of turns) {
     if (cell.thread !== "main" || !TONE_HARNESSES.includes(cell.harness)) continue;
     const count = countOf(cell.harness);
     count.prompts += cell.spoke ?? 0;
     count.yelled += cell.yelled ?? 0;
-    shouted += cell.shouted ?? 0;
-    swore += cell.swore ?? 0;
-    thanked += cell.thanked ?? 0;
+    const kind = kinds.get(cell.harness) ?? { shouted: 0, swore: 0, thanked: 0 };
+    kind.shouted += cell.shouted ?? 0;
+    kind.swore += cell.swore ?? 0;
+    kind.thanked += cell.thanked ?? 0;
+    kinds.set(cell.harness, kind);
   }
   for (const cell of sessions) {
     if (cell.thread !== "main" || !TONE_HARNESSES.includes(cell.harness)) continue;
@@ -689,17 +689,22 @@ const toneOf = (turns: UsageTurnCell[], sessions: UsageSessionCell[]): WrappedTo
     count.sessions += cell.spoke ?? 0;
     count.sessionsYelled += cell.yelled ?? 0;
   }
+  // only harnesses with a row of their own count, so the headline is the rows' total and never a rate no row shows
   const total: WrappedToneCount = { prompts: 0, yelled: 0, sessions: 0, sessionsYelled: 0 };
   const perHarness: Record<string, WrappedToneCount> = {};
+  let shouted = 0;
+  let swore = 0;
+  let thanked = 0;
   for (const [harness, count] of [...counts].sort(([a], [b]) => (a < b ? -1 : 1))) {
+    if (count.sessions < TONE_HARNESS_SESSIONS) continue;
+    perHarness[harness] = count;
     for (const key of Object.keys(total) as (keyof WrappedToneCount)[]) total[key] += count[key];
-    if (count.sessions >= TONE_HARNESS_SESSIONS) {
-      perHarness[harness] = count;
-    }
+    const kind = kinds.get(harness);
+    shouted += kind?.shouted ?? 0;
+    swore += kind?.swore ?? 0;
+    thanked += kind?.thanked ?? 0;
   }
-  if (total.prompts < TONE_PROMPTS || !total.yelled || !Object.keys(perHarness).length) {
-    return undefined;
-  }
+  if (total.prompts < TONE_PROMPTS || !total.yelled) return undefined;
   return { ...total, shouted, swore, thanked, perHarness };
 };
 

@@ -37,24 +37,25 @@ export const COPY = {
       head: "tokens",
       body: "About {novels} {novels|novel|novels} at 100k tokens each.",
       bodySmall: "Less than a novel at 100k tokens.",
-      started: "You started {sessions} {sessions|session|sessions}.",
+      started: "You started {sessions} {sessions|chat|chats}.",
       startedAgents:
-        "You started {sessions} {sessions|session|sessions}, and your agents started {subagents} more on their own.",
+        "You started {sessions} {sessions|chat|chats}, and your agents started {subagents} more on their own.",
     },
     dollars: {
       head: "at public\nAPI prices",
       body: "This is what your tokens would cost at {date} rates, not a bill.",
       partial:
         "Estimate for {priced} of your tokens at {date} rates. The rest have no known price.",
-      cache: "{cache} of your input tokens came from the prompt cache.",
+      cache:
+        "{cache} of your input was the agent re-reading the chat so far, which is billed at a discount.",
     },
     limits: {
       head: "per 1% of your\n{harness} limit",
       // Codex can reset a limit early, so the windows are counted, not calendar weeks
-      body: "A full week is {full} at API prices. You hit 100% in {maxed} of {weeks} limit {weeks|window|windows}.",
+      body: "A full week is {full} at API prices. You filled {maxed} of {weeks} weekly {weeks|limit|limits}.",
       bodyNever:
-        "A full week is {full} at API prices. You never hit 100% across {weeks} limit {weeks|window|windows}.",
-      claude: "Claude Code hit its usage limit {n} {n|time|times}.",
+        "A full week is {full} at API prices. You never filled one of your {weeks} weekly {weeks|limit|limits}.",
+      claude: "Claude Code answered with its usage-limit message {n} {n|time|times}.",
       full: "100%",
     },
     busiest: {
@@ -63,14 +64,14 @@ export const COPY = {
       pop: {
         date: "{weekday} {date}",
         tokens: "tokens",
-        sessions: "your sessions",
-        subagents: "agent sessions",
+        sessions: "your chats",
+        subagents: "agents' chats",
         requests: "requests",
       },
     },
     together: {
-      side: "agents running on average in a typical day's busiest hour, including subagents.",
-      body: "Your busiest hour was {weekday} {date} starting at {time}, averaging {peak} {peak|agent|agents} at once.",
+      side: "agents working at once in the busiest hour of a typical day.",
+      body: "Agents started by your agents count too. Your record: {peak} at once, on {weekday} {date} at {time}.",
     },
     rhythm: {
       head: "{n|hour|hours} a day\nyour agents ran",
@@ -81,7 +82,7 @@ export const COPY = {
         "{weekend} on weekends",
         "{night} from midnight to 6:00",
       ],
-      total: "{agentTime} of agent work in {days} {days|day|days}, added up across sessions.",
+      total: "{agentTime} of agent work in {days} {days|day|days}, counting every agent's time.",
       span: {
         year: "year",
         years: "years",
@@ -97,9 +98,9 @@ export const COPY = {
       hour: "{from}:00",
     },
     turns: {
-      head: "for the median\nagent turn",
-      body: "{turns} turns, from your prompt to the agent's last action. One in ten ran past {p90}.",
-      median: "med {v}",
+      head: "of agent work\nper prompt",
+      body: "The median of your {turns} prompts: half finished sooner. One in ten kept the agent busy past {p90}.",
+      median: "median {v}",
     },
     projects: {
       head: "{n|project|projects}\ntouched",
@@ -108,49 +109,51 @@ export const COPY = {
       bodyNoRepo: "{topShare} of your tokens went to chats outside a repository.",
       bodyOneNoRepo: "All your tokens went to chats outside a repository.",
       // the popover on a hovered or focused cell
-      pop: { tokens: "tokens", sessions: "sessions", compactions: "compactions" },
+      pop: { tokens: "tokens", sessions: "chats", compactions: "compactions" },
     },
     models: {
       side: "of your tokens went to {model}. {second} came second with {secondShare}.",
       sideOne: "of your tokens went to {model}, the only model you used.",
     },
     tone: {
-      head: "of your sessions\nhad you yelling",
+      head: "of your chats\nhad you yelling",
       body: "You yelled in {yelled} of {prompts} prompts, including {shouted} in all caps and {swore} with a swear word or insult.",
       bodyShouted: "You yelled in {yelled} of {prompts} prompts, including {shouted} in all caps.",
       bodySwore:
         "You yelled in {yelled} of {prompts} prompts, including {swore} with a swear word or insult.",
       bodyPlain: "You yelled in {yelled} of {prompts} prompts.",
-      harness: "You were hardest on {harness}: {yelled} of its {sessions} sessions.",
-      harnessOnly: "{harness} heard it in {yelled} of its {sessions} sessions.",
+      harness: "You were hardest on {harness}: {yelled} of its {sessions} chats.",
+      harnessOnly: "That is {yelled} of the {sessions} {harness} chats you typed in.",
       calm: "{harness} got off easiest, {yelled} of {sessions}.",
-      calmNever: "You never yelled at {harness}, not once in {sessions} sessions.",
+      calmNever: "You never yelled at {harness}, not once in {sessions} chats.",
       same: "Every harness heard you yell about as often.",
       sameNever: "None of these harnesses heard you yell.",
       thanks: "You also said please or thanks in {thanks} {thanks|prompt|prompts}.",
     },
     compactions: {
       head: "{n|time|times} a chat\ncompacted",
-      body: "{compacted} of your {sessions} sessions compacted at least once.",
-      bodyAll: "Every session you started compacted at least once.",
+      body: "When a chat fills up, the agent swaps its history for a summary. {compacted} of your {sessions} chats got there.",
+      bodyAll:
+        "When a chat fills up, the agent swaps its history for a summary. Every chat you started got there.",
     },
     quadrant: {
       head: "{n|skill|skills} you\nnever used",
-      body: "Out of {installed} in {harness}. Even unused, their descriptions add {tokens} tokens to every chat.",
-      favorite: "You used {skill} most, {uses} {uses|time|times}.",
-      uses: "↑ uses",
-      median: "median {median}",
-      perChat: "tokens per chat →",
-      never: "never used",
-      heavy: "heavy, never used",
-      heavyStat: "{n} {n|skill|skills} · {tokens} tokens",
+      headAll: "skills, all\nof them used",
+      body: "Out of {installed} in {harness}. Their descriptions still load into every chat: {tokens} tokens before you type.",
+      bodyAll:
+        "Their descriptions load into every {harness} chat: {tokens} tokens before you type.",
+      used: "{n} used",
+      never: "{n} never used",
+      mostUsed: "most used",
+      heaviest: "heaviest never used",
+      perChat: "{n} tokens",
     },
     doctor: {
       side: "tokens you can free up in every {harness} chat.",
-      body: "That adds up to {tokens} tokens across all your requests in {days} {days|day|days}.",
-      starts: "starts with {n}",
-      fixes: "fixes {n}",
-      free: "free {n}",
+      body: "Your agent re-reads them at every step: {tokens} tokens in {days} {days|day|days}.",
+      starts: "loaded before you type {n}",
+      fixes: "you can cut {n}",
+      free: "left for your work {n}",
       share: "Share your Wrapped",
       fix: "Copy prompt to fix your setup",
       copied: "Prompt copied. Paste it into {harness}.",
@@ -159,7 +162,7 @@ export const COPY = {
       prompt:
         "Apply these loadsheet fixes to my {harness} setup. Run `npx loadsheet --json` to get the exact edits.",
       saves: " (saves {n} tokens per chat)",
-      hide: "Hide {n} unused skills",
+      hide: "Hide {n} skills listed for weeks and never used",
       shorten: "Shorten {n} long descriptions",
       hideManual: "Hide {n} manual-only skills from the model",
       fitList: "Fit {n} skills cut from the list",

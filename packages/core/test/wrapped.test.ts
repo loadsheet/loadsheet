@@ -507,14 +507,14 @@ describe("wrappedData", () => {
 
     it("rates yelling per harness by the prompts and sessions you wrote, in the harnesses that read tone", () => {
       expect(counted.tone).toEqual({
-        prompts: 100,
-        yelled: 8,
+        // codex's 8 sessions are too few for a row, so neither its rate nor its yells, swears or thanks count
+        prompts: 60,
+        yelled: 2,
         shouted: 1,
-        swore: 3,
-        thanked: 5,
-        sessions: 40 + 8,
-        sessionsYelled: 5,
-        // codex's 8 sessions count in the total but are too few for a row of their own
+        swore: 0,
+        thanked: 0,
+        sessions: 40,
+        sessionsYelled: 1,
         perHarness: {
           "claude-code": { prompts: 60, yelled: 2, sessions: 40, sessionsYelled: 1 },
         },

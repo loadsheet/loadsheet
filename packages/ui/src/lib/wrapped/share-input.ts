@@ -38,6 +38,12 @@ export const HARNESS_NAMES: Record<string, string> = {
   grok: "Grok",
   antigravity: "Antigravity",
   opencode: "OpenCode",
+  copilot: "Copilot",
+  cursor: "Cursor",
+  gemini: "Gemini CLI",
+  kiro: "Kiro",
+  pi: "Pi",
+  windsurf: "Windsurf",
 };
 
 /** The provider whose logo a model gets. */
