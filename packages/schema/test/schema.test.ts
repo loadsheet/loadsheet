@@ -338,6 +338,16 @@ describe("parsing", () => {
     ]);
   });
 
+  it("rejects an activity time no Date can hold", () => {
+    const report = fleet();
+    const cell = { harness: "codex", id: "a", via: "cli", project: "p", model: "m" };
+    report.usage = { sessions: [], tokens: [], activity: [{ ...cell, runs: [0, 8.64e12, 1] }] };
+    expect(() => parseReport(report)).not.toThrow();
+    report.usage.activity![0]!.runs[1] = 8.64e12 + 1;
+    expect(() => parseReport(report)).toThrow();
+    expect(validators.get("report.v1.json")!(report)).toBe(false);
+  });
+
   it("reads a finding and a skipped rule from a rule it does not know", () => {
     const report = fleet();
     report.findings[0] = { ...report.findings[0]!, id: "stale-hook:skill:x", rule: "stale-hook" };

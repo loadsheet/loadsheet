@@ -52,6 +52,10 @@ export const packTokens = (r: Report) => r.sheet[0]!.lines.reduce((n, l) => n + 
 */
 export type ShareForm = "hash" | "path";
 /** A link that opens `r` at `path` (and harness `h`) on the page at `base`; the report rides in the fragment, without its descriptions. */
+/** The page a share link opens: a shared report carries no usage, so Usage and Activity open Setup. */
+export const sharePath = (route: { name?: unknown; path: string }, setup: string) =>
+  route.name === "usage" || route.name === "activity" ? setup : route.path;
+
 export async function shareLink(
   r: Report,
   base: string,

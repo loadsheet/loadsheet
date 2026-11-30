@@ -91,6 +91,8 @@
   --hc-4: #c79a1e;
   --hc-5: #d4528a;
   --logo-claude: #d97757;
+  /* Codex's bursts on the Activity timeline. */
+  --logo-codex: #6b7cff;
   /* Text on a solid kind colour. */
   --on-k: #ffffff;
   --hatch-dead: repeating-linear-gradient(
@@ -148,6 +150,7 @@
   --hc-4: #e0b84a;
   --hc-5: #ec79a9;
   --logo-claude: #d97757;
+  --logo-codex: #8f9cff;
   --on-k: #10100f;
   --s-ok: #3fbf78;
   --s-info: #76766f;

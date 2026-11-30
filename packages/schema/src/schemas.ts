@@ -24,6 +24,8 @@ import type {
   UsageSessionCell,
   UsageTokenCell,
   UsageSkillCell,
+  UsageActivityCell,
+  UsageAgent,
   UsageThreadCell,
   UsageTitle,
   UsageToolCell,
@@ -833,6 +835,42 @@ const UsagePullCellSchema = v.pipe(
   ),
 );
 
+const UsageActivityCellSchema = v.pipe(
+  v.looseObject({
+    harness: nonEmpty("The harness id."),
+    id: nonEmpty("The thread, as a thread cell's `id`."),
+    via: nonEmpty("The entrypoint, as a session cell's."),
+    agent: v.optional(
+      nonEmpty(
+        "A hash of the subagent's own id when a subagent made the requests; absent for the thread's main conversation.",
+      ),
+    ),
+    project: nonEmpty("The project, as a session cell's."),
+    model: nonEmpty("The model, as the harness names it."),
+    runs: v.pipe(
+      // At most the last second a JavaScript Date can hold, so every time is a valid one.
+      v.array(v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(8_640_000_000_000))),
+      v.check((runs) => runs.length % 3 === 0, "must hold whole runs of three numbers"),
+      v.description(
+        "Runs of requests at most 300 seconds apart, oldest first, flattened: the first request's time, the last request's time, both in seconds since the epoch, and the requests made.",
+      ),
+    ),
+  }),
+  v.description(
+    "One conversation's work in the last three days of a scan, as runs of model requests: what the Activity page draws.",
+  ),
+);
+
+const UsageAgentSchema = v.pipe(
+  v.looseObject({
+    harness: nonEmpty("The harness id."),
+    id: nonEmpty("The thread, as a thread cell's `id`."),
+    agent: nonEmpty("The subagent, as an activity cell's `agent`."),
+    type: nonEmpty("Its type, such as `Explore`."),
+  }),
+  v.description("A subagent's type, as its parent conversation named it."),
+);
+
 const UsageSchema = v.pipe(
   v.looseObject({
     sessions: describe(v.array(UsageSessionCellSchema), "Session counters."),
@@ -883,6 +921,18 @@ const UsageSchema = v.pipe(
       describe(
         v.array(UsagePullCellSchema),
         "Pull requests agents opened; absent when no app read reports them.",
+      ),
+    ),
+    activity: v.optional(
+      describe(
+        v.array(UsageActivityCellSchema),
+        "Each conversation's runs of requests in the scan's last three days; absent when no harness read times its requests. A Scan keeps only those days, and a Report the runs of its Scans.",
+      ),
+    ),
+    agents: v.optional(
+      describe(
+        v.array(UsageAgentSchema),
+        "The types of the subagents in `activity` whose parent named one.",
       ),
     ),
   }),
@@ -1429,6 +1479,8 @@ export type SchemasMatchTypes = [
   Assert<Same<v.InferOutput<typeof UsageThreadCellSchema>, UsageThreadCell>>,
   Assert<Same<v.InferOutput<typeof UsageTitleSchema>, UsageTitle>>,
   Assert<Same<v.InferOutput<typeof UsagePullCellSchema>, UsagePullCell>>,
+  Assert<Same<v.InferOutput<typeof UsageActivityCellSchema>, UsageActivityCell>>,
+  Assert<Same<v.InferOutput<typeof UsageAgentSchema>, UsageAgent>>,
   Assert<Same<v.InferOutput<typeof LineSchema>, Line>>,
   Assert<Same<v.InferOutput<typeof ResolvedConfigSchema>, ResolvedConfig>>,
   Assert<Same<v.InferOutput<typeof configSchema>, Config>>,
