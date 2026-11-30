@@ -1,0 +1,76 @@
+// After a text report, the same Report as the web UI's single HTML file, written to loadsheet's cache,
+// and a box that links to it: the person opens the web view without running anything else.
+import { randomBytes } from "node:crypto";
+import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join, sep } from "node:path";
+import { pathToFileURL } from "node:url";
+import type { Style } from "@loadsheet/core";
+import { defaultCacheDir } from "@loadsheet/kit/node";
+import type { Report } from "@loadsheet/schema";
+import { injectReport, webDir } from "./ui.ts";
+
+/**
+ * Writes a private snapshot in loadsheet's cache. Undefined when this build has no web UI.
+ */
+export const writePage = async (report: Report, route?: string): Promise<string | undefined> => {
+  const web = webDir();
+  if (web === undefined) return undefined;
+  const html = injectReport(await readFile(join(web, "index.html"), "utf8"), report, route);
+  const dir = join(defaultCacheDir({ home: homedir(), env: process.env }), "reports");
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  // Through a temporary file, so a browser that opens the page never reads half of it.
+  const id = randomBytes(13).toString("hex");
+  const temporary = join(dir, `${id}.tmp`);
+  const file = join(dir, `${Date.now()}-${id}.html`);
+  try {
+    await writeFile(temporary, html, { flag: "wx", mode: 0o600 });
+    await rename(temporary, file);
+  } catch (error) {
+    await rm(temporary, { force: true }).catch(() => {});
+    throw error;
+  }
+  const entries = await readdir(dir, { withFileTypes: true });
+  const snapshots = entries
+    .filter(
+      (entry) => entry.isFile() && /^\d{13}-(?:[\da-f]{26}|[\da-f-]{36})\.html$/u.test(entry.name),
+    )
+    .map((entry) => entry.name)
+    .sort()
+    .reverse();
+  await Promise.all(snapshots.slice(10).map((name) => rm(join(dir, name), { force: true })));
+  return file;
+};
+
+/** A path under the home as `~/…`: the home path stays out of text that may be pasted elsewhere. */
+export const tildify = (path: string) => {
+  const home = homedir();
+  return path.startsWith(home + sep)
+    ? `~/${path
+        .slice(home.length + 1)
+        .split(sep)
+        .join("/")}`
+    : path;
+};
+
+/**
+ * A box that links to the page. The link's text is the path with `~`; with `link`, the text is an
+ * OSC 8 hyperlink to the file's URL, so a terminal opens it on click while the copied text still
+ * holds no home path.
+ */
+export const pageBox = (file: string, style: Style, link: boolean): string => {
+  const title = "Open the report in your browser";
+  const shown = tildify(file);
+  const href = pathToFileURL(file).href;
+  const anchor = link ? `\u001B]8;;${href}\u001B\\${shown}\u001B]8;;\u001B\\` : shown;
+  const width = Math.max(title.length, shown.length) + 4;
+  const row = (text: string, styled: string) =>
+    `${style("dim", "│")}  ${styled}${" ".repeat(width - 2 - text.length)}${style("dim", "│")}`;
+  return [
+    style("dim", `╭${"─".repeat(width)}╮`),
+    row(title, style("bold", title)),
+    row(shown, style("cyan", anchor)),
+    style("dim", `╰${"─".repeat(width)}╯`),
+    "",
+  ].join("\n");
+};

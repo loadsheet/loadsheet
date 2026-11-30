@@ -7,7 +7,7 @@ import { docsCollection } from "vite-hub/docs";
 // Both sign in to GitHub as the loadsheet CMS GitHub App (VITEHUB_GITHUB_APP_ID and VITEHUB_GITHUB_PRIVATE_KEY
 // on the Worker).
 export default defineContent({
-  extends: [cms, { repo: "loadsheet/loadsheet", root: "apps/site", publish: "pr" }],
+  extends: [cms, { repo: "words-with-agents/loadsheet", root: "apps/site", publish: "pr" }],
   collections: { docs: docsCollection() },
   // The repository is public, so anyone reads published pages.
   access: "public",

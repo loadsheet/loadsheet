@@ -20,7 +20,7 @@ const skills = router.hasRoute("skills");
       <button type="button" class="nav-link" @click="pickReport">Open a report</button>
       <RouterLink v-if="skills" class="nav-link" :to="{ name: 'skills' }">Skills</RouterLink>
       <RouterLink v-if="mcp" class="nav-link" :to="{ name: 'mcp' }">MCP</RouterLink>
-      <a class="nav-link" href="https://github.com/loadsheet/loadsheet">GitHub</a>
+      <a class="nav-link" href="https://github.com/words-with-agents/loadsheet">GitHub</a>
       <ThemeToggle />
     </nav>
   </header>

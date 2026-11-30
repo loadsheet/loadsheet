@@ -355,7 +355,7 @@ watch(
                 <template v-if="r.t === 'more'"
                   >Show {{ r.n }} more<span class="mv num">{{ tok(r.tokens) }}</span></template
                 >
-                <template v-else>Show fewer</template>
+                <template v-else>Show less</template>
               </button>
             </td>
           </tr>

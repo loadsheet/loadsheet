@@ -3,7 +3,8 @@ import { SIGNALS } from "@loadsheet/schema";
 import { harnessTokens, setupTokens } from "./setup.ts";
 
 /** Where the prompt a person pastes into their agent lives. */
-export const PROMPT_DOC = "https://github.com/loadsheet/loadsheet/blob/main/docs/agent-prompt.md";
+export const PROMPT_DOC =
+  "https://github.com/words-with-agents/loadsheet/blob/main/docs/agent-prompt.md";
 
 /** Lines shown per sheet: the heaviest, with one line for the rest. */
 export const SHEET_ROWS = 10;

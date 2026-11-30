@@ -81,6 +81,39 @@ export const sumTallies = (
   return accumulator.result();
 };
 
+/**
+ * The tally with every via set to `via`, as when another tool drove the session: its cells that
+ * then share a key are summed. Versions and context windows carry no via.
+ */
+export const relabelTally = (tally: Tally, via: string): Tally => {
+  const usage = tally.usage;
+  return sumTallies([
+    {
+      ...tally,
+      sessions: tally.sessions.map((cell) => ({ ...cell, via })),
+      cells: tally.cells.map((cell) => ({ ...cell, via })),
+      ...(usage
+        ? {
+            usage: {
+              ...usage,
+              sessions: usage.sessions.map((cell) => ({ ...cell, via })),
+              tokens: usage.tokens.map((cell) => ({ ...cell, via })),
+              ...(usage.turns ? { turns: usage.turns.map((cell) => ({ ...cell, via })) } : {}),
+              ...(usage.skills ? { skills: usage.skills.map((cell) => ({ ...cell, via })) } : {}),
+              ...(usage.pulls ? { pulls: usage.pulls.map((cell) => ({ ...cell, via })) } : {}),
+              ...(usage.activity
+                ? { activity: usage.activity.map((cell) => ({ ...cell, via })) }
+                : {}),
+              ...(usage.threads
+                ? { threads: usage.threads.map((cell) => ({ ...cell, via })) }
+                : {}),
+            },
+          }
+        : {}),
+    },
+  ]);
+};
+
 /** What one harness on one machine could tell, from its counters. */
 export const coverageOf = (
   tally: Tally,

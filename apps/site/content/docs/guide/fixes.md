@@ -6,7 +6,7 @@ navigation.order: 2
 
 loadsheet writes no file of yours. Each finding carries fixes, and your coding agent applies the ones you accept.
 
-Paste the prompt in [`docs/agent-prompt.md`](https://github.com/loadsheet/loadsheet/blob/main/docs/agent-prompt.md) into Claude Code, Codex or another agent, on the machine you want to clean up. The agent then:
+Paste the prompt in [`docs/agent-prompt.md`](https://github.com/words-with-agents/loadsheet/blob/main/docs/agent-prompt.md) into Claude Code, Codex or another agent, on the machine you want to clean up. The agent then:
 
 1. Runs `npx loadsheet --json` and keeps the Report.
 2. Shows you the findings in plain words, ranked by the tokens each would save, and asks which to apply.

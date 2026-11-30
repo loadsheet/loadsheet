@@ -1,19 +1,22 @@
 import {
   TURN_LENGTH_SECONDS,
   type Day,
-  type Finding,
-  type Fix,
   type Report,
-  type Sheet,
   type UsageHourCell,
   type UsageLimitCell,
   type UsageSessionCell,
   type UsageTokenCell,
   type UsageTurnCell,
 } from "@loadsheet/schema";
-import { claudeSettingsPath, skillFile } from "./fixes.ts";
-import { estimateTokens } from "./rules/rule.ts";
-import { concerns, fixesFor, harnessName, linesOf, REMOVES, SETTINGS, tally } from "./summary.ts";
+import {
+  concerns,
+  fixesFor,
+  harnessName,
+  SETTINGS,
+  survivingDescriptions,
+  tally,
+  unionSavings,
+} from "./summary.ts";
 import { NO_REPOSITORY } from "./usage-view.ts";
 
 // The data loadsheet Wrapped tells its story from: the Report's usage, sheets and findings summed
@@ -511,84 +514,10 @@ const median = (values: number[]) => {
   return sorted.length % 2 ? sorted[middle]! : (sorted[middle - 1]! + sorted[middle]!) / 2;
 };
 
-/** Items a set of findings would save from a harness's chats, each once at the most any saves. */
-const union = (findings: Finding[], sheet: Sheet) => {
-  const items = new Map<string, number>();
-  for (const finding of findings) {
-    const lines = linesOf(finding, sheet);
-    if (REMOVES.has(finding.rule) && lines.length) {
-      for (const line of lines)
-        items.set(line.item, Math.max(items.get(line.item) ?? 0, line.tokens.value));
-    } else if (finding.item !== undefined) {
-      const saves = finding.savesTokens?.value ?? 0;
-      items.set(finding.item, Math.max(items.get(finding.item) ?? 0, saves));
-    }
-  }
-  return { items: items.size, tokensPerChat: [...items.values()].reduce((a, b) => a + b, 0) };
-};
-
 const saving = (found: { items: number; tokensPerChat: number }): WrappedSaving => ({
   ...found,
   pct200k: pct(found.tokensPerChat, BASE),
 });
-
-const removesListing = (edit: Fix, shorten: Fix, item: string | undefined) => {
-  if (edit.machine !== shorten.machine) return false;
-  const path = shorten.path;
-  switch (edit.action) {
-    case "remove":
-      return path === edit.path || path.startsWith(`${edit.path}/`);
-    case "hide-from-model":
-      return (
-        edit.path === path ||
-        (edit.set?.key === "policy.allow_implicit_invocation" &&
-          edit.path === `${path.slice(0, path.lastIndexOf("/"))}/agents/openai.yaml`) ||
-        (item?.startsWith("skill:") &&
-          edit.set?.key === `skillOverrides.${item.slice("skill:".length)}` &&
-          edit.path === claudeSettingsPath({ path }))
-      );
-    case "set":
-      return edit.set?.key === `skills.config[path="${path}"].enabled` && edit.set.value === false;
-    default:
-      return false;
-  }
-};
-
-/** Scope shortening to surviving installs and use the sheet's size only for its own file. */
-const survivingDescriptions = (findings: Finding[], edits: Fix[], sheet: Sheet) =>
-  findings.flatMap((finding) => {
-    const { harness } = sheet;
-    const machines = new Set(
-      finding.where.filter((where) => where.harness === harness).map((where) => where.machine),
-    );
-    const targets = fixesFor(finding, harness).filter(
-      (fix) => fix.action === "shorten" && (fix.machine === undefined || machines.has(fix.machine)),
-    );
-    const remaining = targets.filter(
-      (target) => !edits.some((edit) => removesListing(edit, target, finding.item)),
-    );
-    if (!remaining.length) return [];
-    if (
-      remaining.length === finding.fixes.length &&
-      finding.where.every((where) => where.harness === harness)
-    )
-      return [finding];
-
-    const [line] = linesOf(finding, sheet);
-    const { maxChars } = finding.evidence;
-    const canEstimate =
-      line?.path !== undefined &&
-      line.machines.length === 1 &&
-      remaining.length === 1 &&
-      remaining[0]!.machine === line.machines[0] &&
-      remaining[0]!.path === skillFile(line.path) &&
-      typeof maxChars === "number" &&
-      line.chars.listed > maxChars;
-    const savesTokens = canEstimate
-      ? { value: estimateTokens(line.chars.listed - maxChars), basis: "estimated" as const }
-      : undefined;
-    return [{ ...finding, savesTokens }];
-  });
 
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
@@ -1152,8 +1081,8 @@ export const wrappedData = (
       .filter((row) => row.tokens > 0 || (row.rule === "expensive-description" && row.items > 0))
       .sort((a, b) => b.tokens - a.tokens);
     const applicable = [...rows.values()].flat();
-    const applied = union(applicable, sheet);
-    const all = union([...applicable, ...ask], sheet);
+    const applied = unionSavings(applicable, sheet);
+    const all = unionSavings([...applicable, ...ask], sheet);
     const contextWindow = sheet.contextWindow ?? BASE;
     const read = readTokens.get(harness) ?? 0;
     const price = read ? readUsd.get(harness)! / read : 0;
@@ -1169,7 +1098,7 @@ export const wrappedData = (
       contextWindow,
       breakdown,
       applyFixes: { ...saving(applied), pctOwnWindow: pct(applied.tokensPerChat, contextWindow) },
-      needsYourOk: saving(union(ask, sheet)),
+      needsYourOk: saving(unionSavings(ask, sheet)),
       all: saving(all),
       mainSessions: sessions,
       mainRequests: requests,

@@ -50,6 +50,7 @@ import {
 import { trimSlash } from "./inventory.ts";
 import {
   count,
+  harnessOf as providerHarness,
   instantOf,
   modelName,
   noTokens,
@@ -205,17 +206,8 @@ SELECT CASE WHEN start THEN 'thread' WHEN hour IS NOT NULL THEN 'hour' ELSE 'cac
 FROM filled`;
 
 /** A provider as a harness id: loadsheet's name for it, else its own, lowercased and hyphenated. */
-export const harnessOf = (provider: unknown): string | undefined => {
-  if (typeof provider !== "string" || !provider) return undefined;
-  const known = HARNESS_OF[provider];
-  if (known) return known;
-  const id = provider
-    .replace(/([a-z0-9])([A-Z])/gu, "$1-$2")
-    .toLowerCase()
-    .replace(/[^a-z0-9-]+/gu, "-")
-    .replace(/^-+|-+$/gu, "");
-  return /^[a-z][a-z0-9-]*$/u.test(id) ? id : undefined;
-};
+export const harnessOf = (provider: unknown): string | undefined =>
+  providerHarness(provider, HARNESS_OF);
 
 /** A row's thread, hashed, for its tokens to count in. */
 const threadOf = (row: StoreRow): { threadId?: string } =>

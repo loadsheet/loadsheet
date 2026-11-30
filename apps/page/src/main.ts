@@ -17,6 +17,7 @@ document.documentElement.dataset.theme =
 
 const fromPage = inlinedReport(document);
 const home = fromPage && cliHome(fromPage);
+const route = fromPage && document.getElementById("report")?.dataset.route;
 const loadsheet = createLoadsheet({
   report: fromPage,
   packs: home?.packs,
@@ -28,7 +29,7 @@ const loadsheet = createLoadsheet({
 const router = createRouter({
   history: createWebHashHistory(),
   scrollBehavior: () => ({ top: 0 }),
-  routes: routes(home?.route),
+  routes: routes(route ? decodeURIComponent(route) : home?.route),
 });
 
 // A shared link carries its report in the URL; mount once it is read, so the first paint is that report.
