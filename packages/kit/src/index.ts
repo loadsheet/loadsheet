@@ -531,6 +531,8 @@ export interface Place {
   readonly env: Readonly<Record<string, string | undefined>>;
   /** The working directory, absolute, for a harness that takes a relative variable under it; home when absent. */
   readonly cwd?: string;
+  readonly gitWorktree?: string;
+  readonly gitMainWorktree?: string;
 }
 
 /**

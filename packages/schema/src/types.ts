@@ -82,6 +82,8 @@ export interface Item {
 
 /** An auto memory folder as counts, read on the machine: never a memory's text or file name. */
 export interface MemoryStats {
+  /** Digest of the exact on-disk project folder name for resolving local fixes; absent for inventory-only folders. */
+  folderDigest?: string;
   /** Lines in the index. */
   lines: number;
   /** The index's size in bytes. */

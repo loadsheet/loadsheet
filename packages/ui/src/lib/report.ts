@@ -256,7 +256,7 @@ export type FixView =
 export function fixView(f: Finding, r: Report): FixView | undefined {
   const x = f.fixes[0];
   if (!x) return undefined;
-  if (x.run) return { type: "cmd", text: x.run };
+  if (x.run && f.rule !== "heavy-memory") return { type: "cmd", text: x.run };
   const name = findingName(f);
   if (f.rule === "drift")
     return { type: "ask", text: `Compare the ${name} skill on ${machinesOf(f)} and keep one copy` };
@@ -279,7 +279,12 @@ export function fixView(f: Finding, r: Report): FixView | undefined {
     const limits = over.length
       ? over.join(" and ")
       : `${fmt(maxLines)} lines and ${fmt(maxChars)} characters`;
-    return { type: "ask", text: `Shorten ${x.path} to under ${limits}` };
+    return {
+      type: "ask",
+      text: x.run
+        ? `Shorten the memory index to under ${limits}. To locate it, run: ${x.run}`
+        : `Shorten ${x.path} to under ${limits}`,
+    };
   }
   if (f.rule === "expensive-description")
     return {

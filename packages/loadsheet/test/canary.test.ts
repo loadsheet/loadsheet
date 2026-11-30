@@ -80,7 +80,7 @@ const run = (...args: string[]) =>
 
 beforeAll(() => {
   root = mkdtempSync(join(tmpdir(), "loadsheet-canary-"));
-  home = join(root, C.home);
+  home = join(root, `${C.home}-josé`);
   // Under the home, as by default, so the box a text report ends with writes its page's path with ~.
   cache = join(home, ".cache");
   env = {
@@ -502,7 +502,7 @@ describe("no canary leaves the machine", () => {
     const report = parseReport(JSON.parse(run("--json").stdout));
     const finding = report.findings.find((each) => each.rule === "stale-memory");
     expect(finding).toMatchObject({ item: "memory:~-site", evidence: { stale: 1, files: 2 } });
-    expect(finding!.fixes[0]!.run).toContain('"$(printf %s "$HOME"');
+    expect(finding!.fixes[0]!.run).toContain('cd "$memory_dir"');
     expect(JSON.stringify(finding)).not.toContain(C.home);
   });
 
@@ -529,12 +529,11 @@ describe("no canary leaves the machine", () => {
           "~/.claude/projects/~-site/memory/MEMORY.md",
           "~/.claude/projects/~-site/memory/MEMORY.md",
         ]);
-        const opened = shorten[0]!.path.replace(
-          "/projects/~",
-          `/projects/"$(printf %s "$HOME" | tr -c 'A-Za-z0-9' -)"`,
-        );
-        const target = spawnSync("sh", ["-c", `printf %s ${opened}`], { env, encoding: "utf8" });
-        expect(target.stdout).toBe(index);
+        for (const fix of shorten) {
+          const target = spawnSync("sh", ["-c", fix.run!], { env, encoding: "utf8" });
+          expect(target.status).toBe(0);
+          expect(target.stdout.trimEnd()).toBe(index);
+        }
         const stale = report.findings.find((finding) => finding.rule === "stale-memory")!;
         expect(spawnSync("sh", ["-c", stale.fixes[0]!.run!], { env }).status).toBe(0);
         expect(readFileSync(archived, "utf8")).toContain(C.memoryBody);
@@ -547,6 +546,89 @@ describe("no canary leaves the machine", () => {
           utimesSync(dated, old, old);
         }
         rmSync(join(memory, "archive"), { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("keeps copied memories with a matching suffix in inventory without offering edits", () => {
+    const copied = join(home, ".claude", "projects", "-home-old-user-site", "memory");
+    const live = join(
+      home,
+      ".claude",
+      "projects",
+      `${home.replace(/[^A-Za-z0-9]/gu, "-")}-site`,
+      "memory",
+    );
+    write(join(copied, "MEMORY.md"), "notebook\n".repeat(40));
+    const old = new Date(Date.now() - 40 * 86_400_000);
+    const note = join(copied, "old.md");
+    write(note, "Waiting on PR #41\n");
+    utimesSync(note, old, old);
+    try {
+      const { sections } = JSON.parse(run("usage", "query", "memory-weight", "--json").stdout);
+      expect(sections[0].rows).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ project: expect.stringMatching(/^~unknown-/u), stale: 1 }),
+          expect.objectContaining({ project: "~-site", stale: 1 }),
+        ]),
+      );
+      const { findings } = parseReport(JSON.parse(run("--json").stdout));
+      expect(
+        findings
+          .filter((finding) => /^(?:heavy|stale)-memory$/u.test(finding.rule))
+          .map((finding) => finding.item),
+      ).toEqual(["memory:~-site"]);
+      expect(existsSync(join(live, `${C.memoryFile}.md`))).toBe(true);
+    } finally {
+      rmSync(copied, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "uses the main checkout's local memory setting from subdirectories and worktrees",
+    () => {
+      const main = join(home, "main-checkout");
+      const linked = join(home, "linked-checkout");
+      const subdir = join(main, "src");
+      mkdirSync(subdir, { recursive: true });
+      const git = (...args: string[]) => {
+        const result = spawnSync("git", args, { cwd: main, env, encoding: "utf8" });
+        expect(result.status, result.stderr).toBe(0);
+      };
+      git("init");
+      git(
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "seed",
+      );
+      git("worktree", "add", "--detach", linked);
+      write(join(main, ".claude", "settings.local.json"), '{"autoMemoryEnabled":false}');
+      const memory = join(
+        home,
+        ".claude",
+        "projects",
+        main.replace(/[^A-Za-z0-9]/gu, "-"),
+        "memory",
+      );
+      write(join(memory, "MEMORY.md"), "one\n");
+      try {
+        for (const cwd of [main, subdir, linked]) {
+          const result = spawnSync(
+            process.execPath,
+            [cli, "usage", "query", "memory-weight", "--json"],
+            { cwd, env, encoding: "utf8" },
+          );
+          expect(result.status, result.stderr).toBe(0);
+          expect(result.stdout).not.toContain("~-main-checkout");
+          expect(result.stdout).toContain("~-site");
+        }
+      } finally {
+        rmSync(memory, { recursive: true, force: true });
       }
     },
   );

@@ -13,11 +13,11 @@ import {
   type Signal,
 } from "@loadsheet/schema";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
-import { memoryShellPath } from "../src/fixes.ts";
 import {
   buildReport,
   fixPrompt,
@@ -1152,7 +1152,14 @@ const memoryIndex = (name: string, lines: number, chars: number, stale = 0): Ite
   ref: { kind: "memory", name },
   scope: "project",
   chars: { listed: chars, body: 0 },
-  memory: { lines, bytes: chars, files: stale + 1, stale, modified: LAST },
+  memory: {
+    lines,
+    bytes: chars,
+    files: stale + 1,
+    stale,
+    modified: LAST,
+    folderDigest: createHash("sha256").update(name).digest("hex"),
+  },
 });
 
 describe("heavy-memory", () => {
@@ -1188,6 +1195,7 @@ describe("heavy-memory", () => {
             harnesses: ["claude-code"],
             action: "shorten",
             path: "~/.claude/projects/~-app/memory/MEMORY.md",
+            run: expect.stringContaining("node -e"),
           },
         ],
       },
@@ -1228,8 +1236,8 @@ describe("stale-memory", () => {
     ]);
     const [archive, shorten] = findings[0]!.fixes;
     expect(archive).toMatchObject({ action: "remove", path: "~/.claude/projects/~-app/memory" });
-    expect(archive!.run).toBe(
-      `cd ~/.claude/projects/"$(printf %s "$HOME" | tr -c 'A-Za-z0-9' -)"-app/memory && mkdir -p archive && ` +
+    expect(archive!.run).toContain(
+      `cd "$memory_dir" && mkdir -p archive && ` +
         "find . -maxdepth 1 -type f -name '*.md' ! -name MEMORY.md -mmin +43200 -exec awk -v " +
         "re='PR ?#?[0-9]+|pull/[0-9]+|#[0-9][0-9]+|(feat|fix|chore|refactor|docs|test|perf|ci|build|release)/[A-Za-z0-9._-]+|20[0-9][0-9]-[01][0-9]-[0-3][0-9]' " +
         "'FNR==1{f=0} FNR==1&&/^---[[:space:]]*$/{f=1;next} f&&/^---[[:space:]]*$/{f=0;next} !f&&$0~re{print FILENAME;nextfile}' {} + | " +
@@ -1275,10 +1283,11 @@ describe("stale-memory", () => {
       write("standing.md", "---\nmodified: 2026-01-02\n---\nAlways create a branch first\n", true);
       write("open.md", "---\nmodified: 2026-01-02\n---\nfix/login is open\n", false);
       write("unclosed.md", "---\nmodified: 2026-01-02\nPR #9\n", true);
-      const { findings } = findingsOf(
-        [scan("laptop", { items: [memoryIndex("~-app", 3, 90, 1)] })],
-        "stale-memory",
-      );
+      const item = memoryIndex("~-app", 3, 90, 1);
+      item.memory!.folderDigest = createHash("sha256")
+        .update(basename(join(folder, "..")))
+        .digest("hex");
+      const { findings } = findingsOf([scan("laptop", { items: [item] })], "stale-memory");
       const [archive, shorten] = findings[0]!.fixes;
       const env = { ...process.env, HOME: home };
       execFileSync("sh", ["-c", archive!.run!], { env });
@@ -1290,11 +1299,11 @@ describe("stale-memory", () => {
         "unclosed.md",
       ]);
       expect(readdirSync(join(folder, "archive"))).toEqual(["waiting.md"]);
-      const index = execFileSync("sh", ["-c", `wc -l < ${memoryShellPath(shorten!.path)}`], {
+      const index = execFileSync("sh", ["-c", shorten!.run!], {
         env,
         encoding: "utf8",
       });
-      expect(index.trim()).toBe("1");
+      expect(index.trimEnd()).toBe(join(folder, "MEMORY.md"));
     } finally {
       rmSync(home, { recursive: true, force: true });
     }

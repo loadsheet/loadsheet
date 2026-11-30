@@ -1,6 +1,8 @@
+import { execFile } from "node:child_process";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { availableParallelism, homedir, hostname } from "node:os";
 import { posix } from "node:path";
+import { promisify } from "node:util";
 import {
   ACTIVITY_SECONDS,
   SIGNALS,
@@ -545,6 +547,25 @@ const readPlans = async (
 
 const herePlace = (): Place => ({ home: homedir(), env: process.env, cwd: process.cwd() });
 
+const git = promisify(execFile);
+
+const withGitRoots = async (place: Place): Promise<Place> => {
+  if (!place.cwd || place.gitWorktree) return place;
+  try {
+    const { stdout } = await git(
+      "git",
+      ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"],
+      { cwd: place.cwd, timeout: 2000, windowsHide: true },
+    );
+    const [gitWorktree, common] = stdout.trimEnd().split(/\r?\n/u);
+    if (!gitWorktree || !common) return place;
+    const gitMainWorktree = common.endsWith("/.git") ? posix.dirname(common) : gitWorktree;
+    return { ...place, gitWorktree, gitMainWorktree };
+  } catch {
+    return place;
+  }
+};
+
 /**
  * Whether a harness is installed here, and the files of its sources. A harness with explicit
  * install roots must have one before it can claim shared files. Without explicit roots, only
@@ -570,11 +591,12 @@ export const machineItems = async (
   harnesses: readonly Harness[],
   place: Place = herePlace(),
 ): Promise<Item[]> => {
+  const projectPlace = await withGitRoots(place);
   const lists = await Promise.all(
     harnesses.map(async ({ machine }) => {
       if (!machine) return [];
-      const { files } = await harnessFiles(machine, place);
-      return files ? machine.inventory(files, place) : [];
+      const { files } = await harnessFiles(machine, projectPlace);
+      return files ? machine.inventory(files, projectPlace) : [];
     }),
   );
   return lists.flat();
@@ -588,7 +610,7 @@ export const machineItems = async (
  */
 export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> => {
   const now = options.now ?? new Date();
-  const place = options.place ?? herePlace();
+  const place = await withGitRoots(options.place ?? herePlace());
   const cacheDir = options.cacheDir ?? defaultCacheDir(place);
   const maxWorkers = options.workers ?? availableParallelism() - 1;
   const { window, sinceMs } = scanWindow(now, options.days);

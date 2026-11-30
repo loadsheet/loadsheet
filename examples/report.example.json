@@ -1686,7 +1686,8 @@
           "machine": "laptop",
           "harnesses": ["claude-code"],
           "action": "shorten",
-          "path": "~/.claude/projects/~-work-monorepo/memory/MEMORY.md"
+          "path": "~/.claude/projects/~-work-monorepo/memory/MEMORY.md",
+          "run": "node -e 'const fs=require(\"node:fs\"),crypto=require(\"node:crypto\"),path=require(\"node:path\");const [root,digest]=process.argv.slice(1);const folder=fs.readdirSync(root,{withFileTypes:true}).find(entry=>entry.isDirectory()&&crypto.createHash(\"sha256\").update(entry.name).digest(\"hex\")===digest);if(!folder)throw Error(\"Scanned memory folder not found\");const memory=path.resolve(root,folder.name,\"memory\"),index=path.join(memory,\"MEMORY.md\");if(!fs.lstatSync(memory).isDirectory()||!fs.lstatSync(index).isFile())throw Error(\"Scanned memory index not found\");console.log(index);' -- ~/.claude/projects 14e13cd67d357003b2bbc4863dc2b0ddb677af684019d27c444ff190ff1951a2"
         }
       ]
     },
@@ -1712,13 +1713,14 @@
           "harnesses": ["claude-code"],
           "action": "remove",
           "path": "~/.claude/projects/~-work-monorepo/memory",
-          "run": "cd ~/.claude/projects/\"$(printf %s \"$HOME\" | tr -c 'A-Za-z0-9' -)\"-work-monorepo/memory && mkdir -p archive && find . -maxdepth 1 -type f -name '*.md' ! -name MEMORY.md -mmin +43200 -exec awk -v re='PR ?#?[0-9]+|pull/[0-9]+|#[0-9][0-9]+|(feat|fix|chore|refactor|docs|test|perf|ci|build|release)/[A-Za-z0-9._-]+|20[0-9][0-9]-[01][0-9]-[0-3][0-9]' 'FNR==1{f=0} FNR==1&&/^---[[:space:]]*$/{f=1;next} f&&/^---[[:space:]]*$/{f=0;next} !f&&$0~re{print FILENAME;nextfile}' {} + | while IFS= read -r f; do mv -n \"$f\" archive/; done"
+          "run": "memory_dir=\"$(node -e 'const fs=require(\"node:fs\"),crypto=require(\"node:crypto\"),path=require(\"node:path\");const [root,digest]=process.argv.slice(1);const folder=fs.readdirSync(root,{withFileTypes:true}).find(entry=>entry.isDirectory()&&crypto.createHash(\"sha256\").update(entry.name).digest(\"hex\")===digest);if(!folder)throw Error(\"Scanned memory folder not found\");const memory=path.resolve(root,folder.name,\"memory\"),index=path.join(memory,\"MEMORY.md\");if(!fs.lstatSync(memory).isDirectory()||!fs.lstatSync(index).isFile())throw Error(\"Scanned memory index not found\");console.log(memory);' -- ~/.claude/projects 14e13cd67d357003b2bbc4863dc2b0ddb677af684019d27c444ff190ff1951a2)\" && cd \"$memory_dir\" && mkdir -p archive && find . -maxdepth 1 -type f -name '*.md' ! -name MEMORY.md -mmin +43200 -exec awk -v re='PR ?#?[0-9]+|pull/[0-9]+|#[0-9][0-9]+|(feat|fix|chore|refactor|docs|test|perf|ci|build|release)/[A-Za-z0-9._-]+|20[0-9][0-9]-[01][0-9]-[0-3][0-9]' 'FNR==1{f=0} FNR==1&&/^---[[:space:]]*$/{f=1;next} f&&/^---[[:space:]]*$/{f=0;next} !f&&$0~re{print FILENAME;nextfile}' {} + | while IFS= read -r f; do mv -n \"$f\" archive/; done"
         },
         {
           "machine": "laptop",
           "harnesses": ["claude-code"],
           "action": "shorten",
-          "path": "~/.claude/projects/~-work-monorepo/memory/MEMORY.md"
+          "path": "~/.claude/projects/~-work-monorepo/memory/MEMORY.md",
+          "run": "node -e 'const fs=require(\"node:fs\"),crypto=require(\"node:crypto\"),path=require(\"node:path\");const [root,digest]=process.argv.slice(1);const folder=fs.readdirSync(root,{withFileTypes:true}).find(entry=>entry.isDirectory()&&crypto.createHash(\"sha256\").update(entry.name).digest(\"hex\")===digest);if(!folder)throw Error(\"Scanned memory folder not found\");const memory=path.resolve(root,folder.name,\"memory\"),index=path.join(memory,\"MEMORY.md\");if(!fs.lstatSync(memory).isDirectory()||!fs.lstatSync(index).isFile())throw Error(\"Scanned memory index not found\");console.log(index);' -- ~/.claude/projects 14e13cd67d357003b2bbc4863dc2b0ddb677af684019d27c444ff190ff1951a2"
         }
       ]
     },

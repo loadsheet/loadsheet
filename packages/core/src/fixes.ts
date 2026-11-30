@@ -484,23 +484,22 @@ export const retentionFixes = (sheet: RuleSheet, machine: string, window: number
 };
 
 /** A path under a project's auto memory folder: `<config>/projects/<name>/<rest>`. */
-const MEMORY_PATH = /^(.*)\/projects\/(~[^/]*)(\/.*)?$/u;
+const MEMORY_PATH = /^(.*)\/projects\/[^/]+\/memory\/MEMORY\.md$/u;
 
-/**
- * A path in a project's memory for the shell, which an agent on the machine opens as it is. A
- * folder name that starts with `~` stands for the folder Claude Code names after the home
- * directory, each character but a letter or digit written `-`; the shell spells it again from
- * `$HOME`, so the path holds no home path. Any other path is quoted as it is.
- */
-export const memoryShellPath = (path: string) => {
-  const match = MEMORY_PATH.exec(path);
-  if (!match) return shellPath(path);
-  const [, config, name, rest = ""] = match as unknown as [string, string, string, string?];
-  const tail = name.slice(1) + rest;
-  return (
-    `${shellPath(config)}/projects/"$(printf %s "$HOME" | tr -c 'A-Za-z0-9' -)"` +
-    (tail ? quote(tail) : "")
-  );
+/** Resolve the exact scanned folder without putting its encoded home in a report or guessing from its label. */
+const resolveMemory = (item: Item, index: boolean) => {
+  const config = MEMORY_PATH.exec(item.path)?.[1];
+  const digest = item.memory?.folderDigest;
+  if (config === undefined || !digest) return undefined;
+  const script =
+    'const fs=require("node:fs"),crypto=require("node:crypto"),path=require("node:path");' +
+    "const [root,digest]=process.argv.slice(1);" +
+    'const folder=fs.readdirSync(root,{withFileTypes:true}).find(entry=>entry.isDirectory()&&crypto.createHash("sha256").update(entry.name).digest("hex")===digest);' +
+    'if(!folder)throw Error("Scanned memory folder not found");' +
+    'const memory=path.resolve(root,folder.name,"memory"),index=path.join(memory,"MEMORY.md");' +
+    'if(!fs.lstatSync(memory).isDirectory()||!fs.lstatSync(index).isFile())throw Error("Scanned memory index not found");' +
+    `console.log(${index ? "index" : "memory"});`;
+  return `node -e ${quote(script)} -- ${shellPath(`${config}/projects`)} ${quote(digest)}`;
 };
 
 /** The awk program that prints each file whose text after its frontmatter matches `re`, as the scan reads it. */
@@ -512,12 +511,12 @@ const DATED_AWK =
  * one: each Markdown file but the index, unchanged for STALE_MEMORY_DAYS, whose text looks like
  * dated state. Claude Code stops reading a file once it leaves the folder's top level.
  */
-export const archiveMemoryRun = (index: string) => {
-  if (!index.endsWith("/MEMORY.md")) return undefined;
-  const folder = memoryShellPath(index.slice(0, -"/MEMORY.md".length));
+const archiveMemoryRun = (item: Item) => {
+  const resolve = resolveMemory(item, false);
+  if (!resolve) return undefined;
   const minutes = STALE_MEMORY_DAYS * 24 * 60;
   return (
-    `cd ${folder} && mkdir -p archive && ` +
+    `memory_dir="$(${resolve})" && cd "$memory_dir" && mkdir -p archive && ` +
     `find . -maxdepth 1 -type f -name '*.md' ! -name MEMORY.md -mmin +${minutes} ` +
     `-exec awk -v re=${quote(DATED_STATE)} ${quote(DATED_AWK)} {} + | ` +
     `while IFS= read -r f; do mv -n "$f" archive/; done`
@@ -525,16 +524,17 @@ export const archiveMemoryRun = (index: string) => {
 };
 
 /** Shortening a project's MEMORY.md index, which every session in that project loads. */
-export const shortenMemoryFix = (machine: string, item: Item): Fix => ({
-  machine,
-  harnesses: [...item.harnesses],
-  action: "shorten",
-  path: item.path,
-});
+export const shortenMemoryFix = (machine: string, item: Item): Fix[] => {
+  const run = resolveMemory(item, true);
+  return run
+    ? [{ machine, harnesses: [...item.harnesses], action: "shorten", path: item.path, run }]
+    : [];
+};
 
 /** Archiving a project's stale memories, then shortening its index of the lines that named them. */
 export const staleMemoryFixes = (machine: string, item: Item): Fix[] => {
-  const run = archiveMemoryRun(item.path);
+  const run = archiveMemoryRun(item);
+  if (!run) return [];
   const folder = item.path.replace(/\/MEMORY\.md$/u, "");
   return [
     {
@@ -542,8 +542,8 @@ export const staleMemoryFixes = (machine: string, item: Item): Fix[] => {
       harnesses: [...item.harnesses],
       action: "remove",
       path: folder,
-      ...(run ? { run } : {}),
+      run,
     },
-    shortenMemoryFix(machine, item),
+    ...shortenMemoryFix(machine, item),
   ];
 };

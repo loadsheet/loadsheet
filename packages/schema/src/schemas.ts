@@ -252,6 +252,14 @@ const CharsSchema = v.pipe(
 
 const MemoryStatsSchema = v.pipe(
   v.looseObject({
+    folderDigest: v.optional(
+      v.pipe(
+        v.string(
+          "Digest of the exact on-disk project folder name for resolving local fixes; absent for inventory-only folders.",
+        ),
+        v.regex(/^[a-f0-9]{64}$/),
+      ),
+    ),
     lines: count("Lines in the index."),
     bytes: count("The index's size in bytes."),
     files: count("Files in the memory folder, the index among them and `archive/` left out."),

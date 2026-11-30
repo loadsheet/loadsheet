@@ -26,9 +26,9 @@ export const heavyMemory = defineRule({
         maxChars,
       };
       findings.push(
-        memoryFinding("heavy-memory", "fix", item, over, evidence, ({ machine, item }) => [
+        memoryFinding("heavy-memory", "fix", item, over, evidence, ({ machine, item }) =>
           shortenMemoryFix(machine, item),
-        ]),
+        ),
       );
     }
     return findings.sort(byEvidence("chars"));
