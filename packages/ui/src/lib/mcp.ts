@@ -3,6 +3,8 @@
   verdict line, and the prompt that hands the fixes to an agent. The types name only what the page reads.
 */
 
+import { esc } from "./ui";
+
 export type McpSeverity = "error" | "warn" | "info";
 export type McpStatus = "ok" | McpSeverity;
 
@@ -22,6 +24,57 @@ export interface McpCheckDiagnostic {
   findings: McpCheckFinding[];
 }
 
+/** loadsheet's own advice (`list/*` on the tools list, `answer/*` on a call): counts, pointers and key names, no values. */
+export interface McpCheckAdvice {
+  rule: string;
+  tool?: string;
+  pointer?: string;
+  message: string;
+  fix: string;
+  keys?: string[];
+  count?: number;
+  status?: number;
+}
+
+/** What `initialize` and `tools/list` cost, in Claude tokens at `ratio` characters each. */
+export interface McpCheckBudget {
+  ratio: number;
+  instructions: number;
+  /** `total` is the whole entry without its output schema. */
+  tools: {
+    tool: string;
+    description: number;
+    inputSchema: number;
+    outputSchema: number;
+    total: number;
+  }[];
+  /** Every tool entry without output schemas; instructions are apart. */
+  total: number;
+  outputSchemas: number;
+}
+
+/** One cause measured on its own: causes overlap, so their shares never add up to the answer. */
+export interface McpCheckCause {
+  cause: string;
+  tokens: number;
+  share: number;
+  count: number;
+  /** Absent when a key isn't identifier-like; then only `count` says where. */
+  keys?: string[];
+}
+
+/** One call's answer: its tokens, what every cause removes together, each cause, and the advice on it. */
+export interface McpCheckAnswer {
+  tool: string;
+  call: number;
+  isError: boolean;
+  tokens: number;
+  causes: McpCheckCause[];
+  removable: { tokens: number; share: number };
+  advice: McpCheckAdvice[];
+  clientFindings: McpCheckFinding[];
+}
+
 export interface McpCheck {
   server?: { name?: string; version?: string };
   toolCount: number;
@@ -35,6 +88,22 @@ export interface McpCheck {
   ci?: string;
   /** True when the visitor's browser read the tools itself, with their own sign-in, so nothing went through loadsheet.dev. */
   signedIn?: boolean;
+  budget?: McpCheckBudget;
+  /** The `list/*` rules' advice. */
+  advice?: McpCheckAdvice[];
+  /** One per recorded or sampled call, in call order. */
+  answers?: McpCheckAnswer[];
+}
+
+/**
+  A sample call that wasn't made or gave no answer, as `fetchMcpSession` names it: the tool isn't listed, isn't marked
+  read-only, or the call failed, with the failure's reason and HTTP status.
+*/
+export interface McpRefusedCall {
+  name: string;
+  reason: "not-listed" | "not-read-only" | "failed";
+  error?: string;
+  status?: number;
 }
 
 /**
@@ -315,5 +384,94 @@ function failureText(code: string): { title: string; text: string; local?: boole
       return { title: "Too many checks", text: "Wait a minute and try again." };
     default:
       return { title: "Something went wrong", text: "Try again in a minute." };
+  }
+}
+
+/** Inline text with `code` spans, escaped for `v-html`. */
+export const mcpMd = (s: string) => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>");
+
+/** A share as a whole percent, "<1%" when it is above zero but rounds to it. */
+export function percent(share: number): string {
+  const p = Math.round(share * 100);
+  return !p && share > 0 ? "<1%" : `${p}%`;
+}
+
+const CAUSES: Record<string, string> = {
+  "constant-column": "Same value in every row",
+  // It counts "", [] and {} too.
+  null: "Empty values",
+  uuid: "UUIDs the tools never take",
+  color: "Colors",
+  "dotted-prefix": "Repeated key prefixes",
+  decimals: "Long decimals",
+  midnight: "Midnight times",
+  indent: "Indentation",
+};
+export const causeTitle = (cause: string) => CAUSES[cause] ?? cause;
+
+/** Where a cause or advice sits: its key names, or how many places when a key name could carry data. */
+export const placesOf = (count = 0) => plural(count, "place");
+
+const RULES: Record<string, string> = {
+  "list/no-instructions": "The server gives no instructions",
+  "list/description-no-when": "Descriptions don't say when to use the tool",
+  "list/output-dotted-keys": "Output keys joined with dots",
+  "list/output-mixed-keys": "Output keys mix casing styles",
+  "list/output-open-object": "Output objects with no shape",
+  "list/concept-spellings": "One parameter, several spellings",
+  "answer/raw-http-error": "A raw HTTP error",
+  "answer/error-no-next-step": "An error with no next step",
+  "answer/text-structured-mismatch": "Text and structuredContent disagree",
+};
+export const adviceTitle = (rule: string) => RULES[rule] ?? rule;
+
+export interface McpAdviceGroup {
+  rule: string;
+  items: McpCheckAdvice[];
+  /** The fix every item shares; absent when they differ. */
+  fix?: string;
+  /** The message every item shares; absent when they differ. */
+  message?: string;
+  /** True when no item says where beyond its tool, so the tools fit one wrapped line. */
+  plain: boolean;
+}
+
+/** Advice one group per rule, biggest first, ties in the order the rules first appear. */
+export function adviceGroups(advice: readonly McpCheckAdvice[]): McpAdviceGroup[] {
+  const byRule = new Map<string, McpCheckAdvice[]>();
+  for (const a of advice) {
+    const items = byRule.get(a.rule);
+    if (items) items.push(a);
+    else byRule.set(a.rule, [a]);
+  }
+  const shared = (xs: string[]) => (new Set(xs).size === 1 ? xs[0] : undefined);
+  return [...byRule]
+    .map(([rule, items]) => {
+      const fix = shared(items.map((a) => a.fix));
+      const message = shared(items.map((a) => a.message));
+      const plain = !!message && items.every((a) => !a.keys?.length && (a.count ?? 1) <= 1);
+      return { rule, items, plain, ...(fix ? { fix } : {}), ...(message ? { message } : {}) };
+    })
+    .sort((a, b) => b.items.length - a.items.length);
+}
+
+/** What one item of advice adds about where, after its message: the HTTP status, or how many places without key names. */
+export function adviceWhere(a: McpCheckAdvice): string {
+  if (a.status !== undefined) return `HTTP ${a.status}`;
+  if (!a.keys?.length && (a.count ?? 1) > 1) return placesOf(a.count);
+  return "";
+}
+
+/** Why a sample call wasn't made, in plain words; a failure names its reason and status, never the server's text. */
+export function refusalText(r: McpRefusedCall): string {
+  switch (r.reason) {
+    case "not-read-only":
+      return "Not marked read-only, so never called";
+    case "not-listed":
+      return "Not in tools/list";
+    default:
+      return r.status !== undefined
+        ? `The call failed with HTTP ${r.status}`
+        : `The call failed${r.error ? ` (${r.error})` : ""}`;
   }
 }

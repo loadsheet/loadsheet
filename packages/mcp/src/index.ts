@@ -7,12 +7,16 @@ export { checkMcpClientLimits, type CheckMcpClientLimitsOptions } from "./check.
 export { mcpClientRules } from "./clients/index.ts";
 export { isMcpHeaderName, mcpEndpointLabel, parseMcpEndpoint } from "./endpoint.ts";
 export {
+  fetchMcpSession,
   fetchMcpToolList,
   McpFetchError,
+  type FetchMcpSessionOptions,
   type FetchMcpToolListOptions,
   type McpFetchErrorReason,
+  type McpRefusedCall,
+  type McpSampleCall,
 } from "./fetch.ts";
-export { normalizeSession, normalizeToolList } from "./input.ts";
+export { normalizeSession, normalizeToolList, normalizeToolResult } from "./input.ts";
 export { listAdvice } from "./list-rules.ts";
 export { MCP_CLIENT_VARIANTS, mcpObservations } from "./observations.ts";
 export {
@@ -33,8 +37,10 @@ export {
   type McpProtectedResourceMetadata,
 } from "./oauth.ts";
 export {
+  checkMcpAnswer,
   mcpDocsUrl,
   mcpReport,
+  type CheckMcpAnswerOptions,
   type McpCellStatus,
   type McpMatrixCell,
   type McpReport,

@@ -2,12 +2,26 @@ import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
-import { checkMcpToolList } from "../dist/index.mjs";
+import { checkMcpToolList, mcpReport, normalizeSession } from "../dist/index.mjs";
+import { MCP_ANSWER_CAUSES } from "../src/answers/causes.ts";
+import { mcpSessionFixtures } from "../src/session-fixtures.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const fixtures = ["context7", "deepwiki", "nuxt", "edge"] as const;
 const read = (fixture: string) =>
   JSON.parse(readFileSync(new URL(`./fixtures/${fixture}.json`, import.meta.url), "utf8"));
+
+const ADVICE_RULES = [
+  "answer/raw-http-error",
+  "answer/error-no-next-step",
+  "answer/text-structured-mismatch",
+  "list/no-instructions",
+  "list/description-no-when",
+  "list/output-dotted-keys",
+  "list/output-mixed-keys",
+  "list/output-open-object",
+  "list/concept-spellings",
+];
 
 let worker: Miniflare;
 
@@ -56,6 +70,28 @@ for (const fixture of fixtures) {
     expect(await inWorkerd({ list, options })).toEqual(node);
   });
 }
+
+for (const [name, session] of Object.entries(mcpSessionFixtures)) {
+  test(`workerd reports the ${name} session's answers as Node does`, async () => {
+    const options = { url: "https://mcp.example.com/mcp" };
+    const node = mcpReport(normalizeSession(session), options);
+    expect(await inWorkerd({ session, options })).toEqual(JSON.parse(JSON.stringify(node)));
+  });
+}
+
+test("the workerd sessions trip every answer cause and advice rule", () => {
+  const reports = Object.values(mcpSessionFixtures).map((session) =>
+    mcpReport(normalizeSession(session)),
+  );
+  const answers = reports.flatMap((report) => report.answers);
+  expect(new Set(answers.flatMap((answer) => answer.causes.map((c) => c.cause)))).toEqual(
+    new Set(MCP_ANSWER_CAUSES),
+  );
+  const rules = new Set(
+    [...reports.flatMap((r) => r.advice), ...answers.flatMap((a) => a.advice)].map((a) => a.rule),
+  );
+  expect(rules).toEqual(new Set(ADVICE_RULES));
+});
 
 test("workerd reads a tools/list with the global fetch", async () => {
   expect(await inWorkerd({ url: "https://nuxt.example.com/mcp" })).toEqual(read("nuxt"));

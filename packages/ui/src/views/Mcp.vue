@@ -2,13 +2,18 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import Cmd from "../components/Cmd.vue";
 import CopyIcon from "../components/CopyIcon.vue";
+import McpAdvice from "../components/McpAdvice.vue";
+import McpAnswers from "../components/McpAnswers.vue";
+import McpBudget from "../components/McpBudget.vue";
 import McpClientMark from "../components/McpClientMark.vue";
 import McpProblem from "../components/McpProblem.vue";
+import McpSamples from "../components/McpSamples.vue";
 import SiteTop from "../components/SiteTop.vue";
 import {
   type McpCheck,
   type McpCheckError,
   type McpProblem as McpProblemGroup,
+  type McpRefusedCall,
   type McpSignIn,
   anchorOf,
   andList,
@@ -33,7 +38,10 @@ import { copied, copy, esc, hideTip, tipUnder } from "../lib/ui";
   `url` it checked with `pending`, then `result` or `error`. When a server that wants a token offers an OAuth sign-in
   (`error.oauth`), the host says through `signIn` whether this browser can do it, and gets `signIn` when the visitor
   presses the button. A URL fragment such as `#MCP0001-get-blog-post` (`mcpAnchor()`) scrolls to that diagnostic once
-  the result is on screen and marks it.
+  the result is on screen and marks it. Under the problems sit loadsheet's advice on the tools list, the tokens it costs
+  before any call, and each recorded call's answer, when `result` has them. When the host can call tools from this tab
+  (`canSample`) or has tried (`refused`), the sample calls follow; the view emits `sample` when the visitor asks for
+  them, and the host passes `sampling` while it calls.
 */
 const props = defineProps<{
   url?: string;
@@ -41,8 +49,11 @@ const props = defineProps<{
   result?: McpCheck;
   error?: McpCheckError;
   signIn?: McpSignIn;
+  refused?: McpRefusedCall[];
+  canSample?: boolean;
+  sampling?: boolean;
 }>();
-const emit = defineEmits<{ check: [url: string]; signIn: [] }>();
+const emit = defineEmits<{ check: [url: string]; signIn: []; sample: [] }>();
 
 // What happens in a client that has a problem, beside its name.
 const SAYS: Record<string, string> = { warn: "problem", error: "breaks" };
@@ -74,6 +85,7 @@ const problems = computed(() => (r.value ? mcpProblems(r.value) : []));
 const real = computed(() => problems.value.filter((p) => p.severity !== "info"));
 const notes = computed(() => problems.value.filter((p) => p.severity === "info"));
 const verdict = computed(() => (r.value ? mcpVerdict(r.value) : undefined));
+const sampled = computed(() => r.value?.answers?.map((a) => a.tool) ?? []);
 const prompt = computed(() =>
   r.value && props.url ? mcpFixPrompt(r.value, props.url, problems.value) : "",
 );
@@ -124,7 +136,7 @@ const failure = computed(() => (failed.value ? mcpFailure(failed.value) : undefi
 const host = computed(() => (props.url ? hostOf(props.url) : ""));
 // The sign-in states, once the host says where signing in stands; without OAuth or `signIn`, the token command.
 const oauth = computed(() => (failed.value?.oauth ? props.signIn : undefined));
-const refused = computed(() =>
+const answered = computed(() =>
   failed.value?.status
     ? `${host.value} answered HTTP ${failed.value.status}.`
     : `${host.value} won't answer without a token.`,
@@ -257,6 +269,20 @@ const ask = computed(() =>
                 />
               </ol>
             </template>
+            <section v-if="r.advice?.length" class="mc-sec" aria-labelledby="mc-advice">
+              <h3 id="mc-advice" class="mc-sh">Advice on the tools list</h3>
+              <McpAdvice :advice="r.advice" />
+            </section>
+            <McpBudget v-if="r.budget?.tools.length" :budget="r.budget" />
+            <McpAnswers v-if="r.answers?.length" :answers="r.answers" :labels="labels" />
+            <McpSamples
+              v-if="canSample || refused"
+              :sampled="sampled"
+              :refused="refused"
+              :can-sample="canSample"
+              :sampling="sampling"
+              @sample="emit('sample')"
+            />
           </div>
         </div>
 
@@ -318,7 +344,7 @@ const ask = computed(() =>
           <h2 class="px">This server needs a token</h2>
           <p v-if="failed.message">{{ failed.message }}</p>
           <p>
-            {{ refused }} loadsheet.dev never asks for your token, so run the same check on your
+            {{ answered }} loadsheet.dev never asks for your token, so run the same check on your
             machine:
           </p>
           <Cmd :fix="{ type: 'cmd', text: failed.command }" />

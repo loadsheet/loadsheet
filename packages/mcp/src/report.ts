@@ -116,21 +116,31 @@ export function mcpReport(list: McpSession, options: McpReportOptions = {}): Mcp
     advice: listAdvice(list),
     answers: (list.calls ?? []).map((call, index) => {
       const tool = byName.get(call.name);
-      return checkAnswer(
+      return checkMcpAnswer(
         call,
-        index,
         { ...(tool ? { tool } : {}), tools: list.tools },
-        options.clients,
+        { index, ...(options.clients ? { clients: options.clients } : {}) },
       );
     }),
   };
 }
 
-function checkAnswer(
+export interface CheckMcpAnswerOptions {
+  /** The call's index in its session's `calls`. @default 0 */
+  index?: number;
+  /** The clients to check the result against. @default every client */
+  clients?: readonly McpClient[];
+}
+
+/**
+ * Checks one call's answer: its size, its causes, the `answer/*` advice and what each client does
+ * with it. `mcpReport` runs it on each call of a session; without `context.tools`, the rules that
+ * need the tools list, such as the UUID cause, are skipped.
+ */
+export function checkMcpAnswer(
   call: McpCall,
-  index: number,
-  context: McpAnswerContext,
-  clients: readonly McpClient[] | undefined,
+  context: McpAnswerContext = {},
+  { index = 0, clients }: CheckMcpAnswerOptions = {},
 ): McpAnswer {
   const chars = answerChars(call.result);
   const tokens = claudeTokens(chars, MCP_CHARS_PER_TOKEN.answer);
