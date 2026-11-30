@@ -1,13 +1,12 @@
 import { describe, expect, test } from "vite-plus/test";
 import {
-  SIGN_IN_KEY,
   WEB_CLIENT_URL,
   beginSignIn,
   finishSignIn,
   probeSignIn,
-  takeSignIn,
   type SignInEnv,
 } from "../app/utils/mcpSignIn.ts";
+import { SIGN_IN_KEY, takeSignIn } from "../app/utils/mcpSignInStore.ts";
 
 const MCP = "https://mcp.example.com/mcp";
 const ISSUER = "https://auth.example.com";
@@ -207,6 +206,7 @@ describe("starting a sign-in", () => {
 });
 
 describe("coming back from the authorization server", () => {
+  const state = (authorize: URL) => authorize.searchParams.get("state");
   const callback = (authorize: URL, extra: Record<string, string> = {}) =>
     new URLSearchParams({
       code: "the-code",
@@ -222,17 +222,35 @@ describe("coming back from the authorization server", () => {
       if (href(input) === `${ISSUER}/token`) storedAtExchange = mem.storage.getItem(SIGN_IN_KEY);
       return token(input, init);
     };
-    const stored = takeSignIn(mem.storage)!;
+    const stored = takeSignIn(mem.storage, state(authorize))!;
     expect(mem.items.size).toBe(0);
-    expect(takeSignIn(mem.storage)).toBeUndefined();
+    expect(takeSignIn(mem.storage, state(authorize))).toBeUndefined();
     const outcome = await finishSignIn(stored, callback(authorize), { fetch });
     expect(outcome.state).toBe("done");
     expect(storedAtExchange).toBeNull();
   });
 
+  test("takes nothing for a callback with another state, and keeps a pending sign-in still valid", async () => {
+    const { mem, authorize } = await signedInFlow(SITE);
+    expect(takeSignIn(mem.storage, "forged")).toBeUndefined();
+    expect(takeSignIn(mem.storage, null)).toBeUndefined();
+    expect(mem.items.has(SIGN_IN_KEY)).toBe(true);
+    expect(takeSignIn(mem.storage, state(authorize))?.url).toBe(MCP);
+
+    const stale = await signedInFlow(SITE);
+    const stored = JSON.parse(stale.mem.items.get(SIGN_IN_KEY)!);
+    stale.mem.items.set(SIGN_IN_KEY, JSON.stringify({ ...stored, expires: Date.now() - 1 }));
+    expect(takeSignIn(stale.mem.storage, "forged")).toBeUndefined();
+    expect(stale.mem.items.size).toBe(0);
+  });
+
   test("reads the server with the token in the tab, never through /api/mcp, and stores no token", async () => {
     const { mem, net, authorize } = await signedInFlow(SITE);
-    const outcome = await finishSignIn(takeSignIn(mem.storage)!, callback(authorize), net);
+    const outcome = await finishSignIn(
+      takeSignIn(mem.storage, state(authorize))!,
+      callback(authorize),
+      net,
+    );
     if (outcome.state !== "done") throw new Error(`expected done, got ${outcome.state}`);
     expect(outcome.report).toMatchObject({
       signedIn: true,
@@ -252,7 +270,7 @@ describe("coming back from the authorization server", () => {
 
   test("is blocked when CORS stops the token request", async () => {
     const { mem, net, authorize } = await signedInFlow(SITE);
-    const stored = takeSignIn(mem.storage)!;
+    const stored = takeSignIn(mem.storage, state(authorize))!;
     const fetch: typeof globalThis.fetch = (input, init) =>
       href(input) === `${ISSUER}/token`
         ? Promise.reject(new TypeError("Failed to fetch"))
@@ -264,7 +282,7 @@ describe("coming back from the authorization server", () => {
 
   test("is blocked when CORS stops the signed-in read", async () => {
     const { mem, net, authorize } = await signedInFlow(SITE);
-    const stored = takeSignIn(mem.storage)!;
+    const stored = takeSignIn(mem.storage, state(authorize))!;
     const fetch: typeof globalThis.fetch = (input, init) =>
       href(input) === MCP
         ? Promise.reject(new TypeError("Failed to fetch"))
@@ -280,7 +298,7 @@ describe("coming back from the authorization server", () => {
       error: "access_denied",
       state: authorize.searchParams.get("state")!,
     });
-    expect(await finishSignIn(takeSignIn(mem.storage)!, params, net)).toEqual({
+    expect(await finishSignIn(takeSignIn(mem.storage, state(authorize))!, params, net)).toEqual({
       state: "ready",
       message: "The sign-in was declined.",
     });
@@ -289,7 +307,7 @@ describe("coming back from the authorization server", () => {
 
   test("goes back to ready when the pending sign-in is past its ten minutes", async () => {
     const { mem, net, authorize } = await signedInFlow(SITE);
-    const stored = { ...takeSignIn(mem.storage)!, expires: Date.now() - 1 };
+    const stored = { ...takeSignIn(mem.storage, state(authorize))!, expires: Date.now() - 1 };
     const outcome = await finishSignIn(stored, callback(authorize), net);
     expect(outcome.state).toBe("ready");
     expect(net.seen).not.toContain(`${ISSUER}/token`);

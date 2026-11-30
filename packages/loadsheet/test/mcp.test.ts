@@ -225,6 +225,9 @@ describe("loadsheet mcp --login", () => {
   };
   let oauth: Server;
   let origin: string;
+  // The CLI's fixed callback port for these tests, through LOADSHEET_OAUTH_PORT: never 33418,
+  // which a real sign-in on this machine may hold.
+  let port: number;
 
   const metadata = (mode: string) => {
     const issuer = `${origin}/as/${mode}`;
@@ -314,6 +317,10 @@ describe("loadsheet mcp --login", () => {
     });
     await new Promise<void>((resolve) => oauth.listen(0, "127.0.0.1", resolve));
     origin = `http://127.0.0.1:${(oauth.address() as AddressInfo).port}`;
+    const probe = createTcpServer();
+    await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
+    port = (probe.address() as AddressInfo).port;
+    await new Promise<void>((resolve) => probe.close(() => resolve()));
   });
 
   afterAll(() => new Promise<void>((resolve) => oauth.close(() => resolve())));
@@ -327,6 +334,7 @@ describe("loadsheet mcp --login", () => {
     const childEnv: Record<string, string | undefined> = {
       ...process.env,
       BROWSER: "none",
+      LOADSHEET_OAUTH_PORT: String(port),
       ...env,
     };
     for (const [name, value] of Object.entries(childEnv))
@@ -357,19 +365,17 @@ describe("loadsheet mcp --login", () => {
     );
   }
 
-  /** Holds the CLI's fixed callback port for the length of `body`, unless something else does. */
+  /** Holds the CLI's fixed callback port for the length of `body`. */
   async function withBusyPort<T>(body: () => Promise<T>): Promise<T> {
     const blocker = createTcpServer();
-    const held = await new Promise<boolean>((resolve, reject) => {
-      blocker.once("error", (error: NodeJS.ErrnoException) =>
-        error.code === "EADDRINUSE" ? resolve(false) : reject(error),
-      );
-      blocker.listen(33418, "127.0.0.1", () => resolve(true));
+    await new Promise<void>((resolve, reject) => {
+      blocker.once("error", reject);
+      blocker.listen(port, "127.0.0.1", () => resolve());
     });
     try {
       return await body();
     } finally {
-      if (held) await new Promise<void>((resolve) => blocker.close(() => resolve()));
+      await new Promise<void>((resolve) => blocker.close(() => resolve()));
     }
   }
 
@@ -395,7 +401,7 @@ describe("loadsheet mcp --login", () => {
     expect(as.registered).toEqual([]);
     const [authorize] = as.authorize;
     expect(authorize?.get("client_id")).toBe(CLIENT_METADATA);
-    expect(authorize?.get("redirect_uri")).toBe("http://127.0.0.1:33418/callback");
+    expect(authorize?.get("redirect_uri")).toBe(`http://127.0.0.1:${port}/callback`);
     expect(authorize?.get("resource")).toBe(`${origin}/oauth/both/mcp`);
     expect(authorize?.get("code_challenge_method")).toBe("S256");
     const [token] = as.token;
@@ -414,7 +420,7 @@ describe("loadsheet mcp --login", () => {
       server: { name: "DeepWiki" },
     });
     expect(result.stdout + result.stderr).not.toContain(ACCESS);
-    expect(as.registered).toMatchObject([{ redirect_uris: ["http://127.0.0.1:33418/callback"] }]);
+    expect(as.registered).toMatchObject([{ redirect_uris: [`http://127.0.0.1:${port}/callback`] }]);
     expect(as.authorize[0]?.get("client_id")).toBe("dcr-1");
     expect(as.token[0]?.get("code_verifier")).toBeTruthy();
   });
@@ -428,7 +434,7 @@ describe("loadsheet mcp --login", () => {
     expect(result.stdout).toContain("MCP server DeepWiki");
     const redirect = as.authorize[0]?.get("redirect_uri");
     expect(redirect).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/callback$/u);
-    expect(redirect).not.toContain(":33418/");
+    expect(redirect).not.toContain(`:${port}/`);
     expect(as.registered).toMatchObject([{ redirect_uris: [redirect] }]);
   });
 
@@ -443,7 +449,7 @@ describe("loadsheet mcp --login", () => {
     expect(result.status).toBe(0);
     expect(JSON.parse(result.stdout).toolCount).toBe(deepwiki.tools.length);
     expect(as.authorize[0]?.get("client_id")).toBe(metadataUrl);
-    expect(as.authorize[0]?.get("redirect_uri")).not.toContain(":33418/");
+    expect(as.authorize[0]?.get("redirect_uri")).not.toContain(`:${port}/`);
   });
 
   it("exits 3 when the sign-in is declined", async () => {
@@ -482,5 +488,32 @@ describe("loadsheet mcp --login", () => {
     });
     expect(statuses).toEqual([404, 404]);
     expect(result.status).toBe(0);
+  });
+
+  it("answers 400 to a callback with another state and keeps waiting for its own", async () => {
+    reset();
+    const forged: number[] = [];
+    const result = await login([`${origin}/oauth/both/mcp`], {}, async (authorizeUrl) => {
+      const callback = new URL(new URL(authorizeUrl).searchParams.get("redirect_uri")!);
+      for (const query of ["error=access_denied&state=forged", "error=access_denied", "code=x"]) {
+        const response = await fetch(`${callback.href}?${query}`);
+        forged.push(response.status);
+        await response.body?.cancel();
+      }
+    });
+    expect(forged).toEqual([400, 400, 400]);
+    expect(result.status).toBe(0);
+    expect(result.page).toContain("Signed in. You can close this tab");
+    expect(result.stdout).toContain("MCP server DeepWiki");
+  });
+});
+
+describe("the browser opener", () => {
+  it("passes the URL as one argument with no shell, so %NAME% stays literal", async () => {
+    const { browserOpener } = await import("../src/mcp-login.ts");
+    const url = "https://auth.example.com/%PATH%/authorize?a=1&b=%USERNAME%";
+    expect(browserOpener(url, "win32")).toEqual(["rundll32", ["url.dll,FileProtocolHandler", url]]);
+    expect(browserOpener(url, "darwin")).toEqual(["open", [url]]);
+    expect(browserOpener(url, "linux")).toEqual(["xdg-open", [url]]);
   });
 });

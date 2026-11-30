@@ -399,8 +399,76 @@ test("reports access_denied as denied with the OAuth error", async () => {
     oauthErrorDescription: "The user said no",
   });
   expect(
-    await refusal(finishMcpAuthorization(pending, { error: "server_error" }, world())),
+    await refusal(
+      finishMcpAuthorization(pending, { error: "server_error", state: pending.state }, world()),
+    ),
   ).toMatchObject({ code: "failed", oauthError: "server_error" });
+});
+
+test("checks the state before an error, so a forged callback can't decline the sign-in", async () => {
+  const pending = await signIn();
+  for (const params of [
+    { error: "access_denied", state: "forged" } as Record<string, string>,
+    { error: "access_denied" },
+    { error: "server_error", error_description: "boom" },
+  ]) {
+    const error = await refusal(finishMcpAuthorization(pending, params, world()));
+    expect(error).toMatchObject({ code: "state-mismatch", oauthError: undefined });
+  }
+});
+
+test("gives up on a token endpoint that stalls, within the request timeout", async () => {
+  const pending = await signIn();
+  const stalled: typeof globalThis.fetch = () => new Promise<Response>(() => {});
+  const started = Date.now();
+  expect(
+    await refusal(
+      finishMcpAuthorization(
+        pending,
+        { code: "c", state: pending.state },
+        { fetch: stalled, timeout: 50 },
+      ),
+    ),
+  ).toMatchObject({ code: "timeout" });
+  expect(Date.now() - started).toBeLessThan(2_000);
+
+  // Headers arrive, then the body never ends.
+  const trickle: typeof globalThis.fetch = async () =>
+    new Response(new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode("{")) }));
+  expect(
+    await refusal(
+      finishMcpAuthorization(
+        pending,
+        { code: "c", state: pending.state },
+        { fetch: trickle, timeout: 50 },
+      ),
+    ),
+  ).toMatchObject({ code: "timeout" });
+});
+
+test("stops on the caller's signal and on discovery that stalls", async () => {
+  const stalled: typeof globalThis.fetch = () => new Promise<Response>(() => {});
+  const controller = new AbortController();
+  const reason = new Error("stopped");
+  const discovering = discoverMcpAuthorization(MCP, { fetch: stalled, signal: controller.signal });
+  controller.abort(reason);
+  await expect(discovering).rejects.toBe(reason);
+  expect(
+    await refusal(discoverMcpAuthorization(MCP, { fetch: stalled, timeout: 50 })),
+  ).toMatchObject({ code: "timeout" });
+});
+
+test("refuses a response body past 256 KiB", async () => {
+  const pending = await signIn();
+  const huge = JSON.stringify({ access_token: "x".repeat(300 * 1024), token_type: "Bearer" });
+  const { fetch } = world({ [`${ISSUER}/token`]: () => new Response(huge) });
+  expect(
+    await refusal(finishMcpAuthorization(pending, { code: "c", state: pending.state }, { fetch })),
+  ).toMatchObject({ code: "failed", message: expect.stringContaining("256 KiB") });
+  const big = world({ [PRM_PATH]: () => new Response(huge) });
+  expect(await refusal(discoverMcpAuthorization(MCP, { fetch: big.fetch }))).toMatchObject({
+    code: "failed",
+  });
 });
 
 test("refuses an expired sign-in", async () => {

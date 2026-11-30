@@ -7,9 +7,14 @@ import {
   McpFetchError,
   mcpReport,
   type McpAuthDiscovery,
-  type McpPendingAuthorization,
 } from "@loadsheet/mcp";
 import type { McpCheck } from "@loadsheet/ui";
+import {
+  SIGN_IN_KEY,
+  SIGN_IN_MAX_AGE_MS,
+  type SignInStorage,
+  type StoredSignIn,
+} from "./mcpSignInStore";
 
 /**
   Signing in to an MCP server from the visitor's own browser, for the MCP check page. Every request here goes from the
@@ -19,9 +24,6 @@ import type { McpCheck } from "@loadsheet/ui";
   sign-in, so it stays out of the main bundle.
 */
 
-/** The one sessionStorage key a pending sign-in lives under. */
-export const SIGN_IN_KEY = "loadsheet:mcp-sign-in";
-const MAX_AGE_MS = 10 * 60_000;
 /** The only origin whose client metadata document the authorization server can fetch and match. */
 export const SITE_ORIGIN = "https://loadsheet.dev";
 export const WEB_CLIENT_URL = `${SITE_ORIGIN}/oauth/web-client.json`;
@@ -30,17 +32,8 @@ const CLIENT_INFO = { name: "loadsheet.dev", version: "1" };
 export interface SignInEnv {
   /** The page's `location.origin`. */
   origin: string;
-  storage: Pick<Storage, "getItem" | "setItem" | "removeItem">;
+  storage: SignInStorage;
   fetch?: typeof globalThis.fetch;
-}
-
-/** What the tab keeps while it is away at the authorization server. */
-export interface StoredSignIn {
-  pending: McpPendingAuthorization;
-  url: string;
-  /** The command the page offers when the sign-in can't finish here. */
-  command: string;
-  expires: number;
 }
 
 export type SignInProbe = { state: "ready"; discovery: McpAuthDiscovery } | { state: "blocked" };
@@ -108,26 +101,10 @@ export async function beginSignIn(
     pending: begun.pending,
     url,
     command,
-    expires: Date.now() + MAX_AGE_MS,
+    expires: Date.now() + SIGN_IN_MAX_AGE_MS,
   };
   env.storage.setItem(SIGN_IN_KEY, JSON.stringify(stored));
   return { state: "redirect", url: begun.url };
-}
-
-/** Reads and deletes the pending sign-in, so a reload or a second tab can't use it again. */
-export function takeSignIn(storage: SignInEnv["storage"]): StoredSignIn | undefined {
-  const text = storage.getItem(SIGN_IN_KEY);
-  storage.removeItem(SIGN_IN_KEY);
-  if (!text) return undefined;
-  let stored: Partial<StoredSignIn>;
-  try {
-    stored = JSON.parse(text);
-  } catch {
-    return undefined;
-  }
-  return stored.pending && typeof stored.url === "string" && typeof stored.command === "string"
-    ? (stored as StoredSignIn)
-    : undefined;
 }
 
 export type SignInOutcome =

@@ -10,8 +10,8 @@ import { parseMcpEndpoint } from "./endpoint.ts";
  * client metadata URL nor dynamic registration, `invalid-metadata` for metadata that doesn't
  * match the server or isn't https, `state-mismatch` and `issuer-mismatch` for a callback that
  * doesn't belong to this sign-in, `expired` past `maxAgeMs`, `denied` when the user refused,
- * `failed` for any other refusal, and `network` when a request couldn't be sent, which is how a
- * browser reports a CORS block.
+ * `failed` for any other refusal, `network` when a request couldn't be sent, which is how a
+ * browser reports a CORS block, and `timeout` when a request got no complete answer within `timeout`.
  */
 export type McpAuthErrorCode =
   | "no-oauth"
@@ -23,7 +23,8 @@ export type McpAuthErrorCode =
   | "expired"
   | "denied"
   | "failed"
-  | "network";
+  | "network"
+  | "timeout";
 
 /** A sign-in failure. Its message never holds a token, an authorization code or the PKCE verifier. */
 export class McpAuthError extends Error {
@@ -108,8 +109,14 @@ export interface McpAuthToken {
 interface RequestOptions {
   /** Sends every request. @default globalThis.fetch */
   fetch?: typeof globalThis.fetch;
+  /** Aborts each request, its body included, after this many milliseconds. @default 10_000 */
+  timeout?: number;
+  /** Aborts every request when it aborts. */
   signal?: AbortSignal;
 }
+
+/** The most bytes read from any one metadata, registration or token response. */
+const MAX_BODY_BYTES = 256 * 1024;
 
 export interface DiscoverMcpAuthorizationOptions extends RequestOptions {
   /** The `WWW-Authenticate` header of the server's 401, such as `McpFetchError.wwwAuthenticate`. */
@@ -353,10 +360,11 @@ export async function finishMcpAuthorization(
       ? callbackParams
       : new URLSearchParams(callbackParams);
   const secrets = [pending.verifier, params.get("code") ?? ""];
-  const error = params.get("error");
-  if (error) throw oauthFailure(error, params.get("error_description"), secrets);
+  // State first: a callback that isn't this sign-in's says nothing about it, error or not.
   if (params.get("state") !== pending.state)
     throw new McpAuthError("The callback's state doesn't match this sign-in.", "state-mismatch");
+  const error = params.get("error");
+  if (error) throw oauthFailure(error, params.get("error_description"), secrets);
   const iss = params.get("iss");
   if (iss === null ? pending.issRequired : iss !== pending.issuer)
     throw new McpAuthError(
@@ -368,7 +376,7 @@ export async function finishMcpAuthorization(
   const code = params.get("code");
   if (!code) throw new McpAuthError("The callback carries no authorization code.", "failed");
 
-  const response = await send(pending.tokenEndpoint, options, {
+  const { response, signal } = await send(pending.tokenEndpoint, options, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
     body: new URLSearchParams({
@@ -381,7 +389,9 @@ export async function finishMcpAuthorization(
     }).toString(),
     redirect: "manual",
   });
-  const body = (await readJson(response, options)) as Record<string, unknown> | undefined;
+  const body = (await readJson(pending.tokenEndpoint, response, signal, options)) as
+    | Record<string, unknown>
+    | undefined;
   if (!response.ok) {
     if (typeof body?.error === "string")
       throw oauthFailure(body.error, body.error_description, secrets, response.status);
@@ -402,7 +412,7 @@ export async function finishMcpAuthorization(
 }
 
 async function register(endpoint: string, options: BeginMcpAuthorizationOptions): Promise<string> {
-  const response = await send(endpoint, options, {
+  const { response, signal } = await send(endpoint, options, {
     method: "POST",
     headers: { "content-type": "application/json", accept: "application/json" },
     body: JSON.stringify({
@@ -414,7 +424,9 @@ async function register(endpoint: string, options: BeginMcpAuthorizationOptions)
     }),
     redirect: "manual",
   });
-  const body = (await readJson(response, options)) as Record<string, unknown> | undefined;
+  const body = (await readJson(endpoint, response, signal, options)) as
+    | Record<string, unknown>
+    | undefined;
   if (!response.ok) {
     if (typeof body?.error === "string")
       throw oauthFailure(body.error, body.error_description, [], response.status);
@@ -433,19 +445,20 @@ async function register(endpoint: string, options: BeginMcpAuthorizationOptions)
 async function firstJson(urls: string[], options: RequestOptions) {
   let blocked = false;
   for (const url of urls) {
-    let response: Response;
+    let sent: Awaited<ReturnType<typeof send>>;
     try {
-      response = await send(url, options, { headers: { accept: "application/json" } });
+      sent = await send(url, options, { headers: { accept: "application/json" } });
     } catch (error) {
       if (!(error instanceof McpAuthError) || error.code !== "network") throw error;
       blocked = true;
       continue;
     }
+    const { response, signal } = sent;
     if (!response.ok) {
       void response.body?.cancel().catch(() => {});
       continue;
     }
-    const json = await readJson(response, options);
+    const json = await readJson(url, response, signal, options);
     if (json && typeof json === "object") return { url, json };
   }
   if (blocked)
@@ -455,31 +468,100 @@ async function firstJson(urls: string[], options: RequestOptions) {
     );
 }
 
-async function send(url: string, options: RequestOptions, init: RequestInit): Promise<Response> {
+/** Sends one request under its own `timeout`, returning the signal its body must be read under. */
+async function send(
+  url: string,
+  options: RequestOptions,
+  init: RequestInit,
+): Promise<{ response: Response; signal: AbortSignal }> {
   // Workers throw "Illegal invocation" when `fetch` is called detached from the global.
   const fetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
+  const signal = AbortSignal.any([
+    AbortSignal.timeout(options.timeout ?? 10_000),
+    ...(options.signal ? [options.signal] : []),
+  ]);
   try {
-    return await fetch(url, { ...init, signal: options.signal });
+    return { response: await abortable(fetch(url, { ...init, signal }), signal), signal };
   } catch (error) {
-    if (error instanceof TypeError)
-      throw new McpAuthError(
-        `The request to ${new URL(url).origin} couldn't be sent; the network or the browser's CORS rules blocked it.`,
-        "network",
-      );
-    throw error;
+    throw requestFailure(url, error, signal, options);
   }
 }
 
-async function readJson(response: Response, options: RequestOptions): Promise<unknown> {
+/** The body as JSON, or undefined when it isn't JSON. Fails past `MAX_BODY_BYTES` or the request's timeout. */
+async function readJson(
+  url: string,
+  response: Response,
+  signal: AbortSignal,
+  options: RequestOptions,
+): Promise<unknown> {
+  if (!response.body) return undefined;
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  let bytes = 0;
   try {
-    return JSON.parse(await response.text());
+    for (;;) {
+      const { done, value } = await abortable(reader.read(), signal);
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > MAX_BODY_BYTES)
+        throw new McpAuthError(
+          `The answer from ${new URL(url).origin} passed ${MAX_BODY_BYTES / 1024} KiB.`,
+          "failed",
+          { status: response.status },
+        );
+      text += decoder.decode(value, { stream: true });
+    }
   } catch (error) {
-    if (options.signal?.aborted) throw options.signal.reason;
-    if (error instanceof SyntaxError) return undefined;
-    throw new McpAuthError("A response body couldn't be read.", "network", {
-      status: response.status,
-    });
+    if (error instanceof McpAuthError) throw error;
+    throw requestFailure(url, error, signal, options, response.status);
+  } finally {
+    void reader.cancel().catch(() => {});
+    reader.releaseLock();
   }
+  try {
+    return JSON.parse(text + decoder.decode());
+  } catch {
+    return undefined;
+  }
+}
+
+/** Settles with `promise`, or rejects with the signal's reason once it aborts, whether or not `fetch` honours it. */
+function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+  });
+}
+
+/** The caller's own abort as is; a timeout, a blocked request or an unreadable body as an McpAuthError. */
+function requestFailure(
+  url: string,
+  error: unknown,
+  signal: AbortSignal,
+  options: RequestOptions,
+  status?: number,
+): unknown {
+  if (options.signal?.aborted) return options.signal.reason;
+  const origin = new URL(url).origin;
+  const details = status === undefined ? {} : { status };
+  if (signal.aborted)
+    return new McpAuthError(
+      `The request to ${origin} got no complete answer within ${options.timeout ?? 10_000} ms.`,
+      "timeout",
+      details,
+    );
+  if (error instanceof TypeError)
+    return new McpAuthError(
+      status === undefined
+        ? `The request to ${origin} couldn't be sent; the network or the browser's CORS rules blocked it.`
+        : `The answer from ${origin} couldn't be read.`,
+      "network",
+      details,
+    );
+  return error;
 }
 
 function oauthFailure(

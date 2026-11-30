@@ -17,6 +17,12 @@ export const LOGIN_PORT = 33418;
 const CLIENT_METADATA_URL = "https://loadsheet.dev/oauth/cli-client.json";
 const TIMEOUT_MS = 5 * 60_000;
 
+/** The fixed callback port; `LOADSHEET_OAUTH_PORT` moves it so tests don't need 33418 free. */
+function fixedPort(): number {
+  const port = Number(process.env.LOADSHEET_OAUTH_PORT);
+  return Number.isInteger(port) && port > 0 && port < 65536 ? port : LOGIN_PORT;
+}
+
 /** A sign-in that stopped short. Its message is for stderr and never holds a token. */
 export class McpLoginError extends Error {
   override name = "McpLoginError";
@@ -73,7 +79,7 @@ async function signIn(
     // dynamic registration names the exact URI, so it goes first; CIMD relies on port variance.
     const cimd =
       metadataUrl !== "" &&
-      (callback.port === LOGIN_PORT || !discovery.authorizationServer.registration_endpoint);
+      (callback.port === fixedPort() || !discovery.authorizationServer.registration_endpoint);
     const { url: authorizeUrl, pending } = await beginMcpAuthorization(discovery, {
       redirectUri,
       clientName: "loadsheet",
@@ -82,8 +88,9 @@ async function signIn(
     process.stderr.write(`Sign in to ${host} in your browser: ${authorizeUrl}\n`);
     if (process.stderr.isTTY && process.env.BROWSER !== "none") openBrowser(authorizeUrl);
 
-    const { params, respond } = await callback.next(TIMEOUT_MS);
+    const { params, respond } = await callback.next(pending.state, TIMEOUT_MS);
     try {
+      // Bounded by oauth.ts's per-request timeout, and the read after it by fetchMcpToolList's.
       const token = await finishMcpAuthorization(pending, params);
       respond("Signed in. You can close this tab and go back to the terminal.");
       return token.accessToken;
@@ -106,10 +113,18 @@ async function listenForCallback() {
   let resolveNext: (callback: Callback) => void;
   const arrived = new Promise<Callback>((resolve) => (resolveNext = resolve));
   let taken = false;
+  let expectedState: string | undefined;
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
     if (taken || req.method !== "GET" || url.pathname !== "/callback") {
       res.writeHead(404, { "content-type": "text/plain; charset=utf-8" }).end("Not found\n");
+      return;
+    }
+    // Only this sign-in's callback ends the wait; anything else, error or not, is turned away.
+    if (expectedState === undefined || url.searchParams.get("state") !== expectedState) {
+      res
+        .writeHead(400, { "content-type": "text/plain; charset=utf-8" })
+        .end("This callback doesn't belong to the sign-in in progress.\n");
       return;
     }
     taken = true;
@@ -139,7 +154,7 @@ async function listenForCallback() {
       });
     });
   try {
-    await listen(LOGIN_PORT);
+    await listen(fixedPort());
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EADDRINUSE") throw error;
     await listen(0);
@@ -147,7 +162,8 @@ async function listenForCallback() {
   return {
     port: (server.address() as AddressInfo).port,
     close,
-    next: async (timeoutMs: number): Promise<Callback> => {
+    next: async (state: string, timeoutMs: number): Promise<Callback> => {
+      expectedState = state;
       let timer: NodeJS.Timeout | undefined;
       const timeout = new Promise<never>((_, reject) => {
         timer = setTimeout(
@@ -174,19 +190,20 @@ function page(text: string): string {
   return `<!doctype html><meta charset="utf-8"><title>loadsheet</title><p>${escaped}</p>\n`;
 }
 
+/**
+ * The program and arguments that open `url` in the default browser, run without a shell:
+ * `cmd /c start` would expand %NAME% inside a URL the server's metadata chose.
+ */
+export function browserOpener(url: string, platform = process.platform): [string, string[]] {
+  if (platform === "darwin") return ["open", [url]];
+  if (platform === "win32") return ["rundll32", ["url.dll,FileProtocolHandler", url]];
+  return ["xdg-open", [url]];
+}
+
 function openBrowser(url: string): void {
-  const [command, args, verbatim] =
-    process.platform === "darwin"
-      ? ["open", [url], false]
-      : process.platform === "win32"
-        ? ["cmd", [`/c start "" "${url}"`], true]
-        : ["xdg-open", [url], false];
+  const [command, args] = browserOpener(url);
   // A missing opener is fine: the URL is already on stderr.
-  const child = spawn(command, args, {
-    detached: true,
-    stdio: "ignore",
-    windowsVerbatimArguments: verbatim,
-  });
+  const child = spawn(command, args, { detached: true, stdio: "ignore", shell: false });
   child.on("error", () => {});
   child.unref();
 }
