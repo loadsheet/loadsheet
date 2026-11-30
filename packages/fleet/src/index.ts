@@ -23,8 +23,20 @@ export async function runOnFleet(
   const { resolveFleet } = await import("./fleet.ts");
   const { runOnHosts } = await import("./hosts/index.ts");
   const { places } = await import("./paths.ts");
-  const { targets } = await resolveFleet(fleet, undefined, timeoutMs);
-  return runOnHosts(places(), targets, argv, timeoutMs, { here: "leave out" });
+  return runOnHosts(
+    places(),
+    async (remoteCommand) =>
+      (
+        await resolveFleet(fleet, undefined, timeoutMs, {
+          action: "status",
+          version: "0.0.0",
+          remoteCommand,
+        })
+      ).targets,
+    argv,
+    timeoutMs,
+    { here: "leave out" },
+  );
 }
 
 /**

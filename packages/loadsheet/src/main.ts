@@ -18,7 +18,6 @@ import {
   resolveHosts,
   runOnHosts,
   type RunResult,
-  shCommand,
   standardPlaces,
 } from "@loadsheet/fleet/hosts";
 import {
@@ -67,7 +66,8 @@ Usage: loadsheet [options]                     Scan this machine's sessions: how
 Options:
   --fleet[=<hosts>]     Also ask every other machine of this machine's fleet for its Scan, over
                         ssh, and report them all in one Report. <hosts>, comma-separated hosts
-                        and tag:<name> entries, as in --fleet vps,tag:servers, names the fleet
+                        and tag:<name> entries, as in --fleet vps,tag:servers, names the fleet.
+                        Use --fleet=<host> for a single host named like a harness or usage.
   --scan                Print this machine's Scan as JSON: what each machine of a fleet sends.
                         It holds every session in --days: --harness, --ignore, --via,
                         --exclude-via and --rule shape a Report
@@ -158,6 +158,13 @@ const takeFleetList = (words: readonly string[]) => {
   return { words: rest, list };
 };
 const fleetList = takeFleetList(process.argv.slice(2));
+const fleetHosts = fleetList.list?.join(",");
+const fleetFlag =
+  fleetHosts === undefined
+    ? undefined
+    : fleetHosts.includes("[")
+      ? `"--fleet=${fleetHosts}"`
+      : `--fleet=${fleetHosts}`;
 
 let args;
 try {
@@ -349,11 +356,12 @@ const print = async (report: Report) => {
   }
   process.stdout.write(
     usageView
-      ? renderUsage(report, { style })
+      ? renderUsage(report, { style, fleetFlag })
       : report.mode === "pack" || values.full
         ? renderText(report)
         : renderSummary(report, {
             style,
+            fleetFlag,
             harness: breakdown,
             all: values.all,
             pagePath: page === undefined ? undefined : tildify(page),
@@ -394,11 +402,13 @@ const askFleet = async (): Promise<RunResult[] | undefined> => {
         ? await runOnFleet(argv, { timeoutMs })
         : hosts.length === 0
           ? undefined
-          : await resolveHosts(places, hosts, {
-              remoteCommand: shCommand(places, argv.join(" ")),
+          : await runOnHosts(
+              places,
+              async (remoteCommand) =>
+                (await resolveHosts(places, hosts, { remoteCommand, timeoutMs })).targets,
+              argv,
               timeoutMs,
-            }).then(({ targets }) =>
-              runOnHosts(places, targets, argv, timeoutMs, { here: "leave out" }),
+              { here: "leave out" },
             );
     // A fleet whose every host is this machine is no fleet.
     return results?.length ? results : undefined;

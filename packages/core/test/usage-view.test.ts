@@ -358,13 +358,15 @@ describe("renderUsage", () => {
         },
       ],
     } as unknown as Finding;
-    const text = renderUsage(
-      withUsage({ sessions: [sessions("acme/app", 1)], tokens: [] }, [finding]),
-    );
+    const report = withUsage({ sessions: [sessions("acme/app", 1)], tokens: [] }, [finding]);
+    const text = renderUsage(report);
     expect(text).toContain(
       'Fixes\n  fix     consider keeping the prompt cache 1 hour\n          ~/.claude/settings.json  promptCacheTtl = "1h"\n',
     );
     expect(text).toContain("Apply fixes    ask your agent to run npx loadsheet --json --fleet");
+    expect(renderUsage(report, { fleetFlag: "--fleet=box,tag:servers" })).toContain(
+      "Apply fixes    ask your agent to run npx loadsheet --json --fleet=box,tag:servers",
+    );
   });
 
   it("usage view prints the range from the cells", () => {

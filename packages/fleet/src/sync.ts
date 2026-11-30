@@ -48,7 +48,6 @@ import {
   tildify,
 } from "./io/index.ts";
 import { activeMergeRecovery, checkForks, unresolvedFiles } from "./edits.ts";
-import { recordHosts } from "./hosts/index.ts";
 import { syncEntries } from "./entrysync.ts";
 import { adoptFileCopyEdits, itemId, itemName, itemPath, linkFiles, parseItemId } from "./files.ts";
 import { ITEM_KINDS } from "./kinds.ts";
@@ -60,6 +59,7 @@ import {
   loadManifest,
   ManifestError,
   readConfig,
+  recordConfiguredFleet,
   remoteManifest,
   sameManifest,
   type Source,
@@ -962,7 +962,7 @@ export async function sync(options: SyncOptions = {}): Promise<Report> {
     if (!dryRun) {
       writeJson(paths.lastRun(), report);
       // The fleet as this sync read it, for programs that run on its hosts without reading the manifest.
-      recordHosts(places(), loaded.root.fleet);
+      await recordConfiguredFleet(spec, loaded.root.file, loaded.root.fleet);
       if (loaded.root.report) {
         const run = await exec(loaded.root.report.run, [], {
           shell: true,
