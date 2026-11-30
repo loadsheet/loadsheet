@@ -16,6 +16,7 @@ import {
 export const LOGIN_PORT = 33418;
 const CLIENT_METADATA_URL = "https://loadsheet.dev/oauth/cli-client.json";
 const TIMEOUT_MS = 5 * 60_000;
+const CALLBACK_GRACE_MS = 1_000;
 
 /** The fixed callback port; `LOADSHEET_OAUTH_PORT` moves it so tests don't need 33418 free. */
 function fixedPort(): number {
@@ -88,10 +89,12 @@ async function signIn(
     process.stderr.write(`Sign in to ${host} in your browser: ${authorizeUrl}\n`);
     if (process.stderr.isTTY && process.env.BROWSER !== "none") openBrowser(authorizeUrl);
 
-    const { params, respond } = await callback.next(pending.state, TIMEOUT_MS);
+    const { url, respond } = await callback.next(pending.state, TIMEOUT_MS);
     try {
       // Bounded by oauth.ts's per-request timeout, and the read after it by fetchMcpToolList's.
-      const token = await finishMcpAuthorization(pending, params);
+      const token = await finishMcpAuthorization(pending, url.searchParams, {
+        callbackUrl: url.href,
+      });
       respond("Signed in. You can close this tab and go back to the terminal.");
       return token.accessToken;
     } catch (error) {
@@ -104,7 +107,7 @@ async function signIn(
 }
 
 interface Callback {
-  params: URLSearchParams;
+  url: URL;
   /** Answers every browser request for this sign-in with a plain page. */
   respond: (text: string) => void;
 }
@@ -116,16 +119,7 @@ async function listenForCallback() {
   let expectedState: string | undefined;
   let respond!: (text: string) => void;
   const outcome = new Promise<string>((resolve) => (respond = resolve));
-  // Some consent pages load the callback twice (a fetch, then a navigation): every request for this
-  // sign-in gets the same page, and the server closes once the last one is answered.
-  let answering = 0;
   const answer = (res: ServerResponse) => {
-    answering++;
-    // "close" fires whether the page went out or the browser dropped the request (a fetch the
-    // navigation cancelled), so a dropped request never keeps the server open.
-    res.once("close", () => {
-      if (--answering === 0 && closing) shut();
-    });
     void outcome.then((text) => {
       if (res.destroyed) return;
       res
@@ -138,7 +132,8 @@ async function listenForCallback() {
     });
   };
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
-    const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const url = new URL(req.url ?? "/", origin);
     if (req.method !== "GET" || url.pathname !== "/callback") {
       res.writeHead(404, { "content-type": "text/plain; charset=utf-8" }).end("Not found\n");
       return;
@@ -153,17 +148,15 @@ async function listenForCallback() {
     answer(res);
     if (taken) return;
     taken = true;
-    resolveNext({ params: url.searchParams, respond });
+    resolveNext({ url, respond });
   });
-  let closing = false;
   const shut = () => {
     server.close();
     server.closeAllConnections();
   };
-  // Pages still being answered finish first, so the browser never sees a cut connection.
   const close = () => {
-    closing = true;
-    if (answering === 0) shut();
+    if (taken) setTimeout(shut, CALLBACK_GRACE_MS);
+    else shut();
   };
   const listen = (port: number) =>
     new Promise<void>((resolve, reject) => {

@@ -26,6 +26,7 @@ const serverMetadata = {
   token_endpoint: `${ISSUER}/token`,
   registration_endpoint: `${ISSUER}/register`,
   code_challenge_methods_supported: ["S256"],
+  authorization_response_iss_parameter_supported: true,
 };
 
 interface Seen {
@@ -220,7 +221,9 @@ test("maps a fetch TypeError, as a CORS block throws, to network", async () => {
   });
   const pending = await signIn();
   expect(
-    await refusal(finishMcpAuthorization(pending, { code: "c", state: pending.state }, { fetch })),
+    await refusal(
+      finishMcpAuthorization(pending, { code: "c", state: pending.state, iss: ISSUER }, { fetch }),
+    ),
   ).toMatchObject({ code: "network" });
 });
 
@@ -378,24 +381,63 @@ test("refuses a callback with another state", async () => {
   ).toMatchObject({ code: "state-mismatch" });
 });
 
-test("refuses a callback from another issuer, or without iss when the server sends it", async () => {
-  const pending = await signIn();
+test("requires a matching iss for a shared redirect even when not advertised", async () => {
+  const discovery = await discover({
+    authorization_response_iss_parameter_supported: undefined,
+    registration_endpoint: undefined,
+    client_id_metadata_document_supported: true,
+  });
+  const { pending } = await beginMcpAuthorization(discovery, {
+    ...begin,
+    clientMetadataUrl: "https://loadsheet.dev/oauth/web-client.json",
+  });
+  const net = world();
   expect(
     await refusal(
       finishMcpAuthorization(
         pending,
         { code: "c", state: pending.state, iss: "https://evil.example.com" },
-        world(),
+        net,
       ),
     ),
   ).toMatchObject({ code: "issuer-mismatch" });
-  const strict = await signIn({ authorization_response_iss_parameter_supported: true });
   expect(
-    await refusal(finishMcpAuthorization(strict, { code: "c", state: strict.state }, world())),
+    await refusal(finishMcpAuthorization(pending, { code: "c", state: pending.state }, net)),
   ).toMatchObject({ code: "issuer-mismatch" });
+  expect(net.seen).toEqual([]);
   await expect(
-    finishMcpAuthorization(pending, { code: "c", state: pending.state }, world()),
+    finishMcpAuthorization(pending, { code: "c", state: pending.state, iss: ISSUER }, net),
   ).resolves.toMatchObject({ accessToken: TOKEN });
+});
+
+test("registers an issuer-specific redirect and checks the actual callback without iss", async () => {
+  const discovery = await discover({ authorization_response_iss_parameter_supported: undefined });
+  const net = world();
+  const { url, pending } = await beginMcpAuthorization(discovery, { ...begin, fetch: net.fetch });
+  const callbackUrl = new URL(url).searchParams.get("redirect_uri")!;
+  expect(callbackUrl).toBe(`${begin.redirectUri}?oauth_issuer=${await sha256(ISSUER)}`);
+  expect(JSON.parse(net.seen[0]!.body!).redirect_uris).toEqual([callbackUrl]);
+  const params = { code: "c", state: pending.state };
+  for (const wrong of [undefined, begin.redirectUri, callbackUrl.replace(/.$/u, "!")]) {
+    expect(
+      await refusal(finishMcpAuthorization(pending, params, { ...net, callbackUrl: wrong })),
+    ).toMatchObject({ code: "issuer-mismatch" });
+  }
+  expect(net.seen).toHaveLength(1);
+  await expect(
+    finishMcpAuthorization(pending, params, { ...net, callbackUrl }),
+  ).resolves.toMatchObject({
+    accessToken: TOKEN,
+  });
+});
+
+test("refuses a non-loopback HTTP MCP target before discovery", async () => {
+  const net = world();
+  expect(await refusal(discoverMcpAuthorization("http://mcp.example.com/mcp", net))).toMatchObject({
+    code: "invalid-metadata",
+    message: expect.stringContaining("HTTPS"),
+  });
+  expect(net.seen).toEqual([]);
 });
 
 test("reports access_denied as denied with the OAuth error", async () => {
@@ -439,7 +481,7 @@ test("gives up on a token endpoint that stalls, within the request timeout", asy
     await refusal(
       finishMcpAuthorization(
         pending,
-        { code: "c", state: pending.state },
+        { code: "c", state: pending.state, iss: ISSUER },
         { fetch: stalled, timeout: 50 },
       ),
     ),
@@ -453,7 +495,7 @@ test("gives up on a token endpoint that stalls, within the request timeout", asy
     await refusal(
       finishMcpAuthorization(
         pending,
-        { code: "c", state: pending.state },
+        { code: "c", state: pending.state, iss: ISSUER },
         { fetch: trickle, timeout: 50 },
       ),
     ),
@@ -477,7 +519,9 @@ test("refuses a response body past 256 KiB", async () => {
   const huge = JSON.stringify({ access_token: "x".repeat(300 * 1024), token_type: "Bearer" });
   const { fetch } = world({ [`${ISSUER}/token`]: () => new Response(huge) });
   expect(
-    await refusal(finishMcpAuthorization(pending, { code: "c", state: pending.state }, { fetch })),
+    await refusal(
+      finishMcpAuthorization(pending, { code: "c", state: pending.state, iss: ISSUER }, { fetch }),
+    ),
   ).toMatchObject({ code: "failed", message: expect.stringContaining("256 KiB") });
   const big = world({ [PRM_PATH]: () => new Response(huge) });
   expect(await refusal(discoverMcpAuthorization(MCP, { fetch: big.fetch }))).toMatchObject({
@@ -488,7 +532,9 @@ test("refuses a response body past 256 KiB", async () => {
 test("refuses an expired sign-in", async () => {
   const pending = { ...(await signIn()), createdAt: Date.now() - 601_000 };
   expect(
-    await refusal(finishMcpAuthorization(pending, { code: "c", state: pending.state }, world())),
+    await refusal(
+      finishMcpAuthorization(pending, { code: "c", state: pending.state, iss: ISSUER }, world()),
+    ),
   ).toMatchObject({ code: "expired" });
 });
 
@@ -498,7 +544,7 @@ test("refuses a token that isn't Bearer and keeps every secret out of messages",
     await refusal(
       finishMcpAuthorization(
         pending,
-        { code: "auth-code", state: pending.state },
+        { code: "auth-code", state: pending.state, iss: ISSUER },
         world({
           [`${ISSUER}/token`]: () => Response.json({ access_token: TOKEN, token_type: "mac" }),
         }),
@@ -507,7 +553,7 @@ test("refuses a token that isn't Bearer and keeps every secret out of messages",
     await refusal(
       finishMcpAuthorization(
         pending,
-        { code: "auth-code", state: pending.state },
+        { code: "auth-code", state: pending.state, iss: ISSUER },
         world({
           [`${ISSUER}/token`]: () =>
             Response.json(

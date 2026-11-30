@@ -2,6 +2,7 @@ import { describe, expect, test } from "vite-plus/test";
 import {
   WEB_CLIENT_URL,
   beginSignIn,
+  countSignIn,
   finishSignIn,
   probeSignIn,
   type SignInEnv,
@@ -22,6 +23,7 @@ const serverMetadata = {
   token_endpoint: `${ISSUER}/token`,
   registration_endpoint: `${ISSUER}/register`,
   code_challenge_methods_supported: ["S256"],
+  authorization_response_iss_parameter_supported: true,
 };
 const tools = [
   { name: "search", description: "Search the docs.", inputSchema: { type: "object" } },
@@ -124,6 +126,13 @@ describe("whether this browser can sign in", () => {
     expect(probe).toEqual({ state: "blocked" });
   });
 
+  test("discovers well-known metadata after a headerless 401", async () => {
+    const net = world({ [MCP]: () => new Response(null, { status: 401 }) });
+    const env = { origin: SITE, storage: memoryStorage().storage, fetch: net.fetch };
+    expect(await probeSignIn(MCP, env)).toMatchObject({ state: "ready" });
+    expect(net.seen).toEqual([MCP, PRM, `${ISSUER}/.well-known/oauth-authorization-server`]);
+  });
+
   test("is blocked when CORS stops the metadata requests", async () => {
     for (const blocked of [PRM, `${ISSUER}/.well-known/oauth-authorization-server`]) {
       const net = world({ [blocked]: corsBlocked });
@@ -157,6 +166,20 @@ describe("whether this browser can sign in", () => {
       expect(probe.state).toBe(state);
     }
   });
+});
+
+test("telemetry makes a POST without a referrer", async () => {
+  const requests: Request[] = [];
+  countSignIn("oauth-ready", async (input, init) => {
+    requests.push(new Request(new URL(href(input), SITE), init));
+    return new Response(null, { status: 204 });
+  });
+  expect(requests).toHaveLength(1);
+  const [request] = requests;
+  expect(request!.url).toBe(`${SITE}/api/mcp/event`);
+  expect(request!.method).toBe("POST");
+  expect(request!.referrerPolicy).toBe("no-referrer");
+  expect(await request!.json()).toEqual({ event: "oauth-ready" });
 });
 
 describe("starting a sign-in", () => {
@@ -211,6 +234,7 @@ describe("coming back from the authorization server", () => {
     new URLSearchParams({
       code: "the-code",
       state: authorize.searchParams.get("state")!,
+      iss: ISSUER,
       ...extra,
     });
 
@@ -228,6 +252,28 @@ describe("coming back from the authorization server", () => {
     const outcome = await finishSignIn(stored, callback(authorize), { fetch });
     expect(outcome.state).toBe("done");
     expect(storedAtExchange).toBeNull();
+  });
+
+  test("requires the actual issuer-specific callback when the issuer doesn't send iss", async () => {
+    const { mem, net, authorize } = await signedInFlow(SITE, {
+      [`${ISSUER}/.well-known/oauth-authorization-server`]: Response.json({
+        ...serverMetadata,
+        authorization_response_iss_parameter_supported: false,
+        client_id_metadata_document_supported: true,
+      }),
+    });
+    expect(authorize.searchParams.get("client_id")).toBe("dcr-client");
+    const pending = takeSignIn(mem.storage, state(authorize))!;
+    const params = new URLSearchParams({ code: "the-code", state: state(authorize)! });
+    expect(await finishSignIn(pending, params, net, `${SITE}/mcp?${params}`)).toMatchObject({
+      state: "ready",
+    });
+    expect(net.seen).not.toContain(`${ISSUER}/token`);
+    const returned = new URL(authorize.searchParams.get("redirect_uri")!);
+    for (const [name, value] of params) returned.searchParams.set(name, value);
+    expect(await finishSignIn(pending, returned.searchParams, net, returned.href)).toMatchObject({
+      state: "done",
+    });
   });
 
   test("takes nothing for a callback with another state, and keeps a pending sign-in still valid", async () => {

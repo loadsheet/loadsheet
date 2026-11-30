@@ -47,7 +47,7 @@ Some servers answer 401 until you sign in with OAuth. You can sign in from loads
 
 ### On loadsheet.dev
 
-When a server's 401 asks for an OAuth sign-in, [loadsheet.dev/mcp](/mcp) shows a "Sign in to" button. Your browser runs the whole sign-in with the server and its authorization server, reads `tools/list` with the token, and checks it in the tab. The token stays in that tab and is dropped after the read. Neither the token nor the tool list goes to loadsheet.dev.
+When a server answers 401, [loadsheet.dev/mcp](/mcp) looks for OAuth in the browser and shows a "Sign in to" button when it can sign in. If no OAuth metadata is found, you can pass a token to the CLI instead. Your browser runs the whole sign-in with the server and its authorization server, reads `tools/list` with the token, and checks it in the tab. The token stays in that tab and is dropped after the read. Neither the token nor the tool list goes to loadsheet.dev.
 
 After you sign in, the authorization server sends your browser back to `loadsheet.dev/mcp` with a one-time authorization code in the URL. The page takes it out of the address bar straight away. The code is useless without the PKCE verifier, which never leaves the tab.
 
@@ -68,7 +68,7 @@ Authorization servers that support client ID metadata documents read loadsheet's
 - `https://loadsheet.dev/oauth/web-client.json` for the page, which redirects to `https://loadsheet.dev/mcp`.
 - `https://loadsheet.dev/oauth/cli-client.json` for the CLI, which redirects to `http://127.0.0.1:33418/callback` or `http://127.0.0.1/callback`.
 
-Other servers get a dynamic client registration instead.
+A shared callback requires a matching OAuth `iss` value. When a server doesn't advertise `iss` and accepts dynamic registration, loadsheet registers a callback URI specific to that issuer instead. OAuth sign-in needs HTTPS for the MCP server, except for local loopback URLs.
 
 ## Diagnostic Codes
 

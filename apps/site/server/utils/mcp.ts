@@ -40,8 +40,9 @@ export interface McpAuthRequired {
   command: string;
   /** The server's own HTTP status, 401 or 403. */
   status: number;
-  /** The answer carried an OAuth Bearer challenge, so the visitor can sign in instead of pasting a token. */
+  /** The browser can try OAuth discovery without the Worker fetching metadata. */
   oauth: boolean;
+  tokenCommand?: string;
 }
 
 export class McpScanError extends Error {
@@ -235,11 +236,18 @@ async function readServer(url: URL, given: string, options: ScanMcpOptions): Pro
     if (!(error instanceof McpFetchError)) throw error;
     if (error.status === 401 || error.status === 403) {
       // Only the header is read: the Worker fetches no OAuth metadata, the visitor's browser does.
-      const oauth = !!error.wwwAuthenticate && !!parseWwwAuthenticate(error.wwwAuthenticate);
+      const headerless = error.status === 401 && !error.wwwAuthenticate;
+      const oauth =
+        headerless || (!!error.wwwAuthenticate && !!parseWwwAuthenticate(error.wwwAuthenticate));
       throw new McpScanError(
         "auth-required",
         `The server answered HTTP ${error.status}: it needs a token. Run loadsheet on your machine with yours.`,
-        { command: localCommand(given, oauth ? "login" : "token"), status: error.status, oauth },
+        {
+          command: localCommand(given, oauth ? "login" : "token"),
+          status: error.status,
+          oauth,
+          ...(headerless ? { tokenCommand: localCommand(given, "token") } : {}),
+        },
       );
     }
     switch (error.reason) {

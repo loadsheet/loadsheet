@@ -242,7 +242,7 @@ describe("loadsheet mcp --login", () => {
       ...(mode === "both" || mode === "cimd"
         ? { client_id_metadata_document_supported: true }
         : {}),
-      authorization_response_iss_parameter_supported: true,
+      authorization_response_iss_parameter_supported: mode !== "dcr",
     };
   };
 
@@ -276,7 +276,7 @@ describe("loadsheet mcp --login", () => {
             as.authorize.push(url.searchParams);
             const back = new URL(url.searchParams.get("redirect_uri")!);
             back.searchParams.set("state", url.searchParams.get("state")!);
-            back.searchParams.set("iss", `${origin}/as/${mode}`);
+            if (mode !== "dcr") back.searchParams.set("iss", `${origin}/as/${mode}`);
             if (mode === "deny") back.searchParams.set("error", "access_denied");
             else {
               const code = `code-${issued.size}`;
@@ -355,12 +355,11 @@ describe("loadsheet mcp --login", () => {
           await beforeBrowse?.(signIn[1]!);
           const authorize = await fetch(signIn[1]!, { redirect: "manual" });
           const location = authorize.headers.get("location")!;
-          const pages = await Promise.all(
-            Array.from({ length: visits }, async () => {
-              const callback = await fetch(location);
-              return `${callback.status} ${await callback.text()}`;
-            }),
-          );
+          const pages: string[] = [];
+          for (let visit = 0; visit < visits; visit++) {
+            const callback = await fetch(location);
+            pages.push(`${callback.status} ${await callback.text()}`);
+          }
           return pages.join("\n");
         })();
     });
@@ -500,12 +499,13 @@ describe("loadsheet mcp --login", () => {
   it("answers a callback the browser loads twice with the same page", async () => {
     // Quiver's consent page fetches the callback, then navigates to it.
     reset();
-    const result = await login([`${origin}/oauth/both/mcp`], {}, undefined, 2);
+    const result = await login([`${origin}/oauth/dcr/mcp`], {}, undefined, 2);
     expect(result.status).toBe(0);
     const pages = result.page!.split("\n").filter((line) => /^\d{3} /u.test(line));
     expect(pages).toHaveLength(2);
     for (const page of pages) expect(page).toMatch(/^200 .*Signed in\. You can close this tab/u);
     expect(as.token).toHaveLength(1);
+    expect(as.authorize[0]?.get("redirect_uri")).toContain("/callback?oauth_issuer=");
   });
 
   it("answers 400 to a callback with another state and keeps waiting for its own", async () => {

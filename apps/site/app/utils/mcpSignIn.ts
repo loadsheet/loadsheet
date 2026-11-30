@@ -36,7 +36,9 @@ export interface SignInEnv {
   fetch?: typeof globalThis.fetch;
 }
 
-export type SignInProbe = { state: "ready"; discovery: McpAuthDiscovery } | { state: "blocked" };
+export type SignInProbe =
+  | { state: "ready"; discovery: McpAuthDiscovery }
+  | { state: "blocked" | "no-oauth" };
 
 /**
   Whether this browser can sign in to `url`: it sends `initialize` itself, reads the 401's challenge when CORS lets it,
@@ -65,6 +67,7 @@ export async function probeSignIn(url: string, env: SignInEnv): Promise<SignInPr
       ...(fetch ? { fetch } : {}),
     });
   } catch (error) {
+    if (error instanceof McpAuthError && error.code === "no-oauth") return { state: "no-oauth" };
     if (error instanceof McpAuthError || error instanceof TypeError) return { state: "blocked" };
     throw error;
   }
@@ -120,12 +123,13 @@ export async function finishSignIn(
   stored: StoredSignIn,
   params: URLSearchParams,
   env: Pick<SignInEnv, "fetch">,
+  callbackUrl?: string,
 ): Promise<SignInOutcome> {
   const fetch = env.fetch ? { fetch: env.fetch } : {};
   try {
     if (Date.now() > stored.expires)
       throw new McpAuthError("This sign-in expired; start it again.", "expired");
-    const token = await finishMcpAuthorization(stored.pending, params, fetch);
+    const token = await finishMcpAuthorization(stored.pending, params, { ...fetch, callbackUrl });
     const list = await fetchMcpToolList(stored.url, {
       clientInfo: CLIENT_INFO,
       headers: { authorization: `Bearer ${token.accessToken}` },
@@ -155,6 +159,7 @@ export type SignInEvent = "oauth-ready" | "oauth-blocked" | "oauth-done" | "oaut
 export function countSignIn(event: SignInEvent, fetch = globalThis.fetch): void {
   fetch("/api/mcp/event", {
     method: "POST",
+    referrerPolicy: "no-referrer",
     keepalive: true,
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ event }),

@@ -36,6 +36,7 @@ export function useMcpCheck(deps: McpCheckDeps, initialUrl: string) {
   const error = ref<McpCheckError>();
   const signIn = ref<McpSignIn>();
   let discovery: McpAuthDiscovery | undefined;
+  let tokenCommand: string | undefined;
   let run = 0;
   // oauth-ready and oauth-blocked count once per server per page load.
   const counted = new Set<string>();
@@ -64,6 +65,7 @@ export function useMcpCheck(deps: McpCheckDeps, initialUrl: string) {
     url.value = next;
     pending.value = true;
     result.value = error.value = signIn.value = discovery = undefined;
+    tokenCommand = undefined;
     try {
       const r = await deps.scan(next);
       if (id === run) result.value = r;
@@ -75,11 +77,13 @@ export function useMcpCheck(deps: McpCheckDeps, initialUrl: string) {
           error?: string;
           message?: string;
           command?: string;
+          tokenCommand?: string;
           status?: number;
           oauth?: boolean;
         };
       };
       const body = res.data ?? {};
+      tokenCommand = body.tokenCommand;
       // With a sign-in on offer, the view's line under the button is for what a sign-in said, not the API's message.
       error.value = {
         code: res.status === 429 ? "rate-limited" : (body.error ?? "unknown"),
@@ -104,8 +108,13 @@ export function useMcpCheck(deps: McpCheckDeps, initialUrl: string) {
         ? await module.probeSignIn(server, signInEnv).catch(() => BLOCKED)
         : BLOCKED;
     if (id !== run) return;
+    if (found.state === "no-oauth" && tokenCommand) {
+      error.value = { code: "auth-required", status: error.value?.status, command: tokenCommand };
+      signIn.value = undefined;
+      return;
+    }
     discovery = found.state === "ready" ? found.discovery : undefined;
-    signIn.value = found.state;
+    signIn.value = found.state === "ready" ? "ready" : "blocked";
     if (module) count(module, found.state === "ready" ? "oauth-ready" : "oauth-blocked", server);
   }
 
@@ -132,7 +141,7 @@ export function useMcpCheck(deps: McpCheckDeps, initialUrl: string) {
     Back from the authorization server. Before anything loads, the pending sign-in leaves sessionStorage and the code
     leaves the address bar. A callback whose state isn't this tab's pending sign-in is dropped and changes nothing.
   */
-  function returned(params: URLSearchParams) {
+  function returned(params: URLSearchParams, callbackUrl?: string) {
     const id = ++run;
     let stored: StoredSignIn | undefined;
     try {
@@ -146,13 +155,18 @@ export function useMcpCheck(deps: McpCheckDeps, initialUrl: string) {
     if (!stored) return;
     // The sign-in started from a ready server, counted on the page that sent the browser away.
     counted.add(`oauth-ready ${stored.url}`);
-    void finish(id, stored, params);
+    void finish(id, stored, params, callbackUrl);
   }
 
-  async function finish(id: number, stored: StoredSignIn, params: URLSearchParams) {
+  async function finish(
+    id: number,
+    stored: StoredSignIn,
+    params: URLSearchParams,
+    callbackUrl?: string,
+  ) {
     const module = await load();
     const outcome: SignInOutcome = module
-      ? await module.finishSignIn(stored, params, {}).catch(() => BLOCKED)
+      ? await module.finishSignIn(stored, params, {}, callbackUrl).catch(() => BLOCKED)
       : BLOCKED;
     if (id !== run) return;
     pending.value = false;

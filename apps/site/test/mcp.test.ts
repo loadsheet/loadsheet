@@ -184,13 +184,18 @@ describe("a URL", () => {
     expect(seen).toEqual([url]);
   });
 
-  test("a 401 with no WWW-Authenticate header asks for a token", async () => {
-    const fetch = async () => new Response(null, { status: 401 });
-    const error = await scanError(
-      scanMcp(parseMcpScanInput({ url: "https://mcp.example.dev/mcp" }), { fetch }),
-    );
-    expect(error.auth).toMatchObject({ oauth: false, status: 401 });
-    expect(error.auth!.command).toMatch(/--header/);
+  test("a headerless 401 permits browser discovery without Worker discovery", async () => {
+    const url = "https://mcp.example.dev/mcp";
+    const seen: string[] = [];
+    const fetch: typeof globalThis.fetch = async (input) => {
+      seen.push(input instanceof Request ? input.url : input instanceof URL ? input.href : input);
+      return new Response(null, { status: 401 });
+    };
+    const error = await scanError(scanMcp(parseMcpScanInput({ url }), { fetch }));
+    expect(error.auth).toMatchObject({ oauth: true, status: 401 });
+    expect(error.auth!.command).toMatch(/--login/);
+    expect(error.auth!.tokenCommand).toMatch(/--header/);
+    expect(seen).toEqual([url]);
   });
 
   test("a body past the byte budget is too-large", async () => {

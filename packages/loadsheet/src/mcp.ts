@@ -118,14 +118,16 @@ export async function run(argv: string[]): Promise<void> {
     } catch (error) {
       if (error instanceof McpLoginError) {
         process.stderr.write(`${error.message}\n`);
-        process.exit(3);
+        process.exitCode = 3;
+        return;
       }
       if (error instanceof McpAuthError) {
         const instead = ["no-oauth", "no-s256", "no-registration"].includes(error.code)
           ? `\nPass a token instead with --header "Authorization: Bearer $TOKEN".`
           : "";
         process.stderr.write(`Cannot sign in to ${endpoint}: ${error.message}${instead}\n`);
-        process.exit(3);
+        process.exitCode = 3;
+        return;
       }
       if (!(error instanceof McpFetchError)) throw error;
       const hint =

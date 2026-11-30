@@ -25,6 +25,22 @@ function deferred<T>() {
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
+test("restores the manual token command when well-known OAuth metadata is absent", async () => {
+  const tokenCommand = `npx loadsheet mcp ${MCP} --header "Authorization: Bearer $TOKEN"`;
+  const env = page(
+    {
+      scan: async () =>
+        Promise.reject({ ...needsSignIn, data: { ...needsSignIn.data, tokenCommand } }),
+    },
+    { probeSignIn: async () => ({ state: "no-oauth" }) },
+  );
+  const check = useMcpCheck(env.deps, "");
+  await check.scan(MCP);
+  await settle();
+  expect(check.signIn.value).toBeUndefined();
+  expect(check.error.value).toEqual({ code: "auth-required", status: 401, command: tokenCommand });
+});
+
 /** The page's surroundings: sessionStorage, the address bar, the sign-in chunk and the counter. */
 function page(overrides: Partial<McpCheckDeps> = {}, module: Partial<SignInModule> = {}) {
   const items = new Map<string, string>();
