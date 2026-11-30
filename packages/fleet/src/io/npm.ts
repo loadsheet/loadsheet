@@ -135,7 +135,9 @@ export function createCappedFetch(
         why = what;
         stop.abort(new Error(what));
       }, ms);
-    const signals = [stop.signal, source, ...(init?.signal ? [init.signal] : [])];
+    const callerSignal =
+      init?.signal === undefined && input instanceof Request ? input.signal : init?.signal;
+    const signals = [stop.signal, source, ...(callerSignal ? [callerSignal] : [])];
     const total = after(limits.totalMs, `took more than ${limits.totalMs / 60_000} minutes`);
     let idle = after(limits.answerMs, `did not answer in ${limits.answerMs / 1000} s`);
     let body: Uint8Array | null = null;
