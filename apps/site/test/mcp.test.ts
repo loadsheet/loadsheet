@@ -1,5 +1,5 @@
 import { readFileSync, readdirSync } from "node:fs";
-import { checkMcpToolList } from "@loadsheet/mcp";
+import { checkMcpToolList, mcpObservations } from "@loadsheet/mcp";
 import { describe, expect, test, vi } from "vite-plus/test";
 import {
   MCP_SIGN_IN_EVENTS,
@@ -283,4 +283,18 @@ describe("client ID metadata documents", () => {
       "http://127.0.0.1/callback",
     ]);
   });
+});
+
+test("the docs list every client test", () => {
+  const docs = readFileSync(new URL("../content/docs/reference/mcp.md", import.meta.url), "utf8")
+    .split("## Tested in clients")[1]!
+    .split("\n## ")[0]!;
+  const rows = docs.split("\n").filter((line) => line.startsWith("| `"));
+  expect(rows).toHaveLength(mcpObservations.length);
+  for (const [index, observation] of mcpObservations.entries()) {
+    const row = rows[index]!;
+    expect(row).toContain(`\`${observation.rule}\``);
+    expect(row).toContain(`${observation.version}, ${observation.date}`);
+    expect(row).toContain(observation.outcome === "confirmed" ? "Confirmed" : "Not reproduced");
+  }
 });

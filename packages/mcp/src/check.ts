@@ -1,5 +1,6 @@
 import { mcpClientRules } from "./clients/index.ts";
 import { normalizeToolList } from "./input.ts";
+import { observedBy } from "./observations.ts";
 import type { McpClient, McpClientRule, McpFinding, McpListContext, McpRuleHits } from "./types.ts";
 
 export interface CheckMcpClientLimitsOptions {
@@ -56,15 +57,22 @@ export function toFindings(
   copilotStudioStandard = false,
 ): McpFinding[] {
   if (!hits) return [];
+  const observation = observedBy(rule);
+  const observed = observation && {
+    version: observation.version,
+    date: observation.date,
+    ...(observation.variant ? { variant: observation.variant } : {}),
+  };
   return (Array.isArray(hits) ? hits : [hits]).map((hit) => ({
     client: rule.client,
     rule: rule.rule,
+    ...(rule.variant ? { variant: rule.variant } : {}),
     effect: rule.effect,
     severity:
-      rule.standardHarnessOnly && !copilotStudioStandard && rule.severity === "error"
+      rule.variant === "standard-harness" && !copilotStudioStandard && rule.severity === "error"
         ? "warn"
         : rule.severity,
-    ...(rule.standardHarnessOnly ? { standardHarnessSeverity: rule.severity } : {}),
+    ...(rule.variant === "standard-harness" ? { standardHarnessSeverity: rule.severity } : {}),
     confidence: hit.confidence ?? rule.confidence,
     ...(tool === undefined ? {} : { tool }),
     ...(hit.pointer ? { pointer: hit.pointer } : {}),
@@ -73,5 +81,7 @@ export function toFindings(
     fix: hit.fix,
     source: rule.source,
     ...(hit.measured ? { measured: hit.measured } : {}),
+    evidence: observed ? "observed" : "documented",
+    ...(observed ? { observed } : {}),
   }));
 }
