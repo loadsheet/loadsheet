@@ -619,6 +619,15 @@ describe("rule details", () => {
     expect(found).toHaveLength(1);
     expect(found[0]?.message).toContain("`/inputSchema/properties/b/items/enum`");
   });
+
+  test("Copilot Studio's integer exclusiveMinimum is a standard-harness warning", () => {
+    const [finding] = hits(
+      "copilot-studio/numeric-exclusive-minimum",
+      schema(object({ count: { type: "integer", exclusiveMinimum: 0 } })),
+    );
+    expect(finding).toMatchObject({ severity: "warn", confidence: "medium" });
+    expect(finding?.message).toContain("standard harness");
+  });
 });
 
 test("the Directory title check reads annotations.title, not the top-level title", () => {
