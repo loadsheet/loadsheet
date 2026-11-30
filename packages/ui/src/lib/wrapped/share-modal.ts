@@ -3,6 +3,8 @@
  * Self-contained, so any page with Wrapped's data can mount it. Nothing is uploaded.
  */
 
+import { fill } from "./copy.ts";
+
 /** What the card shows: numbers raw, names already formatted for display. */
 export interface ShareInput {
   /** The window's length in days. */
@@ -34,9 +36,7 @@ export type ShareModal = ReturnType<typeof mountShareModal>;
 /** Mounts the dialog in `root`, hidden until `open()`; `copy` is Wrapped's COPY.share. */
 export function mountShareModal(root: HTMLElement, input: ShareInput, copy: any) {
   const T = copy,
-    K = copy.card,
-    fill = (tpl: string, v: Record<string, unknown> = {}) =>
-      String(tpl).replace(/\{(\w+)\}/g, (m, k: string) => (k in v ? String(v[k]) : m));
+    K = copy.card;
   const esc = (s: unknown) =>
     String(s).replace(
       /[&<>"]/g,

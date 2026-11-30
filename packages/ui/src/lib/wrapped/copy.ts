@@ -1,7 +1,9 @@
 // Wrapped's words, as approved in the v5 prototype. {name} is filled from the data; \n is a line break.
 // The layout fits up to: HEAD 2 lines x 14 characters, SIDE 80, BODY 110, NOTE 60.
+// {n|one|many} picks the word for the count in {n}: "{n} {n|time|times}" reads "1 time" and "3 times".
 export const COPY = {
   title: "loadsheet Wrapped — your last {days} days",
+  titleOne: "loadsheet Wrapped — one day",
   mark: "loadsheet Wrapped",
   dayCount: "{n} {unit}",
   day: "day",
@@ -11,17 +13,23 @@ export const COPY = {
     // head and hint can use {days}, {harnesses}, {from} and {to}
     welcome: {
       head: "How your last\n{days} days went",
+      headOne: "How your\nday went",
       hint: "Arrow keys, scroll, or click",
       // the story's one privacy line
       local: "Counted on this machine. Nothing was uploaded.",
     },
     days: {
+      // when Claude Code's history is long enough that its 30-day cleanup is what cut it off
       head: "days still\non disk",
       body: "{from} to {to}. Claude Code deletes chats after 30 days by default.",
+      // a shorter history: nothing was deleted yet, so it reads as how far back the chats go
+      headNew: "{days|day|days} of chats\nso far",
+      bodyNew: "Your oldest chat on this machine is from {from}.",
+      bodyOne: "Your chats on this machine are all from {to}.",
     },
     tokens: {
       head: "tokens",
-      body: "About {novels} million novels at 100k tokens each. {sessions} sessions from you, {subagents} from your agents.",
+      body: "About {novels} {novels|novel|novels} at 100k tokens each. {sessions} sessions from you, {subagents} from your agents.",
     },
     dollars: {
       head: "at public\nAPI prices",
@@ -34,7 +42,7 @@ export const COPY = {
       head: "per 1% of your\n{harness} limit",
       body: "A full week is {full} at API prices. You hit 100% in {maxed} of {weeks} weeks.",
       bodyNever: "A full week is {full} at API prices. You never hit 100% across {weeks} weeks.",
-      claude: "Claude Code hit its usage limit {n} times.",
+      claude: "Claude Code hit its usage limit {n} {n|time|times}.",
       full: "100%",
     },
     busiest: {
@@ -50,17 +58,17 @@ export const COPY = {
     },
     together: {
       side: "agents running on average in a typical day's busiest hour, including subagents.",
-      body: "Your busiest hour was {weekday} {date} starting at {time}, averaging {peak} agents at once.",
+      body: "Your busiest hour was {weekday} {date} starting at {time}, averaging {peak} {peak|agent|agents} at once.",
     },
     rhythm: {
-      head: "hours a day\nyour agents ran",
+      head: "{n|hour|hours} a day\nyour agents ran",
       lines: [
         "{hour} is your peak hour",
         "{share} on {weekday}, your busiest day",
         "{weekend} on weekends",
         "{night} from midnight to 6:00",
       ],
-      total: "{agentTime} of agent work in {days} days, added up across sessions.",
+      total: "{agentTime} of agent work in {days} {days|day|days}, added up across sessions.",
       span: {
         year: "year",
         years: "years",
@@ -81,7 +89,7 @@ export const COPY = {
       median: "med {v}",
     },
     projects: {
-      head: "projects\ntouched",
+      head: "{n|project|projects}\ntouched",
       body: "Your top project, {top}, used {topShare} of your tokens.",
       // the popover on a hovered or focused cell
       pop: { tokens: "tokens", sessions: "sessions", compactions: "compactions" },
@@ -94,26 +102,26 @@ export const COPY = {
       head: "of your sessions\nhad you yelling",
       body: "You yelled in {yelled} of {prompts} prompts, including {shouted} in all caps and {swore} with a swear word or insult.",
       harness: "{harness} heard it most often, in {share} of its sessions.",
-      thanks: "You also said please or thanks in {thanks} prompts.",
+      thanks: "You also said please or thanks in {thanks} {thanks|prompt|prompts}.",
     },
     compactions: {
-      head: "times a chat\ncompacted",
+      head: "{n|time|times} a chat\ncompacted",
       body: "{compacted} of your {sessions} sessions ran out of room and compacted.",
     },
     quadrant: {
-      head: "skills you\nnever used",
+      head: "{n|skill|skills} you\nnever used",
       body: "Out of {installed} in {harness}. Even unused, their descriptions add {tokens} tokens to every chat.",
-      favorite: "You used {skill} most, {uses} times.",
+      favorite: "You used {skill} most, {uses} {uses|time|times}.",
       uses: "↑ uses",
       median: "median {median}",
       perChat: "tokens per chat →",
       never: "never used",
       heavy: "heavy, never used",
-      heavyStat: "{n} skills · {tokens} tokens",
+      heavyStat: "{n} {n|skill|skills} · {tokens} tokens",
     },
     doctor: {
       side: "tokens you can free up in every {harness} chat.",
-      body: "That adds up to {tokens} tokens across all your requests in {days} days.",
+      body: "That adds up to {tokens} tokens across all your requests in {days} {days|day|days}.",
       starts: "starts with {n}",
       fixes: "fixes {n}",
       free: "free {n}",
@@ -167,7 +175,7 @@ export const COPY = {
       brand: "loadsheet",
       brand2: "wrapped",
       tokens: "tokens",
-      inDays: "in {days} days",
+      inDays: "in {days} {days|day|days}",
       usd: "at API prices",
       modelShare: "{share} of tokens",
       unused: "skills never used",
@@ -175,7 +183,7 @@ export const COPY = {
       back: "tokens back in every",
       back2: "{harness} chat",
       favorite: "Favorite skill",
-      favoriteUses: "{uses} uses",
+      favoriteUses: "{uses} {uses|use|uses}",
       hours: "hours a day",
       hours2: "your agents ran",
       agentTime: "of agent work, added up",
@@ -188,7 +196,11 @@ export type WrappedCopy = typeof COPY;
 
 /** Fills `{name}` slots from `v`; a slot with no value stays as written. */
 export const fill = (tpl: unknown, v: Record<string, unknown> = {}): string =>
-  String(tpl).replace(/\{(\w+)\}/g, (m, k: string) => (k in v ? String(v[k]) : m));
+  String(tpl)
+    .replace(/\{(\w+)\|([^|{}]*)\|([^|{}]*)\}/g, (m, k: string, one: string, many: string) =>
+      k in v ? (Number(String(v[k]).replace(/,/g, "")) === 1 ? one : many) : m,
+    )
+    .replace(/\{(\w+)\}/g, (m, k: string) => (k in v ? String(v[k]) : m));
 
 /** COPY with `override`'s strings in place of its own, as the layout checks swap in the longest the slots allow. */
 export const mergeCopy = (override: unknown): WrappedCopy => {

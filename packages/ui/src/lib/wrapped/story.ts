@@ -193,7 +193,6 @@ const comma = (n: number) =>
   Math.round(n)
     .toString()
     .replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-const fB = (n: number) => (n / 1e9).toFixed(2) + "B";
 const fK = (n: number) => (n / 1e3).toFixed(1) + "k";
 const fUsd = (n: number) => "$" + comma(n);
 const fPct = (s: number) => (s * 100 < 1 ? "<1%" : Math.round(s * 100) + "%");
@@ -343,7 +342,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
   /* ---------- derived numbers (all from D) ---------- */
   const W0 = D.window,
     N = dayN(W0.lastDay) - dayN(W0.firstDay) + 1;
-  doc.title = fill(COPY.title, { days: N });
+  doc.title = fill(N === 1 ? COPY.titleOne : COPY.title, { days: N });
   storyEl.querySelector("#markText")!.textContent = COPY.mark;
   // skills and doctor figures come only from D.derived, for the headline harness (never summed across harnesses)
   const HH = D.derived.headlineHarness,
@@ -462,6 +461,8 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
   const has: Record<string, boolean> = {
     dollars: priced.length > 0,
     rhythm: !!D.rhythm,
+    // a busiest day needs more than one day to beat
+    busiest: D.perDay.length > 1,
     projects: D.projects.length > 0,
     quadrant: !!HD && installed.length > 0 && installed.some((s) => s.tokens > 0),
     doctor: !!BACK && BACK.contextWindow > 0,
@@ -531,7 +532,15 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
           verb: "repack",
           blocks,
           text: [
-            { id: "h", k: "h", x: 0.8, y: 1.6, s: 104, t: fill(C.head, v), fit: 5.0 },
+            {
+              id: "h",
+              k: "h",
+              x: 0.8,
+              y: 1.6,
+              s: 104,
+              t: fill(N === 1 ? C.headOne : C.head, v),
+              fit: 5.0,
+            },
             { k: "p", x: 0.8, below: "h", gap: 36, w: 4.7, o: 0.7, t: C.local },
             { id: "hint", k: "m", x: 0.8, y: 6.5, t: fill(C.hint, v), o: 0.6 },
             ...(!has.doctor
@@ -558,6 +567,8 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
       "days",
       () => {
         const C = COPY.slides.days;
+        // "still on disk" only when Claude Code's 30-day cleanup is what cut the history off
+        const trimmed = HARNESS_ROWS.some((r) => r.h === "claude-code" && r.n >= 28);
         const x0 = 5.5,
           span = 5.9,
           d0 = dayN(W0.firstDay),
@@ -599,14 +610,26 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
         );
         text.push(
           { id: "n", k: "num", x: 0.8, y: 1.05, count: N, fit: 4.4 },
-          { id: "h", k: "h", x: 0.8, below: "n", gap: 6, s: 96, t: C.head, fit: 4.4 },
+          {
+            id: "h",
+            k: "h",
+            x: 0.8,
+            below: "n",
+            gap: 6,
+            s: 96,
+            t: fill(trimmed ? C.head : C.headNew, { days: N }),
+            fit: 4.4,
+          },
           {
             k: "p",
             x: 0.8,
             below: "h",
             gap: 40,
             w: 4.3,
-            t: fill(C.body, { from: longDate(W0.firstDay), to: longDate(W0.lastDay) }),
+            t: fill(trimmed ? C.body : N === 1 ? C.bodyOne : C.bodyNew, {
+              from: longDate(W0.firstDay),
+              to: longDate(W0.lastDay),
+            }),
           },
         );
         return { name: "days", bg: "paper", fg: "ink", gap: 0, verb: "repack", blocks, text };
@@ -616,7 +639,15 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
     [
       "tokens",
       () => {
-        const C = COPY.slides.tokens;
+        const C = COPY.slides.tokens,
+          novels = D.totals.tokens / 1e5,
+          // 448M, 2.79B, 1.90T: the headline keeps three or four digits at any volume
+          unit: [number, string, number] =
+            D.totals.tokens >= 1e12
+              ? [1e12, "T", 2]
+              : D.totals.tokens >= 1e9
+                ? [1e9, "B", 2]
+                : [1e6, "M", 0];
         return {
           name: "tokens",
           bg: "paper",
@@ -638,9 +669,9 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
               x: 0.8,
               y: 1.0,
               s: 230,
-              count: D.totals.tokens / 1e9,
-              dec: 2,
-              suf: "B",
+              count: D.totals.tokens / unit[0],
+              dec: unit[2],
+              suf: unit[1],
               fit: 10.4,
             },
             { id: "h", k: "h", x: 0.8, below: "n", gap: 2, s: 150, t: C.head, fit: 10.4 },
@@ -652,7 +683,10 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
               w: 4.6,
               t: fill(C.body, {
                 days: N,
-                novels: (D.totals.tokens / 1e5 / 1e6).toFixed(1),
+                novels:
+                  novels >= 1e6
+                    ? (novels / 1e6).toFixed(1) + " million"
+                    : comma(Math.max(1, novels)),
                 sessions: comma(D.totals.sessions.main),
                 subagents: comma(D.totals.sessions.subagent),
               }),
@@ -1094,7 +1128,16 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
         const two = (n: number) => String(n % 24).padStart(2, "0");
         text.push(
           { id: "n", k: "num", x: 0.8, y: 0.75, s: 200, count: hours, fit: 4.6 },
-          { id: "h", k: "h", x: 0.8, below: "n", gap: 6, s: 72, t: C.head, fit: 4.8 },
+          {
+            id: "h",
+            k: "h",
+            x: 0.8,
+            below: "n",
+            gap: 6,
+            s: 72,
+            t: fill(C.head, { n: hours }),
+            fit: 4.8,
+          },
         );
         const v = {
           hour: fill(C.hour, { from: two(bh) }),
@@ -1106,7 +1149,10 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
         // the facts and the agent-time total are one block: it starts on the grid's 12:00 column and its last
         // line sits on the headline's last baseline, so it reads as the headline's caption
         const lx = gx + 12 * cw,
-          lines = C.lines.map((l) => `<span>${esc(fill(l, v))}</span>`);
+          // a busiest weekday and a weekend share mean nothing in less than a week
+          lines = C.lines
+            .filter((_, i) => N >= 7 || (i !== 1 && i !== 2))
+            .map((l) => `<span>${esc(fill(l, v))}</span>`);
         // all sessions' working time, main and subagents, added up; shown only when the build found it
         if (D.agentTime)
           lines.push(
@@ -1334,7 +1380,15 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
           heroName = fitsHero(top.name) ? top.name : fitsHero(short) ? short : null;
         const text: any[] = [
           { id: "n", k: "num", x: 0.8, y: 1.05, count: D.projectCount, fit: 3.5 },
-          { id: "h", k: "h", x: 0.8, below: "n", gap: 6, t: C.head, fit: 3.5 },
+          {
+            id: "h",
+            k: "h",
+            x: 0.8,
+            below: "n",
+            gap: 6,
+            t: fill(C.head, { n: D.projectCount }),
+            fit: 3.5,
+          },
           {
             k: "p",
             x: 0.8,
@@ -1648,7 +1702,16 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
               sep: true,
               fit: L - 0.95,
             },
-            { id: "h", k: "h", x: 0.55, below: "n", gap: 30, s: 72, t: C.head, fit: L - 0.95 },
+            {
+              id: "h",
+              k: "h",
+              x: 0.55,
+              below: "n",
+              gap: 30,
+              s: 72,
+              t: fill(C.head, { n: D.totals.compactions }),
+              fit: L - 0.95,
+            },
             {
               k: "p",
               x: 0.55,
@@ -1772,7 +1835,16 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
             html: `${esc(C.heavy)}<b>${esc(fill(C.heavyStat, { n: hv.count, tokens: comma(hv.tokensPerChat) }))}</b>`,
           },
           { id: "n", k: "num", x: 0.8, y: 0.95, s: 210, count: nu.count, fit: 3.6 },
-          { id: "h", k: "h", x: 0.8, below: "n", gap: 6, s: 72, t: C.head, fit: 3.6 },
+          {
+            id: "h",
+            k: "h",
+            x: 0.8,
+            below: "n",
+            gap: 6,
+            s: 72,
+            t: fill(C.head, { n: nu.count }),
+            fit: 3.6,
+          },
           {
             id: "b",
             k: "p",
@@ -1870,7 +1942,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
             s: 28,
             t: fill(C.body, {
               days: N,
-              tokens: fB(back.perRequestTokens),
+              tokens: shortK(back.perRequestTokens),
               usd: fUsd(back.perRequestUsd),
             }),
           },
