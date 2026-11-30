@@ -173,6 +173,13 @@ describe("renderText on the fleet example", () => {
     );
   });
 
+  it("identifies a memory index without a fix as on-disk inventory", () => {
+    const finding = fleet.findings.find(({ rule }) => rule === "heavy-memory")!;
+    expect(renderText({ ...fleet, findings: [{ ...finding, fixes: [] }] })).toContain(
+      "No fix: this is the index on disk, not a confirmed session load.",
+    );
+  });
+
   it("fits 100 columns except for memory commands, which are copied whole", () => {
     const commands = fleet.findings
       .find((finding) => finding.rule === "stale-memory")!

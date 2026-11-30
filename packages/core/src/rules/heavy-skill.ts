@@ -21,9 +21,9 @@ export const heavySkill = defineRule({
     for (const sheet of sheets) {
       for (const line of sheet.lines) {
         if (line.ref.kind !== "skill") continue;
-        const installs = installsOf(sheet, line).filter(
-          ({ item }) => item.chars.body > options.maxChars,
-        );
+        const installs = installsOf(sheet, line)
+          .filter(({ item }) => item.chars.body > options.maxChars)
+          .filter(({ machine }) => sheet.loadsOn(machine, line.item) > 0);
         if (!installs.length) continue;
         const chars = Math.max(...installs.map(({ item }) => item.chars.body));
         const machines = [...new Set(installs.map(({ machine }) => machine))];

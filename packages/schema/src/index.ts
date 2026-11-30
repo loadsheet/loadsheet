@@ -255,6 +255,7 @@ const isCustomSettingsPath = (path: string) =>
  * auto memory lines, their findings and the config's ignores of them, whose names are the user's
  * project folders. Oversized-subagent findings stay local because their type labels come from
  * transcripts and may not name installed agents.
+ * Subagent ignores stay local for the same reason.
  */
 export const shareableReport = (report: Report): Report => {
   const { usage: _usage, ...rest } = report;
@@ -262,7 +263,9 @@ export const shareableReport = (report: Report): Report => {
     ...rest,
     config: {
       ...report.config,
-      ignore: report.config.ignore.filter((id) => !id.startsWith("memory:")),
+      ignore: report.config.ignore.filter(
+        (id) => !id.startsWith("memory:") && !id.startsWith("subagent:"),
+      ),
     },
     coverage: report.coverage.map(({ backfill: _backfill, ...row }) => {
       if (!row.settings || row.settings.settingsPath === DEFAULT_CLAUDE_SETTINGS_PATH) return row;

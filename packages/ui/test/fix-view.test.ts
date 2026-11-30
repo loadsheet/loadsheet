@@ -1,12 +1,17 @@
 import { parseReport } from "@loadsheet/schema";
 import { describe, expect, it } from "vite-plus/test";
 import example from "../../../examples/report.example.json";
-import { agentPrompt, fixView } from "../src/lib/report";
+import { agentPrompt, evidence, fixView } from "../src/lib/report";
 
 describe("the fix for a heavy memory index", () => {
   const report = parseReport(example);
   const finding = report.findings.find((f) => f.rule === "heavy-memory")!;
   const path = "~/.claude/projects/~-work-monorepo/memory/MEMORY.md";
+  it("reports measured size without claiming the index was loaded", () => {
+    expect(evidence({ ...finding, evidence: { lines: 250, chars: 30_000 } }, report)).toBe(
+      "250 lines and 30,000 characters on disk. Session loads are not verified.",
+    );
+  });
   const text = (lines: number, chars: number) =>
     fixView(
       {

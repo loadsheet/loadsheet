@@ -3070,11 +3070,18 @@ describe("rules over the usage queries", () => {
         cell("shared", 0, { day: "2026-01-01", byModel: 35 }),
       ],
     });
+    const idle = scan("idle", {
+      items: [skill("shared", { chars: { listed: 120, body: 50000 } })],
+      cells: [cell("shared", 0, { via: "app", byModel: 30 })],
+    });
     const config = { via: { include: ["cli"] } };
-    expect(findingsOf([short, long], "heavy-skill", config).findings).toEqual([]);
+    expect(findingsOf([short, long, idle], "heavy-skill", config).findings).toEqual([]);
     long.cells.push(cell("shared", 30, { byModel: 18, byUser: 2 }));
-    expect(findingsOf([short, long], "heavy-skill", config).findings).toMatchObject([
-      { where: [{ machine: "server", harness: "claude-code" }], evidence: { loads: 20 } },
+    expect(findingsOf([short, long, idle], "heavy-skill", config).findings).toMatchObject([
+      {
+        where: [{ machine: "server", harness: "claude-code" }],
+        evidence: { chars: 8000, loads: 20 },
+      },
     ]);
   });
 

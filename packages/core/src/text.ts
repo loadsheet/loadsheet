@@ -435,7 +435,7 @@ const noFixReason = (report: Report, finding: Finding): string => {
     case "heavy-instructions":
       return "every session that loads the file pays for all of it; trim what the agent does not need.";
     case "heavy-memory":
-      return "every session in the project loads its MEMORY.md; keep one line per memory there and move the detail into the memory's own file.";
+      return "this is the index on disk, not a confirmed session load. Keep one line per memory there and move details into each memory's own file.";
     case "stale-memory":
       return "the command moves those memories into archive/ beside them, deleting nothing; then drop their lines from MEMORY.md.";
     case "heavy-skill":

@@ -225,7 +225,7 @@ export function evidence(f: Finding, r: Report): string {
     case "heavy-instructions":
       return `${n("chars")} characters, read in ${n("sessions")} sessions.`;
     case "heavy-memory":
-      return `${n("lines")} lines and ${n("chars")} characters, loaded by every session in the project.`;
+      return `${n("lines")} lines and ${n("chars")} characters on disk. Session loads are not verified.`;
     case "heavy-skill":
       return `Its body is ${n("chars")} characters and was loaded ${n("loads")} times.`;
     case "oversized-subagent":
