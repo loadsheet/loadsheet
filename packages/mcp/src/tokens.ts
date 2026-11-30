@@ -8,8 +8,8 @@ export const MCP_CHARS_PER_TOKEN = {
   list: 2.4,
   /** A `tools/call` answer's text: the median of the recorded answers. */
   answer: 2.2,
-  /** Repeated dotted key prefixes, such as `order.customer.`. */
-  dottedPrefix: 1.6,
+  /** Repeated dotted key prefixes, such as `order.customer.`: 1.97 on the synthetic orders. */
+  dottedPrefix: 2.0,
   /** UUIDs. */
   uuid: 1.5,
   /** Indentation and line breaks in pretty-printed JSON. */

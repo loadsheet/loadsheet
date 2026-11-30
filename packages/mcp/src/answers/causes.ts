@@ -75,7 +75,8 @@ export function answerCauses(call: McpCall, context: McpAnswerContext): McpAnswe
   const causes: McpAnswerCause[] = [];
   const add = (cause: McpAnswerCauseId, chars: number, count: number, keys: string[]) => {
     if (chars <= 0) return;
-    const tokens = claudeTokens(chars, RATIO[cause]);
+    // The answer's tokens are an estimate at one ratio, so a cause can't count for more than all of it.
+    const tokens = Math.min(claudeTokens(chars, RATIO[cause]), total);
     const reportable = keys.length ? reportableKeys(keys) : undefined;
     causes.push({
       cause,
@@ -122,7 +123,7 @@ export function answerCauses(call: McpCall, context: McpAnswerContext): McpAnswe
   const indent = indentChars(parts);
   chars += indent;
   tokens += indent / RATIO.indent;
-  return { causes, removable: { chars, tokens: Math.round(tokens) } };
+  return { causes, removable: { chars, tokens: Math.min(Math.round(tokens), total) } };
 }
 
 /** One piece of the answer as data, and its text when it came as text. */

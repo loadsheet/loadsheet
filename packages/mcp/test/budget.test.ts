@@ -47,7 +47,7 @@ test("claudeTokens rounds characters over a ratio", () => {
   expect(MCP_CHARS_PER_TOKEN).toEqual({
     list: 2.4,
     answer: 2.2,
-    dottedPrefix: 1.6,
+    dottedPrefix: 2,
     uuid: 1.5,
     indent: 3.4,
   });

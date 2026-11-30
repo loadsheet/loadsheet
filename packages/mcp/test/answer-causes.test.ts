@@ -164,12 +164,13 @@ describe("synthetic demo answers", () => {
     expect(share(ordersCall, "uuid")).toBeCloseTo(37.9, 0);
   });
 
-  test("order list: dotted prefixes are 17.5%, not the 44% the prototype measured", () => {
+  test("order list: dotted prefixes are 14%, not the 44% the prototype measured", () => {
     // The prototype stripped prefixes without checking for clashes, so `Item.id`, `OrderLine.id` and
     // `Vendor.id` became one `id`, and two UUIDs and a null per row went with them: it removed 4424
     // characters where the whole answer holds 2200 characters of prefixes. Grouping the clashing
-    // keys instead keeps every field.
-    expect(share(ordersCall, "dotted-prefix")).toBeCloseTo(17.5, 0);
+    // keys instead keeps every field: 1520 characters, which Claude counts as 772 tokens (12% of its
+    // 6286), so 14% of the estimated answer.
+    expect(share(ordersCall, "dotted-prefix")).toBeCloseTo(14, 0);
     expect(
       answerCauses(ordersCall, context).causes.find((c) => c.cause === "dotted-prefix"),
     ).toMatchObject({
@@ -211,4 +212,17 @@ test("a pretty-printed documentation list, shaped like Nuxt's, is 15 to 35% inde
   const indent = percent(causes[0]!.share);
   expect(indent).toBeGreaterThanOrEqual(15);
   expect(indent).toBeLessThanOrEqual(35);
+});
+
+test("a cause never counts for more than the whole answer", () => {
+  const ids = Array.from(
+    { length: 40 },
+    (_, i) => `${String(i).padStart(8, "0")}-0000-4000-8000-000000000000`,
+  );
+  const { causes, removable } = answerCauses(textCall("list_ids", JSON.stringify({ ids })), {
+    tools: [],
+  });
+  const uuid = causes.find((c) => c.cause === "uuid")!;
+  expect(uuid.share).toBeLessThanOrEqual(1);
+  expect(removable.tokens).toBeLessThanOrEqual(uuid.tokens);
 });
