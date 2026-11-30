@@ -260,6 +260,21 @@ describe("wrappedData", () => {
       ],
     })!;
     expect(mixed.derived.perHarness["claude-code"]!.usesMeasured).toBe(false);
+    // a host without the harness installed and without its chats doesn't count
+    const idle = wrappedData({
+      ...report,
+      coverage: [
+        ...report.coverage,
+        {
+          ...own,
+          machine: "idle",
+          installed: false,
+          sessions: 0,
+          signals: { ...own.signals, userUse: "none" as const },
+        },
+      ],
+    })!;
+    expect(idle.derived.perHarness["claude-code"]!.usesMeasured).toBe(true);
   });
 
   it("reads the skills and fixes of the harnesses with sessions, the one with most tokens first", () => {

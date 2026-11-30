@@ -1172,7 +1172,10 @@ export const wrappedData = (
     const dead = doc.breakdown.find((row) => row.rule === "dead-skill") ?? { items: 0, tokens: 0 };
     const trim = doc.breakdown.find((row) => row.rule === "expensive-description");
     const tokensOf = (list: WrappedSkill[]) => list.reduce((a, skill) => a + skill.tokens, 0);
-    const hosts = report.coverage.filter((row) => row.harness === doc.harness);
+    // the hosts that run the harness, as the rules read them; an idle host has nothing to measure
+    const rows = report.coverage.filter((row) => row.harness === doc.harness);
+    const active = rows.filter((row) => row.installed || row.sessions > 0);
+    const hosts = active.length ? active : rows;
     derivedHarness[doc.harness] = {
       installed: own.length,
       neverUsed: { count: never.length, tokensPerChat: tokensOf(never) },
@@ -1186,7 +1189,7 @@ export const wrappedData = (
         .sort((a, b) => b.uses - a.uses || a.name.localeCompare(b.name))
         .slice(0, TOP)
         .map(({ name, uses, tokens }) => ({ name, uses, tokens })),
-      // every host that scanned the harness has to record both kinds of call, as the dead-skill rule asks
+      // every one of them has to record both kinds of call, as the dead-skill rule asks
       usesMeasured:
         hosts.length > 0 &&
         hosts.every((row) => row.signals.modelUse !== "none" && row.signals.userUse !== "none"),

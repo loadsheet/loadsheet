@@ -139,9 +139,9 @@ export const COPY = {
     quadrant: {
       head: "{n|skill|skills} you\ndon’t use",
       headAll: "skills, all\nof them used",
-      body: "Out of {installed} in {harness}. Whenever they are listed, their descriptions take {tokens} tokens before you type.",
+      body: "Out of {installed} in {harness}. Listed in full, their descriptions take about {tokens} tokens before you type.",
       bodyAll:
-        "Whenever they are listed in a {harness} chat, their descriptions take {tokens} tokens before you type.",
+        "Listed in full in a {harness} chat, their descriptions take about {tokens} tokens before you type.",
       used: "{n} used",
       never: "{n} unused in {days} {days|day|days}",
       mostUsed: "most used",
