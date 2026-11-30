@@ -302,6 +302,8 @@ export interface WrappedTogether {
   peak: number;
   /** When `peak` began, as a local ISO time to the minute. */
   peakAt: string;
+  /** The UTC day `peak` fell on, the `perDay` bar it belongs to; `perDay` rounds, so its maximum can tie. */
+  peakDay: Day;
   /** Each UTC day's busiest hour, for days with any work. */
   perDay: Record<Day, number>;
 }
@@ -604,6 +606,7 @@ const togetherOf = (report: Report, timeZone?: string): WrappedTogether | undefi
     avgPeak: round(days.reduce((a, n) => a + n, 0) / days.length, 1),
     peak: round(peak.seconds / 3600, 1),
     peakAt: `${localHourOf(format, peak.day, peak.hour)}:00`,
+    peakDay: peak.day,
     perDay,
   };
 };

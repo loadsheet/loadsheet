@@ -1061,7 +1061,10 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
           maxH = 3.85;
         // the record is a local hour; its bar is the UTC day with the busiest hour, the same day unless it fell near midnight
         const recDay = T.peakAt.slice(0, 10),
-          ri = Math.max(0, vals.indexOf(Math.max(...vals)));
+          ri = Math.max(
+            0,
+            days.findIndex((d) => d.day === T.peakDay),
+          );
         const blocks: Record<string, any> = {},
           text: any[] = [];
         days.forEach((d, i) => {
@@ -1630,7 +1633,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
           text: any[] = [];
         hs.forEach(({ h, rate }, i) => {
           // every harness tied for the top rate gets the bright bar
-          const lead = rate === hs[0]!.rate,
+          const lead = fRate(rate) === fRate(hs[0]!.rate),
             w = Math.max(0.15, (rate / top) * maxW),
             y = y0 + i * rh;
           blocks[ids[i]!] = {
@@ -1654,7 +1657,8 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
         });
         const best = hs[0]!,
           calm = hs.at(-1)!,
-          tie = hs.length > 1 && best.rate === calm.rate;
+          // rates that print the same count as a tie, so 3 of 30 and 4 of 40 never rank
+          tie = hs.length > 1 && fRate(best.rate) === fRate(calm.rate);
         text.push(
           {
             id: "n",
@@ -1700,7 +1704,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
               // equal rates get one line, and a rate shared with the runner-up names no hardest or easiest
               tie && esc(best.rate ? C.same : C.sameNever),
               !tie &&
-                (hs.length === 1 || best.rate > hs[1]!.rate) &&
+                (hs.length === 1 || fRate(best.rate) !== fRate(hs[1]!.rate)) &&
                 fill(esc(hs.length > 1 ? C.harness : best.rate ? C.harnessOnly : C.calmNever), {
                   harness: nm(HARNESS[best.h] || best.h),
                   yelled: comma(T.perHarness[best.h]!.sessionsYelled),
@@ -1708,7 +1712,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
                 }),
               !tie &&
                 hs.length > 1 &&
-                calm.rate < hs.at(-2)!.rate &&
+                fRate(calm.rate) !== fRate(hs.at(-2)!.rate) &&
                 fill(esc(calm.rate ? C.calm : C.calmNever), {
                   harness: nm(HARNESS[calm.h] || calm.h),
                   yelled: comma(T.perHarness[calm.h]!.sessionsYelled),
