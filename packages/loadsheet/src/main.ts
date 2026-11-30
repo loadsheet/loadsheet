@@ -11,7 +11,16 @@ import {
   renderUsage,
   type Style,
 } from "@loadsheet/core";
-import { runOnFleet, type RunResult } from "@loadsheet/fleet";
+import { runOnFleet } from "@loadsheet/fleet";
+import {
+  fleetEntryProblem,
+  recordedHosts,
+  resolveHosts,
+  runOnHosts,
+  type RunResult,
+  shCommand,
+  standardPlaces,
+} from "@loadsheet/fleet/hosts";
 import {
   claudeCode,
   findHarness,
@@ -56,8 +65,9 @@ Usage: loadsheet [options]                     Scan this machine's sessions: how
                       A pack in a folder named fleet, build, mcp, usage, wrapped or a harness is ./<folder>.
 
 Options:
-  --fleet               Also ask every other machine of this machine's fleet for its Scan, over
-                        ssh, and report them all in one Report
+  --fleet[=<hosts>]     Also ask every other machine of this machine's fleet for its Scan, over
+                        ssh, and report them all in one Report. <hosts>, comma-separated hosts
+                        and tag:<name> entries, as in --fleet vps,tag:servers, names the fleet
   --scan                Print this machine's Scan as JSON: what each machine of a fleet sends.
                         It holds every session in --days: --harness, --ignore, --via,
                         --exclude-via and --rule shape a Report
@@ -88,10 +98,12 @@ Options:
 Flags override the config file; --ignore adds to its list, the others replace it.
 Rules: ${RULES.join(", ")}.
 
-With --fleet: when fleetrc's config.json ($XDG_CONFIG_HOME/fleetrc, else ~/.config/fleetrc) names a
-manifest whose fleet lists other machines, loadsheet asks each over ssh for its Scan, counters,
-names and skill descriptions, by running \`npx -y loadsheet@${pkg.version} --scan --days <n>\` there,
-and reports every machine in one Report. LOADSHEET_FLEET_COMMAND, split on spaces, replaces
+With --fleet: loadsheet asks each machine of the fleet over ssh for its Scan, counters, names and
+skill descriptions, by running \`npx -y loadsheet@${pkg.version} --scan --days <n>\` there, and
+reports every machine in one Report. The fleet is the hosts after --fleet, else the one fleetrc's
+last sync saw ($XDG_STATE_HOME/fleetrc/hosts.json, else ~/.local/state/fleetrc/hosts.json), else
+the fleet of the manifest fleetrc's config.json ($XDG_CONFIG_HOME/fleetrc, else ~/.config/fleetrc)
+names. LOADSHEET_FLEET_COMMAND, split on spaces, replaces
 \`npx -y loadsheet@${pkg.version}\`, to run another build there, such as one not yet on npm.
 
 loadsheet changes none of your files. To have your agent apply the fixes you accept,
@@ -110,9 +122,47 @@ function failConfig(message: string): never {
   process.exit(2);
 }
 
+/** Words after `--fleet` that are a view or a harness, not hosts. */
+const notHosts = new Set([
+  "usage",
+  ...harnesses.flatMap((harness) => [harness.id, harness.id.split("-")[0]!]),
+]);
+
+/**
+ * The hosts `--fleet` names, taken out of `words`: parseArgs has no option with an optional value.
+ * A list follows `=`, or is the next word when that is no option, view or harness. Two lists join.
+ */
+const takeFleetList = (words: readonly string[]) => {
+  const rest = [...words];
+  let list: string[] | undefined;
+  for (let index = 0; index < rest.length && rest[index] !== "--"; index += 1) {
+    const word = rest[index]!;
+    let named: string | undefined;
+    if (word.startsWith("--fleet=")) {
+      named = word.slice("--fleet=".length);
+      rest[index] = "--fleet";
+    } else if (word === "--fleet") {
+      const next = rest[index + 1];
+      if (next === undefined || next === "--" || next.startsWith("-") || notHosts.has(next))
+        continue;
+      named = next;
+      rest.splice(index + 1, 1);
+    } else continue;
+    const entries = named.split(",").map((entry) => entry.trim());
+    if (entries.some((entry) => entry === ""))
+      fail(`--fleet takes comma-separated hosts, got "${named}"`);
+    const problems = entries.flatMap((entry) => fleetEntryProblem(entry) ?? []);
+    if (problems.length > 0) fail(`--fleet: ${problems.join("; ")}`);
+    list = [...new Set([...(list ?? []), ...entries])];
+  }
+  return { words: rest, list };
+};
+const fleetList = takeFleetList(process.argv.slice(2));
+
 let args;
 try {
   args = parseArgs({
+    args: fleetList.words,
     allowPositionals: true,
     options: {
       config: { type: "string" },
@@ -140,7 +190,7 @@ try {
   fail((error as Error).message);
 }
 const { values, positionals } = args;
-const argv = process.argv.slice(2);
+const argv = fleetList.words;
 /** `loadsheet usage`: the word before any `--`, after which a word is a pack. */
 const usageView =
   positionals[0] === "usage" &&
@@ -316,8 +366,10 @@ const print = async (report: Report) => {
 };
 
 /**
- * The Scan of each other machine in this machine's fleet, or undefined when it has none. A fleet
- * config that does not read is said on stderr, and this machine is reported alone.
+ * The Scan of each other machine in the fleet, or undefined when it has none. The fleet is the
+ * hosts --fleet names, else the one fleetrc's hosts.json keeps, else the one in the manifest
+ * fleetrc's config.json names. A fleet config that does not read is said on stderr, and this
+ * machine is reported alone.
  */
 const askFleet = async (): Promise<RunResult[] | undefined> => {
   const custom = process.env.LOADSHEET_FLEET_COMMAND?.trim().split(/\s+/u).filter(Boolean);
@@ -334,7 +386,20 @@ const askFleet = async (): Promise<RunResult[] | undefined> => {
     ...(values["no-cache"] ? ["--no-cache"] : []),
   ];
   try {
-    const results = await runOnFleet(argv, { timeoutMs });
+    const places = standardPlaces("fleetrc");
+    // An empty entry names no host: ssh could not try it, and a Report has no name to list it under.
+    const hosts = (fleetList.list ?? recordedHosts(places))?.filter((entry) => entry.trim() !== "");
+    const results =
+      hosts === undefined
+        ? await runOnFleet(argv, { timeoutMs })
+        : hosts.length === 0
+          ? undefined
+          : await resolveHosts(places, hosts, {
+              remoteCommand: shCommand(places, argv.join(" ")),
+              timeoutMs,
+            }).then(({ targets }) =>
+              runOnHosts(places, targets, argv, timeoutMs, { here: "leave out" }),
+            );
     // A fleet whose every host is this machine is no fleet.
     return results?.length ? results : undefined;
   } catch (error) {

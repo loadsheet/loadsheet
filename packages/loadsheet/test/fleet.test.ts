@@ -249,6 +249,102 @@ describe("loadsheet with a fleet", () => {
     ]);
   });
 
+  /** Runs `check` while fleetrc's hosts.json holds `text`, then takes the file away again. */
+  const withHostsFile = (text: string, check: () => void) => {
+    const dir = join(root, "state", "fleetrc");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "hosts.json"), text);
+    try {
+      check();
+    } finally {
+      rmSync(join(dir, "hosts.json"), { force: true });
+    }
+  };
+  const machinesOf = (result: ReturnType<typeof loadsheet>) =>
+    parseReport(JSON.parse(result.stdout)).machines.map(({ name, reachable }) => [name, reachable]);
+
+  it("runs on the hosts fleetrc recorded in hosts.json before the manifest's", () => {
+    manifest(["gone"]);
+    withHostsFile(JSON.stringify({ version: 1, hosts: ["box"] }), () => {
+      const result = loadsheet(["--fleet", "--json"]);
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stderr).toBe("Read 2 of 2 machines\n");
+      expect(machinesOf(result)).toEqual([
+        [hostname(), true],
+        [`${hostname()} (box)`, true],
+      ]);
+    });
+    // A recorded fleet with no host is no fleet, whatever the manifest says.
+    rmSync(log, { force: true });
+    withHostsFile(JSON.stringify({ version: 1, hosts: [] }), () => {
+      const result = loadsheet(["--fleet", "--json"]);
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stderr).toBe("");
+      expect(parseReport(JSON.parse(result.stdout)).mode).toBe("local");
+      expect(sshCalls()).toBe(false);
+    });
+  });
+
+  it.each([
+    ["not JSON", "{"],
+    ["another version", JSON.stringify({ version: 2, hosts: ["gone"] })],
+    ["a host that is not a string", JSON.stringify({ version: 1, hosts: ["gone", 7] })],
+  ])("falls back to the manifest's fleet when hosts.json is %s", (_, text) => {
+    manifest(["box"]);
+    withHostsFile(text, () => {
+      const result = loadsheet(["--fleet", "--json"]);
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stderr).toBe("Read 2 of 2 machines\n");
+      expect(machinesOf(result)).toEqual([
+        [hostname(), true],
+        [`${hostname()} (box)`, true],
+      ]);
+    });
+  });
+
+  it("runs on the hosts --fleet lists, before hosts.json and the manifest", () => {
+    manifest(["gone"]);
+    withHostsFile(JSON.stringify({ version: 1, hosts: ["gone"] }), () => {
+      const one = loadsheet(["--fleet", "box", "--json"]);
+      expect(one.status, one.stderr).toBe(0);
+      expect(one.stderr).toBe("Read 2 of 2 machines\n");
+      expect(machinesOf(one)).toEqual([
+        [hostname(), true],
+        [`${hostname()} (box)`, true],
+      ]);
+      const two = loadsheet(["--json", "--fleet=box, extra"]);
+      expect(two.status, two.stderr).toBe(0);
+      expect(two.stderr).toBe("Read 3 of 3 machines\n");
+      expect(machinesOf(two)).toEqual([
+        [hostname(), true],
+        [`${hostname()} (box)`, true],
+        [`${hostname()} (extra)`, true],
+      ]);
+    });
+    // Without hosts.json too, and a view after --fleet is no host.
+    const argv = join(root, "argv.log");
+    rmSync(argv, { force: true });
+    const usage = loadsheet(["--fleet", "usage", "--json", "--fleet=box"], { FLEET_ARGV: argv });
+    expect(usage.status, usage.stderr).toBe(0);
+    expect(usage.stderr).toBe("Read 2 of 2 machines\n");
+    expect(JSON.parse(readFileSync(argv, "utf8"))).toEqual(["--scan", "--days", "3650"]);
+  });
+
+  it.each([
+    [["--fleet=box,,extra"], '--fleet takes comma-separated hosts, got "box,,extra"'],
+    [["--fleet="], '--fleet takes comma-separated hosts, got ""'],
+    [["--fleet", "box,-oProxyCommand=x"], "--fleet: "],
+    [["--fleet=tag:"], "--fleet: "],
+  ])("refuses the list in %j before any ssh, exit 2", (args, said) => {
+    rmSync(log, { force: true });
+    manifest(["box"]);
+    const result = loadsheet([...args, "--json"]);
+    expect(result.status).toBe(2);
+    expect(result.stdout).toBe("");
+    expect(result.stderr.startsWith(said), result.stderr).toBe(true);
+    expect(sshCalls()).toBe(false);
+  });
+
   it("leaves a fleet name to the host that has it, whatever another host calls itself", () => {
     const scan = JSON.parse(loadsheet(["--scan", "--days", "3650"]).stdout);
     const { scans, machines } = fleetScans(parseScan({ ...scan, machine: "desk" }), [

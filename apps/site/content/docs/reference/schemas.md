@@ -55,7 +55,7 @@ Each finding has its `rule`, its `level`, the `item` or `pack` it is about, the 
 
 ## Scan
 
-What one machine sends with `--fleet`: its items and usage counters, before any rule runs. A Scan holds every session in the window, and usage on every day the machine has a record of. `--harness`, `--ignore`, `--via`, `--exclude-via` and `--rule` shape the Report built from it, not the Scan.
+What one machine sends with `--fleet`, whether its host comes from the list after `--fleet`, fleetrc's `hosts.json` or its manifest: its items and usage counters, before any rule runs. A Scan holds every session in the window, and usage on every day the machine has a record of. `--harness`, `--ignore`, `--via`, `--exclude-via` and `--rule` shape the Report built from it, not the Scan.
 
 ```sh
 npx loadsheet --scan | jq -r .schema
