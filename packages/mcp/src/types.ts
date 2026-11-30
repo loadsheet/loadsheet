@@ -54,6 +54,37 @@ export type McpClient =
   | "gemini-cli"
   | "copilot-studio";
 
+/**
+ * The ways one client runs MCP tools, when a rule holds in only one of them. Codex calls tools
+ * directly or from a code-mode script, Copilot Studio runs its standard or the Microsoft Copilot
+ * harness, and Cursor has a CLI and an IDE.
+ */
+export interface McpClientVariants {
+  codex: "direct-calls" | "code-mode";
+  "copilot-studio": "standard-harness" | "copilot-harness";
+  cursor: "cli" | "ide";
+}
+
+export type McpVariant = McpClientVariants[keyof McpClientVariants];
+
+/** What a real client did with a rule's fixture, on one day and version. */
+export interface McpObservation {
+  /** The rule id, whose prefix names the client. */
+  rule: string;
+  /** Set when the client was tested in one of its variants. */
+  variant?: McpVariant;
+  /** The client's version, or the month tested for a product without one. */
+  version: string;
+  /** The day of the test, as an ISO date. */
+  date: string;
+  /** `confirmed`: the client did what the rule says. `not-reproduced`: it didn't, in that test. */
+  outcome: "confirmed" | "not-reproduced";
+  /** What happened, in one sentence. */
+  note: string;
+  /** A short excerpt of what the client sent or showed. */
+  evidence: string;
+}
+
 export interface McpSource {
   /** An https permalink or docs anchor. */
   url: string;
@@ -98,6 +129,10 @@ export interface McpFinding {
   fix: string;
   source: McpSource;
   measured?: McpMeasurement;
+  /** `observed` when a real client was seen doing it (`mcpObservations`), else `documented` by the source. */
+  evidence: "observed" | "documented";
+  /** The latest test that confirmed it, when `evidence` is `observed`. */
+  observed?: { version: string; date: string; variant?: McpVariant };
 }
 
 /** What a rule's `check` returns for each problem it finds; the rule supplies the rest of the finding. */
@@ -132,6 +167,8 @@ interface McpRuleBase {
   standardHarnessOnly?: boolean;
   confidence: McpFinding["confidence"];
   source: McpSource;
+  /** Set when the rule holds only in this variant of its client. */
+  variant?: McpVariant;
 }
 
 /** Checks one tool of a `tools/list` result. */

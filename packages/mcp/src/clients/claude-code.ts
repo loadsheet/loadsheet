@@ -115,7 +115,7 @@ export const rootCombinatorWithoutType: McpClientRule = {
     const keywords = rootCombinators(schema);
     if (!keywords.length) return;
     return {
-      message: `Claude Code fails to list this server's tools, so none of them load: the input schema of \`${tool.name}\` has a root \`${keywords.join("`, `")}\` without \`type: "object"\`, and the MCP SDK rejects the whole \`tools/list\` result.`,
+      message: `Claude Code fails to list this server's tools, so none of them load: the input schema of \`${tool.name}\` has a root \`${keywords.join("`, `")}\` without \`type: "object"\`, and the MCP SDK rejects the whole \`tools/list\` result. The server still shows as connected, with no error.`,
       fix: 'Add `type: "object"` at the root of the input schema.',
       pointer: "/inputSchema",
       affectedPointers: keywords.map((keyword) => `/inputSchema/${keyword}`),
@@ -141,7 +141,7 @@ export const rootCombinator: McpClientRule = {
     const keywords = rootCombinators(schema);
     if (!keywords.length) return;
     return {
-      message: `Claude Code flattens the root \`${keywords.join("`, `")}\` of \`${tool.name}\` into the schema's properties and adds an "Input constraint: …" line to its description that states the branches in prose.`,
+      message: `Claude Code flattens the root \`${keywords.join("`, `")}\` of \`${tool.name}\` into the schema's properties, allows additional properties, and adds an "Input constraint: …" line to its description that states the branches in prose.`,
       fix: "Declare one root object schema and keep combinators inside `properties`.",
       pointer: `/inputSchema/${keywords[0]}`,
       affectedPointers: keywords.map((keyword) => `/inputSchema/${keyword}`),

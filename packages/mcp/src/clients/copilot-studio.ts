@@ -25,6 +25,7 @@ export const numericExclusiveMinimum: McpClientRule = {
   severity: "error",
   standardHarnessOnly: true,
   confidence: "medium",
+  variant: "standard-harness",
   source: docs(
     DOCS,
     "A `System.FormatException` error occurs when the `exclusiveMinimum` property is set to an integer (instead of a Boolean) in the MCP tool definition input schema.",
@@ -49,6 +50,7 @@ export const reference: McpClientRule = {
   severity: "error",
   standardHarnessOnly: true,
   confidence: "medium",
+  variant: "standard-harness",
   source: docs(
     DOCS,
     "Tools with reference type inputs in the schema are filtered from the list of available tools for MCP server. Reference type inputs and outputs aren't supported.",
@@ -73,6 +75,7 @@ export const typeArray: McpClientRule = {
   severity: "warn",
   standardHarnessOnly: true,
   confidence: "medium",
+  variant: "standard-harness",
   source: docs(
     DOCS,
     "The MCP tool definition input schema definition is truncated when a type in a tool definition is an array of multiple types instead of a single type.",
@@ -101,6 +104,7 @@ export const enumAsString: McpClientRule = {
   severity: "info",
   standardHarnessOnly: true,
   confidence: "medium",
+  variant: "standard-harness",
   source: docs(
     DOCS,
     "Tools with enum type inputs in the schema are interpreted as string instead of enum.",

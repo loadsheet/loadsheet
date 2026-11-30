@@ -29,7 +29,8 @@
               "checked": "2026-11-26",
               "quote": "Every tool has a `title` and a `readOnlyHint` or `destructiveHint` annotation: the portal flags tools that are missing them",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -59,7 +60,8 @@
               "checked": "2026-11-26",
               "quote": "Every tool has a `title` and a `readOnlyHint` or `destructiveHint` annotation: the portal flags tools that are missing them",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -89,6 +91,11 @@
               "checked": "2026-11-25",
               "quote": "/// MCP server/tool names are user-controlled, so sanitize the fully-qualified\n/// name we expose to the model by replacing any disallowed character with `_`.",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           }
         ]
@@ -119,6 +126,11 @@
               "checked": "2026-11-25",
               "quote": "/// MCP server/tool names are user-controlled, so sanitize the fully-qualified\n/// name we expose to the model by replacing any disallowed character with `_`.",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           }
         ]
@@ -151,7 +163,8 @@
               "checked": "2026-11-26",
               "quote": "Every tool has a `title` and a `readOnlyHint` or `destructiveHint` annotation: the portal flags tools that are missing them",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -181,7 +194,8 @@
               "checked": "2026-11-26",
               "quote": "Every tool has a `title` and a `readOnlyHint` or `destructiveHint` annotation: the portal flags tools that are missing them",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -211,6 +225,11 @@
               "checked": "2026-11-25",
               "quote": "/// MCP server/tool names are user-controlled, so sanitize the fully-qualified\n/// name we expose to the model by replacing any disallowed character with `_`.",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           }
         ]
@@ -241,6 +260,11 @@
               "checked": "2026-11-25",
               "quote": "/// MCP server/tool names are user-controlled, so sanitize the fully-qualified\n/// name we expose to the model by replacing any disallowed character with `_`.",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           }
         ]
@@ -273,7 +297,8 @@
               "checked": "2026-11-26",
               "quote": "Every tool has a `title` and a `readOnlyHint` or `destructiveHint` annotation: the portal flags tools that are missing them",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -303,7 +328,8 @@
               "checked": "2026-11-26",
               "quote": "Every tool has a `title` and a `readOnlyHint` or `destructiveHint` annotation: the portal flags tools that are missing them",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -333,7 +359,8 @@
               "checked": "2026-11-26",
               "quote": "Every tool has a `title` and a `readOnlyHint` or `destructiveHint` annotation: the portal flags tools that are missing them",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -363,7 +390,8 @@
               "checked": "2026-11-25",
               "quote": "Every tool must include a `title` and the applicable hint: `readOnlyHint: true` for read-only tools, and `destructiveHint: true` for tools that modify or delete data.",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           },
           {
             "client": "chatgpt",
@@ -380,7 +408,8 @@
               "checked": "2026-11-26",
               "quote": "Read-only detection: We respect the `readOnlyHint` tool annotation (see MCP tool annotations). Tools without this hint are treated as write actions.",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -410,7 +439,8 @@
               "checked": "2026-11-25",
               "quote": "Every tool must include a `title` and the applicable hint: `readOnlyHint: true` for read-only tools, and `destructiveHint: true` for tools that modify or delete data.",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           },
           {
             "client": "chatgpt",
@@ -427,7 +457,8 @@
               "checked": "2026-11-26",
               "quote": "Read-only detection: We respect the `readOnlyHint` tool annotation (see MCP tool annotations). Tools without this hint are treated as write actions.",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -457,7 +488,8 @@
               "checked": "2026-11-25",
               "quote": "Every tool must include a `title` and the applicable hint: `readOnlyHint: true` for read-only tools, and `destructiveHint: true` for tools that modify or delete data.",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           },
           {
             "client": "chatgpt",
@@ -474,7 +506,8 @@
               "checked": "2026-11-26",
               "quote": "Read-only detection: We respect the `readOnlyHint` tool annotation (see MCP tool annotations). Tools without this hint are treated as write actions.",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       }
@@ -506,7 +539,8 @@
               "checked": "2026-11-26",
               "quote": "Every tool has a `title` and a `readOnlyHint` or `destructiveHint` annotation: the portal flags tools that are missing them",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -536,7 +570,8 @@
               "checked": "2026-11-26",
               "quote": "Every tool has a `title` and a `readOnlyHint` or `destructiveHint` annotation: the portal flags tools that are missing them",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -566,7 +601,8 @@
               "checked": "2026-11-26",
               "quote": "Every tool has a `title` and a `readOnlyHint` or `destructiveHint` annotation: the portal flags tools that are missing them",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -596,7 +632,8 @@
               "checked": "2026-11-25",
               "quote": "Every tool must include a `title` and the applicable hint: `readOnlyHint: true` for read-only tools, and `destructiveHint: true` for tools that modify or delete data.",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           },
           {
             "client": "chatgpt",
@@ -613,7 +650,8 @@
               "checked": "2026-11-26",
               "quote": "Read-only detection: We respect the `readOnlyHint` tool annotation (see MCP tool annotations). Tools without this hint are treated as write actions.",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -643,7 +681,8 @@
               "checked": "2026-11-25",
               "quote": "Every tool must include a `title` and the applicable hint: `readOnlyHint: true` for read-only tools, and `destructiveHint: true` for tools that modify or delete data.",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           },
           {
             "client": "chatgpt",
@@ -660,7 +699,8 @@
               "checked": "2026-11-26",
               "quote": "Read-only detection: We respect the `readOnlyHint` tool annotation (see MCP tool annotations). Tools without this hint are treated as write actions.",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -690,7 +730,8 @@
               "checked": "2026-11-25",
               "quote": "Every tool must include a `title` and the applicable hint: `readOnlyHint: true` for read-only tools, and `destructiveHint: true` for tools that modify or delete data.",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           },
           {
             "client": "chatgpt",
@@ -707,7 +748,8 @@
               "checked": "2026-11-26",
               "quote": "Read-only detection: We respect the `readOnlyHint` tool annotation (see MCP tool annotations). Tools without this hint are treated as write actions.",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       }
@@ -739,7 +781,8 @@
               "checked": "2026-11-26",
               "quote": "Every tool has a `title` and a `readOnlyHint` or `destructiveHint` annotation: the portal flags tools that are missing them",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -769,7 +812,8 @@
               "checked": "2026-11-26",
               "quote": "Every tool has a `title` and a `readOnlyHint` or `destructiveHint` annotation: the portal flags tools that are missing them",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -799,7 +843,8 @@
               "checked": "2026-11-26",
               "quote": "Every tool has a `title` and a `readOnlyHint` or `destructiveHint` annotation: the portal flags tools that are missing them",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -829,7 +874,8 @@
               "checked": "2026-11-26",
               "quote": "Every tool has a `title` and a `readOnlyHint` or `destructiveHint` annotation: the portal flags tools that are missing them",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -859,7 +905,8 @@
               "checked": "2026-11-26",
               "quote": "Every tool has a `title` and a `readOnlyHint` or `destructiveHint` annotation: the portal flags tools that are missing them",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -889,7 +936,8 @@
               "checked": "2026-11-26",
               "quote": "Every tool has a `title` and a `readOnlyHint` or `destructiveHint` annotation: the portal flags tools that are missing them",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -919,7 +967,8 @@
               "checked": "2026-11-26",
               "quote": "Every tool has a `title` and a `readOnlyHint` or `destructiveHint` annotation: the portal flags tools that are missing them",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -949,7 +998,8 @@
               "checked": "2026-11-26",
               "quote": "Every tool has a `title` and a `readOnlyHint` or `destructiveHint` annotation: the portal flags tools that are missing them",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -979,7 +1029,8 @@
               "checked": "2026-11-26",
               "quote": "Every tool has a `title` and a `readOnlyHint` or `destructiveHint` annotation: the portal flags tools that are missing them",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -1009,7 +1060,8 @@
               "checked": "2026-11-26",
               "quote": "Every tool has a `title` and a `readOnlyHint` or `destructiveHint` annotation: the portal flags tools that are missing them",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -1039,7 +1091,8 @@
               "checked": "2026-11-26",
               "quote": "Every tool has a `title` and a `readOnlyHint` or `destructiveHint` annotation: the portal flags tools that are missing them",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -1069,7 +1122,8 @@
               "checked": "2026-11-26",
               "quote": "Every tool has a `title` and a `readOnlyHint` or `destructiveHint` annotation: the portal flags tools that are missing them",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -1099,7 +1153,8 @@
               "checked": "2026-11-26",
               "quote": "Every tool has a `title` and a `readOnlyHint` or `destructiveHint` annotation: the portal flags tools that are missing them",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -1129,6 +1184,11 @@
               "checked": "2026-11-25",
               "quote": "/// MCP server/tool names are user-controlled, so sanitize the fully-qualified\n/// name we expose to the model by replacing any disallowed character with `_`.",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           }
         ]
@@ -1159,6 +1219,11 @@
               "checked": "2026-11-25",
               "quote": "/// MCP server/tool names are user-controlled, so sanitize the fully-qualified\n/// name we expose to the model by replacing any disallowed character with `_`.",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           }
         ]
@@ -1189,6 +1254,11 @@
               "checked": "2026-11-25",
               "quote": "/// MCP server/tool names are user-controlled, so sanitize the fully-qualified\n/// name we expose to the model by replacing any disallowed character with `_`.",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           }
         ]
@@ -1219,6 +1289,11 @@
               "checked": "2026-11-25",
               "quote": "/// MCP server/tool names are user-controlled, so sanitize the fully-qualified\n/// name we expose to the model by replacing any disallowed character with `_`.",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           }
         ]
@@ -1249,6 +1324,11 @@
               "checked": "2026-11-25",
               "quote": "/// MCP server/tool names are user-controlled, so sanitize the fully-qualified\n/// name we expose to the model by replacing any disallowed character with `_`.",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           }
         ]
@@ -1279,6 +1359,11 @@
               "checked": "2026-11-25",
               "quote": "/// MCP server/tool names are user-controlled, so sanitize the fully-qualified\n/// name we expose to the model by replacing any disallowed character with `_`.",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           }
         ]
@@ -1309,6 +1394,11 @@
               "checked": "2026-11-25",
               "quote": "/// MCP server/tool names are user-controlled, so sanitize the fully-qualified\n/// name we expose to the model by replacing any disallowed character with `_`.",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           },
           {
@@ -1328,7 +1418,8 @@
               "checked": "2026-11-25",
               "quote": "Tools with enum type inputs in the schema are interpreted as string instead of enum.",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -1358,6 +1449,11 @@
               "checked": "2026-11-25",
               "quote": "/// MCP server/tool names are user-controlled, so sanitize the fully-qualified\n/// name we expose to the model by replacing any disallowed character with `_`.",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           },
           {
@@ -1377,7 +1473,8 @@
               "checked": "2026-11-25",
               "quote": "Tools with enum type inputs in the schema are interpreted as string instead of enum.",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -1407,6 +1504,11 @@
               "checked": "2026-11-25",
               "quote": "/// MCP server/tool names are user-controlled, so sanitize the fully-qualified\n/// name we expose to the model by replacing any disallowed character with `_`.",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           },
           {
@@ -1426,7 +1528,8 @@
               "checked": "2026-11-25",
               "quote": "Tools with enum type inputs in the schema are interpreted as string instead of enum.",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -1456,6 +1559,11 @@
               "checked": "2026-11-25",
               "quote": "/// MCP server/tool names are user-controlled, so sanitize the fully-qualified\n/// name we expose to the model by replacing any disallowed character with `_`.",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           }
         ]
@@ -1486,6 +1594,11 @@
               "checked": "2026-11-25",
               "quote": "/// MCP server/tool names are user-controlled, so sanitize the fully-qualified\n/// name we expose to the model by replacing any disallowed character with `_`.",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           },
           {
@@ -1508,7 +1621,8 @@
               "checked": "2026-11-25",
               "quote": "Tools with enum type inputs in the schema are interpreted as string instead of enum.",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -1538,6 +1652,11 @@
               "checked": "2026-11-25",
               "quote": "/// MCP server/tool names are user-controlled, so sanitize the fully-qualified\n/// name we expose to the model by replacing any disallowed character with `_`.",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           }
         ]
@@ -1568,6 +1687,11 @@
               "checked": "2026-11-25",
               "quote": "/// MCP server/tool names are user-controlled, so sanitize the fully-qualified\n/// name we expose to the model by replacing any disallowed character with `_`.",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           }
         ]
@@ -1599,6 +1723,11 @@
               "checked": "2026-11-25",
               "quote": "let schema = parse_tool_input_schema(&serde_json::json!({\n        \"minimum\": 1\n    }))\n    .expect(\"parse schema\");\n\n    assert_eq!(schema, JsonSchema::number(/*description*/ None));",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           },
           {
@@ -1617,7 +1746,8 @@
               "checked": "2026-11-25",
               "quote": "if (gpt4oUnsupportedSchemaKeywords.has(key)) {\n\t\t\t\t\tdelete (n as any)[key];\n\t\t\t\t\tonFix(`object has unsupported schema keyword '${key}'`);",
               "kind": "source"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -1648,6 +1778,11 @@
               "checked": "2026-11-25",
               "quote": "let schema = parse_tool_input_schema(&serde_json::json!({\n        \"minimum\": 1\n    }))\n    .expect(\"parse schema\");\n\n    assert_eq!(schema, JsonSchema::number(/*description*/ None));",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           },
           {
@@ -1666,7 +1801,8 @@
               "checked": "2026-11-25",
               "quote": "if (gpt4oUnsupportedSchemaKeywords.has(key)) {\n\t\t\t\t\tdelete (n as any)[key];\n\t\t\t\t\tonFix(`object has unsupported schema keyword '${key}'`);",
               "kind": "source"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -1697,6 +1833,11 @@
               "checked": "2026-11-25",
               "quote": "let schema = parse_tool_input_schema(&serde_json::json!({\n        \"minimum\": 1\n    }))\n    .expect(\"parse schema\");\n\n    assert_eq!(schema, JsonSchema::number(/*description*/ None));",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           },
           {
@@ -1715,7 +1856,8 @@
               "checked": "2026-11-25",
               "quote": "if (gpt4oUnsupportedSchemaKeywords.has(key)) {\n\t\t\t\t\tdelete (n as any)[key];\n\t\t\t\t\tonFix(`object has unsupported schema keyword '${key}'`);",
               "kind": "source"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -1749,6 +1891,11 @@
               "checked": "2026-11-25",
               "quote": "let schema = parse_tool_input_schema(&serde_json::json!({\n        \"minimum\": 1\n    }))\n    .expect(\"parse schema\");\n\n    assert_eq!(schema, JsonSchema::number(/*description*/ None));",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           },
           {
@@ -1770,7 +1917,8 @@
               "checked": "2026-11-25",
               "quote": "if (gpt4oUnsupportedSchemaKeywords.has(key)) {\n\t\t\t\t\tdelete (n as any)[key];\n\t\t\t\t\tonFix(`object has unsupported schema keyword '${key}'`);",
               "kind": "source"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -1804,6 +1952,11 @@
               "checked": "2026-11-25",
               "quote": "let schema = parse_tool_input_schema(&serde_json::json!({\n        \"minimum\": 1\n    }))\n    .expect(\"parse schema\");\n\n    assert_eq!(schema, JsonSchema::number(/*description*/ None));",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           },
           {
@@ -1825,7 +1978,8 @@
               "checked": "2026-11-25",
               "quote": "if (gpt4oUnsupportedSchemaKeywords.has(key)) {\n\t\t\t\t\tdelete (n as any)[key];\n\t\t\t\t\tonFix(`object has unsupported schema keyword '${key}'`);",
               "kind": "source"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -1859,6 +2013,11 @@
               "checked": "2026-11-25",
               "quote": "let schema = parse_tool_input_schema(&serde_json::json!({\n        \"minimum\": 1\n    }))\n    .expect(\"parse schema\");\n\n    assert_eq!(schema, JsonSchema::number(/*description*/ None));",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           },
           {
@@ -1880,7 +2039,8 @@
               "checked": "2026-11-25",
               "quote": "if (gpt4oUnsupportedSchemaKeywords.has(key)) {\n\t\t\t\t\tdelete (n as any)[key];\n\t\t\t\t\tonFix(`object has unsupported schema keyword '${key}'`);",
               "kind": "source"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -1915,6 +2075,11 @@
               "checked": "2026-11-25",
               "quote": "let schema = parse_tool_input_schema(&serde_json::json!({\n        \"minimum\": 1\n    }))\n    .expect(\"parse schema\");\n\n    assert_eq!(schema, JsonSchema::number(/*description*/ None));",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           },
           {
@@ -1937,7 +2102,8 @@
               "checked": "2026-11-25",
               "quote": "if (gpt4oUnsupportedSchemaKeywords.has(key)) {\n\t\t\t\t\tdelete (n as any)[key];\n\t\t\t\t\tonFix(`object has unsupported schema keyword '${key}'`);",
               "kind": "source"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       }
@@ -1969,7 +2135,8 @@
               "checked": "2026-11-26",
               "quote": "Every tool has a `title` and a `readOnlyHint` or `destructiveHint` annotation: the portal flags tools that are missing them",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -1999,7 +2166,8 @@
               "checked": "2026-11-26",
               "quote": "Every tool has a `title` and a `readOnlyHint` or `destructiveHint` annotation: the portal flags tools that are missing them",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -2029,7 +2197,8 @@
               "checked": "2026-11-26",
               "quote": "Every tool has a `title` and a `readOnlyHint` or `destructiveHint` annotation: the portal flags tools that are missing them",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -2059,7 +2228,8 @@
               "checked": "2026-11-26",
               "quote": "Every tool has a `title` and a `readOnlyHint` or `destructiveHint` annotation: the portal flags tools that are missing them",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -2089,7 +2259,8 @@
               "checked": "2026-11-26",
               "quote": "Every tool has a `title` and a `readOnlyHint` or `destructiveHint` annotation: the portal flags tools that are missing them",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -2119,7 +2290,8 @@
               "checked": "2026-11-26",
               "quote": "Every tool has a `title` and a `readOnlyHint` or `destructiveHint` annotation: the portal flags tools that are missing them",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -2149,7 +2321,8 @@
               "checked": "2026-11-26",
               "quote": "Every tool has a `title` and a `readOnlyHint` or `destructiveHint` annotation: the portal flags tools that are missing them",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -2179,7 +2352,8 @@
               "checked": "2026-11-26",
               "quote": "Every tool has a `title` and a `readOnlyHint` or `destructiveHint` annotation: the portal flags tools that are missing them",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -2209,7 +2383,8 @@
               "checked": "2026-11-26",
               "quote": "Every tool has a `title` and a `readOnlyHint` or `destructiveHint` annotation: the portal flags tools that are missing them",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -2239,7 +2414,8 @@
               "checked": "2026-11-26",
               "quote": "Every tool has a `title` and a `readOnlyHint` or `destructiveHint` annotation: the portal flags tools that are missing them",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -2269,7 +2445,8 @@
               "checked": "2026-11-26",
               "quote": "Every tool has a `title` and a `readOnlyHint` or `destructiveHint` annotation: the portal flags tools that are missing them",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -2299,7 +2476,8 @@
               "checked": "2026-11-26",
               "quote": "Every tool has a `title` and a `readOnlyHint` or `destructiveHint` annotation: the portal flags tools that are missing them",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -2329,7 +2507,8 @@
               "checked": "2026-11-26",
               "quote": "Every tool has a `title` and a `readOnlyHint` or `destructiveHint` annotation: the portal flags tools that are missing them",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -2359,6 +2538,11 @@
               "checked": "2026-11-25",
               "quote": "/// MCP server/tool names are user-controlled, so sanitize the fully-qualified\n/// name we expose to the model by replacing any disallowed character with `_`.",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           }
         ]
@@ -2389,6 +2573,11 @@
               "checked": "2026-11-25",
               "quote": "/// MCP server/tool names are user-controlled, so sanitize the fully-qualified\n/// name we expose to the model by replacing any disallowed character with `_`.",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           }
         ]
@@ -2419,6 +2608,11 @@
               "checked": "2026-11-25",
               "quote": "/// MCP server/tool names are user-controlled, so sanitize the fully-qualified\n/// name we expose to the model by replacing any disallowed character with `_`.",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           }
         ]
@@ -2449,6 +2643,11 @@
               "checked": "2026-11-25",
               "quote": "/// MCP server/tool names are user-controlled, so sanitize the fully-qualified\n/// name we expose to the model by replacing any disallowed character with `_`.",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           }
         ]
@@ -2479,6 +2678,11 @@
               "checked": "2026-11-25",
               "quote": "/// MCP server/tool names are user-controlled, so sanitize the fully-qualified\n/// name we expose to the model by replacing any disallowed character with `_`.",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           }
         ]
@@ -2509,6 +2713,11 @@
               "checked": "2026-11-25",
               "quote": "/// MCP server/tool names are user-controlled, so sanitize the fully-qualified\n/// name we expose to the model by replacing any disallowed character with `_`.",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           }
         ]
@@ -2539,6 +2748,11 @@
               "checked": "2026-11-25",
               "quote": "/// MCP server/tool names are user-controlled, so sanitize the fully-qualified\n/// name we expose to the model by replacing any disallowed character with `_`.",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           },
           {
@@ -2558,7 +2772,8 @@
               "checked": "2026-11-25",
               "quote": "Tools with enum type inputs in the schema are interpreted as string instead of enum.",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -2588,6 +2803,11 @@
               "checked": "2026-11-25",
               "quote": "/// MCP server/tool names are user-controlled, so sanitize the fully-qualified\n/// name we expose to the model by replacing any disallowed character with `_`.",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           },
           {
@@ -2607,7 +2827,8 @@
               "checked": "2026-11-25",
               "quote": "Tools with enum type inputs in the schema are interpreted as string instead of enum.",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -2637,6 +2858,11 @@
               "checked": "2026-11-25",
               "quote": "/// MCP server/tool names are user-controlled, so sanitize the fully-qualified\n/// name we expose to the model by replacing any disallowed character with `_`.",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           },
           {
@@ -2656,7 +2882,8 @@
               "checked": "2026-11-25",
               "quote": "Tools with enum type inputs in the schema are interpreted as string instead of enum.",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -2686,6 +2913,11 @@
               "checked": "2026-11-25",
               "quote": "/// MCP server/tool names are user-controlled, so sanitize the fully-qualified\n/// name we expose to the model by replacing any disallowed character with `_`.",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           }
         ]
@@ -2716,6 +2948,11 @@
               "checked": "2026-11-25",
               "quote": "/// MCP server/tool names are user-controlled, so sanitize the fully-qualified\n/// name we expose to the model by replacing any disallowed character with `_`.",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           },
           {
@@ -2738,7 +2975,8 @@
               "checked": "2026-11-25",
               "quote": "Tools with enum type inputs in the schema are interpreted as string instead of enum.",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -2768,6 +3006,11 @@
               "checked": "2026-11-25",
               "quote": "/// MCP server/tool names are user-controlled, so sanitize the fully-qualified\n/// name we expose to the model by replacing any disallowed character with `_`.",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           }
         ]
@@ -2798,6 +3041,11 @@
               "checked": "2026-11-25",
               "quote": "/// MCP server/tool names are user-controlled, so sanitize the fully-qualified\n/// name we expose to the model by replacing any disallowed character with `_`.",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           }
         ]
@@ -2829,6 +3077,11 @@
               "checked": "2026-11-25",
               "quote": "let schema = parse_tool_input_schema(&serde_json::json!({\n        \"minimum\": 1\n    }))\n    .expect(\"parse schema\");\n\n    assert_eq!(schema, JsonSchema::number(/*description*/ None));",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           },
           {
@@ -2847,7 +3100,8 @@
               "checked": "2026-11-25",
               "quote": "if (gpt4oUnsupportedSchemaKeywords.has(key)) {\n\t\t\t\t\tdelete (n as any)[key];\n\t\t\t\t\tonFix(`object has unsupported schema keyword '${key}'`);",
               "kind": "source"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -2878,6 +3132,11 @@
               "checked": "2026-11-25",
               "quote": "let schema = parse_tool_input_schema(&serde_json::json!({\n        \"minimum\": 1\n    }))\n    .expect(\"parse schema\");\n\n    assert_eq!(schema, JsonSchema::number(/*description*/ None));",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           },
           {
@@ -2896,7 +3155,8 @@
               "checked": "2026-11-25",
               "quote": "if (gpt4oUnsupportedSchemaKeywords.has(key)) {\n\t\t\t\t\tdelete (n as any)[key];\n\t\t\t\t\tonFix(`object has unsupported schema keyword '${key}'`);",
               "kind": "source"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -2927,6 +3187,11 @@
               "checked": "2026-11-25",
               "quote": "let schema = parse_tool_input_schema(&serde_json::json!({\n        \"minimum\": 1\n    }))\n    .expect(\"parse schema\");\n\n    assert_eq!(schema, JsonSchema::number(/*description*/ None));",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           },
           {
@@ -2945,7 +3210,8 @@
               "checked": "2026-11-25",
               "quote": "if (gpt4oUnsupportedSchemaKeywords.has(key)) {\n\t\t\t\t\tdelete (n as any)[key];\n\t\t\t\t\tonFix(`object has unsupported schema keyword '${key}'`);",
               "kind": "source"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -2979,6 +3245,11 @@
               "checked": "2026-11-25",
               "quote": "let schema = parse_tool_input_schema(&serde_json::json!({\n        \"minimum\": 1\n    }))\n    .expect(\"parse schema\");\n\n    assert_eq!(schema, JsonSchema::number(/*description*/ None));",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           },
           {
@@ -3000,7 +3271,8 @@
               "checked": "2026-11-25",
               "quote": "if (gpt4oUnsupportedSchemaKeywords.has(key)) {\n\t\t\t\t\tdelete (n as any)[key];\n\t\t\t\t\tonFix(`object has unsupported schema keyword '${key}'`);",
               "kind": "source"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -3034,6 +3306,11 @@
               "checked": "2026-11-25",
               "quote": "let schema = parse_tool_input_schema(&serde_json::json!({\n        \"minimum\": 1\n    }))\n    .expect(\"parse schema\");\n\n    assert_eq!(schema, JsonSchema::number(/*description*/ None));",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           },
           {
@@ -3055,7 +3332,8 @@
               "checked": "2026-11-25",
               "quote": "if (gpt4oUnsupportedSchemaKeywords.has(key)) {\n\t\t\t\t\tdelete (n as any)[key];\n\t\t\t\t\tonFix(`object has unsupported schema keyword '${key}'`);",
               "kind": "source"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -3089,6 +3367,11 @@
               "checked": "2026-11-25",
               "quote": "let schema = parse_tool_input_schema(&serde_json::json!({\n        \"minimum\": 1\n    }))\n    .expect(\"parse schema\");\n\n    assert_eq!(schema, JsonSchema::number(/*description*/ None));",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           },
           {
@@ -3110,7 +3393,8 @@
               "checked": "2026-11-25",
               "quote": "if (gpt4oUnsupportedSchemaKeywords.has(key)) {\n\t\t\t\t\tdelete (n as any)[key];\n\t\t\t\t\tonFix(`object has unsupported schema keyword '${key}'`);",
               "kind": "source"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -3145,6 +3429,11 @@
               "checked": "2026-11-25",
               "quote": "let schema = parse_tool_input_schema(&serde_json::json!({\n        \"minimum\": 1\n    }))\n    .expect(\"parse schema\");\n\n    assert_eq!(schema, JsonSchema::number(/*description*/ None));",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           },
           {
@@ -3167,7 +3456,8 @@
               "checked": "2026-11-25",
               "quote": "if (gpt4oUnsupportedSchemaKeywords.has(key)) {\n\t\t\t\t\tdelete (n as any)[key];\n\t\t\t\t\tonFix(`object has unsupported schema keyword '${key}'`);",
               "kind": "source"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       }
@@ -3199,7 +3489,8 @@
               "checked": "2026-11-25",
               "quote": "Every tool must include a `title` and the applicable hint: `readOnlyHint: true` for read-only tools, and `destructiveHint: true` for tools that modify or delete data.",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -3229,6 +3520,11 @@
               "checked": "2026-11-25",
               "quote": "/// MCP server/tool names are user-controlled, so sanitize the fully-qualified\n/// name we expose to the model by replacing any disallowed character with `_`.",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           },
           {
@@ -3246,7 +3542,8 @@
               "checked": "2026-11-25",
               "quote": "this._logger.warn(`Tool ${JSON.stringify(tool.name)} is invalid. Tools names may only contain [a-z0-9_-]`);\n\t\t\ttool.name = tool.name.replace(toolInvalidCharRe, '_');",
               "kind": "source"
-            }
+            },
+            "evidence": "documented"
           },
           {
             "client": "gemini-cli",
@@ -3263,6 +3560,11 @@
               "checked": "2026-11-25",
               "quote": "// Replace invalid characters with underscores to conform to Gemini API:\n  // ^[a-zA-Z_][a-zA-Z0-9_\\-.:]{0,63}$\n  validToolname = validToolname.replace(/[^a-zA-Z0-9_\\-.:]/g, '_');",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.71.1",
+              "date": "2026-11-30"
             }
           }
         ]
@@ -3298,6 +3600,11 @@
               "value": 141,
               "limit": 128,
               "unit": "characters"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "2.1.332",
+              "date": "2026-11-30"
             }
           },
           {
@@ -3320,7 +3627,8 @@
               "value": 130,
               "limit": 64,
               "unit": "characters"
-            }
+            },
+            "evidence": "documented"
           },
           {
             "client": "codex",
@@ -3342,6 +3650,11 @@
               "value": 141,
               "limit": 128,
               "unit": "characters"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           },
           {
@@ -3364,7 +3677,8 @@
               "value": 134,
               "limit": 60,
               "unit": "characters"
-            }
+            },
+            "evidence": "documented"
           },
           {
             "client": "vscode",
@@ -3386,7 +3700,8 @@
               "value": 139,
               "limit": 64,
               "unit": "characters"
-            }
+            },
+            "evidence": "documented"
           },
           {
             "client": "gemini-cli",
@@ -3408,6 +3723,11 @@
               "value": 139,
               "limit": 63,
               "unit": "characters"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.71.1",
+              "date": "2026-11-30"
             }
           }
         ]
@@ -3443,6 +3763,11 @@
               "value": 141,
               "limit": 128,
               "unit": "characters"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "2.1.332",
+              "date": "2026-11-30"
             }
           }
         ]
@@ -3474,7 +3799,8 @@
               "checked": "2026-11-25",
               "quote": "if (n && 'type' in n && n.type === 'array' && !(n as ArrayJsonSchema).items) {\n\t\t\t\tthrow new Error('tool parameters array type must have items');",
               "kind": "source"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -3506,7 +3832,8 @@
               "checked": "2026-11-25",
               "quote": "A `System.FormatException` error occurs when the `exclusiveMinimum` property is set to an integer (instead of a Boolean) in the MCP tool definition input schema.",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -3541,6 +3868,11 @@
               "value": 5000,
               "limit": 4096,
               "unit": "characters"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "2.1.332",
+              "date": "2026-11-30"
             }
           }
         ]
@@ -3573,7 +3905,8 @@
               "checked": "2026-11-25",
               "quote": "The MCP tool definition input schema definition is truncated when a type in a tool definition is an array of multiple types instead of a single type.",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -3584,7 +3917,7 @@
         "confidence": "high",
         "tool": "combinator",
         "clients": ["claude-code"],
-        "message": "Tool `combinator` of MCP server \"edge\" is rewritten in Claude Code. Claude Code flattens the root `anyOf` of `combinator` into the schema's properties and adds an \"Input constraint: …\" line to its description that states the branches in prose.",
+        "message": "Tool `combinator` of MCP server \"edge\" is rewritten in Claude Code. Claude Code flattens the root `anyOf` of `combinator` into the schema's properties, allows additional properties, and adds an \"Input constraint: …\" line to its description that states the branches in prose.",
         "fix": "Declare one root object schema and keep combinators inside `properties`.",
         "brief": "inputSchema.anyOf rewritten in Claude Code",
         "findings": [
@@ -3597,13 +3930,18 @@
             "tool": "combinator",
             "pointer": "/inputSchema/anyOf",
             "affectedPointers": ["/inputSchema/anyOf"],
-            "message": "Claude Code flattens the root `anyOf` of `combinator` into the schema's properties and adds an \"Input constraint: …\" line to its description that states the branches in prose.",
+            "message": "Claude Code flattens the root `anyOf` of `combinator` into the schema's properties, allows additional properties, and adds an \"Input constraint: …\" line to its description that states the branches in prose.",
             "fix": "Declare one root object schema and keep combinators inside `properties`.",
             "source": {
               "url": "https://code.claude.com/docs/en/mcp#tool-input-schemas-with-a-root-level-combinator",
               "checked": "2026-11-26",
               "quote": "Before sending the tool to the API, Claude Code flattens the schema into a single object and prepends a sentence to the tool's description that tells Claude which parameter groups belong together",
               "kind": "docs"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "2.1.332",
+              "date": "2026-11-30"
             }
           }
         ]
@@ -3634,6 +3972,11 @@
               "checked": "2026-11-25",
               "quote": "/// MCP server/tool names are user-controlled, so sanitize the fully-qualified\n/// name we expose to the model by replacing any disallowed character with `_`.",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           },
           {
@@ -3651,7 +3994,8 @@
               "checked": "2026-11-25",
               "quote": "this._logger.warn(`Tool ${JSON.stringify(tool.name)} is invalid. Tools names may only contain [a-z0-9_-]`);\n\t\t\ttool.name = tool.name.replace(toolInvalidCharRe, '_');",
               "kind": "source"
-            }
+            },
+            "evidence": "documented"
           },
           {
             "client": "gemini-cli",
@@ -3668,6 +4012,11 @@
               "checked": "2026-11-25",
               "quote": "// Replace invalid characters with underscores to conform to Gemini API:\n  // ^[a-zA-Z_][a-zA-Z0-9_\\-.:]{0,63}$\n  validToolname = validToolname.replace(/[^a-zA-Z0-9_\\-.:]/g, '_');",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.71.1",
+              "date": "2026-11-30"
             }
           }
         ]
@@ -3703,6 +4052,11 @@
               "value": 141,
               "limit": 128,
               "unit": "characters"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           },
           {
@@ -3725,7 +4079,8 @@
               "value": 134,
               "limit": 60,
               "unit": "characters"
-            }
+            },
+            "evidence": "documented"
           },
           {
             "client": "vscode",
@@ -3747,7 +4102,8 @@
               "value": 139,
               "limit": 64,
               "unit": "characters"
-            }
+            },
+            "evidence": "documented"
           },
           {
             "client": "gemini-cli",
@@ -3769,6 +4125,11 @@
               "value": 139,
               "limit": 63,
               "unit": "characters"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.71.1",
+              "date": "2026-11-30"
             }
           }
         ]
@@ -3800,6 +4161,11 @@
               "checked": "2026-11-25",
               "quote": "let schema = parse_tool_input_schema(&serde_json::json!({\n        \"minimum\": 1\n    }))\n    .expect(\"parse schema\");\n\n    assert_eq!(schema, JsonSchema::number(/*description*/ None));",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           },
           {
@@ -3818,7 +4184,8 @@
               "checked": "2026-11-25",
               "quote": "// validated this fails both for claude and 4o\n\t\tconst unsupported = ['oneOf', 'anyOf', 'allOf', 'not', 'if', 'then', 'else'];",
               "kind": "source"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -3846,6 +4213,11 @@
               "checked": "2026-11-25",
               "quote": "Only tool names and server instructions load at session start",
               "kind": "docs"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "2.1.332",
+              "date": "2026-11-30"
             }
           }
         ]
@@ -3914,7 +4286,8 @@
               "checked": "2026-11-25",
               "quote": "Every tool must include a `title` and the applicable hint: `readOnlyHint: true` for read-only tools, and `destructiveHint: true` for tools that modify or delete data.",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -3944,6 +4317,11 @@
               "checked": "2026-11-25",
               "quote": "/// MCP server/tool names are user-controlled, so sanitize the fully-qualified\n/// name we expose to the model by replacing any disallowed character with `_`.",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           },
           {
@@ -3961,7 +4339,8 @@
               "checked": "2026-11-25",
               "quote": "this._logger.warn(`Tool ${JSON.stringify(tool.name)} is invalid. Tools names may only contain [a-z0-9_-]`);\n\t\t\ttool.name = tool.name.replace(toolInvalidCharRe, '_');",
               "kind": "source"
-            }
+            },
+            "evidence": "documented"
           },
           {
             "client": "gemini-cli",
@@ -3978,6 +4357,11 @@
               "checked": "2026-11-25",
               "quote": "// Replace invalid characters with underscores to conform to Gemini API:\n  // ^[a-zA-Z_][a-zA-Z0-9_\\-.:]{0,63}$\n  validToolname = validToolname.replace(/[^a-zA-Z0-9_\\-.:]/g, '_');",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.71.1",
+              "date": "2026-11-30"
             }
           }
         ]
@@ -4013,6 +4397,11 @@
               "value": 138,
               "limit": 128,
               "unit": "characters"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "2.1.332",
+              "date": "2026-11-30"
             }
           },
           {
@@ -4035,7 +4424,8 @@
               "value": 130,
               "limit": 64,
               "unit": "characters"
-            }
+            },
+            "evidence": "documented"
           },
           {
             "client": "codex",
@@ -4057,6 +4447,11 @@
               "value": 138,
               "limit": 128,
               "unit": "characters"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           },
           {
@@ -4079,7 +4474,8 @@
               "value": 131,
               "limit": 60,
               "unit": "characters"
-            }
+            },
+            "evidence": "documented"
           },
           {
             "client": "vscode",
@@ -4101,7 +4497,8 @@
               "value": 139,
               "limit": 64,
               "unit": "characters"
-            }
+            },
+            "evidence": "documented"
           },
           {
             "client": "gemini-cli",
@@ -4123,6 +4520,11 @@
               "value": 136,
               "limit": 63,
               "unit": "characters"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.71.1",
+              "date": "2026-11-30"
             }
           }
         ]
@@ -4158,6 +4560,11 @@
               "value": 138,
               "limit": 128,
               "unit": "characters"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "2.1.332",
+              "date": "2026-11-30"
             }
           }
         ]
@@ -4189,7 +4596,8 @@
               "checked": "2026-11-25",
               "quote": "if (n && 'type' in n && n.type === 'array' && !(n as ArrayJsonSchema).items) {\n\t\t\t\tthrow new Error('tool parameters array type must have items');",
               "kind": "source"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -4221,7 +4629,8 @@
               "checked": "2026-11-25",
               "quote": "A `System.FormatException` error occurs when the `exclusiveMinimum` property is set to an integer (instead of a Boolean) in the MCP tool definition input schema.",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -4256,6 +4665,11 @@
               "value": 5000,
               "limit": 4096,
               "unit": "characters"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "2.1.332",
+              "date": "2026-11-30"
             }
           }
         ]
@@ -4288,7 +4702,8 @@
               "checked": "2026-11-25",
               "quote": "The MCP tool definition input schema definition is truncated when a type in a tool definition is an array of multiple types instead of a single type.",
               "kind": "docs"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -4299,7 +4714,7 @@
         "confidence": "high",
         "tool": "combinator",
         "clients": ["claude-code"],
-        "message": "Tool `combinator` of MCP server \"Edge\" is rewritten in Claude Code. Claude Code flattens the root `anyOf` of `combinator` into the schema's properties and adds an \"Input constraint: …\" line to its description that states the branches in prose.",
+        "message": "Tool `combinator` of MCP server \"Edge\" is rewritten in Claude Code. Claude Code flattens the root `anyOf` of `combinator` into the schema's properties, allows additional properties, and adds an \"Input constraint: …\" line to its description that states the branches in prose.",
         "fix": "Declare one root object schema and keep combinators inside `properties`.",
         "brief": "inputSchema.anyOf rewritten in Claude Code",
         "findings": [
@@ -4312,13 +4727,18 @@
             "tool": "combinator",
             "pointer": "/inputSchema/anyOf",
             "affectedPointers": ["/inputSchema/anyOf"],
-            "message": "Claude Code flattens the root `anyOf` of `combinator` into the schema's properties and adds an \"Input constraint: …\" line to its description that states the branches in prose.",
+            "message": "Claude Code flattens the root `anyOf` of `combinator` into the schema's properties, allows additional properties, and adds an \"Input constraint: …\" line to its description that states the branches in prose.",
             "fix": "Declare one root object schema and keep combinators inside `properties`.",
             "source": {
               "url": "https://code.claude.com/docs/en/mcp#tool-input-schemas-with-a-root-level-combinator",
               "checked": "2026-11-26",
               "quote": "Before sending the tool to the API, Claude Code flattens the schema into a single object and prepends a sentence to the tool's description that tells Claude which parameter groups belong together",
               "kind": "docs"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "2.1.332",
+              "date": "2026-11-30"
             }
           }
         ]
@@ -4349,6 +4769,11 @@
               "checked": "2026-11-25",
               "quote": "/// MCP server/tool names are user-controlled, so sanitize the fully-qualified\n/// name we expose to the model by replacing any disallowed character with `_`.",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           },
           {
@@ -4366,7 +4791,8 @@
               "checked": "2026-11-25",
               "quote": "this._logger.warn(`Tool ${JSON.stringify(tool.name)} is invalid. Tools names may only contain [a-z0-9_-]`);\n\t\t\ttool.name = tool.name.replace(toolInvalidCharRe, '_');",
               "kind": "source"
-            }
+            },
+            "evidence": "documented"
           },
           {
             "client": "gemini-cli",
@@ -4383,6 +4809,11 @@
               "checked": "2026-11-25",
               "quote": "// Replace invalid characters with underscores to conform to Gemini API:\n  // ^[a-zA-Z_][a-zA-Z0-9_\\-.:]{0,63}$\n  validToolname = validToolname.replace(/[^a-zA-Z0-9_\\-.:]/g, '_');",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.71.1",
+              "date": "2026-11-30"
             }
           }
         ]
@@ -4418,6 +4849,11 @@
               "value": 138,
               "limit": 128,
               "unit": "characters"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           },
           {
@@ -4440,7 +4876,8 @@
               "value": 131,
               "limit": 60,
               "unit": "characters"
-            }
+            },
+            "evidence": "documented"
           },
           {
             "client": "vscode",
@@ -4462,7 +4899,8 @@
               "value": 139,
               "limit": 64,
               "unit": "characters"
-            }
+            },
+            "evidence": "documented"
           },
           {
             "client": "gemini-cli",
@@ -4484,6 +4922,11 @@
               "value": 136,
               "limit": 63,
               "unit": "characters"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.71.1",
+              "date": "2026-11-30"
             }
           }
         ]
@@ -4515,6 +4958,11 @@
               "checked": "2026-11-25",
               "quote": "let schema = parse_tool_input_schema(&serde_json::json!({\n        \"minimum\": 1\n    }))\n    .expect(\"parse schema\");\n\n    assert_eq!(schema, JsonSchema::number(/*description*/ None));",
               "kind": "source"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "0.172.0",
+              "date": "2026-11-30"
             }
           },
           {
@@ -4533,7 +4981,8 @@
               "checked": "2026-11-25",
               "quote": "// validated this fails both for claude and 4o\n\t\tconst unsupported = ['oneOf', 'anyOf', 'allOf', 'not', 'if', 'then', 'else'];",
               "kind": "source"
-            }
+            },
+            "evidence": "documented"
           }
         ]
       },
@@ -4561,6 +5010,11 @@
               "checked": "2026-11-25",
               "quote": "Only tool names and server instructions load at session start",
               "kind": "docs"
+            },
+            "evidence": "observed",
+            "observed": {
+              "version": "2.1.332",
+              "date": "2026-11-30"
             }
           }
         ]
