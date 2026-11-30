@@ -1,8 +1,9 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
+import { createServer as createTcpServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -182,11 +183,12 @@ describe("loadsheet mcp", () => {
     );
   });
 
-  it("exits 3 with the --header hint when the server wants a token", async () => {
+  it("exits 3 with the --login and --header hint when the server wants a token", async () => {
     const result = await run(`${base}/private/mcp`);
     expect(result.status).toBe(3);
     expect(result.stdout).toBe("");
     expect(result.stderr).toContain(`Cannot read the MCP server at ${base}`);
+    expect(result.stderr).toContain("sign in with --login, or pass one with");
     expect(result.stderr).toContain('--header "Authorization: Bearer $TOKEN"');
   });
 
@@ -197,11 +199,288 @@ describe("loadsheet mcp", () => {
     [[fixture, "--max-warnings", "x"], "--max-warnings"],
     [[fixture, "--header", "A: b"], "--header is sent to a server"],
     [["https://example.com/mcp", "--header", "no colon"], "--header takes"],
+    [[fixture, "--login"], "--login signs in to a server"],
+    [["https://example.com/mcp", "--login", "--header", "authorization: Bearer x"], "--login gets"],
   ])("%j is a usage error, exit 2", async (args: string[], message: string) => {
     const result = await run(...args);
     expect(result.status).toBe(2);
     expect(result.stdout).toBe("");
     expect(result.stderr).toContain(message);
     expect(result.stderr).toContain("Usage: loadsheet mcp");
+  });
+});
+
+// A fake MCP server and authorization servers on loopback, where oauth.ts allows plain http.
+// `/oauth/<as>/mcp` wants a token from the authorization server `/as/<as>`:
+// `both` takes a client metadata URL and dynamic registration, `cimd` and `dcr` one each,
+// `none` neither, and `deny` declines every sign-in.
+describe("loadsheet mcp --login", () => {
+  const ACCESS = "oauth-access-token-9f8e7d";
+  const CLIENT_METADATA = "https://loadsheet.dev/oauth/cli-client.json";
+  const issued = new Map<string, { challenge: string; clientId: string; redirectUri: string }>();
+  const as = {
+    authorize: [] as URLSearchParams[],
+    token: [] as URLSearchParams[],
+    registered: [] as { redirect_uris: string[] }[],
+  };
+  let oauth: Server;
+  let origin: string;
+
+  const metadata = (mode: string) => {
+    const issuer = `${origin}/as/${mode}`;
+    return {
+      issuer,
+      authorization_endpoint: `${issuer}/authorize`,
+      token_endpoint: `${issuer}/token`,
+      ...(mode === "both" || mode === "dcr" || mode === "deny"
+        ? { registration_endpoint: `${issuer}/register` }
+        : {}),
+      code_challenge_methods_supported: ["S256"],
+      ...(mode === "both" || mode === "cimd"
+        ? { client_id_metadata_document_supported: true }
+        : {}),
+      authorization_response_iss_parameter_supported: true,
+    };
+  };
+
+  beforeAll(async () => {
+    oauth = createServer((req, res) => {
+      let body = "";
+      req.on("data", (chunk) => (body += chunk));
+      req.on("end", () => {
+        const url = new URL(req.url!, origin);
+        const json = (status: number, value: unknown) =>
+          res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(value));
+        let match = /^\/\.well-known\/oauth-protected-resource\/oauth\/(\w+)\/mcp$/u.exec(
+          url.pathname,
+        );
+        if (match)
+          return json(200, {
+            resource: `${origin}/oauth/${match[1]}/mcp`,
+            authorization_servers: [`${origin}/as/${match[1]}`],
+          });
+        match = /^\/\.well-known\/oauth-authorization-server\/as\/(\w+)$/u.exec(url.pathname);
+        if (match) return json(200, metadata(match[1]!));
+        match = /^\/as\/(\w+)\/(authorize|token|register)$/u.exec(url.pathname);
+        if (match) {
+          const [, mode, step] = match;
+          if (step === "register") {
+            const client = JSON.parse(body);
+            as.registered.push(client);
+            return json(201, { client_id: `dcr-${as.registered.length}`, ...client });
+          }
+          if (step === "authorize") {
+            as.authorize.push(url.searchParams);
+            const back = new URL(url.searchParams.get("redirect_uri")!);
+            back.searchParams.set("state", url.searchParams.get("state")!);
+            back.searchParams.set("iss", `${origin}/as/${mode}`);
+            if (mode === "deny") back.searchParams.set("error", "access_denied");
+            else {
+              const code = `code-${issued.size}`;
+              issued.set(code, {
+                challenge: url.searchParams.get("code_challenge")!,
+                clientId: url.searchParams.get("client_id")!,
+                redirectUri: back.origin + back.pathname,
+              });
+              back.searchParams.set("code", code);
+            }
+            return res.writeHead(302, { location: back.href }).end();
+          }
+          const form = new URLSearchParams(body);
+          as.token.push(form);
+          const grant = issued.get(form.get("code")!);
+          const verifier = form.get("code_verifier") ?? "";
+          const challenge = createHash("sha256").update(verifier).digest("base64url");
+          if (!grant || grant.challenge !== challenge || grant.clientId !== form.get("client_id"))
+            return json(400, { error: "invalid_grant" });
+          return json(200, { access_token: ACCESS, token_type: "Bearer", expires_in: 3600 });
+        }
+        if (url.pathname === "/open/mcp" || url.pathname.startsWith("/oauth/")) {
+          if (url.pathname !== "/open/mcp" && req.headers.authorization !== `Bearer ${ACCESS}`) {
+            const prm = `${origin}/.well-known/oauth-protected-resource${url.pathname}`;
+            return res
+              .writeHead(401, { "www-authenticate": `Bearer resource_metadata="${prm}"` })
+              .end();
+          }
+          if (req.method !== "POST") return res.writeHead(204).end();
+          const message = JSON.parse(body) as { id?: number; method: string };
+          if (message.id === undefined) return res.writeHead(202).end();
+          const result =
+            message.method === "initialize" ? deepwiki.initialize : { tools: deepwiki.tools };
+          return json(200, { jsonrpc: "2.0", id: message.id, result });
+        }
+        res.writeHead(404).end();
+      });
+    });
+    await new Promise<void>((resolve) => oauth.listen(0, "127.0.0.1", resolve));
+    origin = `http://127.0.0.1:${(oauth.address() as AddressInfo).port}`;
+  });
+
+  afterAll(() => new Promise<void>((resolve) => oauth.close(() => resolve())));
+
+  /** Runs the CLI and plays the browser: opens the sign-in URL it prints and follows the redirect. */
+  function login(
+    args: string[],
+    env: Record<string, string | undefined> = {},
+    beforeBrowse?: (authorizeUrl: string) => Promise<void>,
+  ) {
+    const childEnv: Record<string, string | undefined> = {
+      ...process.env,
+      BROWSER: "none",
+      ...env,
+    };
+    for (const [name, value] of Object.entries(childEnv))
+      if (value === undefined) delete childEnv[name];
+    const child = spawn(process.execPath, [cli, "mcp", ...args, "--login"], {
+      env: childEnv,
+    });
+    let stdout = "";
+    let stderr = "";
+    let page: Promise<string> | undefined;
+    child.stdout.on("data", (chunk) => (stdout += chunk));
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk;
+      const signIn = /in your browser: (\S+)\n/u.exec(stderr);
+      if (signIn && !page)
+        page = (async () => {
+          await beforeBrowse?.(signIn[1]!);
+          const authorize = await fetch(signIn[1]!, { redirect: "manual" });
+          const callback = await fetch(authorize.headers.get("location")!);
+          return `${callback.status} ${await callback.text()}`;
+        })();
+    });
+    return new Promise<{ status: number | null; stdout: string; stderr: string; page?: string }>(
+      (resolve) =>
+        child.on("close", async (status) =>
+          resolve({ status, stdout, stderr, ...(page ? { page: await page } : {}) }),
+        ),
+    );
+  }
+
+  /** Holds the CLI's fixed callback port for the length of `body`, unless something else does. */
+  async function withBusyPort<T>(body: () => Promise<T>): Promise<T> {
+    const blocker = createTcpServer();
+    const held = await new Promise<boolean>((resolve, reject) => {
+      blocker.once("error", (error: NodeJS.ErrnoException) =>
+        error.code === "EADDRINUSE" ? resolve(false) : reject(error),
+      );
+      blocker.listen(33418, "127.0.0.1", () => resolve(true));
+    });
+    try {
+      return await body();
+    } finally {
+      if (held) await new Promise<void>((resolve) => blocker.close(() => resolve()));
+    }
+  }
+
+  const reset = () => {
+    as.authorize.length = 0;
+    as.token.length = 0;
+    as.registered.length = 0;
+  };
+
+  it("signs in with the client metadata URL on the fixed port and prints the report", async () => {
+    reset();
+    const result = await login([`${origin}/oauth/both/mcp`], {
+      LOADSHEET_OAUTH_CLIENT_METADATA: undefined,
+    });
+    expect(result.status).toBe(0);
+    expect(result.stdout).toMatch(
+      /^loadsheet@[^:]+: MCP server DeepWiki [\d.]+ at http:\/\/127\.0\.0\.1:/u,
+    );
+    expect(result.stderr).toContain("Sign in to 127.0.0.1:");
+    expect(result.page).toContain("200");
+    expect(result.page).toContain("Signed in. You can close this tab");
+    expect(result.stdout + result.stderr + result.page).not.toContain(ACCESS);
+    expect(as.registered).toEqual([]);
+    const [authorize] = as.authorize;
+    expect(authorize?.get("client_id")).toBe(CLIENT_METADATA);
+    expect(authorize?.get("redirect_uri")).toBe("http://127.0.0.1:33418/callback");
+    expect(authorize?.get("resource")).toBe(`${origin}/oauth/both/mcp`);
+    expect(authorize?.get("code_challenge_method")).toBe("S256");
+    const [token] = as.token;
+    expect(token?.get("resource")).toBe(`${origin}/oauth/both/mcp`);
+    expect(token?.get("code_verifier")).toMatch(/^[\w-]{43}$/u);
+  });
+
+  it("registers dynamically when the metadata URL is off, and --json stays pure", async () => {
+    reset();
+    const result = await login([`${origin}/oauth/both/mcp`, "--json"], {
+      LOADSHEET_OAUTH_CLIENT_METADATA: "",
+    });
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      source: "url",
+      server: { name: "DeepWiki" },
+    });
+    expect(result.stdout + result.stderr).not.toContain(ACCESS);
+    expect(as.registered).toMatchObject([{ redirect_uris: ["http://127.0.0.1:33418/callback"] }]);
+    expect(as.authorize[0]?.get("client_id")).toBe("dcr-1");
+    expect(as.token[0]?.get("code_verifier")).toBeTruthy();
+  });
+
+  it("takes an ephemeral port and registers dynamically when the fixed port is busy", async () => {
+    reset();
+    const result = await withBusyPort(() =>
+      login([`${origin}/oauth/both/mcp`], { LOADSHEET_OAUTH_CLIENT_METADATA: undefined }),
+    );
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("MCP server DeepWiki");
+    const redirect = as.authorize[0]?.get("redirect_uri");
+    expect(redirect).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/callback$/u);
+    expect(redirect).not.toContain(":33418/");
+    expect(as.registered).toMatchObject([{ redirect_uris: [redirect] }]);
+  });
+
+  it("keeps the client metadata URL on an ephemeral port when there is no registration", async () => {
+    reset();
+    const metadataUrl = "https://example.test/cli-client.json";
+    const result = await withBusyPort(() =>
+      login([`${origin}/oauth/cimd/mcp`, "--json"], {
+        LOADSHEET_OAUTH_CLIENT_METADATA: metadataUrl,
+      }),
+    );
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout).toolCount).toBe(deepwiki.tools.length);
+    expect(as.authorize[0]?.get("client_id")).toBe(metadataUrl);
+    expect(as.authorize[0]?.get("redirect_uri")).not.toContain(":33418/");
+  });
+
+  it("exits 3 when the sign-in is declined", async () => {
+    reset();
+    const result = await login([`${origin}/oauth/deny/mcp`]);
+    expect(result.status).toBe(3);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("The sign-in was declined");
+    expect(result.page).toContain("Sign-in failed");
+    expect(as.token).toEqual([]);
+  });
+
+  it("names --header when the server offers no way to register", async () => {
+    const result = await login([`${origin}/oauth/none/mcp`]);
+    expect(result.status).toBe(3);
+    expect(result.stderr).toContain(`Cannot sign in to ${origin}`);
+    expect(result.stderr).toContain('--header "Authorization: Bearer $TOKEN"');
+    expect(result.stderr).not.toContain("in your browser");
+  });
+
+  it("just prints the report when the server needs no sign-in", async () => {
+    reset();
+    const result = await login([`${origin}/open/mcp`]);
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("MCP server DeepWiki");
+    expect(result.stderr).toBe("");
+    expect(as.authorize).toEqual([]);
+  });
+
+  it("answers 404 to anything but GET /callback", async () => {
+    const statuses: number[] = [];
+    const result = await login([`${origin}/oauth/both/mcp`], {}, async (authorizeUrl) => {
+      const callback = new URL(new URL(authorizeUrl).searchParams.get("redirect_uri")!);
+      statuses.push((await fetch(new URL("/favicon.ico", callback))).status);
+      statuses.push((await fetch(callback, { method: "POST" })).status);
+    });
+    expect(statuses).toEqual([404, 404]);
+    expect(result.status).toBe(0);
   });
 });
