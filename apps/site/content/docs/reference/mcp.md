@@ -190,7 +190,8 @@ To test a client:
 1. Add the fixture URL as a Streamable HTTP server. It needs no auth and keeps no session.
 2. Ask the agent to call the probe with `x=1`, then `probe_control` with `x=1`.
 3. Check the observation that matches the rule:
-   - Dropped tool or failed server: `x=1` is a callability check. A probe the agent can't call means the client dropped it; no tools at all means the whole server failed.
+   - Dropped tool or failed server: look at the client's tool list for a missing probe, and at its connection status or logs for a failed server. A call that fails or waits for confirmation proves neither: ChatGPT, for example, lists `probe_missing_read_only_hint` but asks before calling it. Record a blocked call as blocked, and treat it as inconclusive when the tool list and connection status aren't visible.
+   - A warning shown to the user: some rules, such as `claude-code/result-token-warning`, change only what the client shows, not what the model gets. Both markers arrive intact, so check the client's transcript or UI for the warning.
    - Renamed tool or rewritten schema: the echo can't show these, since a client can rename a tool for the model and still send the original name. Look at the tool name and schema the client shows: its debug output, its tool list, or ask the agent to quote the tool's name and schema exactly as it was given.
    - Cut result: check that both `LOADSHEET_SENTINEL_MIDDLE` and `LOADSHEET_SENTINEL_END` arrived when both were sent. A client that keeps the head and the tail keeps the end marker and drops the middle one.
 
