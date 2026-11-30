@@ -440,7 +440,7 @@ export function mountShareModal(root: HTMLElement, input: ShareInput, copy: any)
             c.clip();
             disc(x + w - 20, y + 20, Math.min(w, h) * 0.34, P.skill2);
             c.restore();
-            const v = "$" + int(input.usd!),
+            const v = input.usd! < 1 ? "<$1" : "$" + int(input.usd!),
               s = fitSize(v, (z) => `400 ${z}px ${PIXEL}`, 88, w - 48);
             font(`400 ${s}px ${PIXEL}`);
             c.fillStyle = P.paper;

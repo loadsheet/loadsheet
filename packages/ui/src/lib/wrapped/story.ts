@@ -166,18 +166,19 @@ const dayAxis = (
     at = x0 + mark * slot,
     right = at + LABEL > x0 + span;
   return [
-    at - x0 >= LABEL && { k: "m", x: x0 + 0.02, y, t: shortDate(days[0]!.day), o: 0.6 },
+    mark > 0 && at - x0 >= LABEL && { k: "m", x: x0 + 0.02, y, t: shortDate(days[0]!.day), o: 0.6 },
     right
       ? { k: "m", x: at + slot, y, a: "r", t: shortDate(markDay) }
       : { k: "m", x: at + 0.02, y, t: shortDate(markDay) },
-    x0 + span - (right ? at + slot : at + LABEL) >= LABEL && {
-      k: "m",
-      x: x0 + span,
-      y,
-      a: "r",
-      t: shortDate(days[days.length - 1]!.day),
-      o: 0.6,
-    },
+    mark < days.length - 1 &&
+      x0 + span - (right ? at + slot : at + LABEL) >= LABEL && {
+        k: "m",
+        x: x0 + span,
+        y,
+        a: "r",
+        t: shortDate(days[days.length - 1]!.day),
+        o: 0.6,
+      },
   ].filter(Boolean);
 };
 const longDate = (s: string) => {
@@ -209,7 +210,9 @@ const tokUnit = (n: number): [number, string, number] =>
       ? [1e9, "B", 2]
       : n >= 1e6
         ? [1e6, "M", n < 1e7 ? 1 : 0]
-        : [1e3, "k", 0];
+        : n >= 1e3
+          ? [1e3, "k", 0]
+          : [1, "", 0];
 // Yelling rates sit under a few percent, where "<1%" would hide every difference.
 const fRate = (s: number) => (s < 0.1 ? (s ? (s * 100).toFixed(1) : "0") + "%" : fPct(s));
 const esc = (s: unknown) =>
@@ -588,7 +591,10 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
             (f) => f.harness === "claude-code" && f.rule === "short-history",
           ),
           trimmed =
-            cleanup && HARNESS_ROWS.some((r) => r.h === "claude-code" && r.n >= 28 && r.n <= 31);
+            cleanup && HARNESS_ROWS.some((r) => r.h === "claude-code" && r.n >= 28 && r.n <= 31),
+          // usage history keeps every day unless `--days` cuts it to the window: chats that start on
+          // the window's first day were likely cut there, so older ones may exist
+          full = W0.firstDay === W0.report[0];
         const x0 = 5.5,
           span = 5.9,
           d0 = dayN(W0.firstDay),
@@ -644,7 +650,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
             below: "n",
             gap: 6,
             s: 96,
-            t: fill(trimmed ? C.head : C.headNew, { days: N }),
+            t: fill(trimmed ? C.head : full ? C.headFull : C.headNew, { days: N }),
             fit: 4.4,
           },
           {
@@ -653,10 +659,21 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
             below: "h",
             gap: 40,
             w: 4.3,
-            t: fill(trimmed ? C.body : N === 1 ? C.bodyOne : C.bodyNew, {
-              from: longDateIn(W0.firstDay, W0.lastDay),
-              to: longDate(W0.lastDay),
-            }),
+            t: fill(
+              trimmed
+                ? C.body
+                : full
+                  ? N === 1
+                    ? C.bodyFullOne
+                    : C.bodyFull
+                  : N === 1
+                    ? C.bodyOne
+                    : C.bodyNew,
+              {
+                from: longDateIn(W0.firstDay, W0.lastDay),
+                to: longDate(W0.lastDay),
+              },
+            ),
           },
         );
         return { name: "days", bg: "paper", fg: "ink", gap: 0, verb: "repack", blocks, text };
@@ -778,8 +795,9 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
             x: 0.8,
             y: 1.15,
             s: 150,
-            count: D.dollars.usd,
-            pre: "$",
+            // under a dollar, "<$1" rather than "$0"
+            count: Math.max(1, D.dollars.usd),
+            pre: D.dollars.usd < 1 ? "<$" : "$",
             sep: true,
             fit: 5.4,
           },
@@ -1417,10 +1435,20 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
             below: "h",
             gap: 40,
             w: 3.4,
-            html: fill(D.projectCount > 1 ? C.body : C.bodyOne, {
-              top: nm(top.name),
-              topShare: fPct(top.share),
-            }),
+            // core folds every folder outside a repository into one "no repository" project
+            html: fill(
+              top.name === "no repository"
+                ? D.projectCount > 1
+                  ? C.bodyNoRepo
+                  : C.bodyOneNoRepo
+                : D.projectCount > 1
+                  ? C.body
+                  : C.bodyOne,
+              {
+                top: nm(top.name),
+                topShare: fPct(top.share),
+              },
+            ),
           },
           {
             k: "m",
@@ -1463,12 +1491,15 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
       "models",
       () => {
         const C = COPY.slides.models;
+        // shares from raw tokens: core rounds them, and 99.999% must not read 100%
+        const raw = (m: (typeof D.models)[number]) =>
+          D.totals.tokens ? m.tokens / D.totals.tokens : m.share;
         const ms = [...D.models].sort((a, b) => b.share - a.share),
           top = ms.slice(0, 5),
-          rest = 1 - top.reduce((a, m) => a + m.share, 0);
+          rest = 1 - top.reduce((a, m) => a + raw(m), 0);
         const rows: [string, number, string | null][] = top.map((m) => [
           `${logo(provider(m.model))}${nm(modelName(m.model))}`,
-          m.share,
+          raw(m),
           provider(m.model),
         ]);
         if (ms.length > top.length)
@@ -1522,7 +1553,9 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
             x: 0.8,
             y: 0.75,
             s: 180,
-            count: Math.round(ms[0]!.share * 100),
+            // a near-total share reads ">99%", like its bar label
+            count: Math.min(Math.round(raw(ms[0]!) * 100), raw(ms[0]!) < 1 ? 99 : 100),
+            pre: raw(ms[0]!) < 1 && Math.round(raw(ms[0]!) * 100) >= 100 ? ">" : "",
             suf: "%",
           },
           {
@@ -1536,7 +1569,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
                 ? fill(C.side, {
                     model: nm(modelName(ms[0]!.model)),
                     second: nm(modelName(ms[1]!.model)),
-                    secondShare: fPct(ms[1]!.share),
+                    secondShare: fPct(raw(ms[1]!)),
                   })
                 : fill(C.sideOne, { model: nm(modelName(ms[0]!.model)) }),
           },
@@ -1756,7 +1789,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
               below: "h",
               gap: 36,
               w: L - 1.0,
-              t: fill(C.body, {
+              t: fill(D.totals.sessionsCompacted >= main ? C.bodyAll : C.body, {
                 compacted: comma(D.totals.sessionsCompacted),
                 sessions: comma(main),
               }),

@@ -26,12 +26,16 @@ export const COPY = {
       headNew: "{days|day|days} of chats\nso far",
       bodyNew: "Your oldest chat on this machine is from {from}.",
       bodyOne: "Your chats on this machine are all from {to}.",
+      // `--days` cut the history at the window's first day, so older chats may exist
+      headFull: "{days|day|days} of chats",
+      bodyFull: "{from} to {to}.",
+      bodyFullOne: "On {to}.",
     },
     tokens: {
       head: "tokens",
-      body: "About {novels} {novels|novel|novels} at 100k tokens each. {sessions} sessions from you, {subagents} from your agents.",
+      body: "About {novels} {novels|novel|novels} at 100k tokens each. {sessions} {sessions|session|sessions} from you, {subagents} from your agents.",
       bodySmall:
-        "Less than a novel at 100k tokens. {sessions} sessions from you, {subagents} from your agents.",
+        "Less than a novel at 100k tokens. {sessions} {sessions|session|sessions} from you, {subagents} from your agents.",
     },
     dollars: {
       head: "at public\nAPI prices",
@@ -69,7 +73,7 @@ export const COPY = {
       lines: [
         "{hour} is your peak hour",
         // the weekday, not a date: the busiest-day slide already names one date
-        "{share} on {weekday}s, your busiest weekday",
+        "{share} on {weekday}s, your busiest day of the week",
         "{weekend} on weekends",
         "{night} from midnight to 6:00",
       ],
@@ -97,6 +101,8 @@ export const COPY = {
       head: "{n|project|projects}\ntouched",
       body: "Your top project, {top}, used {topShare} of your tokens.",
       bodyOne: "All your tokens went to {top}.",
+      bodyNoRepo: "{topShare} of your tokens went to chats outside a repository.",
+      bodyOneNoRepo: "All your tokens went to chats outside a repository.",
       // the popover on a hovered or focused cell
       pop: { tokens: "tokens", sessions: "sessions", compactions: "compactions" },
     },
@@ -117,6 +123,7 @@ export const COPY = {
     compactions: {
       head: "{n|time|times} a chat\ncompacted",
       body: "{compacted} of your {sessions} sessions ran out of room and compacted.",
+      bodyAll: "Every session you started ran out of room and compacted.",
     },
     quadrant: {
       head: "{n|skill|skills} you\nnever used",
