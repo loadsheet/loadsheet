@@ -138,7 +138,7 @@ export const COPY = {
     },
     quadrant: {
       head: "{n|skill|skills} you\ndon’t use",
-      headAll: "skills, all\nof them used",
+      headAll: "{n|skill, and\nyou use it|skills, all\nof them used}",
       body: "Out of {installed} in {harness}. Listed in full, their descriptions take about {tokens} tokens before you type.",
       bodyAll:
         "Listed in full in a {harness} chat, their descriptions take about {tokens} tokens before you type.",

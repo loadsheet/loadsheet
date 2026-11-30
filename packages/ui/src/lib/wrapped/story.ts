@@ -2000,7 +2000,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
             below: "n",
             gap: 6,
             s: 72,
-            t: all ? C.headAll : fill(C.head, { n: nu.count }),
+            t: fill(all ? C.headAll : C.head, { n: all ? inst.length : nu.count }),
             fit: 3.6,
           },
           {
