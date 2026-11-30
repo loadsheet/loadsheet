@@ -65,6 +65,7 @@ describe("Claude Code result limits", () => {
     expect(capped?.tool).toBe("export");
     const [lower] = hits("claude-code/result-saved-to-file", text(30_000), { tool: tool(20_000) });
     expect(lower?.measured?.limit).toBe(20_000);
+    expect(lower?.message).toContain("a file reference and may also give Claude a preview");
     expect(lower?.fix).toContain("raise");
     const [ignored] = hits("claude-code/result-saved-to-file", text(50_001), { tool: tool(0) });
     expect(ignored?.measured?.limit).toBe(50_000);

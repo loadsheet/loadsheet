@@ -1404,6 +1404,7 @@
           {
             "client": "copilot-studio",
             "rule": "copilot-studio/enum-as-string",
+            "variant": "standard-harness",
             "effect": "rewritten",
             "severity": "info",
             "standardHarnessSeverity": "info",
@@ -1459,6 +1460,7 @@
           {
             "client": "copilot-studio",
             "rule": "copilot-studio/enum-as-string",
+            "variant": "standard-harness",
             "effect": "rewritten",
             "severity": "info",
             "standardHarnessSeverity": "info",
@@ -1514,6 +1516,7 @@
           {
             "client": "copilot-studio",
             "rule": "copilot-studio/enum-as-string",
+            "variant": "standard-harness",
             "effect": "rewritten",
             "severity": "info",
             "standardHarnessSeverity": "info",
@@ -1604,6 +1607,7 @@
           {
             "client": "copilot-studio",
             "rule": "copilot-studio/enum-as-string",
+            "variant": "standard-harness",
             "effect": "rewritten",
             "severity": "info",
             "standardHarnessSeverity": "info",
@@ -2758,6 +2762,7 @@
           {
             "client": "copilot-studio",
             "rule": "copilot-studio/enum-as-string",
+            "variant": "standard-harness",
             "effect": "rewritten",
             "severity": "info",
             "standardHarnessSeverity": "info",
@@ -2813,6 +2818,7 @@
           {
             "client": "copilot-studio",
             "rule": "copilot-studio/enum-as-string",
+            "variant": "standard-harness",
             "effect": "rewritten",
             "severity": "info",
             "standardHarnessSeverity": "info",
@@ -2868,6 +2874,7 @@
           {
             "client": "copilot-studio",
             "rule": "copilot-studio/enum-as-string",
+            "variant": "standard-harness",
             "effect": "rewritten",
             "severity": "info",
             "standardHarnessSeverity": "info",
@@ -2958,6 +2965,7 @@
           {
             "client": "copilot-studio",
             "rule": "copilot-studio/enum-as-string",
+            "variant": "standard-harness",
             "effect": "rewritten",
             "severity": "info",
             "standardHarnessSeverity": "info",
@@ -3818,6 +3826,7 @@
           {
             "client": "copilot-studio",
             "rule": "copilot-studio/numeric-exclusive-minimum",
+            "variant": "standard-harness",
             "effect": "excluded",
             "severity": "warn",
             "standardHarnessSeverity": "error",
@@ -3891,6 +3900,7 @@
           {
             "client": "copilot-studio",
             "rule": "copilot-studio/type-array",
+            "variant": "standard-harness",
             "effect": "truncated",
             "severity": "warn",
             "standardHarnessSeverity": "warn",
@@ -4615,6 +4625,7 @@
           {
             "client": "copilot-studio",
             "rule": "copilot-studio/numeric-exclusive-minimum",
+            "variant": "standard-harness",
             "effect": "excluded",
             "severity": "warn",
             "standardHarnessSeverity": "error",
@@ -4688,6 +4699,7 @@
           {
             "client": "copilot-studio",
             "rule": "copilot-studio/type-array",
+            "variant": "standard-harness",
             "effect": "truncated",
             "severity": "warn",
             "standardHarnessSeverity": "warn",

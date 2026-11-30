@@ -111,6 +111,8 @@ export interface McpFinding {
   client: McpClient;
   /** Stable id, such as `claude-code/tool-name-length`. */
   rule: string;
+  /** The client variant the rule applies to, independent of any observation. */
+  variant?: McpVariant;
   effect: McpEffect;
   /** `error`: the client leaves the tool out or the request fails. `warn`: content is lost. `info`: the client rewrites something. */
   severity: "error" | "warn" | "info";

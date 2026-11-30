@@ -66,6 +66,7 @@ export function toFindings(
   return (Array.isArray(hits) ? hits : [hits]).map((hit) => ({
     client: rule.client,
     rule: rule.rule,
+    ...(rule.variant ? { variant: rule.variant } : {}),
     effect: rule.effect,
     severity:
       rule.variant === "standard-harness" && !copilotStudioStandard && rule.severity === "error"

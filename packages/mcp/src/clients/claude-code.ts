@@ -245,7 +245,7 @@ export const resultSavedToFile: McpClientRule = {
       ? `the tool's \`anthropic/maxResultSizeChars\` of ${limit.toLocaleString("en-US")}`
       : `${limit.toLocaleString("en-US")} characters`;
     return {
-      message: `Claude Code saves this ${length}-character result to a file and gives Claude only the path, since it is over ${over}.`,
+      message: `Since this ${length}-character result exceeds ${over}, Claude Code replaces the full result with a file reference and may also give Claude a preview.`,
       fix:
         limit < RESULT_CHARS_CEILING
           ? `Return less text, paginate, or ${honored ? "raise" : "set"} \`_meta["anthropic/maxResultSizeChars"]\` on the tool (up to 500,000).`

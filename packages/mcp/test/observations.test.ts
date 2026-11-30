@@ -66,18 +66,22 @@ describe("finding evidence", () => {
       evidence: "observed",
       observed: { version: "2.1.332", date: "2026-11-30" },
     });
+    expect(finding).not.toHaveProperty("variant");
     expect(finding?.observed).not.toHaveProperty("variant");
   });
 
-  test("a rule no client test confirmed is documented", () => {
+  test("a documented finding keeps the rule's variant in JSON", () => {
     const findings = checkMcpClientLimits([fail("copilot-studio/reference")], {
       clients: ["copilot-studio"],
+      copilotStudioStandard: true,
+    }).filter((finding) => finding.rule === "copilot-studio/reference");
+    const [reference] = JSON.parse(JSON.stringify(findings));
+    expect(reference).toMatchObject({
+      variant: "standard-harness",
+      severity: "error",
+      evidence: "documented",
     });
-    expect(findings.length).toBeGreaterThan(0);
-    for (const finding of findings) {
-      expect(finding.evidence).toBe("documented");
-      expect(finding).not.toHaveProperty("observed");
-    }
+    expect(reference).not.toHaveProperty("observed");
   });
 
   test("only a confirmed test on the rule's variant counts", () => {
@@ -86,6 +90,7 @@ describe("finding evidence", () => {
     });
     expect(codex).toMatchObject({
       rule: "codex/structured-content-replaces-text",
+      variant: "direct-calls",
       evidence: "observed",
       observed: { variant: "direct-calls" },
     });

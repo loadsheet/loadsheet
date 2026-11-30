@@ -175,6 +175,8 @@ Each finding in `--json` cites its client's source by URL with the date it was c
 
 ## Tested in clients
 
+In `--json`, a finding's top-level `variant` names the client variant the rule applies to, even for documented findings. `observed.variant`, when present, names the variant used in the confirming test.
+
 Each rule's fixture has been run in these clients. A finding in `--json` has `evidence: "observed"` and an `observed` version and date when a test confirmed its rule, and `evidence: "documented"` when only the source backs it. A rule that holds in one variant of a client, such as Codex calling tools directly, counts only a test in that variant. "Not reproduced" means the client didn't do what the rule says in that test: Claude Code's token warning shows only in the interactive transcript, which wasn't tested, and the other two ran in a variant the rule doesn't cover.
 
 | Rule                                       | Client                                    | Version, date       | Outcome        |
