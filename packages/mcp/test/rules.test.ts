@@ -50,9 +50,10 @@ describe("tools/list rules", () => {
   for (const [rule, { fail, pass, options }] of Object.entries(cases)) {
     test(rule, () => {
       const definition = mcpClientRules.find((candidate) => candidate.rule === rule)!;
-      const target = definition.standardHarnessOnly
-        ? { ...options, copilotStudioStandard: true }
-        : options;
+      const target =
+        definition.variant === "standard-harness"
+          ? { ...options, copilotStudioStandard: true }
+          : options;
       const found = hits(rule, fail, target);
       expect(found.length).toBeGreaterThan(0);
       for (const finding of found) {

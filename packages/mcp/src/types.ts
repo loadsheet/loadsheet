@@ -164,7 +164,6 @@ interface McpRuleBase {
   rule: string;
   effect: McpEffect;
   severity: McpFinding["severity"];
-  standardHarnessOnly?: boolean;
   confidence: McpFinding["confidence"];
   source: McpSource;
   /** Set when the rule holds only in this variant of its client. */

@@ -68,10 +68,10 @@ export function toFindings(
     rule: rule.rule,
     effect: rule.effect,
     severity:
-      rule.standardHarnessOnly && !copilotStudioStandard && rule.severity === "error"
+      rule.variant === "standard-harness" && !copilotStudioStandard && rule.severity === "error"
         ? "warn"
         : rule.severity,
-    ...(rule.standardHarnessOnly ? { standardHarnessSeverity: rule.severity } : {}),
+    ...(rule.variant === "standard-harness" ? { standardHarnessSeverity: rule.severity } : {}),
     confidence: hit.confidence ?? rule.confidence,
     ...(tool === undefined ? {} : { tool }),
     ...(hit.pointer ? { pointer: hit.pointer } : {}),

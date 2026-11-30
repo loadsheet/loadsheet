@@ -23,7 +23,6 @@ export const numericExclusiveMinimum: McpClientRule = {
   scope: "tool",
   effect: "excluded",
   severity: "error",
-  standardHarnessOnly: true,
   confidence: "medium",
   variant: "standard-harness",
   source: docs(
@@ -48,7 +47,6 @@ export const reference: McpClientRule = {
   scope: "tool",
   effect: "excluded",
   severity: "error",
-  standardHarnessOnly: true,
   confidence: "medium",
   variant: "standard-harness",
   source: docs(
@@ -73,7 +71,6 @@ export const typeArray: McpClientRule = {
   scope: "tool",
   effect: "truncated",
   severity: "warn",
-  standardHarnessOnly: true,
   confidence: "medium",
   variant: "standard-harness",
   source: docs(
@@ -102,7 +99,6 @@ export const enumAsString: McpClientRule = {
   scope: "tool",
   effect: "rewritten",
   severity: "info",
-  standardHarnessOnly: true,
   confidence: "medium",
   variant: "standard-harness",
   source: docs(
