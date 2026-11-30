@@ -184,6 +184,9 @@ const longDate = (s: string) => {
   const d = dt(s);
   return `${d.getUTCDate()} ${MON[d.getUTCMonth()]}`;
 };
+// with the year when it isn't the year the window ends in: "6 December 2025"
+const longDateIn = (s: string, last: string) =>
+  longDate(s) + (s.slice(0, 4) === last.slice(0, 4) ? "" : " " + s.slice(0, 4));
 const shortDate = (s: string) => {
   const d = dt(s);
   return `${d.getUTCDate()} ${MON[d.getUTCMonth()]!.slice(0, 3)}`;
@@ -194,8 +197,19 @@ const comma = (n: number) =>
     .toString()
     .replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 const fK = (n: number) => (n / 1e3).toFixed(1) + "k";
-const fUsd = (n: number) => "$" + comma(n);
-const fPct = (s: number) => (s * 100 < 1 ? "<1%" : Math.round(s * 100) + "%");
+const fUsd = (n: number) => (n > 0 && n < 0.5 ? "<$1" : "$" + comma(n));
+// a share under 1% or just short of all of it never rounds to "0%" or "100%"
+const fPct = (s: number) =>
+  s * 100 < 1 ? "<1%" : s < 1 && Math.round(s * 100) === 100 ? ">99%" : Math.round(s * 100) + "%";
+// 448M, 2.79B, 1.90T, 3.4M, 820k: a token headline keeps two to four digits at any volume
+const tokUnit = (n: number): [number, string, number] =>
+  n >= 1e12
+    ? [1e12, "T", 2]
+    : n >= 1e9
+      ? [1e9, "B", 2]
+      : n >= 1e6
+        ? [1e6, "M", n < 1e7 ? 1 : 0]
+        : [1e3, "k", 0];
 // Yelling rates sit under a few percent, where "<1%" would hide every difference.
 const fRate = (s: number) => (s < 0.1 ? (s ? (s * 100).toFixed(1) : "0") + "%" : fPct(s));
 const esc = (s: unknown) =>
@@ -468,7 +482,8 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
     doctor: !!BACK && BACK.contextWindow > 0,
     limits: !!D.limits && D.limits.perWeek.some((w) => w.peakPct > 0),
     // core leaves these out when there is too little data for them
-    together: !!D.together,
+    // under one agent at a typical busiest hour, "0.7 agents running" reads as nothing ran
+    together: !!D.together && D.together.avgPeak >= 1,
     turns: !!D.turnLengths,
     tone: !!D.tone,
   };
@@ -567,8 +582,9 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
       "days",
       () => {
         const C = COPY.slides.days;
-        // "still on disk" only when Claude Code's 30-day cleanup is what cut the history off
-        const trimmed = HARNESS_ROWS.some((r) => r.h === "claude-code" && r.n >= 28);
+        // "still on disk" only when Claude Code's 30-day cleanup is what cut the history off: its chats span
+        // about 30 days. Longer means the cleanup is off, shorter means nothing was deleted yet
+        const trimmed = HARNESS_ROWS.some((r) => r.h === "claude-code" && r.n >= 28 && r.n <= 31);
         const x0 = 5.5,
           span = 5.9,
           d0 = dayN(W0.firstDay),
@@ -604,10 +620,17 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
         for (let d = 0; d <= N; d += 7)
           text.push({ k: "rule", x: x0 + d * dw, y: yR, wpx: 1.5, h: tk, o: 0.45 });
         if (N % 7) text.push({ k: "rule", x: x0 + span, y: yR, wpx: 1.5, h: tk, o: 0.45 });
-        text.push(
-          { k: "m", x: x0, y: yR + tk + 0.06, t: shortDate(W0.firstDay), o: 0.6 },
-          { k: "m", x: x0 + span, y: yR + tk + 0.06, a: "r", t: shortDate(W0.lastDay), o: 0.6 },
-        );
+        text.push({ k: "m", x: x0, y: yR + tk + 0.06, t: shortDate(W0.firstDay), o: 0.6 });
+        // one day: its date once
+        if (W0.lastDay !== W0.firstDay)
+          text.push({
+            k: "m",
+            x: x0 + span,
+            y: yR + tk + 0.06,
+            a: "r",
+            t: shortDate(W0.lastDay),
+            o: 0.6,
+          });
         text.push(
           { id: "n", k: "num", x: 0.8, y: 1.05, count: N, fit: 4.4 },
           {
@@ -627,7 +650,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
             gap: 40,
             w: 4.3,
             t: fill(trimmed ? C.body : N === 1 ? C.bodyOne : C.bodyNew, {
-              from: longDate(W0.firstDay),
+              from: longDateIn(W0.firstDay, W0.lastDay),
               to: longDate(W0.lastDay),
             }),
           },
@@ -641,13 +664,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
       () => {
         const C = COPY.slides.tokens,
           novels = D.totals.tokens / 1e5,
-          // 448M, 2.79B, 1.90T: the headline keeps three or four digits at any volume
-          unit: [number, string, number] =
-            D.totals.tokens >= 1e12
-              ? [1e12, "T", 2]
-              : D.totals.tokens >= 1e9
-                ? [1e9, "B", 2]
-                : [1e6, "M", 0];
+          unit = tokUnit(D.totals.tokens);
         return {
           name: "tokens",
           bg: "paper",
@@ -774,8 +791,10 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
             w: 4.6,
             t: fill(D.dollars.unpricedTokens > 0 ? C.partial : C.body, {
               date: shortDate(D.dollars.prices.fetched),
-              priced: D.dollars.pricedTokens.toLocaleString("en-US"),
-              total: (D.dollars.pricedTokens + D.dollars.unpricedTokens).toLocaleString("en-US"),
+              // a share, not two 13-digit counts: ">99%" when only a sliver has no price
+              priced: fPct(
+                D.dollars.pricedTokens / (D.dollars.pricedTokens + D.dollars.unpricedTokens),
+              ),
             }),
           },
         );
@@ -922,6 +941,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
           base = 7.05,
           maxH = 4.7;
         const best = D.busiestDay.byTokens,
+          bu = tokUnit(best.tokens),
           blocks: Record<string, any> = {},
           text: any[] = [],
           bi = BUSY_I;
@@ -956,9 +976,9 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
             x: 0.8,
             y: 0.75,
             s: 200,
-            count: best.tokens / 1e9,
-            dec: 2,
-            suf: "B",
+            count: best.tokens / bu[0],
+            dec: bu[2],
+            suf: bu[1],
           },
           {
             k: "p",
@@ -1395,7 +1415,10 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
             below: "h",
             gap: 40,
             w: 3.4,
-            html: fill(C.body, { top: nm(top.name), topShare: fPct(top.share) }),
+            html: fill(D.projectCount > 1 ? C.body : C.bodyOne, {
+              top: nm(top.name),
+              topShare: fPct(top.share),
+            }),
           },
           {
             k: "m",
@@ -1595,20 +1618,33 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
             s: 25,
             cls: "list",
             html: [
+              // name only the kinds of yelling that happened
               esc(
-                fill(C.body, {
-                  yelled: comma(T.yelled),
-                  prompts: comma(T.prompts),
-                  shouted: comma(T.shouted),
-                  swore: comma(T.swore),
-                }),
+                fill(
+                  T.shouted && T.swore
+                    ? C.body
+                    : T.shouted
+                      ? C.bodyShouted
+                      : T.swore
+                        ? C.bodySwore
+                        : C.bodyPlain,
+                  {
+                    yelled: comma(T.yelled),
+                    prompts: comma(T.prompts),
+                    shouted: comma(T.shouted),
+                    swore: comma(T.swore),
+                  },
+                ),
               ),
-              fill(esc(C.harness), {
-                harness: nm(HARNESS[best.h] || best.h),
-                share: fRate(best.rate),
-              }),
-              esc(fill(C.thanks, { thanks: comma(T.thanked) })),
+              // "heard it most often" needs a second harness to compare with
+              hs.length > 1 &&
+                fill(esc(C.harness), {
+                  harness: nm(HARNESS[best.h] || best.h),
+                  share: fRate(best.rate),
+                }),
+              T.thanked > 0 && esc(fill(C.thanks, { thanks: comma(T.thanked) })),
             ]
+              .filter(Boolean)
               .map((l) => `<span>${l}</span>`)
               .join(""),
           },

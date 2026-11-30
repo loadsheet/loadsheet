@@ -35,13 +35,15 @@ export const COPY = {
       head: "at public\nAPI prices",
       body: "This is what your tokens would cost at {date} rates, not a bill.",
       partial:
-        "Estimate for {priced} of {total} tokens at {date} rates. The rest have no known price.",
+        "Estimate for {priced} of your tokens at {date} rates. The rest have no known price.",
       cache: "{cache} of your input tokens came from the prompt cache.",
     },
     limits: {
       head: "per 1% of your\n{harness} limit",
-      body: "A full week is {full} at API prices. You hit 100% in {maxed} of {weeks} weeks.",
-      bodyNever: "A full week is {full} at API prices. You never hit 100% across {weeks} weeks.",
+      // Codex can reset a limit early, so the windows are counted, not calendar weeks
+      body: "A full week is {full} at API prices. You hit 100% in {maxed} of {weeks} limit {weeks|window|windows}.",
+      bodyNever:
+        "A full week is {full} at API prices. You never hit 100% across {weeks} limit {weeks|window|windows}.",
       claude: "Claude Code hit its usage limit {n} {n|time|times}.",
       full: "100%",
     },
@@ -64,7 +66,8 @@ export const COPY = {
       head: "{n|hour|hours} a day\nyour agents ran",
       lines: [
         "{hour} is your peak hour",
-        "{share} on {weekday}, your busiest day",
+        // the weekday, not a date: the busiest-day slide already names one date
+        "{share} on {weekday}s, your busiest weekday",
         "{weekend} on weekends",
         "{night} from midnight to 6:00",
       ],
@@ -91,6 +94,7 @@ export const COPY = {
     projects: {
       head: "{n|project|projects}\ntouched",
       body: "Your top project, {top}, used {topShare} of your tokens.",
+      bodyOne: "All your tokens went to {top}.",
       // the popover on a hovered or focused cell
       pop: { tokens: "tokens", sessions: "sessions", compactions: "compactions" },
     },
@@ -101,6 +105,10 @@ export const COPY = {
     tone: {
       head: "of your sessions\nhad you yelling",
       body: "You yelled in {yelled} of {prompts} prompts, including {shouted} in all caps and {swore} with a swear word or insult.",
+      bodyShouted: "You yelled in {yelled} of {prompts} prompts, including {shouted} in all caps.",
+      bodySwore:
+        "You yelled in {yelled} of {prompts} prompts, including {swore} with a swear word or insult.",
+      bodyPlain: "You yelled in {yelled} of {prompts} prompts.",
       harness: "{harness} heard it most often, in {share} of its sessions.",
       thanks: "You also said please or thanks in {thanks} {thanks|prompt|prompts}.",
     },
