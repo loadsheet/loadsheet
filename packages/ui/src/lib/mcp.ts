@@ -33,14 +33,27 @@ export interface McpCheck {
     tools: { tool: string; clients: Record<string, { status: McpStatus }> }[];
   };
   ci?: string;
+  /** True when the visitor's browser read the tools itself, with their own sign-in, so nothing went through loadsheet.dev. */
+  signedIn?: boolean;
 }
 
-/** A failed check: the API's `error` code (or `rate-limited` for a 429), what the server said, and for a server that wants a token, the command that reads it locally. */
+/**
+  A failed check: the API's `error` code (or `rate-limited` for a 429), what the server said, and for a server that wants
+  a token, the command that reads it locally, the HTTP status it answered (401 or 403) when known, and `oauth` when its
+  answer carried an OAuth Bearer challenge, so the visitor can sign in instead. With `oauth`, `message` is what the
+  last sign-in attempt said, such as that it was declined, shown under the sign-in button.
+*/
 export interface McpCheckError {
   code: string;
   message?: string;
   command?: string;
+  tokenCommand?: string;
+  status?: number;
+  oauth?: boolean;
 }
+
+/** Where signing in to a server that wants a token stands: probing the browser, possible, impossible here, or under way. */
+export type McpSignIn = "checking" | "ready" | "blocked" | "signing-in";
 
 /** Where a Diagnostic Code is documented, as `mcpDocsUrl` in `@loadsheet/mcp` gives it. */
 export const mcpDocs = (code: string) =>
@@ -230,6 +243,17 @@ export function mcpFixPrompt(r: McpCheck, url: string, problems = mcpProblems(r)
     `Then run \`${localCommand(url)}\` and confirm no errors or warnings remain.`,
   );
   return lines.join("\n");
+}
+
+/**
+  The request that has the user's agent read a server that wants a token on their machine: with `login`, the command
+  signs in through the browser and the user signs in when the agent hands them the link; otherwise the agent needs the
+  user's token in `TOKEN`.
+*/
+export function mcpAuthPrompt(command: string, host: string, login = false): string {
+  return login
+    ? `Run \`${command}\`. If it shows a link to sign in to ${host}, give it to me and wait while I sign in. Then fix what it reports in my MCP server's tools/list.`
+    : `Run \`${command}\` with my token for ${host} in TOKEN, then fix what it reports in my MCP server's tools/list.`;
 }
 
 /**
