@@ -183,12 +183,15 @@ https://loadsheet.dev/api/fixtures/mcp/<client>/<rule>
 
 `<client>/<rule>` is the rule id from `--json`, such as `vscode/tool-count` or `claude-code/error-result-truncated`. `https://loadsheet.dev/api/fixtures/mcp/control` serves only the clean tool, for a baseline.
 
-Each fixture serves `probe_control`, a clean tool with one required integer `x`, and a probe tool with the problem, usually `probe_<rule>`. A rule about names puts the problem in the probe's name instead, and a rule about the whole server, such as tool count or instructions, puts it in the server. Calling any tool echoes `{ tool, arguments }`. On a rule about results, calling the probe returns the problem result, which ends in `LOADSHEET_SENTINEL_END`.
+Each fixture serves `probe_control`, a clean tool with one required integer `x`, and a probe tool with the problem, usually `probe_<rule>`. A rule about names puts the problem in the probe's name instead, and a rule about the whole server, such as tool count or instructions, puts it in the server. Calling any tool echoes `{ tool, arguments }`: the wire name and arguments that reached the server, not what the model saw. On a rule about results, calling the probe returns the problem result, which ends in `LOADSHEET_SENTINEL_END`. Results probing head-and-tail truncation also carry `LOADSHEET_SENTINEL_MIDDLE` halfway.
 
 To test a client:
 
 1. Add the fixture URL as a Streamable HTTP server. It needs no auth and keeps no session.
 2. Ask the agent to call the probe with `x=1`, then `probe_control` with `x=1`.
-3. Compare the two. A missing probe means the client dropped the tool; a different name, schema or `x` means it rewrote them; a result without the sentinel means it cut the result; no tools at all means the whole server failed.
+3. Check the observation that matches the rule:
+   - Dropped tool or failed server: `x=1` is a callability check. A probe the agent can't call means the client dropped it; no tools at all means the whole server failed.
+   - Renamed tool or rewritten schema: the echo can't show these, since a client can rename a tool for the model and still send the original name. Look at the tool name and schema the client shows: its debug output, its tool list, or ask the agent to quote the tool's name and schema exactly as it was given.
+   - Cut result: check that both `LOADSHEET_SENTINEL_MIDDLE` and `LOADSHEET_SENTINEL_END` arrived when both were sent. A client that keeps the head and the tail keeps the end marker and drops the middle one.
 
-The fixtures keep no logs, counts or requests.
+The fixture handler writes no logs, counters or storage. loadsheet.dev's hosting keeps its standard request logs (method, URL, status), as for any other request to the site.
