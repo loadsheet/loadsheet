@@ -159,7 +159,7 @@ const codexHome = (place: Place) => {
 };
 
 /** The folder Gemini CLI takes for home: `GEMINI_CLI_HOME`, else the user's home. */
-const geminiBase = (place: Place) => envDir(place, "GEMINI_CLI_HOME") ?? userOf(place);
+const geminiBase = (place: Place) => envDir(place, "GEMINI_CLI_HOME", place.cwd) ?? userOf(place);
 
 /** `$XDG_CONFIG_HOME`, else `~/.config`. */
 const configHome = (place: Place) => envDir(place, "XDG_CONFIG_HOME") ?? `${userOf(place)}/.config`;

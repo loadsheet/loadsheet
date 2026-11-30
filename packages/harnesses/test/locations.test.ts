@@ -15,7 +15,7 @@ const home = "/home/u";
 const at = (agent: AgentId, env: Record<string, string> = {}, cwd?: string) =>
   agentLocations(agent, { home, env, ...(cwd ? { cwd } : {}) });
 
-/** A path relative to the agent's home, as fleetrc's `AGENT_KINDS` keeps it. */
+/** A path relative to the agent's home. */
 const rel = (cell: AgentLocations, path: string | undefined) =>
   path === undefined ? undefined : path.slice(cell.home.length + 1);
 
@@ -76,6 +76,18 @@ describe("home overrides", () => {
       "/x/config/opencode/commands",
     );
     expect(at("pi", { PI_CODING_AGENT_DIR: "/x/pi" }).mcp?.files).toEqual(["/x/pi/mcp.json"]);
+  });
+
+  it("resolves a relative Gemini override against the working directory", () => {
+    const moved = at("gemini-cli", { GEMINI_CLI_HOME: "rel/g" }, "/work");
+    expect(moved.instructions?.file).toBe("/work/rel/g/.gemini/GEMINI.md");
+    expect(moved.skills?.also).toEqual(["/work/rel/g/.agents/skills"]);
+  });
+
+  it("preserves drive-absolute home overrides", () => {
+    const moved = at("github-copilot", { COPILOT_HOME: String.raw`D:\profiles\copilot` });
+    expect(moved.home).toBe("D:/profiles/copilot");
+    expect(moved.skills?.dir).toBe("D:/profiles/copilot/skills");
   });
 
   it("expands ~ in a home variable", () => {
@@ -156,7 +168,7 @@ describe("MCP files", () => {
   });
 });
 
-describe("fleetrc's AGENT_KINDS", () => {
+describe("location cells available to fleetrc", () => {
   const FLEETRC = [
     "claude-code",
     "codex",
@@ -167,7 +179,7 @@ describe("fleetrc's AGENT_KINDS", () => {
     "github-copilot",
   ] as const;
 
-  it("comes out of the table cell for cell", () => {
+  it("describes the paths and formats used for non-skill items", () => {
     const kinds = Object.fromEntries(
       FLEETRC.map((id) => {
         const cell = at(id);

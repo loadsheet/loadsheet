@@ -12,6 +12,7 @@ export const isAbsolute = (path: string) => path.startsWith("/") || /^[A-Za-z]:[
  * `//home/u/./.codex/` and `/home/u/.codex` name one folder and get one Files key.
  */
 export const normalPath = (path: string): string => {
+  if (/^[A-Za-z]:[\\/]/u.test(path)) path = path.replaceAll("\\", "/");
   const root = /^[A-Za-z]:\//u.exec(path)?.[0] ?? (path.startsWith("/") ? "/" : "");
   const parts: string[] = [];
   for (const part of path.slice(root.length).split("/")) {
@@ -32,10 +33,10 @@ interface EnvPlace {
  * A directory an environment variable names: `~` expanded, and a relative one taken under home.
  * Undefined when the variable is unset or blank.
  */
-export const envDir = (place: EnvPlace, name: string): string | undefined => {
+export const envDir = (place: EnvPlace, name: string, base = place.home): string | undefined => {
   const value = place.env[name]?.trim();
   if (!value) return undefined;
   const home = trimSlash(place.home);
   if (value === "~" || value.startsWith("~/")) return normalPath(home + value.slice(1));
-  return normalPath(value.startsWith("/") ? value : `${home}/${value}`);
+  return normalPath(isAbsolute(value) ? value : `${trimSlash(base)}/${value}`);
 };

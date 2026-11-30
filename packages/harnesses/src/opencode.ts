@@ -46,7 +46,6 @@ const HARNESS = "opencode";
 /** How deep OpenCode searches a skill source: six folders below it. */
 const DEPTH = 6;
 /** The global config files, in the order OpenCode merges them: a later one's fields win. */
-const CONFIG_FILES = ["opencode.json", "opencode.jsonc"];
 
 /** OpenCode's config folder: `$XDG_CONFIG_HOME/opencode`, else `~/.config/opencode`. */
 const configDir = (place: Place) => agentLocations(HARNESS, place).home;
@@ -157,10 +156,11 @@ const machineInventory = async (files: Files, given?: Place): Promise<Item[]> =>
     if (source !== undefined) items.push(await instructionItem(HARNESS, { name, path, source }));
   }
 
+  const configs = agentLocations(HARNESS, place).mcp!.files;
   items.push(
     ...(await mcpServers(
       files,
-      CONFIG_FILES.map((name) => `${config}/${name}`),
+      configs.map((path) => keyOf(path, place)),
     )),
   );
   return items;
@@ -187,7 +187,7 @@ export const opencode = defineHarness({
         `${config}/skills`,
         `${config}/AGENTS.md`,
         `${home}/.claude/CLAUDE.md`,
-        ...CONFIG_FILES.map((name) => `${config}/${name}`),
+        ...agentLocations(HARNESS, place).mcp!.files,
         skillsLockPath(home, place.env),
       ];
     },
