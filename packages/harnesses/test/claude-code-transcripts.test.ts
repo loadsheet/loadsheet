@@ -162,6 +162,41 @@ describe("claudeTranscripts", () => {
     });
   const skillCall = (skill: string) => ({ type: "tool_use", name: "Skill", input: { skill } });
 
+  it("keeps a notification's turn as its wake kind alone, and no prompt", () => {
+    const user = (text: string, timestamp: string) =>
+      line({
+        type: "user",
+        sessionId: "s1",
+        timestamp,
+        message: { role: "user", content: [{ type: "text", text }] },
+      });
+    const usage = (timestamp: string) =>
+      line({
+        type: "assistant",
+        sessionId: "s1",
+        timestamp,
+        message: { id: timestamp, model: "m", content: [], usage: { input_tokens: 3 } },
+      });
+    const { all } = parseAll([
+      user("fix the build", "2026-03-02T10:00:00.000Z"),
+      usage("2026-03-02T10:00:05.000Z"),
+      user(
+        "Update on pull request #7 (secret-wake-text), which T3 Code is watching",
+        "2026-03-02T11:00:00.000Z",
+      ),
+      usage("2026-03-02T11:00:05.000Z"),
+    ]);
+    const wakes = all.filter((fact) => fact.type === "usage-wake");
+    expect(wakes).toEqual([expect.objectContaining({ kind: "pull", day: "2026-03-02" })]);
+    expect(JSON.stringify(all)).not.toContain("secret-wake-text");
+    // Both requests date their run from the prompt; the wake starts none.
+    const since = Date.UTC(2026, 2, 2, 10) / 1000;
+    expect(all.flatMap((fact) => (fact.type === "usage-tokens" ? [fact.since] : []))).toEqual([
+      since,
+      since,
+    ]);
+  });
+
   it("dates a session by its UTC start day and counts a bare listing entry", () => {
     const { facts } = parseAll([
       attachment({

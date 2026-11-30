@@ -12,6 +12,7 @@ import {
   threadTitle,
   toolName,
   viaT3,
+  wakeKind,
   type Fact,
   type LineBytes,
   type TranscriptFormat,
@@ -77,6 +78,8 @@ export interface ClaudeState {
   yelled?: Partial<Record<Thread, true>>;
   /** The type of each subagent started and not yet answered, by a hash of its tool call's id. */
   agents?: Record<string, string>;
+  /** When the user last prompted the main conversation, in whole seconds since the epoch. */
+  since?: number;
 }
 
 /** A turn in progress: what its later lines add to. */
@@ -984,6 +987,21 @@ export const claudeTranscripts: TranscriptFormat<ClaudeState> = {
       if (name !== undefined && skillNamed(name)) state.command = name;
       const open = state.open?.[thread];
       const result = isRecord(record.toolUseResult) ? record.toolUseResult : undefined;
+      // A turn a harness's notification started: only its kind is kept, never its text.
+      const wake =
+        thread === "main" && !expansion && text !== undefined && result === undefined
+          ? wakeKind(text)
+          : undefined;
+      if (wake && threadId)
+        facts.push({
+          type: "usage-wake",
+          day: moment?.day ?? day,
+          via,
+          project,
+          thread,
+          kind: wake,
+          threadId,
+        });
       if (!side && threadId && typeof result?.agentId === "string" && result.agentId) {
         facts.push(...agentType(record.message, result, threadId, state));
       }
@@ -1006,8 +1024,11 @@ export const claudeTranscripts: TranscriptFormat<ClaudeState> = {
           thread === "main" &&
           text !== undefined &&
           text !== "" &&
+          wake === undefined &&
           !byAgent(text, viaT3(via));
         const tone = spoke ? promptTone(text) : undefined;
+        if ((spoke || expansion) && thread === "main" && !Number.isNaN(time))
+          state.since = Math.floor(time / 1000);
         turnFact(turn, {
           turns: 1,
           ...(spoke ? { spoke: 1 } : {}),
@@ -1083,7 +1104,15 @@ export const claudeTranscripts: TranscriptFormat<ClaudeState> = {
           count(usage.input_tokens) +
           count(usage.cache_creation_input_tokens) +
           count(usage.cache_read_input_tokens);
-        facts.push({ type: "tokens", day, via, tokens });
+        facts.push({
+          type: "tokens",
+          day,
+          via,
+          tokens,
+          ...(threadId === undefined || Number.isNaN(time)
+            ? {}
+            : { threadId, project, at: Math.floor(time / 1000) }),
+        });
       }
       if (isRecord(message.usage) && message.model !== SYNTHETIC_MODEL) {
         const id = typeof message.id === "string" ? idHash(message.id) : undefined;
@@ -1101,7 +1130,7 @@ export const claudeTranscripts: TranscriptFormat<ClaudeState> = {
             threadId,
             agent,
           );
-          facts.push(tokens);
+          facts.push(thread === "main" ? { ...tokens, since: state.since ?? 0 } : tokens);
           if (moment) facts.push(...requestHours(time, thread, tokens.activeSeconds));
         }
       }

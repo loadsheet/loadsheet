@@ -50,6 +50,7 @@ const C = {
   mcpInstructions: "CANARY-LS-mcp-instructions",
   agentLine: "CANARY-LS-agent-line",
   agentBody: "CANARY-LS-agent-body",
+  wakeText: "CANARY-LS-wake-text",
 } as const;
 /** Every canary. The cache and a shared Report hold none of them. */
 const all = Object.values(C);
@@ -227,6 +228,33 @@ beforeAll(() => {
           content: [{ type: "tool_result", tool_use_id: "t2", content: C.toolOutput }],
         },
       },
+      // A pull request's update T3 Code wrote: a wake, kept as its kind alone.
+      {
+        ...at,
+        type: "user",
+        timestamp: day(2),
+        promptSource: "sdk",
+        message: {
+          role: "user",
+          content: [
+            {
+              type: "text",
+              text: `Update on pull request #7 (https://github.com/acme/${C.wakeText}/pull/7), which T3 Code is watching for you: ${C.wakeText}`,
+            },
+          ],
+        },
+      },
+      {
+        ...at,
+        type: "assistant",
+        timestamp: day(2),
+        message: {
+          id: "m2",
+          model: "claude-opus",
+          usage: { input_tokens: 300, output_tokens: 20 },
+          content: [{ type: "text", text: C.reply }],
+        },
+      },
     ]),
   );
 
@@ -394,21 +422,26 @@ describe("no canary leaves the machine", () => {
 
   const since = ["--since", new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10)];
 
-  it.each(["spend-share", "skill-weight", "first-turn-context"])(
-    "usage query %s, as text and --json",
-    (id) => {
-      for (const args of [[], ["--json"]]) {
-        const result = run("usage", "query", id, ...since, ...args);
-        expect(result.status).toBe(0);
-        expect(leaks(result.stdout + result.stderr)).toEqual([]);
-        expect(result.stdout).not.toContain(root);
-      }
-      const answer = JSON.parse(run("usage", "query", id, ...since, "--json").stdout);
-      expect(answer.query).toBe(id);
-      expect(answer.coverage.length).toBeGreaterThan(0);
-      expect(findCanary(answer, canaries)).toEqual([]);
-    },
-  );
+  it.each([
+    "spend-share",
+    "skill-weight",
+    "first-turn-context",
+    "subagent-cost",
+    "wakes",
+    "spend-after-pull",
+    "cost-per-merged-pull",
+  ])("usage query %s, as text and --json", (id) => {
+    for (const args of [[], ["--json"]]) {
+      const result = run("usage", "query", id, ...since, ...args);
+      expect(result.status).toBe(0);
+      expect(leaks(result.stdout + result.stderr)).toEqual([]);
+      expect(result.stdout).not.toContain(root);
+    }
+    const answer = JSON.parse(run("usage", "query", id, ...since, "--json").stdout);
+    expect(answer.query).toBe(id);
+    expect(answer.coverage.length).toBeGreaterThan(0);
+    expect(findCanary(answer, canaries)).toEqual([]);
+  });
 
   it("usage query skill-weight counts the skills the sessions loaded", () => {
     const answer = JSON.parse(run("usage", "query", "skill-weight", ...since, "--json").stdout);
@@ -499,6 +532,11 @@ describe("no canary leaves the machine", () => {
     }
   });
 
+  it("usage query wakes counts the pull request's update by its kind alone", () => {
+    const answer = JSON.parse(run("usage", "query", "wakes", ...since, "--json").stdout);
+    expect(answer.sections[0].rows).toEqual([{ kind: "pull", wakes: 1, threads: 1 }]);
+  });
+
   it.skipIf(hasSqlAuthorizer)("usage query --sql explains the missing runtime capability", () => {
     const result = run("usage", "query", ...since, "--sql", "select 1");
     expect(result.status).toBe(2);
@@ -509,7 +547,16 @@ describe("no canary leaves the machine", () => {
   });
 
   it.runIf(hasSqlAuthorizer)("usage query --sql, every row of every table", () => {
-    for (const table of ["tokens", "conversations", "sessions", "skill_calls", "items"]) {
+    for (const table of [
+      "tokens",
+      "conversations",
+      "sessions",
+      "skill_calls",
+      "items",
+      "runs",
+      "first_turns",
+      "wakes",
+    ]) {
       const result = run("usage", "query", ...since, "--sql", `select * from ${table}`, "--json");
       expect(result.status).toBe(0);
       expect(leaks(result.stdout + result.stderr)).toEqual([]);

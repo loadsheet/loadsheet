@@ -16,7 +16,47 @@ export interface TallyPart {
     readonly cells: readonly Cell[];
     readonly usage?: Usage;
     readonly listedSkills?: readonly { readonly day: Day; readonly item: string }[];
+    readonly spend?: readonly {
+      readonly harness: string;
+      readonly id: string;
+      readonly via: string;
+      readonly agent?: string;
+      readonly project: string;
+      readonly model: string;
+      /** first, last, requests, tokens, context, since, for each run. */
+      readonly runs: readonly number[];
+    }[];
+    readonly firsts?: readonly {
+      readonly day: Day;
+      readonly harness: string;
+      readonly via: string;
+      readonly project: string;
+      readonly id: string;
+      readonly at: number;
+      readonly tokens: number;
+    }[];
+    readonly wakes?: readonly {
+      readonly day: Day;
+      readonly harness: string;
+      readonly via: string;
+      readonly project: string;
+      readonly id: string;
+      readonly kind: string;
+      readonly wakes: number;
+    }[];
   };
+}
+
+/** One pull request a session store counted, with the hashed thread that linked it. */
+export interface StorePull {
+  readonly day: Day;
+  readonly harness: string;
+  readonly via: string;
+  readonly project: string;
+  readonly model: string;
+  readonly state: "open" | "merged" | "closed";
+  readonly id?: string;
+  readonly linkedAt?: number;
 }
 
 export type ColumnType = "text" | "integer" | "real";
@@ -98,12 +138,87 @@ export interface ItemRow {
   modelInvocable: number;
 }
 
+/**
+ * One run of a conversation's requests: requests at most `RUN_GAP_SECONDS` apart, within one turn
+ * of the main conversation. Times are whole seconds since the epoch.
+ */
+export interface RunRow {
+  /** The UTC day of the run's first request. */
+  day: Day;
+  harness: string;
+  via: string;
+  project: string;
+  thread: "main" | "subagent";
+  /** The thread's key, a hash of its session id; a subagent's is its parent's. */
+  id: string;
+  /** A subagent's own key, a hash of its id; null for the main conversation. */
+  agent: string | null;
+  /** The subagent's type, such as `Explore`, when the call that started it said. */
+  agentType: string | null;
+  model: string;
+  first: number;
+  last: number;
+  requests: number;
+  /** Input, output and cache tokens. */
+  tokens: number;
+  /** Input and cache tokens: the prompts' size, summed over the requests. */
+  context: number;
+  /** When the user's prompt that started the turn was written; null for a subagent or before any. */
+  since: number | null;
+}
+
+/** One main thread's first request. */
+export interface FirstTurnRow {
+  day: Day;
+  harness: string;
+  via: string;
+  project: string;
+  id: string;
+  /** Whole seconds since the epoch. */
+  at: number;
+  /** `at` as UTC, to the minute: `2026-11-30T18:04Z`. */
+  time: string;
+  /** Input, cache read and cache write tokens. */
+  tokens: number;
+}
+
+/** Turns a notification its harness wrote started, by day, thread and kind. */
+export interface WakeRow {
+  day: Day;
+  harness: string;
+  via: string;
+  project: string;
+  id: string;
+  /** One of kit's `WAKE_KINDS`: pull, schedule, agent, relay, delegate, task, cancelled. */
+  kind: string;
+  wakes: number;
+}
+
+/** One pull request an agent opened, by the day it was opened, with the thread that linked it. */
+export interface PullLinkRow {
+  day: Day;
+  /** The harness of the thread that linked it. */
+  harness: string;
+  via: string;
+  project: string;
+  model: string;
+  state: string;
+  /** The linking thread's key, as `runs.id` has it; null when the store did not say. */
+  thread: string | null;
+  /** When it was linked, in whole seconds since the epoch. */
+  linkedAt: number | null;
+}
+
 export interface QueryTables {
   tokens: TokenRow[];
   conversations: ConversationRow[];
   sessions: SessionRow[];
   skillCalls: SkillCallRow[];
   items: ItemRow[];
+  runs: RunRow[];
+  firstTurns: FirstTurnRow[];
+  wakes: WakeRow[];
+  pulls: PullLinkRow[];
 }
 
 const TOKEN_COLUMNS = {
@@ -170,6 +285,56 @@ const ITEM_COLUMNS = {
   modelInvocable: "integer",
 } as const satisfies Record<keyof ItemRow, ColumnType>;
 
+const RUN_COLUMNS = {
+  day: "text",
+  harness: "text",
+  via: "text",
+  project: "text",
+  thread: "text",
+  id: "text",
+  agent: "text",
+  agentType: "text",
+  model: "text",
+  first: "integer",
+  last: "integer",
+  requests: "integer",
+  tokens: "integer",
+  context: "integer",
+  since: "integer",
+} as const satisfies Record<keyof RunRow, ColumnType>;
+
+const FIRST_TURN_COLUMNS = {
+  day: "text",
+  harness: "text",
+  via: "text",
+  project: "text",
+  id: "text",
+  at: "integer",
+  time: "text",
+  tokens: "integer",
+} as const satisfies Record<keyof FirstTurnRow, ColumnType>;
+
+const WAKE_COLUMNS = {
+  day: "text",
+  harness: "text",
+  via: "text",
+  project: "text",
+  id: "text",
+  kind: "text",
+  wakes: "integer",
+} as const satisfies Record<keyof WakeRow, ColumnType>;
+
+const PULL_COLUMNS = {
+  day: "text",
+  harness: "text",
+  via: "text",
+  project: "text",
+  model: "text",
+  state: "text",
+  thread: "text",
+  linkedAt: "integer",
+} as const satisfies Record<keyof PullLinkRow, ColumnType>;
+
 /** Each table's SQL name, its key in `QueryTables`, and its columns in order. */
 export const QUERY_TABLES = [
   { name: "tokens", key: "tokens", columns: TOKEN_COLUMNS },
@@ -177,6 +342,10 @@ export const QUERY_TABLES = [
   { name: "sessions", key: "sessions", columns: SESSION_COLUMNS },
   { name: "skill_calls", key: "skillCalls", columns: SKILL_CALL_COLUMNS },
   { name: "items", key: "items", columns: ITEM_COLUMNS },
+  { name: "runs", key: "runs", columns: RUN_COLUMNS },
+  { name: "first_turns", key: "firstTurns", columns: FIRST_TURN_COLUMNS },
+  { name: "wakes", key: "wakes", columns: WAKE_COLUMNS },
+  { name: "pulls", key: "pulls", columns: PULL_COLUMNS },
 ] as const satisfies readonly {
   name: string;
   key: keyof QueryTables;
@@ -195,7 +364,11 @@ export interface TableRange {
  * counts only when an Item or a listing names its skill, as in a Scan: its name comes from
  * transcript text.
  */
-export const queryTables = (parts: readonly TallyPart[], range: TableRange): QueryTables => {
+export const queryTables = (
+  parts: readonly TallyPart[],
+  range: TableRange,
+  stores: { readonly pulls: readonly StorePull[] } = { pulls: [] },
+): QueryTables => {
   const wanted = (harness: string) => !range.harnesses || range.harnesses.includes(harness);
   const inRange = (day: Day) => day >= range.since && day <= range.until;
   const tables: QueryTables = {
@@ -204,7 +377,25 @@ export const queryTables = (parts: readonly TallyPart[], range: TableRange): Que
     sessions: [],
     skillCalls: [],
     items: [],
+    runs: [],
+    firstTurns: [],
+    wakes: [],
+    pulls: [],
   };
+  for (const pull of stores.pulls) {
+    if (!inRange(pull.day) || !wanted(pull.harness)) continue;
+    const { day, harness, via, project, model, state } = pull;
+    tables.pulls.push({
+      day,
+      harness,
+      via,
+      project,
+      model,
+      state,
+      thread: pull.id ?? null,
+      linkedAt: pull.linkedAt ?? null,
+    });
+  }
   for (const { harness, items, tally } of parts) {
     if (!wanted(harness)) continue;
     for (const item of items) {
@@ -225,6 +416,52 @@ export const queryTables = (parts: readonly TallyPart[], range: TableRange): Que
       if (!inRange(cell.day) || !wanted(cell.harness)) continue;
       const { day, via, sessions, fixedTokens, measured } = cell;
       tables.sessions.push({ day, harness: cell.harness, via, sessions, fixedTokens, measured });
+    }
+    for (const first of tally.firsts ?? []) {
+      if (!inRange(first.day) || !wanted(first.harness)) continue;
+      const { day, via, project, id, at, tokens } = first;
+      const time = `${new Date(at * 1000).toISOString().slice(0, 16)}Z`;
+      tables.firstTurns.push({ day, harness: first.harness, via, project, id, at, time, tokens });
+    }
+    for (const cell of tally.wakes ?? []) {
+      if (!inRange(cell.day) || !wanted(cell.harness)) continue;
+      const { day, via, project, id, kind, wakes } = cell;
+      tables.wakes.push({ day, harness: cell.harness, via, project, id, kind, wakes });
+    }
+    const types = new Map(
+      (tally.usage?.agents ?? []).map((each) => [
+        [each.harness, each.id, each.agent].join(" "),
+        each.type,
+      ]),
+    );
+    for (const cell of tally.spend ?? []) {
+      if (!wanted(cell.harness)) continue;
+      const { via, project, id, model } = cell;
+      const agent = cell.agent ?? null;
+      const agentType =
+        agent === null ? null : (types.get([cell.harness, id, agent].join(" ")) ?? null);
+      for (let index = 0; index + 5 < cell.runs.length; index += 6) {
+        const [first, last, requests, tokens, context, since] = cell.runs.slice(index, index + 6);
+        const day = new Date(first! * 1000).toISOString().slice(0, 10);
+        if (!inRange(day)) continue;
+        tables.runs.push({
+          day,
+          harness: cell.harness,
+          via,
+          project,
+          thread: agent === null ? "main" : "subagent",
+          id,
+          agent,
+          agentType,
+          model,
+          first: first!,
+          last: last!,
+          requests: requests!,
+          tokens: tokens!,
+          context: context!,
+          since: agent === null && since ? since : null,
+        });
+      }
     }
     const usage = tally.usage;
     if (!usage) continue;

@@ -12,11 +12,11 @@ import { join } from "node:path";
 import { TURN_LENGTH_SECONDS } from "@loadsheet/schema";
 import type { Cell, Day, Thread } from "@loadsheet/schema";
 import type { Tally, TranscriptFormat } from "../index.ts";
-import { Accumulator } from "../sum.ts";
+import { Accumulator, SPEND_FIELDS } from "../sum.ts";
 import type { ParentContext, ReadPosition } from "./reader.ts";
 
 /** The layout of a cache file; a change here starts every cache cold. */
-const CACHE_LAYOUT = 15;
+const CACHE_LAYOUT = 16;
 
 /** What the cache keeps for one transcript file. */
 export interface CachedFile {
@@ -271,7 +271,7 @@ const retable = (raw: unknown, from: readonly string[], to: StringTable): unknow
 
 // A Tally encodes as [sessions, cells, versions, windows, usageSessions, usageTokens, usageTurns,
 // usageHours, usageTools, usageLimits, usageThreads, titles, usageSkills, listedSkills, activity,
-// agents]:
+// agents, spend, firsts, wakes]:
 //   sessions:      day, harness, via, sessions, fixedTokens, measured, ...
 //   cells:         day, harness, via, [item, sessions, bare, chars, byModel, byUser, ...], ...
 //   versions:      harness, day, version, ...
@@ -296,12 +296,19 @@ const retable = (raw: unknown, from: readonly string[], to: StringTable): unknow
 //   activity:      harness, id, via, agent ("" for the main conversation), project, model,
 //                  first, last, requests, ... one tuple per run
 //   agents:        harness, id, agent, type, ...
+//   spend:         harness, id, via, agent ("" for the main conversation), project, model,
+//                  first, last, requests, tokens, context, since, ... one tuple per run
+//   firsts:        day, harness, via, project, id, at, tokens, ...
+//   wakes:         day, harness, via, project, id, kind, wakes, ...
 // Within each tuple the strings come first: `refs` is how many.
 
 /** An encoded tally, as `checkTally` accepted it. */
 type EncodedTally = [
   number[],
   (number | number[])[],
+  number[],
+  number[],
+  number[],
   number[],
   number[],
   number[],
@@ -339,6 +346,12 @@ const USAGE_SKILL_REFS = 6;
 const ACTIVITY_STRIDE = 9;
 const ACTIVITY_REFS = 6;
 const AGENT_STRIDE = 4;
+const SPEND_STRIDE = 6 + SPEND_FIELDS;
+const SPEND_REFS = 6;
+const FIRST_STRIDE = 7;
+const FIRST_REFS = 5;
+const WAKE_STRIDE = 7;
+const WAKE_REFS = 6;
 
 /** A limit reading's optional value as a tuple holds it. */
 const gauge = (value: number | undefined) => value ?? -1;
@@ -519,6 +532,14 @@ const encodeTally = (tally: Tally, table: StringTable): unknown => {
       table.ref(agent.type),
     );
   }
+  const spend: number[] = [];
+  for (const cell of tally.spend ?? []) {
+    const refs = [cell.harness, cell.id, cell.via, cell.agent ?? "", cell.project, cell.model].map(
+      (text) => table.ref(text),
+    );
+    for (let index = 0; index + SPEND_FIELDS - 1 < cell.runs.length; index += SPEND_FIELDS)
+      spend.push(...refs, ...cell.runs.slice(index, index + SPEND_FIELDS));
+  }
   return [
     sessions,
     cells,
@@ -536,12 +557,26 @@ const encodeTally = (tally: Tally, table: StringTable): unknown => {
     (tally.listedSkills ?? []).flatMap((listed) => [table.ref(listed.day), table.ref(listed.item)]),
     activity,
     agents,
+    spend,
+    (tally.firsts ?? []).flatMap((first) => [
+      ...[first.day, first.harness, first.via, first.project, first.id].map((text) =>
+        table.ref(text),
+      ),
+      first.at,
+      first.tokens,
+    ]),
+    (tally.wakes ?? []).flatMap((cell) => [
+      ...[cell.day, cell.harness, cell.via, cell.project, cell.id, cell.kind].map((text) =>
+        table.ref(text),
+      ),
+      cell.wakes,
+    ]),
   ];
 };
 
 /** Throws Malformed unless `raw` is an encoded tally. */
 const checkTally = (raw: unknown, decoder: Decoder): EncodedTally => {
-  if (!Array.isArray(raw) || raw.length !== 16) throw new Malformed();
+  if (!Array.isArray(raw) || raw.length !== 19) throw new Malformed();
   const [
     sessions,
     groups,
@@ -559,6 +594,9 @@ const checkTally = (raw: unknown, decoder: Decoder): EncodedTally => {
     listedSkills,
     activity,
     agents,
+    spend,
+    firsts,
+    wakes,
   ] = raw as unknown[];
   const flatSessions = decoder.tuples(sessions, 6);
   for (let index = 0; index < flatSessions.length; index += 6) {
@@ -672,6 +710,23 @@ const checkTally = (raw: unknown, decoder: Decoder): EncodedTally => {
       decoder.count(flatActivity[index + at]);
   }
   for (const ref of decoder.tuples(agents, AGENT_STRIDE)) decoder.text(ref);
+  const flatSpend = decoder.tuples(spend, SPEND_STRIDE);
+  for (let index = 0; index < flatSpend.length; index += SPEND_STRIDE) {
+    for (let at = 0; at < SPEND_REFS; at += 1) decoder.text(flatSpend[index + at]);
+    for (let at = SPEND_REFS; at < SPEND_STRIDE; at += 1) decoder.count(flatSpend[index + at]);
+  }
+  const flatFirsts = decoder.tuples(firsts, FIRST_STRIDE);
+  for (let index = 0; index < flatFirsts.length; index += FIRST_STRIDE) {
+    decoder.day(flatFirsts[index]);
+    for (let at = 1; at < FIRST_REFS; at += 1) decoder.text(flatFirsts[index + at]);
+    for (let at = FIRST_REFS; at < FIRST_STRIDE; at += 1) decoder.count(flatFirsts[index + at]);
+  }
+  const flatWakes = decoder.tuples(wakes, WAKE_STRIDE);
+  for (let index = 0; index < flatWakes.length; index += WAKE_STRIDE) {
+    decoder.day(flatWakes[index]);
+    for (let at = 1; at < WAKE_REFS; at += 1) decoder.text(flatWakes[index + at]);
+    decoder.count(flatWakes[index + WAKE_REFS]);
+  }
   return raw as EncodedTally;
 };
 
@@ -694,6 +749,9 @@ const addTally = (sum: Accumulator, raw: EncodedTally, strings: readonly string[
     listedSkills,
     activity,
     agents,
+    spend,
+    firsts,
+    wakes,
   ] = raw;
   for (let index = 0; index < sessions.length; index += 6) {
     const day = strings[sessions[index]!]!;
@@ -911,6 +969,49 @@ const addTally = (sum: Accumulator, raw: EncodedTally, strings: readonly string[
       type: strings[agents[index + 3]!]!,
     });
   }
+  for (let index = 0; index < spend.length; index += SPEND_STRIDE) {
+    const at = (offset: number) => spend[index + offset]!;
+    const last = at(SPEND_REFS + 1);
+    if (!sum.keepUsage(new Date(last * 1000).toISOString().slice(0, 10))) continue;
+    const agent = strings[at(3)]!;
+    sum.spend(
+      {
+        harness: strings[at(0)]!,
+        id: strings[at(1)]!,
+        via: strings[at(2)]!,
+        ...(agent ? { agent } : {}),
+        project: strings[at(4)]!,
+        model: strings[at(5)]!,
+      },
+      spend.slice(index + SPEND_REFS, index + SPEND_STRIDE),
+    );
+  }
+  for (let index = 0; index < firsts.length; index += FIRST_STRIDE) {
+    const at = (offset: number) => firsts[index + offset]!;
+    sum.first({
+      day: strings[at(0)]!,
+      harness: strings[at(1)]!,
+      via: strings[at(2)]!,
+      project: strings[at(3)]!,
+      id: strings[at(4)]!,
+      at: at(5),
+      tokens: at(6),
+    });
+  }
+  for (let index = 0; index < wakes.length; index += WAKE_STRIDE) {
+    const at = (offset: number) => wakes[index + offset]!;
+    sum.addWakes(
+      {
+        day: strings[at(0)]!,
+        harness: strings[at(1)]!,
+        via: strings[at(2)]!,
+        project: strings[at(3)]!,
+        id: strings[at(4)]!,
+        kind: strings[at(5)]!,
+      },
+      at(6),
+    );
+  }
 };
 
 /** The Tally of an encoded tally. */
@@ -952,6 +1053,9 @@ const retableTally = (
     listedSkills,
     activity,
     agents,
+    spend,
+    firsts,
+    wakes,
   ] = raw;
   return [
     retableTuples(sessions, 6, 3, from, to),
@@ -974,6 +1078,9 @@ const retableTally = (
     retableTuples(listedSkills, 2, 2, from, to),
     retableTuples(activity, ACTIVITY_STRIDE, ACTIVITY_REFS, from, to),
     retableTuples(agents, AGENT_STRIDE, AGENT_STRIDE, from, to),
+    retableTuples(spend, SPEND_STRIDE, SPEND_REFS, from, to),
+    retableTuples(firsts, FIRST_STRIDE, FIRST_REFS, from, to),
+    retableTuples(wakes, WAKE_STRIDE, WAKE_REFS, from, to),
   ];
 };
 
