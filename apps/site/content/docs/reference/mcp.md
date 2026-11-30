@@ -41,7 +41,7 @@ The client ids are `claude-code`, `claude`, `claude-directory`, `chatgpt`, `code
 
 Without a harness target, an integer `exclusiveMinimum` or `$ref` in Copilot Studio is a standard-harness warning, not a failure across Copilot Studio. To fail CI on either finding for the standard harness, use `--client copilot-studio --copilot-studio-standard` with a CLI version that lists the flag in `npx loadsheet mcp --help`.
 
-The text output prints each error and warning with its message, its fix and a link to its code below. Info findings, such as client rewrites or confirmation prompts, get one line each. `--json` has every finding in full, with the client findings behind it, the client's source, whether a client was seen doing it, and a client-by-tool matrix.
+The text output prints each error and warning with its message, its fix and a link to its code below. Info findings, such as client rewrites or confirmation prompts, get one line each. `--json` includes the full findings, their backing client findings with source and evidence metadata, and a client-by-tool matrix.
 
 ## Diagnostic Codes
 
@@ -177,7 +177,7 @@ Each finding in `--json` cites its client's source by URL with the date it was c
 
 In `--json`, a finding's top-level `variant` names the client variant the rule applies to, even for documented findings. `observed.variant`, when present, names the variant used in the confirming test.
 
-Each rule's fixture has been run in these clients. A finding in `--json` has `evidence: "observed"` and an `observed` version and date when a test confirmed its rule, and `evidence: "documented"` when only the source backs it. A rule that holds in one variant of a client, such as Codex calling tools directly, counts only a test in that variant. "Not reproduced" means the client didn't do what the rule says in that test: Claude Code's token warning shows only in the interactive transcript, which wasn't tested, and the other two ran in a variant the rule doesn't cover.
+The table lists rules tested in real clients. A finding in `--json` has `evidence: "observed"` and an `observed` version and date when a test confirmed its rule, and `evidence: "documented"` when only the source backs it. A rule that holds in one variant of a client, such as Codex calling tools directly, counts only a test in that variant. "Not reproduced" means the client didn't do what the rule says in that test: Claude Code's token warning shows only in the interactive transcript, which wasn't tested, and the other two ran in a variant the rule doesn't cover.
 
 | Rule                                       | Client                                    | Version, date       | Outcome        |
 | ------------------------------------------ | ----------------------------------------- | ------------------- | -------------- |
