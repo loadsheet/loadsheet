@@ -6,6 +6,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -470,6 +471,44 @@ describe("no canary leaves the machine", () => {
     ]);
   });
 
+  it.skipIf(process.platform === "win32").each(["project", "memory", "index"])(
+    "inventories a symlinked %s without offering memory fixes",
+    (part) => {
+      const project = join(home, ".claude", "projects", "linked-memory");
+      const memory = join(project, "memory");
+      const index = join(memory, "MEMORY.md");
+      const link = part === "project" ? project : part === "memory" ? memory : index;
+      const target = join(root, `linked-memory-${part}`);
+      const text = "entry\n".repeat(40);
+      const targetIndex =
+        part === "project"
+          ? join(target, "memory", "MEMORY.md")
+          : part === "memory"
+            ? join(target, "MEMORY.md")
+            : target;
+      write(targetIndex, text);
+      mkdirSync(dirname(link), { recursive: true });
+      symlinkSync(target, link);
+      const old = new Date(Date.now() - 40 * 86_400_000);
+      const note = join(memory, "old.md");
+      write(note, "See PR #123\n");
+      utimesSync(note, old, old);
+      try {
+        const query = JSON.parse(run("usage", "query", "memory-weight", "--json").stdout);
+        expect(query.sections[0].rows).toContainEqual(
+          expect.objectContaining({ project: "linked-memory", lines: 40, stale: 1 }),
+        );
+        const report = parseReport(JSON.parse(run("--json").stdout));
+        expect(
+          report.findings.filter((finding) => finding.item === "memory:linked-memory"),
+        ).toEqual([]);
+      } finally {
+        rmSync(project, { recursive: true, force: true });
+        rmSync(target, { recursive: true, force: true });
+      }
+    },
+  );
+
   it("usage audit runs every named query from one scan, as text and --json", () => {
     const text = run("usage", "audit", ...since);
     expect(text.status).toBe(0);
@@ -616,16 +655,37 @@ describe("no canary leaves the machine", () => {
         "memory",
       );
       write(join(memory, "MEMORY.md"), "one\n");
+      const query = (cwd: string) => {
+        const result = spawnSync(
+          process.execPath,
+          [cli, "usage", "query", "memory-weight", "--json"],
+          {
+            cwd,
+            env,
+            encoding: "utf8",
+          },
+        );
+        expect(result.error).toBeUndefined();
+        expect(result.status, result.stderr).toBe(0);
+        expect(result.stdout).toContain("~-site");
+        return result.stdout;
+      };
       try {
-        for (const cwd of [main, subdir, linked]) {
-          const result = spawnSync(
-            process.execPath,
-            [cli, "usage", "query", "memory-weight", "--json"],
-            { cwd, env, encoding: "utf8" },
+        for (const cwd of [main, subdir, linked])
+          expect(query(cwd)).not.toContain("~-main-checkout");
+
+        rmSync(join(main, ".claude", "settings.local.json"));
+        for (const enabled of [true, false]) {
+          write(
+            join(main, ".claude", "settings.json"),
+            JSON.stringify({ autoMemoryEnabled: !enabled }),
           );
-          expect(result.status, result.stderr).toBe(0);
-          expect(result.stdout).not.toContain("~-main-checkout");
-          expect(result.stdout).toContain("~-site");
+          write(
+            join(subdir, ".claude", "settings.json"),
+            JSON.stringify({ autoMemoryEnabled: enabled }),
+          );
+          const output = query(subdir);
+          expect(output.includes("~-main-checkout")).toBe(enabled);
         }
       } finally {
         rmSync(memory, { recursive: true, force: true });
