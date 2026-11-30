@@ -489,7 +489,11 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
     limits: !!D.limits && D.limits.perWeek.some((w) => w.peakPct > 0),
     // core leaves these out when there is too little data for them
     // under one agent at a typical busiest hour, "0.7 agents running" reads as nothing ran
-    together: !!D.together && D.together.avgPeak >= 1,
+    // the record's UTC day needs a bar: an hour of work past UTC midnight, or a `--via` filter, can leave it without one
+    together:
+      !!D.together &&
+      D.together.avgPeak >= 1 &&
+      D.perDay.some((d) => d.day === D.together!.peakDay),
     turns: !!D.turnLengths,
     tone: !!D.tone,
   };
@@ -523,8 +527,10 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
           d = (dh * CH) / CW,
           span = 4.6,
           gap = n > 1 ? Math.min(0.28 * d, (span - n * d) / (n - 1)) : 0,
-          size = n > 1 && gap < 0.1 * d ? (span - 0.1 * d * (n - 1)) / n : d,
-          g = n > 1 ? Math.max(gap, 0.1 * d) : 0,
+          fits = n === 1 || gap >= 0.1 * d,
+          // past that the dots shrink, with the gap a tenth of the shrunk dot so the row never collapses
+          size = fits ? d : span / (n + 0.1 * (n - 1)),
+          g = n > 1 ? (fits ? gap : 0.1 * size) : 0,
           rowW = n * size + (n - 1) * g,
           x0 = 8.85 - rowW / 2,
           yTop = 2.2,
@@ -1071,9 +1077,8 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
           maxH = 3.85;
         // the record is a local hour; its bar is the UTC day with the busiest hour, the same day unless it fell near midnight
         const recDay = T.peakAt.slice(0, 10),
-          pi = days.findIndex((d) => d.day === T.peakDay),
-          // an hour past UTC midnight can land on a day with no token or session row, so no bar; then the tallest bar
-          ri = pi >= 0 ? pi : Math.max(0, vals.indexOf(Math.max(...vals)));
+          // the slide only shows when this day has a bar
+          ri = days.findIndex((d) => d.day === T.peakDay);
         const blocks: Record<string, any> = {},
           text: any[] = [];
         days.forEach((d, i) => {
