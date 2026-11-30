@@ -20,6 +20,7 @@ const props = defineProps<{
   /** True while the host is calling. */
   sampling?: boolean;
   preview?: McpSamplePreview[];
+  previewRefused?: McpRefusedCall[];
   /** Why the host couldn't call at all. */
   failed?: { reason: string; status?: number };
   /** The tab calls with the visitor's sign-in. */
@@ -48,8 +49,8 @@ watch(
         only calls you trust. Nothing goes to loadsheet.dev.
       </p>
       <p v-if="failed" class="mc-small">{{ sampleFailureText(failed) }}</p>
-      <form v-if="preview?.length" @submit.prevent="$emit('sample', selected.slice())">
-        <ul class="mc-per">
+      <form v-if="preview" @submit.prevent="$emit('sample', selected.slice())">
+        <ul v-if="preview.length" class="mc-per">
           <li v-for="call in preview" :key="call.name">
             <label>
               <input v-model="selected" type="checkbox" :value="call.name" />
@@ -58,7 +59,22 @@ watch(
             </label>
           </li>
         </ul>
-        <button data-slot="button" data-size="sm" :disabled="!selected.length || sampling">
+        <template v-if="previewRefused?.length">
+          <p class="mc-who">Skipped in this preview</p>
+          <ul class="mc-per">
+            <li v-for="(r, i) in previewRefused" :key="i">
+              <span class="mc-tn">{{ r.name }}</span>
+              <span>{{ refusalText(r) }}</span>
+            </li>
+          </ul>
+        </template>
+        <p v-else-if="!preview.length" class="mc-none">No tools to preview.</p>
+        <button
+          v-if="preview.length"
+          data-slot="button"
+          data-size="sm"
+          :disabled="!selected.length || sampling"
+        >
           Call selected tools
         </button>
         <button type="button" data-slot="button" data-size="sm" @click="$emit('cancel')">
@@ -78,7 +94,7 @@ watch(
       </div>
     </template>
     <template v-if="called.length">
-      <p class="mc-who">Called</p>
+      <p class="mc-who">{{ preview ? "Called in the last run" : "Called" }}</p>
       <ul class="mc-tools mc-called">
         <li v-for="name in called" :key="name">
           <span class="mc-tn">{{ name }}</span>
@@ -86,7 +102,7 @@ watch(
       </ul>
     </template>
     <template v-if="refused?.length">
-      <p class="mc-who">Not called</p>
+      <p class="mc-who">{{ preview ? "Not called in the last run" : "Not called" }}</p>
       <ul class="mc-per">
         <li v-for="(r, i) in refused" :key="i">
           <span class="mc-tn">{{ r.name }}</span>

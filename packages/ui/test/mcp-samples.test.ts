@@ -83,6 +83,27 @@ describe("the MCP check's sample calls and budget in the browser", () => {
     expect(root.textContent).not.toContain("with your sign-in");
   });
 
+  it("distinguishes preview skips from the completed sample batch", () => {
+    const cancel = vi.fn();
+    const root = mount(McpSamples, {
+      sampled: ["search"],
+      refused: [{ name: "write", reason: "not-read-only" }],
+      canSample: true,
+      preview: [],
+      previewRefused: [{ name: "search", reason: "arguments-too-large" }],
+      onCancel: cancel,
+    });
+    expect(root.querySelector("form")?.textContent).toContain("Skipped in this preview");
+    expect(root.querySelector("form")?.textContent).toContain(
+      "Sample arguments exceed the size budget",
+    );
+    expect(root.querySelector("form")?.textContent).not.toContain("write");
+    expect(root.textContent).toContain("Called in the last run");
+    expect(root.textContent).toContain("Not called in the last run");
+    root.querySelector<HTMLButtonElement>("form button")!.click();
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
   it("hands a pasted or dropped session to the host", async () => {
     const pasted: string[] = [];
     const root = await mountView({ onPaste: (text: string) => pasted.push(text) });

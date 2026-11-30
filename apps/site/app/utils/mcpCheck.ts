@@ -54,6 +54,7 @@ export function useMcpCheck(deps: McpCheckDeps, initialUrl: string) {
   const refused = ref<McpRefusedCall[]>();
   const sampling = ref(false);
   const samplePreview = ref<McpSamplePreview[]>();
+  const previewRefused = ref<McpRefusedCall[]>();
   let sampleController: AbortController | undefined;
   const sampleFailed = ref<{ reason: string; status?: number }>();
   // A report read from a server, by the Worker or by this tab after a sign-in, not one from a paste.
@@ -86,7 +87,7 @@ export function useMcpCheck(deps: McpCheckDeps, initialUrl: string) {
   /** Clears the report and everything that came with it, for a new check. */
   function reset() {
     sampleController?.abort();
-    samplePreview.value = undefined;
+    cancelSample();
     result.value = error.value = signIn.value = discovery = undefined;
     refused.value = sampleFailed.value = undefined;
     sampleable.value = sampling.value = false;
@@ -274,7 +275,8 @@ export function useMcpCheck(deps: McpCheckDeps, initialUrl: string) {
     const declined: McpRefusedCall[] = (samplePreview.value ?? [])
       .filter((call) => selected && !selected.includes(call.name))
       .map(({ name }) => ({ name, reason: "not-selected" }));
-    samplePreview.value = undefined;
+    const skipped = previewRefused.value ?? [];
+    cancelSample();
     const id = run;
     const server = url.value;
     const before = result.value!;
@@ -304,8 +306,8 @@ export function useMcpCheck(deps: McpCheckDeps, initialUrl: string) {
       return;
     }
     if (outcome.state === "ready") {
-      samplePreview.value = outcome.calls.length ? outcome.calls : undefined;
-      refused.value = outcome.refused;
+      samplePreview.value = outcome.calls;
+      previewRefused.value = outcome.refused;
       return;
     }
     result.value = {
@@ -313,11 +315,12 @@ export function useMcpCheck(deps: McpCheckDeps, initialUrl: string) {
       ...(before.ci ? { ci: before.ci } : {}),
       ...(before.signedIn ? { signedIn: true } : {}),
     };
-    refused.value = [...(refused.value ?? []), ...declined, ...outcome.refused];
+    refused.value = [...skipped, ...declined, ...outcome.refused];
   }
 
   function cancelSample() {
     samplePreview.value = undefined;
+    previewRefused.value = undefined;
   }
 
   /** Back from the authorization server through the browser's Back button, with the page restored as it was left. */
@@ -334,6 +337,7 @@ export function useMcpCheck(deps: McpCheckDeps, initialUrl: string) {
     refused,
     sampling,
     samplePreview,
+    previewRefused,
     sampleFailed,
     canSample,
     scan,

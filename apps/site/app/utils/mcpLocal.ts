@@ -54,14 +54,18 @@ export async function previewMcp(
     const list = await fetchMcpToolList(url, { clientInfo: CLIENT_INFO, ...options });
     const calls: McpSamplePreview[] = [];
     const refused: McpRefusedCall[] = [];
+    let remaining = MAX_PREVIEW_BYTES - 2;
     for (const [name, tools] of groupTools(list.tools)) {
       if (!tools.every((tool) => tool.annotations?.readOnlyHint === true)) {
         refused.push({ name, reason: "not-read-only" });
         continue;
       }
-      const args = groupArguments(tools);
-      if (args) calls.push({ name, arguments: args });
-      else refused.push({ name, reason: "no-arguments" });
+      const candidate = groupCandidate(name, tools, remaining);
+      if (typeof candidate === "string") refused.push({ name, reason: candidate });
+      else {
+        calls.push(candidate.call);
+        remaining -= candidate.bytes;
+      }
     }
     return { state: "ready", calls, refused };
   } catch (error) {
@@ -82,14 +86,23 @@ export async function sampleMcp(
       ...options,
       calls: (list) => {
         const groups = groupTools(list.tools);
-        return approved.filter((call) => {
+        let remaining = MAX_PREVIEW_BYTES - 2;
+        return approved.flatMap((call) => {
           const tools = groups.get(call.name);
           if (!tools || !tools.every((tool) => tool.annotations?.readOnlyHint === true))
-            return true;
-          const args = groupArguments(tools);
-          if (JSON.stringify(args) === JSON.stringify(call.arguments)) return true;
-          skipped.push({ name: call.name, reason: "arguments-changed" });
-          return false;
+            return [call];
+          const candidate = groupCandidate(call.name, tools, remaining);
+          if (typeof candidate !== "string") {
+            if (JSON.stringify(candidate.call.arguments) === JSON.stringify(call.arguments)) {
+              remaining -= candidate.bytes;
+              return [candidate.call];
+            }
+          }
+          skipped.push({
+            name: call.name,
+            reason: candidate === "arguments-too-large" ? candidate : "arguments-changed",
+          });
+          return [];
         });
       },
       timeout: 30_000,
@@ -124,14 +137,35 @@ function groupTools(tools: McpTool[]): Map<string, McpTool[]> {
   return groups;
 }
 
-function groupArguments(tools: McpTool[]): Record<string, unknown> | undefined {
-  const [first, ...others] = tools;
-  const args = first && sampleArguments(first);
-  if (
-    args &&
-    others.every((tool) => JSON.stringify(sampleArguments(tool)) === JSON.stringify(args))
-  )
-    return args;
+function groupCandidate(
+  name: string,
+  tools: McpTool[],
+  remaining: number,
+): { call: McpSamplePreview; bytes: number } | "no-arguments" | "arguments-too-large" {
+  const limit = Math.min(MAX_CANDIDATE_BYTES, remaining);
+  try {
+    const budget = { left: MAX_LENGTH, bytes: limit };
+    charge(budget, '{"name":,"arguments":},'.length);
+    chargeScalar(budget, name);
+    const start = budget.bytes;
+    let args: Record<string, unknown> | undefined;
+    let encoded: string | undefined;
+    let bytes = 0;
+    for (const tool of tools) {
+      budget.bytes = start;
+      const next = makeArguments(tool, budget);
+      if (!next) return "no-arguments";
+      const json = JSON.stringify(next);
+      if (args && json !== encoded) return "no-arguments";
+      args = next;
+      encoded = json;
+      bytes = limit - budget.bytes;
+    }
+    return args ? { call: { name, arguments: args }, bytes } : "no-arguments";
+  } catch (error) {
+    if (error instanceof SampleTooLarge) return "arguments-too-large";
+    throw error;
+  }
 }
 
 const FORMATS: Record<string, string> = {
@@ -146,22 +180,68 @@ const FORMATS: Record<string, string> = {
 const MAX_DEPTH = 8;
 /** The longest string and array made up; a schema asking for more is refused rather than filling the tab. */
 const MAX_LENGTH = 1024;
+const MAX_CANDIDATE_BYTES = 16 * 1024;
+const MAX_PREVIEW_BYTES = 64 * 1024;
+const encoder = new TextEncoder();
+const DIALECTS = new Set([
+  "http://json-schema.org/draft-07/schema#",
+  "https://json-schema.org/draft-07/schema#",
+  "https://json-schema.org/draft/2020-12/schema",
+]);
 
 /**
   The smallest arguments `tool`'s input schema accepts: its required properties only, each with the least value its
   schema allows. Undefined when a required value can't be made up, such as a string with a `pattern`.
 */
 export function sampleArguments(tool: McpTool): Record<string, unknown> | undefined {
+  const candidate = groupCandidate(tool.name, [tool], MAX_PREVIEW_BYTES);
+  return typeof candidate === "string" ? undefined : candidate.call.arguments;
+}
+
+function makeArguments(tool: McpTool, budget: SampleBudget): Record<string, unknown> | undefined {
   const schema = tool.inputSchema;
   if (!schema) return undefined;
-  const value = sampleValue(schema, schema, 0, { left: MAX_LENGTH });
+  if (Object.hasOwn(schema, "$schema") && !DIALECTS.has(schema.$schema as string)) return undefined;
+  const value = sampleValue(schema, schema, 0, budget);
   return value !== MISSING && isObject(value) ? value : undefined;
 }
 
 /** What the sample functions return when no value fits. */
 const MISSING = Symbol("missing");
 
-type SampleBudget = { left: number };
+type SampleBudget = { left: number; bytes: number };
+class SampleTooLarge extends Error {}
+
+function charge(budget: SampleBudget, bytes: number) {
+  budget.bytes -= bytes;
+  if (budget.bytes < 0) throw new SampleTooLarge();
+}
+
+function chargeScalar(budget: SampleBudget, value: unknown) {
+  if (typeof value === "string" && value.length > budget.bytes) throw new SampleTooLarge();
+  charge(budget, encoder.encode(JSON.stringify(value)).length);
+}
+
+/** Count a literal without constructing its serialized form or walking beyond the budget. */
+function chargeLiteral(budget: SampleBudget, value: unknown, depth: number) {
+  if (depth > MAX_DEPTH) throw new SampleTooLarge();
+  if (Array.isArray(value)) {
+    charge(budget, 2 + Math.max(0, value.length - 1));
+    for (const item of value) chargeLiteral(budget, item, depth + 1);
+  } else if (isObject(value)) {
+    charge(budget, 2);
+    let separator = 0;
+    for (const key in value) {
+      if (!Object.hasOwn(value, key)) continue;
+      charge(budget, 1 + separator);
+      chargeScalar(budget, key);
+      chargeLiteral(budget, value[key], depth + 1);
+      separator = 1;
+    }
+  } else {
+    chargeScalar(budget, value);
+  }
+}
 const ANNOTATIONS = new Set([
   "title",
   "description",
@@ -172,8 +252,14 @@ const ANNOTATIONS = new Set([
 ]);
 
 /** Fail closed on assertions the sampler does not guarantee, including keywords on a reference. */
-function only(node: Record<string, unknown>, ...keys: string[]): boolean {
-  return Object.keys(node).every((key) => ANNOTATIONS.has(key) || keys.includes(key));
+function only(
+  node: Record<string, unknown>,
+  root: Record<string, unknown>,
+  ...keys: string[]
+): boolean {
+  return Object.keys(node).every(
+    (key) => ANNOTATIONS.has(key) || (node === root && key === "$schema") || keys.includes(key),
+  );
 }
 
 function sampleValue(
@@ -182,20 +268,37 @@ function sampleValue(
   depth: number,
   budget: SampleBudget,
 ): unknown {
+  const before = budget.bytes;
+  const value = generateValue(node, root, depth, budget);
+  if (value === MISSING) budget.bytes = before;
+  return value;
+}
+
+function generateValue(
+  node: unknown,
+  root: Record<string, unknown>,
+  depth: number,
+  budget: SampleBudget,
+): unknown {
   if (!isObject(node) || depth > MAX_DEPTH || --budget.left < 0) return MISSING;
-  if (typeof node.$ref === "string" && only(node, "$ref"))
+  if (typeof node.$ref === "string" && only(node, root, "$ref"))
     return sampleValue(resolve(node.$ref, root), root, depth + 1, budget);
-  if ("const" in node && only(node, "const")) return node.const;
-  if (Array.isArray(node.enum) && only(node, "enum"))
-    return node.enum.length ? node.enum[0] : MISSING;
-  if (Array.isArray(node.anyOf) && only(node, "anyOf")) {
+  if ("const" in node && only(node, root, "const")) {
+    chargeLiteral(budget, node.const, depth);
+    return node.const;
+  }
+  if (Array.isArray(node.enum) && only(node, root, "enum") && node.enum.length) {
+    chargeLiteral(budget, node.enum[0], depth);
+    return node.enum[0];
+  }
+  if (Array.isArray(node.anyOf) && only(node, root, "anyOf")) {
     for (const option of node.anyOf) {
       const value = sampleValue(option, root, depth + 1, budget);
       if (value !== MISSING) return value;
     }
     return MISSING;
   }
-  if (Array.isArray(node.allOf) && node.allOf.length === 1 && only(node, "allOf"))
+  if (Array.isArray(node.allOf) && node.allOf.length === 1 && only(node, root, "allOf"))
     return sampleValue(node.allOf[0], root, depth + 1, budget);
   const types = Array.isArray(node.type)
     ? node.type
@@ -205,8 +308,13 @@ function sampleValue(
         ? ["object"]
         : [];
   for (const type of types) {
+    const before = budget.bytes;
     const value = byType(type, node, root, depth, budget);
-    if (value !== MISSING) return value;
+    if (value !== MISSING) {
+      if (typeof value !== "object" || value === null) chargeScalar(budget, value);
+      return value;
+    }
+    budget.bytes = before;
   }
   return MISSING;
 }
@@ -220,16 +328,16 @@ function byType(
 ): unknown {
   switch (type) {
     case "null":
-      return only(node, "type") ? null : MISSING;
+      return only(node, root, "type") ? null : MISSING;
     case "boolean":
-      return only(node, "type") ? false : MISSING;
+      return only(node, root, "type") ? false : MISSING;
     case "integer":
     case "number":
-      return only(node, "type", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum")
+      return only(node, root, "type", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum")
         ? sampleNumber(node, type === "integer")
         : MISSING;
     case "string": {
-      if (!only(node, "type", "minLength", "maxLength", "format")) return MISSING;
+      if (!only(node, root, "type", "minLength", "maxLength", "format")) return MISSING;
       const minLength = node.minLength ?? 0;
       if (!boundedCount(minLength, MAX_LENGTH)) return MISSING;
       if (typeof node.format === "string") {
@@ -243,11 +351,12 @@ function byType(
       return withinMax(minLength, node.maxLength) ? "a".repeat(minLength) : MISSING;
     }
     case "array": {
-      if (!only(node, "type", "items", "minItems", "maxItems", "uniqueItems")) return MISSING;
+      if (!only(node, root, "type", "items", "minItems", "maxItems", "uniqueItems")) return MISSING;
       const minItems = node.minItems ?? 0;
       if (!boundedCount(minItems, MAX_LENGTH) || !withinMax(minItems, node.maxItems))
         return MISSING;
       if (node.uniqueItems === true && minItems > 1) return MISSING;
+      charge(budget, 2 + Math.max(0, minItems - 1));
       if (!minItems) return [];
       const items: unknown[] = [];
       for (let index = 0; index < minItems; index++) {
@@ -261,6 +370,7 @@ function byType(
       if (
         !only(
           node,
+          root,
           "type",
           "properties",
           "required",
@@ -272,9 +382,12 @@ function byType(
         return MISSING;
       const properties = isObject(node.properties) ? node.properties : {};
       const required = Array.isArray(node.required) ? node.required : [];
+      charge(budget, 2 + Math.max(0, required.length - 1));
       const value: Record<string, unknown> = Object.create(null);
       for (const name of required) {
         if (typeof name !== "string" || !Object.hasOwn(properties, name)) return MISSING;
+        charge(budget, 1);
+        chargeScalar(budget, name);
         const property = sampleValue(properties[name], root, depth + 1, budget);
         if (property === MISSING) return MISSING;
         value[name] = property;
@@ -322,17 +435,33 @@ function sampleNumber(node: Record<string, unknown>, integer: boolean): unknown 
     : MISSING;
 }
 
-/** A local `#/…` reference; any other leads nowhere. */
+/** Follow known schema locations only, without crossing into another schema resource. */
 function resolve(ref: string, root: Record<string, unknown>): unknown {
   if (!ref.startsWith("#/")) return undefined;
   let node: unknown = root;
   try {
     const fragment = decodeURIComponent(ref.slice(1));
-    for (const part of fragment.slice(1).split("/")) {
-      if (/~(?![01])/.test(part)) return undefined;
-      const key = part.replaceAll("~1", "/").replaceAll("~0", "~");
+    const parts = fragment.slice(1).split("/");
+    if (parts.some((part) => /~(?![01])/.test(part))) return undefined;
+    const keys = parts.map((part) => part.replaceAll("~1", "/").replaceAll("~0", "~"));
+    for (let index = 0; index < keys.length; index++) {
+      const key = keys[index]!;
       if (!isObject(node) || !Object.hasOwn(node, key)) return undefined;
       node = node[key];
+      if (
+        key === "$defs" ||
+        key === "definitions" ||
+        key === "properties" ||
+        key === "patternProperties"
+      ) {
+        const name = keys[++index];
+        if (name === undefined || !isObject(node) || !Object.hasOwn(node, name)) return undefined;
+        node = node[name];
+      } else if (key !== "items" && key !== "additionalProperties") {
+        return undefined;
+      }
+      if (!isObject(node) || Object.hasOwn(node, "$id") || Object.hasOwn(node, "$schema"))
+        return undefined;
     }
   } catch {
     return undefined;

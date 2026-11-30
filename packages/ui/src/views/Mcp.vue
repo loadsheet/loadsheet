@@ -55,6 +55,7 @@ const props = defineProps<{
   canSample?: boolean;
   sampling?: boolean;
   samplePreview?: McpSamplePreview[];
+  previewRefused?: McpRefusedCall[];
   sampleFailed?: { reason: string; status?: number };
 }>();
 const emit = defineEmits<{
@@ -331,6 +332,7 @@ const ask = computed(() =>
               :can-sample="canSample"
               :sampling="sampling"
               :preview="samplePreview"
+              :preview-refused="previewRefused"
               :failed="sampleFailed"
               :signed-in="r.signedIn"
               @sample="emit('sample', $event)"

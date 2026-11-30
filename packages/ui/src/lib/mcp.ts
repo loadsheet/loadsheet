@@ -106,6 +106,7 @@ export interface McpRefusedCall {
     | "not-listed"
     | "not-read-only"
     | "no-arguments"
+    | "arguments-too-large"
     | "arguments-changed"
     | "not-selected"
     | "budget-exhausted"
@@ -493,6 +494,8 @@ export function refusalText(r: McpRefusedCall): string {
       return "Not in tools/list";
     case "no-arguments":
       return "Needs arguments loadsheet can't make up, so never called";
+    case "arguments-too-large":
+      return "Sample arguments exceed the size budget";
     case "arguments-changed":
       return "The confirmed arguments could not be verified against the current schema; preview again";
     case "not-selected":

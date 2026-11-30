@@ -34,6 +34,7 @@ const {
   refused,
   sampling,
   samplePreview,
+  previewRefused,
   sampleFailed,
   canSample,
   scan,
@@ -123,6 +124,7 @@ function pasted(text: string) {
     :can-sample="canSample"
     :sampling="sampling"
     :sample-preview="samplePreview"
+    :preview-refused="previewRefused"
     :sample-failed="sampleFailed"
     @check="check"
     @paste="pasted"

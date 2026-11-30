@@ -25,6 +25,7 @@ const href = (input: RequestInfo | URL) =>
 function fixtureFetch(authorization?: string) {
   const called: string[] = [];
   const auths: (string | null)[] = [];
+  const fixture = { ...mcpAnswersFixture, tools: [...mcpAnswersFixture.tools] };
   const fetch: typeof globalThis.fetch = async (input, init) => {
     const request = new Request(href(input), init);
     auths.push(request.headers.get("authorization"));
@@ -40,9 +41,9 @@ function fixtureFetch(authorization?: string) {
       };
       if (message.method === "tools/call") called.push(message.params?.name ?? "");
     }
-    return answerMcpFixture(findMcpFixture("answers"), request);
+    return answerMcpFixture(fixture, request);
   };
-  return { fetch, called, auths };
+  return { fetch, called, auths, fixture };
 }
 
 /** A recorded session of the answers fixture: its tools and one `search_orders` call. */
@@ -117,6 +118,102 @@ describe("a pasted session", () => {
 });
 
 describe("sample calls from the tab", () => {
+  const tool = (inputSchema: Record<string, unknown>, name = "search_orders") => ({
+    name,
+    annotations: { readOnlyHint: true },
+    inputSchema,
+  });
+  const withRequired = (query: Record<string, unknown>) => ({
+    type: "object",
+    required: ["query"],
+    properties: { query },
+  });
+  const listed = (tools: ReturnType<typeof tool>[]) => {
+    const called: unknown[] = [];
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const request = new Request(href(input), init);
+      if (request.method === "POST") {
+        const message = (await request.clone().json()) as { method: string; params: unknown };
+        if (message.method === "tools/call") called.push(message.params);
+      }
+      return answerMcpFixture({ ...mcpAnswersFixture, tools }, request);
+    };
+    return { called, fetch };
+  };
+
+  test.each([
+    "http://json-schema.org/draft-07/schema#",
+    "https://json-schema.org/draft/2020-12/schema",
+  ])("previews and dispatches the same arguments with root dialect %s", async ($schema) => {
+    const net = listed([tool({ $schema, ...withRequired({ type: "string" }) })]);
+    const preview = await previewMcp(FIXTURE, net);
+    if (preview.state !== "ready") throw new Error("expected preview");
+    expect(preview.calls).toEqual([{ name: "search_orders", arguments: { query: "" } }]);
+    expect(await sampleMcp(FIXTURE, preview.calls, net)).toMatchObject({ state: "done" });
+    expect(net.called).toEqual(preview.calls);
+  });
+
+  test("rejects unknown dialects, unsupported assertions and references crossing a nested resource", () => {
+    expect(
+      sampleArguments(tool({ $schema: "https://example.com/schema", type: "object" })),
+    ).toBeUndefined();
+    expect(
+      sampleArguments(
+        tool({
+          $schema: "https://json-schema.org/draft/2020-12/schema",
+          ...withRequired({ type: "string", pattern: "^yes$" }),
+        }),
+      ),
+    ).toBeUndefined();
+    expect(
+      sampleArguments(
+        tool({
+          ...withRequired({ $ref: "#/$defs/resource/$defs/query" }),
+          $defs: {
+            resource: {
+              $id: "other",
+              $defs: { query: { $ref: "#/$defs/value" }, value: { const: "nested" } },
+            },
+            value: { const: "wrong root" },
+          },
+        }),
+      ),
+    ).toBeUndefined();
+  });
+
+  test("skips oversized arguments during preview and dispatch without truncation", async () => {
+    const repeated = withRequired({
+      type: "array",
+      items: { const: "a".repeat(8192) },
+      minItems: 128,
+    });
+    const net = listed([tool(repeated)]);
+    const refusal = [{ name: "search_orders", reason: "arguments-too-large" }];
+    expect(await previewMcp(FIXTURE, net)).toEqual({ state: "ready", calls: [], refused: refusal });
+    expect(
+      await sampleMcp(FIXTURE, [{ name: "search_orders", arguments: { query: [] } }], net),
+    ).toMatchObject({ state: "done", refused: refusal });
+    expect(net.called).toEqual([]);
+  });
+
+  test("bounds the combined encoded preview and dispatch arguments", async () => {
+    const query = "é".repeat(4000);
+    const names = Array.from({ length: 10 }, (_, index) => `tool_${index}`);
+    const net = listed(names.map((name) => tool(withRequired({ enum: [query] }), name)));
+    const approved = names.map((name) => ({ name, arguments: { query } }));
+    const preview = await previewMcp(FIXTURE, net);
+    if (preview.state !== "ready") throw new Error("expected preview");
+    expect(preview.calls).toEqual(approved.slice(0, 8));
+    expect(preview.refused).toEqual(
+      names.slice(8).map((name) => ({ name, reason: "arguments-too-large" })),
+    );
+    expect(await sampleMcp(FIXTURE, approved, net)).toMatchObject({
+      state: "done",
+      refused: preview.refused,
+    });
+    expect(net.called).toEqual(preview.calls);
+  });
+
   test("call search_orders on the served fixture and refuse cancel_order by name", async () => {
     const net = fixtureFetch();
     const preview = await previewMcp(FIXTURE, { fetch: net.fetch });
@@ -388,6 +485,21 @@ describe("the sign-in's token", () => {
     expect(mcp.called).toEqual(["search_orders"]);
     expect(after.refused.value).toEqual([{ name: "cancel_order", reason: "not-read-only" }]);
     expect((after.result.value as McpCheck).signedIn).toBe(true);
+    const completed = after.result.value;
+    mcp.fixture.tools = [
+      { ...mcp.fixture.tools[0]!, name: "search_orders", annotations: { readOnlyHint: false } },
+    ];
+    await after.sample();
+    expect(after.refused.value).toEqual([{ name: "cancel_order", reason: "not-read-only" }]);
+    expect(after.previewRefused.value).toEqual([
+      { name: "search_orders", reason: "not-read-only" },
+    ]);
+    expect(after.result.value).toBe(completed);
+    after.cancelSample();
+    expect(after.previewRefused.value).toBeUndefined();
+    expect(after.result.value).toBe(completed);
+    expect(after.refused.value).toEqual([{ name: "cancel_order", reason: "not-read-only" }]);
+    expect(mcp.called).toEqual(["search_orders"]);
     // The sign-in read and the sampling session both carried the token from tab memory.
     expect(mcp.auths.filter((auth) => auth === `Bearer ${TOKEN}`).length).toBeGreaterThan(3);
 
