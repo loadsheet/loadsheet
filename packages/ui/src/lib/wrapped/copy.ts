@@ -47,7 +47,7 @@ export const COPY = {
       partial:
         "Estimate for {priced} of your tokens at {date} rates. The rest have no known price.",
       cache:
-        "{cache} of your input was the agent re-reading the chat so far, which is billed at a discount.",
+        "{cache} of your input was reused from the prompt cache, which costs less at API rates.",
     },
     limits: {
       head: "per 1% of your\n{harness} limit",
@@ -98,8 +98,8 @@ export const COPY = {
       hour: "{from}:00",
     },
     turns: {
-      head: "of agent work\nper prompt",
-      body: "The median of your {turns} prompts: half finished sooner. One in ten kept the agent busy past {p90}.",
+      head: "of agent work\nper turn",
+      body: "The median of {turns} turns, from a prompt to the agent's last action. One in ten kept the agent busy past {p90}.",
       median: "median {v}",
     },
     projects: {
@@ -123,7 +123,7 @@ export const COPY = {
         "You yelled in {yelled} of {prompts} prompts, including {swore} with a swear word or insult.",
       bodyPlain: "You yelled in {yelled} of {prompts} prompts.",
       harness: "You were hardest on {harness}: {yelled} of its {sessions} chats.",
-      harnessOnly: "That is {yelled} of the {sessions} {harness} chats you typed in.",
+      harnessOnly: "{harness} heard it in {yelled} of the {sessions} chats you typed in.",
       calm: "{harness} got off easiest, {yelled} of {sessions}.",
       calmNever: "You never yelled at {harness}, not once in {sessions} chats.",
       same: "Every harness heard you yell about as often.",
@@ -139,9 +139,9 @@ export const COPY = {
     quadrant: {
       head: "{n|skill|skills} you\ndon’t use",
       headAll: "skills, all\nof them used",
-      body: "Out of {installed} in {harness}. Their descriptions still load into every chat: {tokens} tokens before you type.",
+      body: "Out of {installed} in {harness}. Whenever they are listed, their descriptions take {tokens} tokens before you type.",
       bodyAll:
-        "Their descriptions load into every {harness} chat: {tokens} tokens before you type.",
+        "Whenever they are listed in a {harness} chat, their descriptions take {tokens} tokens before you type.",
       used: "{n} used",
       never: "{n} unused in {days} {days|day|days}",
       mostUsed: "most used",

@@ -250,6 +250,16 @@ describe("wrappedData", () => {
       })),
     })!;
     expect(blind.derived.perHarness["claude-code"]!.usesMeasured).toBe(false);
+    // one fleet host that records skill calls can't vouch for another that doesn't
+    const own = report.coverage.find((row) => row.harness === "claude-code")!;
+    const mixed = wrappedData({
+      ...report,
+      coverage: [
+        ...report.coverage,
+        { ...own, signals: { ...own.signals, userUse: "none" as const } },
+      ],
+    })!;
+    expect(mixed.derived.perHarness["claude-code"]!.usesMeasured).toBe(false);
   });
 
   it("reads the skills and fixes of the harnesses with sessions, the one with most tokens first", () => {
@@ -527,14 +537,14 @@ describe("wrappedData", () => {
 
     it("rates yelling per harness by the prompts and sessions you wrote, in the harnesses that read tone", () => {
       expect(counted.tone).toEqual({
-        // codex's 8 sessions are too few for a row, so neither its rate nor its yells, swears or thanks count
-        prompts: 60,
-        yelled: 2,
+        prompts: 100,
+        yelled: 8,
         shouted: 1,
-        swore: 0,
-        thanked: 0,
-        sessions: 40,
-        sessionsYelled: 1,
+        swore: 3,
+        thanked: 5,
+        sessions: 40 + 8,
+        sessionsYelled: 5,
+        // codex's 8 sessions count in the total but are too few for a row of their own
         perHarness: {
           "claude-code": { prompts: 60, yelled: 2, sessions: 40, sessionsYelled: 1 },
         },

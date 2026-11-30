@@ -691,22 +691,22 @@ const toneOf = (turns: UsageTurnCell[], sessions: UsageSessionCell[]): WrappedTo
     count.sessions += cell.spoke ?? 0;
     count.sessionsYelled += cell.yelled ?? 0;
   }
-  // only harnesses with a row of their own count, so the headline is the rows' total and never a rate no row shows
+  // the headline counts every chat; only harnesses with enough chats get a row to compare
   const total: WrappedToneCount = { prompts: 0, yelled: 0, sessions: 0, sessionsYelled: 0 };
   const perHarness: Record<string, WrappedToneCount> = {};
   let shouted = 0;
   let swore = 0;
   let thanked = 0;
   for (const [harness, count] of [...counts].sort(([a], [b]) => (a < b ? -1 : 1))) {
-    if (count.sessions < TONE_HARNESS_SESSIONS) continue;
-    perHarness[harness] = count;
     for (const key of Object.keys(total) as (keyof WrappedToneCount)[]) total[key] += count[key];
     const kind = kinds.get(harness);
     shouted += kind?.shouted ?? 0;
     swore += kind?.swore ?? 0;
     thanked += kind?.thanked ?? 0;
+    if (count.sessions >= TONE_HARNESS_SESSIONS) perHarness[harness] = count;
   }
-  if (total.prompts < TONE_PROMPTS || !total.yelled) return undefined;
+  if (total.prompts < TONE_PROMPTS || !total.yelled || !Object.keys(perHarness).length)
+    return undefined;
   return { ...total, shouted, swore, thanked, perHarness };
 };
 
@@ -1172,6 +1172,7 @@ export const wrappedData = (
     const dead = doc.breakdown.find((row) => row.rule === "dead-skill") ?? { items: 0, tokens: 0 };
     const trim = doc.breakdown.find((row) => row.rule === "expensive-description");
     const tokensOf = (list: WrappedSkill[]) => list.reduce((a, skill) => a + skill.tokens, 0);
+    const hosts = report.coverage.filter((row) => row.harness === doc.harness);
     derivedHarness[doc.harness] = {
       installed: own.length,
       neverUsed: { count: never.length, tokensPerChat: tokensOf(never) },
@@ -1185,12 +1186,10 @@ export const wrappedData = (
         .sort((a, b) => b.uses - a.uses || a.name.localeCompare(b.name))
         .slice(0, TOP)
         .map(({ name, uses, tokens }) => ({ name, uses, tokens })),
-      usesMeasured: report.coverage.some(
-        (row) =>
-          row.harness === doc.harness &&
-          row.signals.modelUse !== "none" &&
-          row.signals.userUse !== "none",
-      ),
+      // every host that scanned the harness has to record both kinds of call, as the dead-skill rule asks
+      usesMeasured:
+        hosts.length > 0 &&
+        hosts.every((row) => row.signals.modelUse !== "none" && row.signals.userUse !== "none"),
       contextBack: {
         tokensPerChat: doc.applyFixes.tokensPerChat,
         pct200k: doc.applyFixes.pct200k,

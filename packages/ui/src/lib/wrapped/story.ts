@@ -605,6 +605,19 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
                     t: COPY.slides.doctor.share,
                     act: "share",
                   },
+                  // settings fixes save no tokens, so they come without a doctor slide; the prompt stays one press away
+                  ...(HH && fixRows().length
+                    ? [
+                        {
+                          id: "f",
+                          k: "btn",
+                          after: "s",
+                          gap: 14,
+                          t: COPY.slides.doctor.fix,
+                          act: "fix",
+                        },
+                      ]
+                    : []),
                 ]
               : []),
           ],
