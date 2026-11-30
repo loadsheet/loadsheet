@@ -66,6 +66,17 @@ describe("signing in to an MCP server from the page", () => {
     expect(button()!.textContent!.trim()).toBe("Signing in…");
   });
 
+  it("offers both CLI sign-in and a manual token when browser sign-in is blocked", async () => {
+    const { root, props } = await mount("blocked");
+    const tokenCommand = `${COMMAND} --header "Authorization: Bearer $TOKEN"`;
+    props.error = { ...props.error, command: `${COMMAND} --login`, tokenCommand };
+    await nextTick();
+    const commands = [...root.querySelectorAll(".mc-state .cmd code")].map((code) =>
+      code.textContent?.replace(/^\$/u, ""),
+    );
+    expect(commands).toEqual([`${COMMAND} --login`, tokenCommand]);
+  });
+
   it("says why the last sign-in didn't finish, under the explanation", async () => {
     const { root, props } = await mount("ready");
     props.error = { ...props.error, message: "The sign-in was declined." };

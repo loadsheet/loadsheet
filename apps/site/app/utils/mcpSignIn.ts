@@ -87,6 +87,7 @@ export async function beginSignIn(
   command: string,
   discovery: McpAuthDiscovery,
   env: SignInEnv,
+  tokenCommand?: string,
 ): Promise<{ state: "redirect"; url: string } | { state: "blocked" }> {
   let begun: Awaited<ReturnType<typeof beginMcpAuthorization>>;
   try {
@@ -104,6 +105,7 @@ export async function beginSignIn(
     pending: begun.pending,
     url,
     command,
+    ...(tokenCommand ? { tokenCommand } : {}),
     expires: Date.now() + SIGN_IN_MAX_AGE_MS,
   };
   env.storage.setItem(SIGN_IN_KEY, JSON.stringify(stored));
@@ -113,7 +115,7 @@ export async function beginSignIn(
 export type SignInOutcome =
   | { state: "done"; report: McpCheck }
   | { state: "ready"; message: string }
-  | { state: "blocked" };
+  | { state: "blocked"; message?: string };
 
 /**
   Exchanges the callback's code for a token, reads the server with it, and checks the tools here in the tab. A refused,
@@ -123,13 +125,12 @@ export async function finishSignIn(
   stored: StoredSignIn,
   params: URLSearchParams,
   env: Pick<SignInEnv, "fetch">,
-  callbackUrl?: string,
 ): Promise<SignInOutcome> {
   const fetch = env.fetch ? { fetch: env.fetch } : {};
   try {
     if (Date.now() > stored.expires)
       throw new McpAuthError("This sign-in expired; start it again.", "expired");
-    const token = await finishMcpAuthorization(stored.pending, params, { ...fetch, callbackUrl });
+    const token = await finishMcpAuthorization(stored.pending, params, fetch);
     const list = await fetchMcpToolList(stored.url, {
       clientInfo: CLIENT_INFO,
       headers: { authorization: `Bearer ${token.accessToken}` },
@@ -138,6 +139,7 @@ export async function finishSignIn(
     return { state: "done", report: { ...mcpReport(list, { url: stored.url }), signedIn: true } };
   } catch (error) {
     if (error instanceof McpAuthError) {
+      if (error.code === "issuer-mismatch") return { state: "blocked", message: error.message };
       const again = AGAIN[error.code];
       return again ? { state: "ready", message: again } : { state: "blocked" };
     }
@@ -150,7 +152,6 @@ const AGAIN: Partial<Record<McpAuthError["code"], string>> = {
   denied: "The sign-in was declined.",
   expired: "The sign-in took too long. Start it again.",
   "state-mismatch": "That sign-in didn't match this tab. Start it again.",
-  "issuer-mismatch": "That sign-in didn't match this tab. Start it again.",
 };
 
 export type SignInEvent = "oauth-ready" | "oauth-blocked" | "oauth-done" | "oauth-failed";

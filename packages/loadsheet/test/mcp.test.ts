@@ -112,6 +112,29 @@ describe("loadsheet mcp", () => {
     expect(report.clients).toEqual([{ id: "codex", label: "Codex" }]);
   });
 
+  it("fails CI on standard-harness breaks only when targeting that harness", async () => {
+    const file = await writeList("copilot-studio", [
+      {
+        ...search,
+        inputSchema: {
+          type: "object",
+          properties: { count: { type: "integer", exclusiveMinimum: 0 } },
+        },
+      },
+    ]);
+    const args = [file, "--client", "copilot-studio"];
+    const unscoped = await run(...args);
+    expect(unscoped.status).toBe(0);
+    expect(unscoped.stdout).toContain("Copilot Studio's standard harness can break");
+    const standard = await run(...args, "--copilot-studio-standard", "--json");
+    expect(standard.status).toBe(1);
+    expect(JSON.parse(standard.stdout)).toMatchObject({
+      copilotStudioHarness: "standard",
+      diagnostics: [{ code: "MCP0005", severity: "error" }],
+    });
+    expect((await run(file, "--client", "codex", "--copilot-studio-standard")).status).toBe(2);
+  });
+
   it("reports ChatGPT confirmation as info without failing the warning gate", async () => {
     const file = await writeList("chatgpt", [search]);
     const args = [file, "--client", "chatgpt", "--max-warnings", "0"];
@@ -235,14 +258,14 @@ describe("loadsheet mcp --login", () => {
       issuer,
       authorization_endpoint: `${issuer}/authorize`,
       token_endpoint: `${issuer}/token`,
-      ...(mode === "both" || mode === "dcr" || mode === "deny"
+      ...(mode === "both" || mode === "dcr" || mode === "deny" || mode === "noiss"
         ? { registration_endpoint: `${issuer}/register` }
         : {}),
       code_challenge_methods_supported: ["S256"],
       ...(mode === "both" || mode === "cimd"
         ? { client_id_metadata_document_supported: true }
         : {}),
-      authorization_response_iss_parameter_supported: mode !== "dcr",
+      authorization_response_iss_parameter_supported: mode !== "noiss",
     };
   };
 
@@ -276,7 +299,7 @@ describe("loadsheet mcp --login", () => {
             as.authorize.push(url.searchParams);
             const back = new URL(url.searchParams.get("redirect_uri")!);
             back.searchParams.set("state", url.searchParams.get("state")!);
-            if (mode !== "dcr") back.searchParams.set("iss", `${origin}/as/${mode}`);
+            if (mode !== "noiss") back.searchParams.set("iss", `${origin}/as/${mode}`);
             if (mode === "deny") back.searchParams.set("error", "access_denied");
             else {
               const code = `code-${issued.size}`;
@@ -505,7 +528,16 @@ describe("loadsheet mcp --login", () => {
     expect(pages).toHaveLength(2);
     for (const page of pages) expect(page).toMatch(/^200 .*Signed in\. You can close this tab/u);
     expect(as.token).toHaveLength(1);
-    expect(as.authorize[0]?.get("redirect_uri")).toContain("/callback?oauth_issuer=");
+    expect(as.authorize[0]?.get("redirect_uri")).toMatch(/\/callback$/u);
+  });
+
+  it("offers manual authentication without exchanging a code when the issuer is missing", async () => {
+    reset();
+    const result = await login([`${origin}/oauth/noiss/mcp`]);
+    expect(result.status).toBe(3);
+    expect(result.stderr).toContain("matching issuer (iss)");
+    expect(result.stderr).toContain('--header "Authorization: Bearer $TOKEN"');
+    expect(as.token).toEqual([]);
   });
 
   it("answers 400 to a callback with another state and keeps waiting for its own", async () => {

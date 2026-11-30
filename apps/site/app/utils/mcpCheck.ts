@@ -36,7 +36,6 @@ export function useMcpCheck(deps: McpCheckDeps, initialUrl: string) {
   const error = ref<McpCheckError>();
   const signIn = ref<McpSignIn>();
   let discovery: McpAuthDiscovery | undefined;
-  let tokenCommand: string | undefined;
   let run = 0;
   // oauth-ready and oauth-blocked count once per server per page load.
   const counted = new Set<string>();
@@ -65,7 +64,6 @@ export function useMcpCheck(deps: McpCheckDeps, initialUrl: string) {
     url.value = next;
     pending.value = true;
     result.value = error.value = signIn.value = discovery = undefined;
-    tokenCommand = undefined;
     try {
       const r = await deps.scan(next);
       if (id === run) result.value = r;
@@ -83,12 +81,12 @@ export function useMcpCheck(deps: McpCheckDeps, initialUrl: string) {
         };
       };
       const body = res.data ?? {};
-      tokenCommand = body.tokenCommand;
       // With a sign-in on offer, the view's line under the button is for what a sign-in said, not the API's message.
       error.value = {
         code: res.status === 429 ? "rate-limited" : (body.error ?? "unknown"),
         ...(body.message && !body.oauth ? { message: body.message } : {}),
         ...(body.command ? { command: body.command } : {}),
+        ...(body.tokenCommand ? { tokenCommand: body.tokenCommand } : {}),
         ...(body.status ? { status: body.status } : {}),
         ...(body.oauth ? { oauth: true } : {}),
       };
@@ -108,6 +106,7 @@ export function useMcpCheck(deps: McpCheckDeps, initialUrl: string) {
         ? await module.probeSignIn(server, signInEnv).catch(() => BLOCKED)
         : BLOCKED;
     if (id !== run) return;
+    const tokenCommand = error.value?.tokenCommand;
     if (found.state === "no-oauth" && tokenCommand) {
       error.value = { code: "auth-required", status: error.value?.status, command: tokenCommand };
       signIn.value = undefined;
@@ -122,6 +121,7 @@ export function useMcpCheck(deps: McpCheckDeps, initialUrl: string) {
     const id = run;
     const server = url.value;
     const command = error.value?.command;
+    const tokenCommand = error.value?.tokenCommand;
     const found = discovery;
     if (!found || !command) return;
     signIn.value = "signing-in";
@@ -129,7 +129,9 @@ export function useMcpCheck(deps: McpCheckDeps, initialUrl: string) {
     const signInEnv = module && env();
     const begun =
       module && signInEnv
-        ? await module.beginSignIn(server, command, found, signInEnv).catch(() => BLOCKED)
+        ? await module
+            .beginSignIn(server, command, found, signInEnv, tokenCommand)
+            .catch(() => BLOCKED)
         : BLOCKED;
     if (id !== run) return;
     if (begun.state === "redirect") return deps.assign(begun.url);
@@ -141,7 +143,7 @@ export function useMcpCheck(deps: McpCheckDeps, initialUrl: string) {
     Back from the authorization server. Before anything loads, the pending sign-in leaves sessionStorage and the code
     leaves the address bar. A callback whose state isn't this tab's pending sign-in is dropped and changes nothing.
   */
-  function returned(params: URLSearchParams, callbackUrl?: string) {
+  function returned(params: URLSearchParams) {
     const id = ++run;
     let stored: StoredSignIn | undefined;
     try {
@@ -155,18 +157,13 @@ export function useMcpCheck(deps: McpCheckDeps, initialUrl: string) {
     if (!stored) return;
     // The sign-in started from a ready server, counted on the page that sent the browser away.
     counted.add(`oauth-ready ${stored.url}`);
-    void finish(id, stored, params, callbackUrl);
+    void finish(id, stored, params);
   }
 
-  async function finish(
-    id: number,
-    stored: StoredSignIn,
-    params: URLSearchParams,
-    callbackUrl?: string,
-  ) {
+  async function finish(id: number, stored: StoredSignIn, params: URLSearchParams) {
     const module = await load();
     const outcome: SignInOutcome = module
-      ? await module.finishSignIn(stored, params, {}, callbackUrl).catch(() => BLOCKED)
+      ? await module.finishSignIn(stored, params, {}).catch(() => BLOCKED)
       : BLOCKED;
     if (id !== run) return;
     pending.value = false;
@@ -176,7 +173,13 @@ export function useMcpCheck(deps: McpCheckDeps, initialUrl: string) {
       return;
     }
     if (outcome.state === "blocked") {
-      error.value = { code: "auth-required", command: stored.command, oauth: true };
+      error.value = {
+        code: "auth-required",
+        command: stored.command,
+        ...(stored.tokenCommand ? { tokenCommand: stored.tokenCommand } : {}),
+        oauth: true,
+        ...("message" in outcome ? { message: outcome.message } : {}),
+      };
       signIn.value = "blocked";
       if (module) count(module, "oauth-blocked", stored.url);
       return;
@@ -184,6 +187,7 @@ export function useMcpCheck(deps: McpCheckDeps, initialUrl: string) {
     error.value = {
       code: "auth-required",
       command: stored.command,
+      ...(stored.tokenCommand ? { tokenCommand: stored.tokenCommand } : {}),
       oauth: true,
       message: outcome.message,
     };

@@ -23,7 +23,8 @@ export const numericExclusiveMinimum: McpClientRule = {
   scope: "tool",
   effect: "excluded",
   severity: "error",
-  confidence: "high",
+  standardHarnessOnly: true,
+  confidence: "medium",
   source: docs(
     DOCS,
     "A `System.FormatException` error occurs when the `exclusiveMinimum` property is set to an integer (instead of a Boolean) in the MCP tool definition input schema.",
@@ -32,7 +33,7 @@ export const numericExclusiveMinimum: McpClientRule = {
     const pointers = pointersWhere(tool, "exclusiveMinimum", (value) => Number.isInteger(value));
     if (!pointers.length) return;
     return {
-      message: `Copilot Studio fails with \`System.FormatException\` on \`${tool.name}\` because \`exclusiveMinimum\` is an integer: ${listPointers(pointers)}.`,
+      message: `On Copilot Studio's standard harness, the whole tool list can fail with \`System.FormatException\` because \`exclusiveMinimum\` in \`${tool.name}\` is an integer: ${listPointers(pointers)}. This did not reproduce on the Microsoft Copilot harness (tested 2026-11-30).`,
       fix: "Use `minimum` with the next allowed value, or state the bound in the description.",
       pointer: pointers[0],
       affectedPointers: pointers,
@@ -46,7 +47,8 @@ export const reference: McpClientRule = {
   scope: "tool",
   effect: "excluded",
   severity: "error",
-  confidence: "high",
+  standardHarnessOnly: true,
+  confidence: "medium",
   source: docs(
     DOCS,
     "Tools with reference type inputs in the schema are filtered from the list of available tools for MCP server. Reference type inputs and outputs aren't supported.",
@@ -55,7 +57,7 @@ export const reference: McpClientRule = {
     const pointers = pointersWhere(tool, "$ref", (value) => typeof value === "string");
     if (!pointers.length) return;
     return {
-      message: `Copilot Studio leaves \`${tool.name}\` out of the server's tools because its input schema uses \`$ref\`: ${listPointers(pointers)}.`,
+      message: `Copilot Studio's standard harness leaves \`${tool.name}\` out of the server's tools because its input schema uses \`$ref\`: ${listPointers(pointers)}. Documented for the standard harness; untested on the Microsoft Copilot harness.`,
       fix: "Inline the referenced schemas instead of using `$ref`.",
       pointer: pointers[0],
       affectedPointers: pointers,
@@ -69,7 +71,8 @@ export const typeArray: McpClientRule = {
   scope: "tool",
   effect: "truncated",
   severity: "warn",
-  confidence: "high",
+  standardHarnessOnly: true,
+  confidence: "medium",
   source: docs(
     DOCS,
     "The MCP tool definition input schema definition is truncated when a type in a tool definition is an array of multiple types instead of a single type.",
@@ -82,7 +85,7 @@ export const typeArray: McpClientRule = {
     );
     if (!pointers.length) return;
     return {
-      message: `Copilot Studio truncates the input schema of \`${tool.name}\` because a \`type\` lists several types: ${listPointers(pointers)}.`,
+      message: `Copilot Studio's standard harness truncates the input schema of \`${tool.name}\` because a \`type\` lists several types: ${listPointers(pointers)}. Documented for the standard harness; untested on the Microsoft Copilot harness.`,
       fix: 'Use a single type in each `type` field, for example by making the property optional instead of `["string", "null"]`.',
       pointer: pointers[0],
       affectedPointers: pointers,
@@ -96,7 +99,8 @@ export const enumAsString: McpClientRule = {
   scope: "tool",
   effect: "rewritten",
   severity: "info",
-  confidence: "high",
+  standardHarnessOnly: true,
+  confidence: "medium",
   source: docs(
     DOCS,
     "Tools with enum type inputs in the schema are interpreted as string instead of enum.",
@@ -105,7 +109,7 @@ export const enumAsString: McpClientRule = {
     const pointers = pointersWhere(tool, "enum", Array.isArray);
     if (!pointers.length) return;
     return {
-      message: `Copilot Studio reads the \`enum\` inputs of \`${tool.name}\` as strings instead of enums: ${listPointers(pointers)}.`,
+      message: `Copilot Studio's standard harness reads the \`enum\` inputs of \`${tool.name}\` as strings instead of enums: ${listPointers(pointers)}. Documented for the standard harness; untested on the Microsoft Copilot harness.`,
       fix: "If the agent needs the allowed values, list them in the property description, and keep validating them on the server.",
       pointer: pointers[0],
       affectedPointers: pointers,

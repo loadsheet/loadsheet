@@ -177,6 +177,7 @@ describe("a URL", () => {
     const error = await scanError(scanMcp(parseMcpScanInput({ url }), { fetch }));
     expect(error.auth).toEqual({
       command: "npx loadsheet mcp https://mcp.example.dev/mcp --login",
+      tokenCommand: `npx loadsheet mcp ${url} --header "Authorization: Bearer $TOKEN"`,
       status,
       oauth: true,
     });

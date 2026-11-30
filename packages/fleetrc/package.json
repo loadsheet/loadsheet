@@ -19,13 +19,13 @@
     "sync",
     "tailscale"
   ],
-  "homepage": "https://github.com/loadsheet/loadsheet/tree/main/packages/fleetrc#readme",
+  "homepage": "https://github.com/words-with-agents/loadsheet/tree/main/packages/fleetrc#readme",
   "bugs": "https://github.com/onmax/fleetrc/issues",
   "license": "MIT",
   "author": "onmax",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/loadsheet/loadsheet.git",
+    "url": "git+https://github.com/words-with-agents/loadsheet.git",
     "directory": "packages/fleetrc"
   },
   "bin": {

@@ -51,8 +51,7 @@ useSeoMeta({
 onMounted(() => {
   window.addEventListener("pageshow", pageShown);
   const params = new URLSearchParams(location.search);
-  if (params.has("state") && (params.has("code") || params.has("error")))
-    returned(params, location.href);
+  if (params.has("state") && (params.has("code") || params.has("error"))) returned(params);
   else if (url.value) void scan(url.value);
 });
 onUnmounted(() => window.removeEventListener("pageshow", pageShown));
@@ -66,7 +65,6 @@ const CALLBACK_PARAMS = new Set([
   "code",
   "state",
   "iss",
-  "oauth_issuer",
   "error",
   "error_description",
   "error_uri",

@@ -219,7 +219,13 @@ const ask = computed(() =>
             </p>
             <details v-if="r.ci" class="mc-fold">
               <summary>Run in CI</summary>
+              <p v-if="r.copilotStudioStandardBreaks">Default check</p>
               <Cmd :fix="{ type: 'cmd', text: r.ci }" />
+              <p v-if="r.copilotStudioStandardBreaks">
+                To fail CI on breaks in Copilot Studio’s standard harness, add
+                <code>--copilot-studio-standard</code> when using a loadsheet version that supports
+                it. Check with <code>npx loadsheet mcp --help</code>.
+              </p>
             </details>
           </aside>
           <div class="mc-main">
@@ -263,7 +269,8 @@ const ask = computed(() =>
             Checking whether this browser can sign in…
           </p>
           <template v-else-if="oauth === 'blocked'">
-            <p>
+            <p v-if="failed.message">{{ failed.message }}</p>
+            <p v-else>
               {{ host }} doesn't let a web page sign in, so run the check on your machine, which
               opens the sign-in in your browser:
             </p>
@@ -278,6 +285,10 @@ const ask = computed(() =>
                 <CopyIcon :done="copied.key === ask" />Copy prompt for your agent
               </button>
             </div>
+            <template v-if="failed.tokenCommand">
+              <p>Or run the check with a token you already have:</p>
+              <Cmd :fix="{ type: 'cmd', text: failed.tokenCommand }" />
+            </template>
           </template>
           <template v-else>
             <p>

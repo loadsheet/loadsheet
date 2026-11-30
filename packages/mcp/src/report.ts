@@ -16,6 +16,10 @@ export interface McpReport {
   toolCount: number;
   clients: { id: McpClient; label: string }[];
   diagnostics: McpDiagnostic[];
+  /** The targeted harness, when Copilot Studio was explicitly scoped to the standard harness. */
+  copilotStudioHarness?: "standard";
+  /** An unscoped report found a break specific to Copilot Studio's standard harness. */
+  copilotStudioStandardBreaks?: true;
   /** Per client: what happens to the server as a whole (instructions, tool count), then to each tool, in list order. */
   matrix: {
     server: Record<string, McpMatrixCell>;
@@ -26,6 +30,8 @@ export interface McpReport {
 export interface McpReportOptions {
   /** The clients to check. @default every client */
   clients?: McpClient[];
+  /** Check Copilot Studio specifically on its standard harness. */
+  copilotStudioStandard?: boolean;
   /** The endpoint the list was read from, which the diagnostics' messages name. */
   url?: string;
 }
@@ -37,9 +43,16 @@ const RANK: Record<McpCellStatus, number> = { ok: 0, info: 1, warn: 2, error: 3 
 export function mcpReport(list: McpToolList, options: McpReportOptions = {}): McpReport {
   const diagnostics = checkMcpToolList(list, {
     ...(options.clients ? { clients: options.clients } : {}),
+    ...(options.copilotStudioStandard ? { copilotStudioStandard: true } : {}),
     ...(options.url ? { url: options.url } : {}),
   });
   const ids = options.clients ?? CLIENTS;
+  const standard = options.copilotStudioStandard && ids.includes("copilot-studio");
+  const standardBreaks =
+    !standard &&
+    diagnostics.some((diagnostic) =>
+      diagnostic.findings.some((finding) => finding.standardHarnessSeverity === "error"),
+    );
   const row = () =>
     Object.fromEntries(ids.map((id) => [id, { status: "ok", codes: [] }])) as Record<
       string,
@@ -64,6 +77,8 @@ export function mcpReport(list: McpToolList, options: McpReportOptions = {}): Mc
     toolCount: list.tools.length,
     clients: ids.map((id) => ({ id, label: MCP_CLIENT_LABELS[id] })),
     diagnostics,
+    ...(standard ? { copilotStudioHarness: "standard" } : {}),
+    ...(standardBreaks ? { copilotStudioStandardBreaks: true } : {}),
     matrix: { server, tools: [...tools].map(([tool, cells]) => ({ tool, clients: cells })) },
   };
 }

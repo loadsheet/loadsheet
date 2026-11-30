@@ -92,9 +92,7 @@ async function signIn(
     const { url, respond } = await callback.next(pending.state, TIMEOUT_MS);
     try {
       // Bounded by oauth.ts's per-request timeout, and the read after it by fetchMcpToolList's.
-      const token = await finishMcpAuthorization(pending, url.searchParams, {
-        callbackUrl: url.href,
-      });
+      const token = await finishMcpAuthorization(pending, url.searchParams);
       respond("Signed in. You can close this tab and go back to the terminal.");
       return token.accessToken;
     } catch (error) {

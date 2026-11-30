@@ -95,6 +95,17 @@ describe("the MCP check's reading of an answer", () => {
     expect(mcpVerdict(clean)).toMatchObject({ breaks: false, title: "Works in all 3 clients" });
   });
 
+  it("names a standard-harness break without counting it against all of Copilot Studio", () => {
+    const scoped = { ...check, copilotStudioStandardBreaks: true as const };
+    expect(mcpVerdict(scoped).title).toBe(
+      "Breaks in 1 of 3 clients; Copilot Studio's standard harness can break",
+    );
+    expect(mcpVerdict({ ...scoped, matrix: { server: {}, tools: [] } })).toEqual({
+      breaks: true,
+      title: "Copilot Studio's standard harness can break",
+    });
+  });
+
   it("hands every problem but the notes to the agent, with the command that confirms the fix", () => {
     const prompt = mcpFixPrompt(check, URL);
     expect(prompt).toContain(`checked it at ${URL} against 3 MCP clients`);
@@ -226,10 +237,36 @@ describe("the MCP check page on a server", () => {
     expect(html).toContain('data-slot="avatar" tabindex="0" aria-label="Codex"');
     expect(html).toContain("1 fine");
     expect(html).toContain("Run in CI");
+    expect(html).toContain(`title="${check.ci}"`);
+    expect(html).not.toContain("--copilot-studio-standard");
     // Each card carries its code as an id, and the shared-link button.
     expect(html).toContain('id="MCP0005"');
     expect(html).toContain('id="MCP0001"');
     expect(html).toContain('aria-label="Copy a link to MCP0005"');
+  });
+
+  it("explains the standard-harness flag without adding it to the copied CI command", async () => {
+    const result: McpCheck = { ...check, copilotStudioStandardBreaks: true };
+    const html = await render("/mcp", { url: URL, result });
+    expect(html).toContain("Default check");
+    expect(html).toContain(`title="${check.ci}"`);
+    expect(html).toContain("Copilot Studio’s standard harness");
+    expect(html).toContain("<code>--copilot-studio-standard</code>");
+    expect(html).toContain("a loadsheet version that supports it");
+    expect(html).not.toContain(`title="${check.ci} --copilot-studio-standard"`);
+    expect(html.match(/aria-label="Copy command"/g)).toHaveLength(1);
+  });
+
+  it("does not offer a live CI command for a pasted report", async () => {
+    const result: McpCheck = {
+      toolCount: 0,
+      clients: [],
+      diagnostics: [],
+      matrix: { server: {}, tools: [] },
+      copilotStudioStandardBreaks: true,
+    };
+    const html = await render("/mcp", { result });
+    expect(html).not.toContain("Run in CI");
   });
 
   it("links each tool row to its diagnostic", async () => {

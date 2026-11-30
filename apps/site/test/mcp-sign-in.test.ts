@@ -254,26 +254,22 @@ describe("coming back from the authorization server", () => {
     expect(storedAtExchange).toBeNull();
   });
 
-  test("requires the actual issuer-specific callback when the issuer doesn't send iss", async () => {
+  test("blocks sign-in before exchange when the issuer doesn't send iss", async () => {
     const { mem, net, authorize } = await signedInFlow(SITE, {
       [`${ISSUER}/.well-known/oauth-authorization-server`]: Response.json({
         ...serverMetadata,
         authorization_response_iss_parameter_supported: false,
-        client_id_metadata_document_supported: true,
+        client_id_metadata_document_supported: false,
       }),
     });
     expect(authorize.searchParams.get("client_id")).toBe("dcr-client");
     const pending = takeSignIn(mem.storage, state(authorize))!;
     const params = new URLSearchParams({ code: "the-code", state: state(authorize)! });
-    expect(await finishSignIn(pending, params, net, `${SITE}/mcp?${params}`)).toMatchObject({
-      state: "ready",
+    expect(await finishSignIn(pending, params, net)).toMatchObject({
+      state: "blocked",
+      message: expect.stringContaining("matching issuer"),
     });
     expect(net.seen).not.toContain(`${ISSUER}/token`);
-    const returned = new URL(authorize.searchParams.get("redirect_uri")!);
-    for (const [name, value] of params) returned.searchParams.set(name, value);
-    expect(await finishSignIn(pending, returned.searchParams, net, returned.href)).toMatchObject({
-      state: "done",
-    });
   });
 
   test("takes nothing for a callback with another state, and keeps a pending sign-in still valid", async () => {

@@ -246,7 +246,7 @@ async function readServer(url: URL, given: string, options: ScanMcpOptions): Pro
           command: localCommand(given, oauth ? "login" : "token"),
           status: error.status,
           oauth,
-          ...(headerless ? { tokenCommand: localCommand(given, "token") } : {}),
+          ...(oauth ? { tokenCommand: localCommand(given, "token") } : {}),
         },
       );
     }

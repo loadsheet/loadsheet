@@ -410,22 +410,24 @@ test("requires a matching iss for a shared redirect even when not advertised", a
   ).resolves.toMatchObject({ accessToken: TOKEN });
 });
 
-test("registers an issuer-specific redirect and checks the actual callback without iss", async () => {
+test("refuses a dynamically registered callback without issuer proof before exchange", async () => {
   const discovery = await discover({ authorization_response_iss_parameter_supported: undefined });
   const net = world();
   const { url, pending } = await beginMcpAuthorization(discovery, { ...begin, fetch: net.fetch });
   const callbackUrl = new URL(url).searchParams.get("redirect_uri")!;
-  expect(callbackUrl).toBe(`${begin.redirectUri}?oauth_issuer=${await sha256(ISSUER)}`);
+  expect(callbackUrl).toBe(begin.redirectUri);
   expect(JSON.parse(net.seen[0]!.body!).redirect_uris).toEqual([callbackUrl]);
   const params = { code: "c", state: pending.state };
-  for (const wrong of [undefined, begin.redirectUri, callbackUrl.replace(/.$/u, "!")]) {
-    expect(
-      await refusal(finishMcpAuthorization(pending, params, { ...net, callbackUrl: wrong })),
-    ).toMatchObject({ code: "issuer-mismatch" });
+  for (const values of [[], [ISSUER, ISSUER]]) {
+    const returned = new URLSearchParams(params);
+    for (const issuer of values) returned.append("iss", issuer);
+    expect(await refusal(finishMcpAuthorization(pending, returned, net))).toMatchObject({
+      code: "issuer-mismatch",
+    });
   }
   expect(net.seen).toHaveLength(1);
   await expect(
-    finishMcpAuthorization(pending, params, { ...net, callbackUrl }),
+    finishMcpAuthorization(pending, { ...params, iss: ISSUER }, net),
   ).resolves.toMatchObject({
     accessToken: TOKEN,
   });

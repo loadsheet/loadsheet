@@ -18,6 +18,7 @@ export interface StoredSignIn {
   url: string;
   /** The command the page offers when the sign-in can't finish here. */
   command: string;
+  tokenCommand?: string;
   expires: number;
 }
 

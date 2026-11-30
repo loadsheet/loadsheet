@@ -7,6 +7,7 @@ import { SIGN_IN_KEY, type StoredSignIn } from "../app/utils/mcpSignInStore.ts";
 
 const MCP = "https://mcp.example.com/mcp";
 const COMMAND = `npx loadsheet mcp ${MCP} --login`;
+const TOKEN_COMMAND = `npx loadsheet mcp ${MCP} --header "Authorization: Bearer $TOKEN"`;
 const discovery = { resource: MCP } as McpAuthDiscovery;
 const needsSignIn = {
   status: 401,
@@ -26,11 +27,13 @@ function deferred<T>() {
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 test("restores the manual token command when well-known OAuth metadata is absent", async () => {
-  const tokenCommand = `npx loadsheet mcp ${MCP} --header "Authorization: Bearer $TOKEN"`;
   const env = page(
     {
       scan: async () =>
-        Promise.reject({ ...needsSignIn, data: { ...needsSignIn.data, tokenCommand } }),
+        Promise.reject({
+          ...needsSignIn,
+          data: { ...needsSignIn.data, tokenCommand: TOKEN_COMMAND },
+        }),
     },
     { probeSignIn: async () => ({ state: "no-oauth" }) },
   );
@@ -38,7 +41,25 @@ test("restores the manual token command when well-known OAuth metadata is absent
   await check.scan(MCP);
   await settle();
   expect(check.signIn.value).toBeUndefined();
-  expect(check.error.value).toEqual({ code: "auth-required", status: 401, command: tokenCommand });
+  expect(check.error.value).toEqual({ code: "auth-required", status: 401, command: TOKEN_COMMAND });
+});
+
+test("keeps both CLI options when discovery after a headerless 401 is blocked", async () => {
+  const env = page(
+    {
+      scan: async () =>
+        Promise.reject({
+          ...needsSignIn,
+          data: { ...needsSignIn.data, tokenCommand: TOKEN_COMMAND },
+        }),
+    },
+    { probeSignIn: async () => ({ state: "blocked" }) },
+  );
+  const check = useMcpCheck(env.deps, "");
+  await check.scan(MCP);
+  await settle();
+  expect(check.signIn.value).toBe("blocked");
+  expect(check.error.value).toMatchObject({ command: COMMAND, tokenCommand: TOKEN_COMMAND });
 });
 
 /** The page's surroundings: sessionStorage, the address bar, the sign-in chunk and the counter. */

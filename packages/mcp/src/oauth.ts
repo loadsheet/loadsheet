@@ -93,8 +93,6 @@ export interface McpPendingAuthorization {
   redirectUri: string;
   tokenEndpoint: string;
   issuer: string;
-  /** A dynamically registered redirect URI dedicated to this issuer. */
-  issuerSpecificRedirect?: boolean;
   resource: string;
   createdAt: number;
 }
@@ -135,8 +133,6 @@ export interface BeginMcpAuthorizationOptions extends RequestOptions {
 }
 
 export interface FinishMcpAuthorizationOptions extends RequestOptions {
-  /** The actual callback URL observed by the client, required for issuer-specific redirects. */
-  callbackUrl?: string;
   /** How long a pending sign-in stays valid. @default 600_000 */
   maxAgeMs?: number;
 }
@@ -307,21 +303,9 @@ export async function beginMcpAuthorization(
   if (!secureUrl(options.redirectUri, true))
     throw new TypeError("redirectUri must be https, or http on 127.0.0.1 or localhost.");
   const server = discovery.authorizationServer;
-  const issuerSpecificRedirect =
-    server.authorization_response_iss_parameter_supported !== true &&
-    !!server.registration_endpoint;
-  const redirect = new URL(options.redirectUri);
-  if (issuerSpecificRedirect) {
-    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(server.issuer));
-    redirect.searchParams.set("oauth_issuer", base64url(new Uint8Array(digest)));
-  }
-  const redirectUri = issuerSpecificRedirect ? redirect.href : options.redirectUri;
+  const { redirectUri } = options;
   let clientId: string;
-  if (
-    !issuerSpecificRedirect &&
-    options.clientMetadataUrl &&
-    server.client_id_metadata_document_supported === true
-  ) {
+  if (options.clientMetadataUrl && server.client_id_metadata_document_supported === true) {
     clientId = options.clientMetadataUrl;
   } else if (server.registration_endpoint) {
     clientId = await register(server.registration_endpoint, { ...options, redirectUri });
@@ -356,7 +340,6 @@ export async function beginMcpAuthorization(
       redirectUri,
       tokenEndpoint: server.token_endpoint,
       issuer: server.issuer,
-      ...(issuerSpecificRedirect ? { issuerSpecificRedirect } : {}),
       resource: discovery.resource,
       createdAt: Date.now(),
     },
@@ -382,20 +365,10 @@ export async function finishMcpAuthorization(
     throw new McpAuthError("The callback's state doesn't match this sign-in.", "state-mismatch");
   const error = params.get("error");
   if (error) throw oauthFailure(error, params.get("error_description"), secrets);
-  const iss = params.get("iss");
-  const expected = new URL(pending.redirectUri);
-  const actual = options.callbackUrl ? new URL(options.callbackUrl) : undefined;
-  const binding = expected.searchParams.get("oauth_issuer");
-  const actualBindings = actual?.searchParams.getAll("oauth_issuer");
-  const distinct = pending.issuerSpecificRedirect === true && binding !== null;
-  const correctRedirect =
-    actual?.origin === expected.origin &&
-    actual.pathname === expected.pathname &&
-    actualBindings?.length === 1 &&
-    actualBindings[0] === binding;
-  if ((distinct && !correctRedirect) || (iss === null ? !distinct : iss !== pending.issuer))
+  const issuers = params.getAll("iss");
+  if (issuers.length !== 1 || issuers[0] !== pending.issuer)
     throw new McpAuthError(
-      "The callback doesn't come from the authorization server this sign-in started at.",
+      "The callback doesn't identify the expected authorization server with a matching issuer (iss).",
       "issuer-mismatch",
     );
   if (Date.now() - pending.createdAt > (options.maxAgeMs ?? 600_000))
