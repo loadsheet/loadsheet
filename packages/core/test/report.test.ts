@@ -150,6 +150,31 @@ const only = (rule: string): Config => ({
   rules: Object.fromEntries(RULES.filter((id) => id !== rule).map((id) => [id, false])),
 });
 
+it("keeps unread attribution sources in Paseo reports even with a harness filter", () => {
+  const machine = "test-machine";
+  const input = scan(machine, {
+    sessions: [],
+    coverage: [
+      coverage(machine, "opencode", { unread: ["opencode.db"] }),
+      coverage(machine, "paseo", {
+        installed: false,
+        sessions: 0,
+        signals: Object.fromEntries(Object.keys(EXACT).map((signal) => [signal, "none"])) as Record<
+          Signal,
+          Grade
+        >,
+        unread: ["paseo-agents"],
+      }),
+    ],
+  });
+  for (const harnesses of [undefined, ["opencode"]]) {
+    const text = renderUsage(report([input], { harnesses, via: { include: ["paseo"] } }));
+    expect(text).toContain("Usage is incomplete");
+    expect(text).toContain("opencode.db");
+    expect(text).toContain("paseo-agents");
+  }
+});
+
 const findingsOf = (scans: Scan[], rule: string, config: Config = {}) => {
   const built = report(scans, {
     ...only(rule),

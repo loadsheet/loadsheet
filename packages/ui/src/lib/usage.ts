@@ -5,11 +5,22 @@ import { harnessName } from "./report";
 /** Rows a list shows before the rest fold behind "Show more". */
 const TOP = 5;
 
-/** A row of the usage table: one org, a project or harness under a row, the fold, or every harness summed. */
+/**
+  A row of the usage table: one org, a project or harness under a row, the fold, or every harness summed. The fold
+  row stays below its list once the list is shown whole (`open`), to fold it again.
+*/
 export type UsageTableRow =
   | { t: "grp"; key: string; row: UsageRow; label: string; canOpen: boolean; open: boolean }
   | { t: "it"; key: string; row: UsageRow; label: string }
-  | { t: "more"; key: string; list: string; level: 0 | 1; n: number; tokens: number };
+  | {
+      t: "more";
+      key: string;
+      list: string;
+      level: 0 | 1;
+      n: number;
+      tokens: number;
+      open: boolean;
+    };
 
 const orgOfProject = (name: string) => (name === NO_REPOSITORY ? NO_REPOSITORY : orgOf(name));
 
@@ -23,7 +34,7 @@ const projectOf = (project: string) =>
   The usage table from `usageTotals`: one row per org, opening onto its projects, then every harness summed, last,
   opening onto each harness when there are several. `order` sorts each list (orgs, an org's projects, harnesses);
   without it they keep `usageTotals`' order, by tokens. Each list shows its top five and folds the rest behind one
-  row. `open` holds the keys of open rows (`all`, `org:<name>`), `more` the lists shown whole (`orgs`, `all`,
+  row, which stays below the list once it opens. `open` holds the keys of open rows (`all`, `org:<name>`), `more` the lists shown whole (`orgs`, `all`,
   `org:<name>`).
 */
 export function usageRows(
@@ -41,9 +52,12 @@ export function usageRows(
     items: T[],
     each: (item: T) => void,
   ) => {
-    const full = more.has(list) || items.length <= TOP + 1;
-    for (const item of full ? items : items.slice(0, TOP)) each(item);
-    if (full) return;
+    if (items.length <= TOP + 1) {
+      items.forEach(each);
+      return;
+    }
+    const open = more.has(list);
+    for (const item of open ? items : items.slice(0, TOP)) each(item);
     const rest = items.slice(TOP);
     out.push({
       t: "more",
@@ -52,6 +66,7 @@ export function usageRows(
       level,
       n: rest.length,
       tokens: rest.reduce((n, item) => n + item.row.tokens, 0),
+      open,
     });
   };
   const children = (key: string, items: { row: UsageRow; label: string }[]) =>

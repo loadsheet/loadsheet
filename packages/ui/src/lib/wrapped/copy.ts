@@ -3,6 +3,8 @@
 export const COPY = {
   title: "loadsheet Wrapped — your last {days} days",
   mark: "loadsheet Wrapped",
+  by: "by @onmax",
+  byHref: "https://x.com/onmax",
   dayCount: "{n} {unit}",
   day: "day",
   days: "days",

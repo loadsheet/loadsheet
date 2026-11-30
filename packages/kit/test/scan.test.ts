@@ -5,7 +5,14 @@ import * as NodePath from "node:path";
 import { CANARY, findCanary, findCanaryInDir } from "@loadsheet/fixtures";
 import { parseScan, type Cell, type Item, type Scan, type SessionCell } from "@loadsheet/schema";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
-import { defineHarness, mergeScans, sha256, type Fact, type Harness } from "../src/index.ts";
+import {
+  defineHarness,
+  mergeScans,
+  sha256,
+  type Fact,
+  type Harness,
+  type SessionDriver,
+} from "../src/index.ts";
 import { scanMachine, scanWindow } from "../src/node/index.ts";
 
 // A harness made up for these tests: its transcripts are JSONL under ~/.fake/sessions, and every
@@ -826,6 +833,137 @@ describe("usage history", () => {
     expect(parsed).toBe(0);
     expect(await usageScan(home, false)).toEqual(result);
     expect(await findCanaryInDir(cacheDir, forbidden(home, SESSIONS))).toEqual([]);
+  });
+
+  describe("a session driver", () => {
+    // A driver whose records, `~/.drv/agents/<folder>/<id>.json`, name the session they drove.
+    const driver: SessionDriver = {
+      name: "drv-agents",
+      harness: "drv",
+      root: (place) => `${place.home}/.drv/agents`,
+      depth: 1,
+      read(text) {
+        const record = JSON.parse(text) as { harness: string; sid: string; day: string };
+        const at = { day: record.day, via: "drv", project: "acme/app", thread: "main" } as const;
+        return {
+          harness: record.harness,
+          ids: [record.sid],
+          via: "drv",
+          facts: [{ type: "usage-session", ...at }],
+        };
+      },
+    };
+    const drivenFake: Harness<FakeState> = defineHarness({
+      ...usageFake,
+      machine: {
+        ...usageFake.machine!,
+        sessionId: (path) => NodePath.basename(path, ".jsonl"),
+      },
+    });
+    const drivenScan = (home: string, cacheDir: string | false) =>
+      scanMachine({
+        harnesses: [drivenFake as Harness],
+        drivers: [driver],
+        days: DAYS,
+        tool: "loadsheet@0.0.0-test",
+        machine: "test-machine",
+        now: NOW,
+        place: { home, env: {} },
+        cacheDir,
+      });
+    const recordsDir = (home: string) => `${home}/.drv/agents/project-private`;
+    const writeRecord = async (home: string, name: string, record: object) => {
+      await NodeFSP.mkdir(recordsDir(home), { recursive: true });
+      await NodeFSP.writeFile(`${recordsDir(home)}/${name}.json`, JSON.stringify(record));
+    };
+    const vias = (scan: Scan) => ({
+      sessions: scan.sessions.map((cell) => [cell.day, cell.via, cell.sessions, cell.fixedTokens]),
+      cells: [...new Set(scan.cells.map((cell) => cell.via))],
+      usage: scan.usage!.sessions.map((cell) => [cell.day, cell.harness, cell.via, cell.sessions]),
+      tokens: scan.usage!.tokens.map((cell) => [cell.day, cell.via, cell.input]),
+    });
+
+    it("credits the sessions its records name from the cache, and back once they are gone", async () => {
+      const home = await homeWithOld();
+      const cacheDir = NodePath.join(tmp, "cache");
+      const native = await drivenScan(home, cacheDir);
+      expect(vias(native)).toEqual({
+        sessions: [["2026-11-22", "cli", 1, 1200]],
+        cells: ["cli"],
+        usage: [
+          ["2026-09-30", "fake", "cli", 1],
+          ["2026-11-22", "fake", "cli", 1],
+        ],
+        tokens: [
+          ["2026-09-30", "cli", 10],
+          ["2026-11-22", "cli", 10],
+        ],
+      });
+
+      // Both sessions it drove, the old one too, and one of a harness this scan reads nothing of.
+      await writeRecord(home, "rec-1-private", {
+        harness: "fake",
+        sid: SESSIONS[0]!.sid,
+        day: "2026-11-22",
+      });
+      await writeRecord(home, "rec-2-private", {
+        harness: "fake",
+        sid: "sid-0ld5e55-private",
+        day: "2026-09-30",
+      });
+      await writeRecord(home, "rec-3-private", {
+        harness: "other",
+        sid: "sid-other-private",
+        day: "2026-11-23",
+      });
+      await NodeFSP.writeFile(`${recordsDir(home)}/broken.json`, "{");
+      parsed = 0;
+      const driven = await drivenScan(home, cacheDir);
+      expect(parsed).toBe(0);
+      expect(parseScan(driven)).toEqual(driven);
+      expect(vias(driven)).toEqual({
+        sessions: [["2026-11-22", "drv", 1, 1200]],
+        cells: ["drv"],
+        usage: [
+          ["2026-09-30", "fake", "drv", 1],
+          ["2026-11-22", "fake", "drv", 1],
+          ["2026-11-23", "other", "drv", 1],
+        ],
+        tokens: [
+          ["2026-09-30", "drv", 10],
+          ["2026-11-22", "drv", 10],
+        ],
+      });
+      expect(await drivenScan(home, false)).toEqual(driven);
+
+      await NodeFSP.rm(`${home}/.drv`, { recursive: true });
+      parsed = 0;
+      expect(await drivenScan(home, cacheDir)).toEqual(native);
+      expect(parsed).toBe(0);
+      const secrets = [...forbidden(home, SESSIONS), "sid-0ld5e55-private", "sid-other-private"];
+      expect(await findCanaryInDir(cacheDir, secrets)).toEqual([]);
+      expect(findCanary(JSON.stringify(driven), secrets)).toEqual([]);
+    });
+
+    it("is unread on its own row when its folder cannot be listed, and absent when it is not one", async () => {
+      const home = await homeWithOld();
+      await NodeFSP.mkdir(`${home}/.drv/agents`, { recursive: true });
+      await NodeFSP.chmod(`${home}/.drv/agents`, 0o000);
+      try {
+        const result = await drivenScan(home, false);
+        expect(vias(result).usage.map((cell) => cell[2])).toEqual(["cli", "cli"]);
+        expect(result.coverage.find((row) => row.harness === "drv")).toMatchObject({
+          installed: false,
+          unread: ["drv-agents"],
+        });
+      } finally {
+        await NodeFSP.chmod(`${home}/.drv/agents`, 0o755);
+      }
+      await NodeFSP.rm(`${home}/.drv/agents`, { recursive: true });
+      await NodeFSP.writeFile(`${home}/.drv/agents`, "not a folder");
+      const absent = await drivenScan(home, false);
+      expect(absent.coverage.find((row) => row.harness === "drv")).toBeUndefined();
+    });
   });
 
   it("keeps only the last `usageDays` days of usage when they are given", async () => {

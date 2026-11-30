@@ -163,7 +163,7 @@ function onKey(e: KeyboardEvent, go: () => void) {
 }
 
 // Threads.
-/** Threads the table lists before "Show more", and how many more each press shows. */
+/** Threads the table lists before "Show more", and how many more each press shows until "Show less". */
 const THREADS_TOP = 5;
 const THREADS_STEP = 25;
 const threadsShown = ref(THREADS_TOP);
@@ -333,8 +333,13 @@ function pullHelpFocus(e: FocusEvent) {
                 <template v-for="r in rows" :key="r.key">
                   <tr v-if="r.t === 'more'" class="more-row" :class="{ l1: r.level }">
                     <td :colspan="daily.size ? 5 : 4">
-                      <button type="button" class="more-b" @click="more.add(r.list)">
-                        <span class="mi"
+                      <button
+                        type="button"
+                        class="more-b"
+                        :aria-expanded="r.open"
+                        @click="r.open ? more.delete(r.list) : more.add(r.list)"
+                      >
+                        <span class="mi" :class="{ up: r.open }"
                           ><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
                             <path
                               d="M2.5 4.5 6 8l3.5-3.5"
@@ -345,8 +350,11 @@ function pullHelpFocus(e: FocusEvent) {
                               stroke-linejoin="round"
                             /></svg
                         ></span>
-                        Show {{ r.n }} more<span class="mv num"
-                          >{{ usageTokens(r.tokens) }} tokens</span
+                        <template v-if="r.open">Show less</template>
+                        <template v-else
+                          >Show {{ r.n }} more<span class="mv num"
+                            >{{ usageTokens(r.tokens) }} tokens</span
+                          ></template
                         >
                       </button>
                     </td>
@@ -445,10 +453,18 @@ function pullHelpFocus(e: FocusEvent) {
                     />
                   </td>
                 </tr>
-                <tr v-if="threadsRest.n" class="more-row">
+                <tr v-if="threadsRest.n || threadsShown > THREADS_TOP" class="more-row">
                   <td colspan="3">
-                    <button type="button" class="more-b" @click="threadsShown += THREADS_STEP">
-                      <span class="mi"
+                    <button
+                      type="button"
+                      class="more-b"
+                      @click="
+                        threadsRest.n
+                          ? (threadsShown += THREADS_STEP)
+                          : (threadsShown = THREADS_TOP)
+                      "
+                    >
+                      <span class="mi" :class="{ up: !threadsRest.n }"
                         ><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
                           <path
                             d="M2.5 4.5 6 8l3.5-3.5"
@@ -459,9 +475,12 @@ function pullHelpFocus(e: FocusEvent) {
                             stroke-linejoin="round"
                           /></svg
                       ></span>
-                      Show {{ threadsRest.n }} more<span class="mv num"
-                        >{{ usageTokens(threadsRest.tokens) }} tokens in the rest</span
+                      <template v-if="threadsRest.n"
+                        >Show {{ threadsRest.n }} more<span class="mv num"
+                          >{{ usageTokens(threadsRest.tokens) }} tokens in the rest</span
+                        ></template
                       >
+                      <template v-else>Show less</template>
                     </button>
                   </td>
                 </tr>

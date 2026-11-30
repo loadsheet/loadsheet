@@ -381,8 +381,11 @@ describe("the usage table's rows", () => {
       "acme/p4",
       "+3",
     ]);
-    expect(folded.at(-2)).toMatchObject({ t: "more", tokens: 6000 });
-    expect(usageRows(many, open, new Set(["org:acme"]))).toHaveLength(10);
+    expect(folded.at(-2)).toMatchObject({ t: "more", tokens: 6000, open: false });
+    // Shown whole, the list keeps its fold row below it, now to fold it again.
+    const whole = usageRows(many, open, new Set(["org:acme"]));
+    expect(whole).toHaveLength(11);
+    expect(whole.at(-2)).toMatchObject({ t: "more", n: 3, open: true });
   });
 
   it("sort each list by the column picked, and fold orgs past the top five", () => {

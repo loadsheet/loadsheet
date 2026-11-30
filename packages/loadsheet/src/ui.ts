@@ -40,12 +40,24 @@ export const reportJson = (report: Report): string =>
     .replaceAll("\u2029", String.raw`\u2029`);
 
 /** The page with the Report element before its first script, so the app finds it when it runs. */
-export const injectReport = (html: string, report: Report): string => {
-  const element = `<script type="application/json" id="report">${reportJson(report)}</script>`;
+export const injectReport = (html: string, report: Report, route?: string): string => {
+  const initial = route === undefined ? "" : ` data-route="${encodeURIComponent(route)}"`;
+  const element = `<script type="application/json" id="report"${initial}>${reportJson(report)}</script>`;
   const at = html.search(/<script/iu);
   if (at !== -1) return html.slice(0, at) + element + html.slice(at);
   const end = html.search(/<\/body/iu);
   return end === -1 ? html + element : html.slice(0, end) + element + html.slice(end);
+};
+
+/**
+ * The web UI's folder: dist/web, where loadsheet's build copies it, or LOADSHEET_WEB_DIR. Undefined
+ * when it holds no page; one that is a link is not copied, so it is no page to put the Report into.
+ */
+export const webDir = (): string | undefined => {
+  const web = resolve(
+    process.env.LOADSHEET_WEB_DIR || fileURLToPath(new URL("./web/", import.meta.url)),
+  );
+  return lstatSync(join(web, "index.html"), { throwIfNoEntry: false })?.isFile() ? web : undefined;
 };
 
 /** The web UI's built files, relative to `dir`, with `/` separators. */
@@ -364,12 +376,8 @@ export async function run(argv: string[]): Promise<void> {
   if (port !== undefined && (!/^\d+$/u.test(port) || portNumber < 1 || portNumber > 65_535))
     fail(`--port takes a port from 1 to 65535, got ${port}`);
 
-  // The web UI is copied into dist/web when loadsheet is built; LOADSHEET_WEB_DIR names another.
-  const web = resolve(
-    process.env.LOADSHEET_WEB_DIR || fileURLToPath(new URL("./web/", import.meta.url)),
-  );
-  // A page that is a link is not copied, so it is no page to put the Report into.
-  if (!lstatSync(join(web, "index.html"), { throwIfNoEntry: false })?.isFile())
+  const web = webDir();
+  if (web === undefined)
     fail("This build of loadsheet has no web UI, so it cannot run build or --ui.", 1);
 
   const report = buildReport(forward);

@@ -6,6 +6,7 @@ import { grok } from "./grok.ts";
 import { kiro } from "./kiro.ts";
 import { windsurf } from "./windsurf.ts";
 import { opencode } from "./opencode.ts";
+import { paseo } from "./paseo.ts";
 import { pi } from "./pi.ts";
 import { t3Code, t3Titles } from "./t3-code.ts";
 import { t3Pulls } from "./t3-pulls.ts";
@@ -40,6 +41,7 @@ export { packInventory, type PackListing } from "./pack.ts";
 export { readSkillMd, type SkillMd } from "./skill-md.ts";
 export { grokSessions } from "./grok-sessions.ts";
 export { opencodeDb } from "./opencode-db.ts";
+export { paseo } from "./paseo.ts";
 export { T3_CODE, t3Code, t3Titles } from "./t3-code.ts";
 export {
   githubPullsPath,
@@ -67,5 +69,8 @@ export const harnesses = [
 
 /** Session stores no built-in harness owns: T3 Code's database of the agents it drives and their pull requests. */
 export const sessionStores = [t3Code, t3Titles, t3Pulls] as const;
+
+/** Tools that drive other harnesses' sessions and keep a record of each: Paseo. */
+export const sessionDrivers = [paseo] as const;
 
 export const findHarness = (id: string) => harnesses.find((harness) => harness.id === id);

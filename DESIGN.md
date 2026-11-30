@@ -80,6 +80,7 @@ Every table on the report pages is built from the same cells, in `components/` w
 - A rate from fewer than `LOW_SAMPLE` (30) samples shows untinted, its number in `--muted-foreground`. The row's counts, bars and sparkline stay at full strength: a count is exact however small, only a rate from few samples is unreliable.
 - A list shows its top five, then one full-width "Show N more" row.
 - A grid or matrix is a chart, read across its rows, so it shows up to 12 rows before its "Show N more"; lists and tables stay at five.
+- Opened, the "Show N more" row stays below the list and reads "Show less", so the button you pressed keeps focus.
 - A page whose one job is to search a single list, like the Skills page, shows 40 rows before "Show more".
 - Under 760px the tracks, the sparklines and the written difference hide; the numbers and the tint stay.
 - A chart sits above a table only when it shows what the columns can't, such as how two rates of the same rows relate. Colours are `--acc`, `--s-warn` and `--k-dead` for never used; kind and harness colours go only on kinds and harnesses. No colour per org or project, no share strip.
