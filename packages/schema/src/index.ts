@@ -31,11 +31,12 @@ export const STALE_MEMORY_DAYS = 30;
 
 /**
  * Text that marks a memory as dated state: a pull request (`PR #12`, `pull/12`, `#123`), a branch
- * (`feat/...` and the like, or the word), or a date. A POSIX extended regular expression with no
- * intervals or escapes, so the scan's JavaScript and the stale-memory Fix's `awk` read it alike.
+ * named by its prefix (`feat/...` and the like; the bare word is a standing instruction as often),
+ * or a date. A POSIX extended regular expression with no intervals or escapes, so the scan's
+ * JavaScript and the stale-memory Fix's `awk` read it alike.
  */
 export const DATED_STATE =
-  "PR ?#?[0-9]+|pull/[0-9]+|#[0-9][0-9]+|(feat|fix|chore|refactor|docs|test|perf|ci|build|release)/[A-Za-z0-9._-]+|[Bb]ranch|20[0-9][0-9]-[01][0-9]-[0-3][0-9]";
+  "PR ?#?[0-9]+|pull/[0-9]+|#[0-9][0-9]+|(feat|fix|chore|refactor|docs|test|perf|ci|build|release)/[A-Za-z0-9._-]+|20[0-9][0-9]-[01][0-9]-[0-3][0-9]";
 
 /**
  * Lists of runs, flattened as an activity cell's `runs`, joined into the fewest runs, oldest
@@ -248,12 +249,17 @@ const isCustomSettingsPath = (path: string) =>
 /**
  * The Report as it may leave the user's machines in a link through loadsheet.dev: a copy without
  * line descriptions, usage and backfill metadata, custom settings paths and their exact edits, or
- * auto memory lines and their findings, whose names are the user's project folders.
+ * auto memory lines, their findings and the config's ignores of them, whose names are the user's
+ * project folders.
  */
 export const shareableReport = (report: Report): Report => {
   const { usage: _usage, ...rest } = report;
   return {
     ...rest,
+    config: {
+      ...report.config,
+      ignore: report.config.ignore.filter((id) => !id.startsWith("memory:")),
+    },
     coverage: report.coverage.map(({ backfill: _backfill, ...row }) => {
       if (!row.settings || row.settings.settingsPath === DEFAULT_CLAUDE_SETTINGS_PATH) return row;
       const { settingsPath: _settingsPath, ...settings } = row.settings;

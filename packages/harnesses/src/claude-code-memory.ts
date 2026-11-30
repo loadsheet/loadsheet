@@ -5,6 +5,7 @@
 // index is one Item, with counts only: no memory's text or file name leaves this file.
 import type { Files, Place } from "@loadsheet/kit";
 import { sha256 } from "@loadsheet/kit";
+import { normalPath } from "./path.ts";
 import { DATED_STATE, STALE_MEMORY_DAYS, type Item, type MemoryStats } from "@loadsheet/schema";
 
 /** How Claude Code names a project's folder under `projects/`: each character but a letter or digit becomes `-`. */
@@ -45,16 +46,26 @@ export const looksDated = (text: string) => DATED.test(bodyOf(text));
 
 const MEMORY = /^(.*)\/projects\/([^/]+)\/memory\/(.+)$/u;
 
+/** A home folder's own name, as Claude Code spells it in a folder name when no home is known. */
+const SOME_HOME = /^(?:[A-Za-z]-)?-(?:home|[Uu]sers)-[^-]+/u;
+
 /**
  * The name of a project's memory: its folder, with the part that spells the home directory written
  * `~`, so neither a name nor a path holds the home's own path. The folder of the home itself is `~`.
+ * A Windows home (`C:\Users\jo`, folder `C--Users-jo`) matches in any letter case, as Windows
+ * paths do. Without a home, a folder under `/home/<user>`, `/Users/<user>` or `C:\Users\<user>`
+ * loses that part all the same, as does one under another home, such as a config copied from
+ * another machine.
  */
 export const memoryName = (folder: string, place: Place | undefined) => {
-  const home = place && !/^[A-Za-z]:[\\/]/u.test(place.home) ? place.home.replace(/\/+$/u, "") : "";
-  const prefix = home ? claudeProjectFolder(home) : "";
-  if (prefix && (folder === prefix || folder.startsWith(`${prefix}-`)))
-    return `~${folder.slice(prefix.length)}`;
-  return folder;
+  const home = place ? normalPath(place.home.replaceAll("\\", "/")) : "";
+  if (!home || home === "/" || /^[A-Za-z]:\/?$/u.test(home)) return folder.replace(SOME_HOME, "~");
+  const prefix = claudeProjectFolder(home);
+  const windows = /^[A-Za-z]:/u.test(home);
+  const at = windows ? folder.toLowerCase() : folder;
+  const base = windows ? prefix.toLowerCase() : prefix;
+  if (at === base || at.startsWith(`${base}-`)) return `~${folder.slice(prefix.length)}`;
+  return folder.replace(SOME_HOME, "~");
 };
 
 /** A name loadsheet puts in an id: the folder's characters as Claude Code writes them, or `~` before them. */

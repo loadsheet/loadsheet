@@ -209,7 +209,7 @@ const NOUN: Record<string, (n: number, report: Report, brief?: boolean) => strin
   "heavy-instructions": (n, report) =>
     `${plural(n, "instruction file")} over ${num(report.config.rules["heavy-instructions"].maxChars)} chars`,
   "heavy-memory": (n, report) =>
-    `${plural(n, "memory index", "memory indexes")} over ${report.config.rules["heavy-memory"].maxLines} lines`,
+    `${plural(n, "memory index", "memory indexes")} over ${report.config.rules["heavy-memory"].maxLines} lines or ${report.config.rules["heavy-memory"].maxChars.toLocaleString("en-US")} characters`,
   "stale-memory": (n) => `${plural(n, "memory folder")} with stale memories`,
   duplicate: (n) => plural(n, "duplicate copy", "duplicate copies"),
   "harness-mismatch": (n) => `${plural(n, "item")} for a harness you do not use`,
@@ -268,7 +268,11 @@ export const linesOf = (finding: Finding, sheet: Sheet) =>
       : finding.pack !== undefined && line.pack === finding.pack && line.ref.kind === "skill",
   );
 
-/** Whether a finding asks for a change to the harness's context as it is now. */
+/**
+ * Whether a finding asks for a change to the harness's context as it is now. A project's auto
+ * memory is no line of a sheet, so a finding about one concerns the harness it names, with no
+ * tokens to save: a session in another project never loads that memory.
+ */
 export const concerns = (finding: Finding, sheet: Sheet) =>
   !SILENT.has(finding.rule) &&
   (!SETTINGS.has(finding.rule) || finding.fixes.length > 0) &&
@@ -276,7 +280,7 @@ export const concerns = (finding: Finding, sheet: Sheet) =>
   finding.where.some((where) => where.harness === sheet.harness) &&
   (finding.item === undefined && finding.pack === undefined
     ? true
-    : linesOf(finding, sheet).length > 0);
+    : finding.item?.startsWith("memory:") || linesOf(finding, sheet).length > 0);
 
 /** Items and the tokens a session of the harness would save, counting each item once. */
 export const tally = (findings: Finding[], sheet: Sheet) => {

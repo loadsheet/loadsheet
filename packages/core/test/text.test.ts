@@ -171,11 +171,15 @@ describe("renderText on the fleet example", () => {
     );
   });
 
-  it("fits 100 columns, but for a command, which is copied whole", () => {
+  it("fits 100 columns, but for the stale-memory archive command, which is copied whole", () => {
+    const archive = fleet.findings
+      .find((finding) => finding.rule === "stale-memory")!
+      .fixes.find((fix) => fix.action === "remove")!.run!;
     const wide = text
       .split("\n")
-      .filter((row) => row.length > 100 && !row.trimStart().startsWith("$ "));
+      .filter((row) => row.length > 100 && row.trimStart() !== `$ ${archive}`);
     expect(wide).toEqual([]);
+    expect(text.split("\n").some((row) => row.trimStart() === `$ ${archive}`)).toBe(true);
   });
 });
 

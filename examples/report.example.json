@@ -1712,7 +1712,7 @@
           "harnesses": ["claude-code"],
           "action": "remove",
           "path": "~/.claude/projects/~-work-monorepo/memory",
-          "run": "cd ~/.claude/projects/\"$(printf %s \"$HOME\" | tr -c 'A-Za-z0-9' -)\"-work-monorepo/memory && mkdir -p archive && find . -maxdepth 1 -type f -name '*.md' ! -name MEMORY.md -mmin +43200 -exec awk -v re='PR ?#?[0-9]+|pull/[0-9]+|#[0-9][0-9]+|(feat|fix|chore|refactor|docs|test|perf|ci|build|release)/[A-Za-z0-9._-]+|[Bb]ranch|20[0-9][0-9]-[01][0-9]-[0-3][0-9]' 'FNR==1{f=0} FNR==1&&/^---[[:space:]]*$/{f=1;next} f&&/^---[[:space:]]*$/{f=0;next} !f&&$0~re{print FILENAME;nextfile}' {} + | while IFS= read -r f; do mv -n \"$f\" archive/; done"
+          "run": "cd ~/.claude/projects/\"$(printf %s \"$HOME\" | tr -c 'A-Za-z0-9' -)\"-work-monorepo/memory && mkdir -p archive && find . -maxdepth 1 -type f -name '*.md' ! -name MEMORY.md -mmin +43200 -exec awk -v re='PR ?#?[0-9]+|pull/[0-9]+|#[0-9][0-9]+|(feat|fix|chore|refactor|docs|test|perf|ci|build|release)/[A-Za-z0-9._-]+|20[0-9][0-9]-[01][0-9]-[0-3][0-9]' 'FNR==1{f=0} FNR==1&&/^---[[:space:]]*$/{f=1;next} f&&/^---[[:space:]]*$/{f=0;next} !f&&$0~re{print FILENAME;nextfile}' {} + | while IFS= read -r f; do mv -n \"$f\" archive/; done"
         },
         {
           "machine": "laptop",

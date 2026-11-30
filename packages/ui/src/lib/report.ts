@@ -269,11 +269,18 @@ export function fixView(f: Finding, r: Report): FixView | undefined {
       type: "ask",
       text: `Shorten ${x.path} to under ${limit(r, "heavy-instructions")} characters`,
     };
-  if (f.rule === "heavy-memory")
-    return {
-      type: "ask",
-      text: `Shorten ${x.path} to under ${fmt(r.config.rules["heavy-memory"].maxLines)} lines`,
-    };
+  if (f.rule === "heavy-memory") {
+    const e = f.evidence as Record<string, number>;
+    const { maxLines, maxChars } = r.config.rules["heavy-memory"];
+    const over = [
+      (e.lines ?? 0) > (e.maxLines ?? maxLines) && `${fmt(e.maxLines ?? maxLines)} lines`,
+      (e.chars ?? 0) > (e.maxChars ?? maxChars) && `${fmt(e.maxChars ?? maxChars)} characters`,
+    ].filter(Boolean);
+    const limits = over.length
+      ? over.join(" and ")
+      : `${fmt(maxLines)} lines and ${fmt(maxChars)} characters`;
+    return { type: "ask", text: `Shorten ${x.path} to under ${limits}` };
+  }
   if (f.rule === "expensive-description")
     return {
       type: "ask",

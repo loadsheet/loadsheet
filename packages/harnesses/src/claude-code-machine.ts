@@ -271,20 +271,24 @@ const pluginItems = async (files: Files, key: string, root: string): Promise<Ite
 };
 
 /**
- * Whether Claude Code loads each project's auto memory from its folder under `projects/`: not when
- * the user settings or the environment turn auto memory off, nor when `autoMemoryDirectory` moves it
- * somewhere loadsheet does not read.
+ * Whether Claude Code loads each project's auto memory from its folder under `projects/`, as far as
+ * the user settings and the environment tell: `CLAUDE_CODE_DISABLE_AUTO_MEMORY` set to `1` turns it
+ * off and `0` turns it on whatever `autoMemoryEnabled` says, the settings' `env` block before the
+ * shell's, as Claude Code applies it; and not when `autoMemoryDirectory` moves it somewhere loadsheet
+ * does not read. A project's own settings may turn it off too, which loadsheet does not read.
  */
 const autoMemoryHere = (settings: Record<string, unknown>, place: Place | undefined) => {
+  if (settings.autoMemoryDirectory !== undefined) return false;
   const block = isRecord(settings.env) ? settings.env : {};
-  const off = (value: unknown) =>
-    typeof value === "string" && ["1", "true", "yes", "on"].includes(value.trim().toLowerCase());
-  return (
-    settings.autoMemoryEnabled !== false &&
-    settings.autoMemoryDirectory === undefined &&
-    !off(block.CLAUDE_CODE_DISABLE_AUTO_MEMORY) &&
-    !off(place?.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY)
-  );
+  const variable = [
+    block.CLAUDE_CODE_DISABLE_AUTO_MEMORY,
+    place?.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY,
+  ]
+    .filter((value): value is string => typeof value === "string" && value.trim() !== "")
+    .map((value) => value.trim().toLowerCase())[0];
+  if (variable !== undefined && ["1", "true", "yes", "on"].includes(variable)) return false;
+  if (variable !== undefined && ["0", "false", "no", "off"].includes(variable)) return true;
+  return settings.autoMemoryEnabled !== false;
 };
 
 /** Every piece of context Claude Code loads for the user, from the files `claudeSources` names. */

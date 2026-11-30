@@ -483,22 +483,24 @@ export const retentionFixes = (sheet: RuleSheet, machine: string, window: number
   ];
 };
 
-/** A project's auto memory folder, from its index's path: `<config>/projects/<name>/memory/MEMORY.md`. */
-const MEMORY_INDEX = /^(.*)\/projects\/([^/]+)\/memory\/MEMORY\.md$/u;
+/** A path under a project's auto memory folder: `<config>/projects/<name>/<rest>`. */
+const MEMORY_PATH = /^(.*)\/projects\/(~[^/]*)(\/.*)?$/u;
 
 /**
- * A project's memory folder for the shell. A name that starts with `~` stands for the folder Claude
- * Code names after the home directory, which the shell spells again from `$HOME`, so the command
- * holds no home path.
+ * A path in a project's memory for the shell, which an agent on the machine opens as it is. A
+ * folder name that starts with `~` stands for the folder Claude Code names after the home
+ * directory, each character but a letter or digit written `-`; the shell spells it again from
+ * `$HOME`, so the path holds no home path. Any other path is quoted as it is.
  */
-const memoryFolder = (index: string) => {
-  const match = MEMORY_INDEX.exec(index);
-  if (!match) return undefined;
-  const [, config, name] = match as unknown as [string, string, string];
-  const folder = name.startsWith("~")
-    ? `"$(printf %s "$HOME" | tr -c 'A-Za-z0-9' -)"${quote(name.slice(1) || "")}`
-    : quote(name);
-  return `${shellPath(config)}/projects/${folder}/memory`;
+export const memoryShellPath = (path: string) => {
+  const match = MEMORY_PATH.exec(path);
+  if (!match) return shellPath(path);
+  const [, config, name, rest = ""] = match as unknown as [string, string, string, string?];
+  const tail = name.slice(1) + rest;
+  return (
+    `${shellPath(config)}/projects/"$(printf %s "$HOME" | tr -c 'A-Za-z0-9' -)"` +
+    (tail ? quote(tail) : "")
+  );
 };
 
 /** The awk program that prints each file whose text after its frontmatter matches `re`, as the scan reads it. */
@@ -511,8 +513,8 @@ const DATED_AWK =
  * dated state. Claude Code stops reading a file once it leaves the folder's top level.
  */
 export const archiveMemoryRun = (index: string) => {
-  const folder = memoryFolder(index);
-  if (!folder) return undefined;
+  if (!index.endsWith("/MEMORY.md")) return undefined;
+  const folder = memoryShellPath(index.slice(0, -"/MEMORY.md".length));
   const minutes = STALE_MEMORY_DAYS * 24 * 60;
   return (
     `cd ${folder} && mkdir -p archive && ` +

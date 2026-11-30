@@ -66,16 +66,17 @@ export const memoryWeight = defineQuery({
       ],
       coverage: [
         {
-          join: `memory indexes a session loads whole (${LOADED_LINES} lines, 25KB)`,
+          join: `memory indexes on disk a session would load whole (${LOADED_LINES} lines, 25KB)`,
           matched: whole,
           total: indexes.length,
           unit: "indexes",
         },
       ],
       notes: [
-        "Claude Code names a project's memory folder after its git repository's root, so every worktree of a repository shares one row; ~ stands for the home directory.",
+        "Claude Code names a project's memory folder after its git repository's root, so every worktree of a repository shares one row; ~ stands for the home directory's own folder name.",
         "files: every file in the memory folder, MEMORY.md among them, archive/ left out; a folder with no MEMORY.md loads nothing and has no row.",
         "stale: memories that name a pull request, branch or date and are unchanged for 30 days, judged where they were read; no memory's text is kept.",
+        "Rows are indexes on disk, not ones a session was seen to load: the user settings and the environment can turn auto memory off and leave out every row, but a project's own .claude/settings.json can turn it off for that project, which loadsheet does not read.",
         "Memory is as it is now: the window and --split-at do not apply.",
       ],
     };
