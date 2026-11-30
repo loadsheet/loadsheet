@@ -306,7 +306,16 @@ export const copilot = defineHarness({
     }),
   machine: {
     home: copilotHome,
-    installRoots: (place) => [copilotHome(place)],
+    installRoots: (place) => {
+      const home = copilotHome(place);
+      return [
+        "session-state",
+        "installed-plugins",
+        "config.json",
+        "settings.json",
+        "mcp-config.json",
+      ].map((entry) => `${home}/${entry}`);
+    },
     sources: (place) => {
       const home = copilotHome(place);
       const user = trimSlash(place.home);

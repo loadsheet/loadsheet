@@ -7,6 +7,7 @@ import { readTranscript, scanMachine, type ReadPosition } from "@loadsheet/kit/n
 import { parseScan, type Item } from "@loadsheet/schema";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import {
+  copilot,
   copilotChat,
   copilotChatListedChars,
   copilotChatTranscripts,
@@ -264,6 +265,82 @@ describe("VS Code chat sessions", () => {
     });
     afterEach(async () => {
       await NodeFSP.rm(home, { recursive: true, force: true });
+    });
+
+    it("does not mistake Chat's shared Copilot skills for the standalone CLI", async () => {
+      const profile = NodePath.join(home, "profile", "user-data", "User");
+      const skill = NodePath.join(home, ".copilot", "skills", "review");
+      await NodeFSP.mkdir(profile, { recursive: true });
+      await NodeFSP.mkdir(skill, { recursive: true });
+      await NodeFSP.writeFile(
+        NodePath.join(skill, "SKILL.md"),
+        skillMd({ name: "review", description: "Review changes." }, "Review.\n"),
+      );
+      const options = {
+        harnesses: [copilot, copilotChat],
+        place: { home, env: { VSCODE_PORTABLE: NodePath.join(home, "profile") } },
+        cacheDir: false as const,
+        days: 1,
+        tool: "loadsheet@test",
+      };
+      const skillHarnesses = async () =>
+        (await scanMachine(options)).items.find((item) => item.id === "skill:review")?.harnesses;
+      expect(await skillHarnesses()).toEqual(["copilot-chat"]);
+      await NodeFSP.writeFile(NodePath.join(home, ".copilot", "config.json"), "{}");
+      expect(await skillHarnesses()).toEqual(["copilot", "copilot-chat"]);
+    });
+
+    it("replaces a cached inferred request's model and hour when result arrives", async () => {
+      const chats = NodePath.join(
+        home,
+        ".config",
+        "Code",
+        "User",
+        "globalStorage",
+        "emptyWindowChatSessions",
+      );
+      await NodeFSP.mkdir(chats, { recursive: true });
+      const path = NodePath.join(chats, "session.jsonl");
+      const before = request("r1", T0, { modelId: "copilot/gpt-5-mini" });
+      const result = {
+        metadata: {
+          resolvedModel: "gpt-5-mini-2026-08-07",
+          toolCallRounds: [{ timestamp: T0 + 3_600_000 }],
+        },
+      };
+      await NodeFSP.writeFile(
+        path,
+        `${opening({ requests: [before] })}\n${entry({ kind: 1, k: ["requests", 0, "completionTokens"], v: 100 })}\n`,
+      );
+      const options = {
+        harnesses: [copilotChat],
+        place: { home, env: { VSCODE_APPDATA: NodePath.join(home, ".config") } },
+        cacheDir: NodePath.join(home, "cache"),
+        days: 1,
+        tool: "loadsheet@test",
+        now: new Date("2026-11-29T23:00:00.000Z"),
+      };
+      const first = await scanMachine(options);
+      expect(first.usage?.tokens).toMatchObject([
+        { model: "gpt-5-mini", output: 100, requests: 1 },
+      ]);
+      await NodeFSP.appendFile(
+        path,
+        `${entry({ kind: 1, k: ["requests", 0, "result"], v: result })}\n`,
+      );
+      const resumed = await scanMachine(options);
+      await NodeFSP.writeFile(
+        path,
+        `${opening({ requests: [{ ...before, completionTokens: 100, result }] })}\n`,
+      );
+      const snapshot = await scanMachine({ ...options, cacheDir: false });
+      expect(resumed.usage).toEqual(snapshot.usage);
+      expect(resumed.usage?.tokens).toMatchObject([
+        { model: "gpt-5-mini-2026-08-07", output: 100, requests: 1 },
+      ]);
+      expect(resumed.usage?.hours.filter((cell) => cell.requests > 0)).toMatchObject([
+        { hour: 12, requests: 1 },
+      ]);
     });
 
     it("gives the same Facts and State when it resumes after any line", async () => {

@@ -100,18 +100,27 @@ const windowOf = (text: string) =>
     v.description(text),
   );
 
-// A home directory written out in full: /home/<user>, /Users/<user>, /var/home/<user>, /root, or a
-// Windows drive, however its slashes are written (`//home/`, `/./home/`). The schema cannot know a
-// machine's home, so this catches the usual places; the writer replaces the real one with ~.
+// The writer replaces the machine's actual home with ~. At the schema boundary, paths may still
+// name locations outside home, but names, ids and project keys do not accept raw drive paths.
 const SEP = String.raw`(?:/(?:\.{1,2}(?=/))?)+`;
-const HOME = String.raw`(?:${SEP}(?:home|Users|var${SEP}home)${SEP}|${SEP}root(?:/|$)|[A-Za-z]:[\\/])`;
+const POSIX_HOME = String.raw`${SEP}(?:home|Users|var${SEP}home)${SEP}|${SEP}root(?:/|$)`;
+const DRIVE = String.raw`[A-Za-z]:[\\/]`;
+const HOME = `(?:${POSIX_HOME}|${DRIVE})`;
 const NOT_HOME = new RegExp(`^(?!${HOME})`);
+const WIN_SEP = String.raw`(?:[\\/](?:\.{1,2}(?=[\\/]))?)+`;
+const foldCase = (word: string) =>
+  word.replace(/[a-z]/gu, (letter) => `[${letter}${letter.toUpperCase()}]`);
+const WIN_HOME = `[A-Za-z]:${WIN_SEP}(?:${foldCase("users")}|${foldCase("documents and settings")})${WIN_SEP}`;
+const NOT_HOME_PATH = new RegExp(`^(?!(?:${POSIX_HOME}|${WIN_HOME}))`);
 const RULE_SLUG = "[a-z][a-z0-9-]*";
 const relativePath = (text: string) =>
   v.pipe(
     v.string(),
     v.minLength(1),
-    v.regex(NOT_HOME, "must be relative to the home directory (~/...), not an absolute home path"),
+    v.regex(
+      NOT_HOME_PATH,
+      "must be relative to the home directory (~/...), not an absolute home path",
+    ),
     v.description(text),
   );
 const ruleId = (text: string) =>

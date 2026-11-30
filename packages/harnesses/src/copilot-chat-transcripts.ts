@@ -170,7 +170,7 @@ const reader = (state: CopilotChatState) => {
       if (Object.keys(request.totals).length > 0 || output <= request.out) return [];
       request.out = output;
       request.outputProject = project();
-      return callsUpTo(request, 1);
+      return [];
     }
     if (name === "modelTotals") {
       if (!Array.isArray(value)) return [];
@@ -192,12 +192,12 @@ const reader = (state: CopilotChatState) => {
           output: next[2] - output,
         };
         if (grown.input + grown.cacheRead + grown.output > 0)
-          facts.push(tokens(request, model, grown, 0));
+          facts.push(tokens({ ...request, active: 0 }, model, grown, 0));
       }
       if (Object.keys(request.totals).length === 0) return [];
       request.out = 0;
       delete request.outputProject;
-      return [...facts, ...callsUpTo(request, 1)];
+      return facts;
     }
     if (name === "modelState") {
       const settled = isRecord(value) ? value.value : undefined;
@@ -333,24 +333,35 @@ const reader = (state: CopilotChatState) => {
     return values.flatMap((value, offset) => whole(from + offset, value));
   };
 
-  const provisional = () =>
-    Object.values(state.requests).flatMap((request) =>
-      request.out > 0
-        ? [
-            {
-              ...tokens(
-                { ...request, active: 0 },
-                request.model,
-                { input: 0, cacheRead: 0, output: request.out },
-                0,
-              ),
-              project: request.outputProject ?? project(),
-            },
-          ]
-        : [],
-    );
+  const provisionalUsage = (): Fact[] =>
+    Object.values(state.requests).flatMap((request): Fact[] => {
+      const inferred =
+        request.calls === 0 && (request.out > 0 || Object.keys(request.totals).length > 0);
+      if (!inferred && request.out === 0) return [];
+      const facts: Fact[] = [
+        {
+          ...tokens(
+            { ...request, active: inferred ? request.active : 0 },
+            request.model,
+            { input: 0, cacheRead: 0, output: request.out },
+            inferred ? 1 : 0,
+          ),
+          project: request.outputProject ?? project(),
+        },
+      ];
+      if (inferred) {
+        facts.push({
+          type: "usage-hour",
+          day: request.day,
+          hour: request.hour,
+          thread: "main",
+          requests: 1,
+        });
+      }
+      return facts;
+    });
 
-  return { whole, requests, field, parts, provisional };
+  return { whole, requests, field, parts, provisionalUsage };
 };
 
 /**
@@ -363,7 +374,7 @@ export const copilotChatTranscripts: TranscriptFormat<CopilotChatState> = {
   markers: ['"kind":0', '"k":["requests"', '"k":["workingDirectory"]'],
   initial: () => ({ ids: [], requests: {} }),
   skip: (_line, state) => state.valid === false,
-  provisional: (state) => reader(state).provisional(),
+  provisional: (state) => reader(state).provisionalUsage(),
   parse(line, state, place) {
     let entry: unknown;
     try {

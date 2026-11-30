@@ -114,6 +114,8 @@ describe("parsing", () => {
     "/root/.codex/skills/x",
     "/root",
     "C:\\Users\\ada\\x",
+    "D:/./uSeRs\\ada/x",
+    "D:\\Documents and Settings\\ada\\x",
   ])("rejects the absolute home path %s in Item.path and Fix.path", (path) => {
     const scan = clone(example("scan.example.json")) as { items: { path: string }[] };
     scan.items[0]!.path = path;
@@ -129,11 +131,14 @@ describe("parsing", () => {
     ]);
   });
 
-  it("accepts a path outside any home, such as a project under /srv", () => {
-    const scan = clone(example("scan.example.json")) as { items: { path: string }[] };
-    scan.items[0]!.path = "/srv/app/.claude/skills/x";
-    expect(() => parseScan(scan)).not.toThrow();
-  });
+  it.each(["/srv/app/.claude/skills/x", "D:/Portable/user-data/User/mcp.json"])(
+    "accepts an external inventory path: %s",
+    (path) => {
+      const scan = clone(example("scan.example.json")) as { items: { path: string }[] };
+      scan.items[0]!.path = path;
+      expect(() => parseScan(scan)).not.toThrow();
+    },
+  );
 
   it("rejects an absolute home path in a name, an id and a pack", () => {
     const scan = clone(example("scan.example.json")) as Scan;
