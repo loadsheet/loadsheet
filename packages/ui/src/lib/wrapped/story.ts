@@ -1698,6 +1698,8 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
                   ? Math.round(pct * 10) / 10
                   : Math.min(Math.round(pct), pct < 100 ? 99 : 100),
             dec: pct < 0.1 ? 2 : pct < 10 ? 1 : 0,
+            // a near-total rate reads ">99%", like its bar label
+            pre: pct < 100 && Math.round(pct) >= 100 ? ">" : "",
             suf: "%",
             fit: 4.8,
           },

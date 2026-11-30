@@ -74,7 +74,7 @@ export const COPY = {
       body: "Agents started by your agents count too. Your record: {peak} at once, on {weekday} {date} at {time}.",
     },
     rhythm: {
-      head: "{n|hour|hours} a day\nyour agents ran",
+      head: "{n|hour|hours} of the day\nyour agents ran",
       lines: [
         "{hour} is your peak hour",
         // the weekday, not a date: the busiest-day slide already names one date
@@ -213,7 +213,7 @@ export const COPY = {
       back2: "{harness} chat",
       favorite: "Favorite skill",
       favoriteUses: "{uses} {uses|use|uses}",
-      hours: "{n|hour|hours} a day",
+      hours: "{n|hour|hours} of the day",
       hours2: "your agents ran",
       agentTime: "of agent work, added up",
       weekdays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
