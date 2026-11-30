@@ -145,7 +145,8 @@ export interface UsageTokensFact extends FactOfThread {
   readonly at?: number;
   /**
    * When the user's prompt that started the turn was written, in whole seconds since the epoch;
-   * 0 before the first one. Only the main conversation says it. Runs join only within one turn.
+   * 0 before the first one. Only the main conversation of a harness that records its prompts
+   * says it; a main conversation without it has unknown turns. Runs join only within one turn.
    */
   readonly since?: number;
 }
@@ -399,7 +400,13 @@ export const WAKE_KINDS = [
 export type WakeKind = (typeof WAKE_KINDS)[number];
 
 const WAKE_PREFIXES: readonly (readonly [RegExp, WakeKind])[] = [
-  [/^Update on pull request #\d+/u, "pull"],
+  // T3 Code's two pull request watch messages, matched to their own wording so a person's
+  // "Update on pull request #12 please" stays a prompt: an update, and the last one when it ends.
+  [/^Update on pull request #\d+ \(\S+\), which T3 Code is watching for you:/u, "pull"],
+  [
+    /^Pull request #\d+ \(\S+\) (?:was merged into [^\n]*|was closed without merging), so T3 Code stopped watching it\./u,
+    "pull",
+  ],
   [/^\[T3 Code: scheduled task /u, "schedule"],
   [/^\[T3 Code: the agent in /u, "agent"],
   [/^\[T3 Code: this message came through T3 Code's tools/u, "relay"],

@@ -163,7 +163,10 @@ export interface RunRow {
   tokens: number;
   /** Input and cache tokens: the prompts' size, summed over the requests. */
   context: number;
-  /** When the user's prompt that started the turn was written; null for a subagent or before any. */
+  /**
+   * When the user's prompt that started the turn was written, 0 before any; null for a subagent's
+   * run, and for a harness that records no prompts, whose turns are unknown.
+   */
   since: number | null;
 }
 
@@ -459,7 +462,7 @@ export const queryTables = (
           requests: requests!,
           tokens: tokens!,
           context: context!,
-          since: agent === null && since ? since : null,
+          since: agent === null && since! >= 0 ? since! : null,
         });
       }
     }

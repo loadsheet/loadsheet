@@ -192,14 +192,17 @@ SELECT coalesce(r.provider, p.provider) AS provider,
   CASE WHEN p.newer THEN p.s ELSE p.t3 END = 'open' AND julianday('now') - p.seen > 7 AS stale,
   CASE WHEN p.newer OR p.s = p.t3 THEN p.commits END AS commits,
   CASE WHEN p.newer OR p.s = p.t3 THEN p.after END AS after,
-  p.linked, CASE WHEN coalesce(r.provider, p.provider) IN ('claudeAgent', 'codex')
+  p.linked, CASE WHEN coalesce(r.provider, p.provider) NOT IN ('claudeAgent', 'codex') THEN p.thread
+    WHEN json_extract(r.payload_json, '$.providerThreadId') IS NOT NULL
     THEN (SELECT json_extract(pth.payload_json, '$.nativeThreadRef.nativeId')
       FROM orchestration_v2_projection_provider_threads pth
+      WHERE pth.thread_id = p.thread
+        AND pth.provider_thread_id = json_extract(r.payload_json, '$.providerThreadId'))
+    ELSE (SELECT CASE WHEN count(DISTINCT n) = 1 THEN max(n) END FROM (
+      SELECT json_extract(pth.payload_json, '$.nativeThreadRef.nativeId') AS n
+      FROM orchestration_v2_projection_provider_threads pth
       WHERE pth.thread_id = p.thread AND pth.provider = coalesce(r.provider, p.provider)
-        AND json_extract(pth.payload_json, '$.nativeThreadRef.nativeId') IS NOT NULL
-      ORDER BY julianday(json_extract(pth.payload_json, '$.createdAt')) <= julianday(p.linked) DESC,
-        json_extract(pth.payload_json, '$.createdAt') DESC LIMIT 1)
-    ELSE p.thread END AS native
+        AND n IS NOT NULL)) END AS native
 FROM pulls p LEFT JOIN orchestration_v2_projection_runs r ON r.run_id = p.run`;
 
 /**

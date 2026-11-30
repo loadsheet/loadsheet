@@ -65,8 +65,9 @@ const wakeKey = (cell: Omit<WakeCell, "wakes">) =>
 export const SPEND_FIELDS = 6;
 
 /**
- * Spend runs sorted and joined: runs of one turn (same `since`) at most `RUN_GAP_SECONDS` apart
- * become one, their requests, tokens and context summed.
+ * Spend runs sorted and joined: runs of one turn (same `since`) at most `RUN_GAP_SECONDS` apart,
+ * on one UTC day, become one, their requests, tokens and context summed. A run never crosses
+ * midnight, so a range of days keeps or drops it whole, as it does the day's tokens.
  */
 export const joinSpend = (...lists: readonly (readonly number[])[]): number[] => {
   const runs: number[][] = [];
@@ -80,7 +81,8 @@ export const joinSpend = (...lists: readonly (readonly number[])[]): number[] =>
     if (
       joined.length &&
       joined[end + 5] === since &&
-      first! - joined[end + 1]! <= RUN_GAP_SECONDS
+      first! - joined[end + 1]! <= RUN_GAP_SECONDS &&
+      dayOfSeconds(first!) === dayOfSeconds(joined[end]!)
     ) {
       joined[end + 1] = Math.max(joined[end + 1]!, last!);
       joined[end + 2]! += requests!;
@@ -615,7 +617,8 @@ export class Accumulator {
                   fact.requests ?? 1,
                   fact.input + fact.output + fact.cacheRead + fact.cacheWrite + (fact.unsplit ?? 0),
                   fact.input + fact.cacheRead + fact.cacheWrite,
-                  fact.since ?? 0,
+                  // -1: the harness records no prompts, so the run's turn is unknown.
+                  fact.since ?? -1,
                 ],
               );
             }

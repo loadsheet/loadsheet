@@ -69,10 +69,10 @@ export const subagentCost = defineQuery({
       runTokens += row.tokens;
       if (row.agentType !== null) typed += row.requests;
     }
-    const harnesses = new Set(subagents.map((row) => row.harness));
+    // Every harness's subagent tokens, so one whose subagents add no runs shows as unmatched.
     let tokens = 0;
     for (const row of tables.tokens) {
-      if (row.thread === "subagent" && harnesses.has(row.harness))
+      if (row.thread === "subagent")
         tokens += row.input + row.output + row.cacheRead + row.cacheWrite + row.unsplit;
     }
     return {

@@ -70,6 +70,8 @@ export interface CodexState {
   task?: { day: string; subagents: boolean; prompted?: boolean };
   /** A prompt of the session's was one the user wrote. */
   spoke?: boolean;
+  /** When the user's latest prompt was written, in whole seconds since the epoch. */
+  prompt?: number;
   /** A prompt of the session's was one where the user yelled. */
   yelled?: boolean;
   /** The latest `token_count` said a rate limit was reached. */
@@ -719,10 +721,11 @@ const taskEnd = (payload: Record<string, unknown>, state: CodexState): Fact[] =>
  * A task's prompt, when the user wrote it: its tone on the task's turn, and the session's first
  * such prompt and first yell. A delegated task's brief came from the agent that sent it.
  */
-const promptFacts = (text: string, state: CodexState): Fact[] => {
+const promptFacts = (text: string, state: CodexState, time: number): Fact[] => {
   const task = state.task!;
   task.prompted = true;
   if (byAgent(text, viaT3(state.via))) return [];
+  if (!Number.isNaN(time)) state.prompt = Math.floor(time / 1000);
   const tone = promptTone(text);
   const where = {
     via: state.via!,
@@ -1018,6 +1021,7 @@ export const codexTranscripts: TranscriptFormat<CodexState> = {
             ...active,
             ...(state.threadId ? { threadId: state.threadId } : {}),
             ...(state.agent ? { agent: state.agent } : {}),
+            ...(state.thread === "subagent" ? {} : { since: state.prompt ?? 0 }),
             // A subagent with no parent to put it under stays off the timeline, as in Claude Code.
             ...(Number.isNaN(time) || (state.thread === "subagent" && !state.agent)
               ? {}
@@ -1072,7 +1076,8 @@ export const codexTranscripts: TranscriptFormat<CodexState> = {
           readInstructions(instructionsFromFragment(text));
         } else if (payload.role === "user" && !state.copying) {
           const request = awaitsPrompt(state) ? requestOf(text) : undefined;
-          if (request !== undefined) facts.push(...promptFacts(request, state));
+          if (request !== undefined)
+            facts.push(...promptFacts(request, state, Date.parse(value.timestamp as string)));
           const name = USER_SKILL.exec(text)?.[1];
           if (name !== undefined && SKILL_NAME.test(name) && !state.turn.includes(name)) {
             state.turn.push(name);

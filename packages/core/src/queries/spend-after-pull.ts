@@ -24,11 +24,13 @@ const shareIn = (first: number, last: number, from: number, to: number) => {
  * runs between the link and the user's next prompt in that thread or its next link. A run that
  * spans either end counts in proportion to its time inside, so runs, which join requests up to
  * five minutes apart, still split at the link. Pulls linked at the same second share the tokens
- * equally. `spanning` sums the tokens of runs that span a link, part of which counted.
+ * equally. `spanning` sums the tokens of runs that span a link, part of which counted. A thread
+ * whose main runs say no prompt time, as from a harness that records none, could have been
+ * prompted at any time, so its pulls are left out and counted in `unbounded`.
  */
 export const pullSpends = (
   tables: Pick<QueryTables, "runs" | "pulls">,
-): { spends: PullSpend[]; linked: number; spanning: number } => {
+): { spends: PullSpend[]; linked: number; joined: number; unbounded: number; spanning: number } => {
   const runs = new Map<string, RunRow[]>();
   for (const row of tables.runs) {
     const key = threadKey(row.harness, row.id);
@@ -48,9 +50,16 @@ export const pullSpends = (
   }
   const spends: PullSpend[] = [];
   let spanning = 0;
+  let joined = 0;
+  let unbounded = 0;
   for (const [key, pulls] of links) {
     const thread = runs.get(key);
     if (!thread) continue;
+    joined += pulls.length;
+    if (!thread.some((row) => row.thread === "main" && row.since !== null)) {
+      unbounded += pulls.length;
+      continue;
+    }
     const times = [...new Set(pulls.map((pull) => pull.linkedAt!))].sort((a, b) => a - b);
     const prompts = [
       ...new Set(thread.flatMap((row) => (row.since === null ? [] : [row.since]))),
@@ -84,7 +93,7 @@ export const pullSpends = (
       }
     }
   }
-  return { spends, linked, spanning };
+  return { spends, linked, joined, unbounded, spanning };
 };
 
 export const spendAfterPull = defineQuery({
@@ -94,7 +103,7 @@ export const spendAfterPull = defineQuery({
   when: "After changing how agents watch and babysit pull requests, with --split-at the day of the change.",
   related: ["wakes", "cost-per-merged-pull"],
   run: (tables, options) => {
-    const { spends, linked, spanning } = pullSpends(tables);
+    const { spends, linked, joined, unbounded, spanning } = pullSpends(tables);
     const sections = periods(options.splitAt).flatMap(({ name, has }) => {
       const states = new Map<
         string,
@@ -171,13 +180,20 @@ export const spendAfterPull = defineQuery({
         },
         {
           join: "of those, threads with runs",
-          matched: spends.length,
+          matched: joined,
           total: linked,
+          unit: "pulls",
+        },
+        {
+          join: "of those, threads whose harness records the user's prompts",
+          matched: joined - unbounded,
+          total: joined,
           unit: "pulls",
         },
       ],
       notes: [
         "Counted: the thread's runs, main and subagent, between the link and the user's next prompt in the thread or its next pull request's link. A wake is no prompt.",
+        "A thread from a harness that records no prompt times is left out rather than charged for turns the user may have started; the last coverage line counts them.",
         `A run spanning a link counts in proportion to its time after it: ${Math.round(spanning).toLocaleString("en-US")} tokens were in such runs.`,
         "Pull requests come from T3 Code's database; one whose thread T3 keeps no provider thread for, or whose transcript is gone or out of range, joins to no runs.",
       ],

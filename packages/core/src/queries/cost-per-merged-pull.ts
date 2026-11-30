@@ -28,6 +28,8 @@ export const costPerMergedPull = defineQuery({
           pulls: number;
           merged: number;
           joined: number;
+          /** Merged pull requests whose thread has tokens: the denominator for per merged. */
+          mergedJoined: number;
           tokens: number;
         }
       >();
@@ -40,6 +42,7 @@ export const costPerMergedPull = defineQuery({
           pulls: 0,
           merged: 0,
           joined: 0,
+          mergedJoined: 0,
           tokens: 0,
         };
         group.pulls += 1;
@@ -48,6 +51,7 @@ export const costPerMergedPull = defineQuery({
         const tokens = thread === undefined ? undefined : threadTokens.get(thread);
         if (thread !== undefined && tokens !== undefined) {
           group.joined += 1;
+          if (pull.state === "merged") group.mergedJoined += 1;
           joined += 1;
           // A thread's tokens are split evenly among the pull requests it linked.
           group.tokens += tokens / pullsOf.get(thread)!;
@@ -56,7 +60,10 @@ export const costPerMergedPull = defineQuery({
       }
       const rows: QueryRow[] = [...groups.values()]
         .sort(
-          (a, b) => b.tokens - a.tokens || (a.project < b.project ? -1 : +(a.project > b.project)),
+          (a, b) =>
+            b.tokens - a.tokens ||
+            b.pulls - a.pulls ||
+            (a.project < b.project ? -1 : +(a.project > b.project)),
         )
         .map((group) => ({
           project: group.project,
@@ -64,8 +71,10 @@ export const costPerMergedPull = defineQuery({
           pulls: group.pulls,
           merged: group.merged,
           joined: group.joined,
-          tokens: Math.round(group.tokens),
-          perMerged: group.merged ? Math.round(group.tokens / group.merged) : null,
+          // Nothing joined: no estimate rather than 0.
+          tokens: group.joined ? Math.round(group.tokens) : null,
+          perMerged: group.mergedJoined ? Math.round(group.tokens / group.mergedJoined) : null,
+          covered: group.joined === 0 ? "none" : group.joined < group.pulls ? "partial" : "full",
         }));
       return {
         title: titled("Pull requests by project and model", name),
@@ -77,6 +86,7 @@ export const costPerMergedPull = defineQuery({
           { key: "joined", label: "with tokens", format: "count" as const },
           { key: "tokens", label: "thread tokens", format: "tokens" as const },
           { key: "perMerged", label: "per merged", format: "tokens" as const },
+          { key: "covered", label: "covered" },
         ],
         rows,
       };
@@ -93,7 +103,8 @@ export const costPerMergedPull = defineQuery({
       ],
       notes: [
         "Thread tokens: every run of the linking thread in the range, main and subagent, split evenly among the pull requests it linked.",
-        "Per merged: thread tokens of the group's pull requests, open and closed ones included, over its merged ones.",
+        "Per merged: the thread tokens of the group's pull requests that have them, open and closed ones included, over those of them that merged; – when none merged.",
+        "Covered: full when every pull request in the group has thread tokens, partial when some have none, none when none do; partial estimates rest on part of the group.",
         "Model: the linking thread's model when it linked the pull request, as T3 Code recorded it.",
       ],
     };

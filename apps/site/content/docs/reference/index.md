@@ -24,15 +24,15 @@ npx loadsheet mcp <url | file> [options]        # check an MCP server's tools
 
 `loadsheet usage query` with no id lists the named queries, each with why and when to run it. `loadsheet usage query <id>` runs one:
 
-| Query                  | What it answers                                                                                                                                                     |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `spend-share`          | Requests, tokens and list-price dollars by model, and by thread (main conversation or subagent).                                                                    |
-| `skill-weight`         | Each skill's loads times its installed body: how much context its loads took, in tokens.                                                                            |
-| `first-turn-context`   | Mean first-request input tokens by harness, subagent sessions included where recorded; the median, p90 and largest first request of every thread, by entrypoint; and the latest ones. |
-| `subagent-cost`        | Subagents' requests, tokens and mean context by subagent type and model.                                                                                            |
-| `wakes`                | Turns a notification started rather than the user, by kind: a pull request's update, a scheduled task, another agent's message, a background task.                  |
-| `spend-after-pull`     | The tokens a thread spent after it linked a pull request, before the user prompted it again, by the pull request's state.                                           |
-| `cost-per-merged-pull` | The linking threads' tokens per merged pull request, by project and model.                                                                                          |
+| Query                  | What it answers                                                                                                                                                                                                         |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `spend-share`          | Requests, tokens and list-price dollars by model, and by thread (main conversation or subagent).                                                                                                                        |
+| `skill-weight`         | Each skill's loads times its installed body: how much context its loads took, in tokens.                                                                                                                                |
+| `first-turn-context`   | Mean first-request input tokens by harness, subagent sessions included where recorded; the median, p90 and largest first request of every thread, by entrypoint; and the latest ones.                                   |
+| `subagent-cost`        | Subagents' requests, tokens and mean context by subagent type and model.                                                                                                                                                |
+| `wakes`                | Turns a notification started rather than the user, by kind: a pull request's update, a scheduled task, another agent's message, a background task.                                                                      |
+| `spend-after-pull`     | The tokens a thread spent after it linked a pull request, before the user prompted it again, by the pull request's state. Threads from a harness that records no prompt times are left out and counted in its coverage. |
+| `cost-per-merged-pull` | The linking threads' tokens per merged pull request, by project and model, marked partial when some pull requests have no tokens and `–` when none do.                                                                  |
 
 Every answer ends with its coverage: how much of each join found its other side, such as the skill loads that matched an installed skill or the tokens of models with a list price. A row that matched nothing shows `–`, never 0.
 

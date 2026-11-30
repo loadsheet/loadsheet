@@ -1027,7 +1027,13 @@ export const claudeTranscripts: TranscriptFormat<ClaudeState> = {
           wake === undefined &&
           !byAgent(text, viaT3(via));
         const tone = spoke ? promptTone(text) : undefined;
-        if ((spoke || expansion) && thread === "main" && !Number.isNaN(time))
+        // A turn the user started, with or without text, as an image alone: its time bounds the
+        // spend after a pull request. A notification's or another agent's does not.
+        const human =
+          thread === "main" &&
+          wake === undefined &&
+          (text === undefined || !byAgent(text, viaT3(via)));
+        if ((human || expansion) && thread === "main" && !Number.isNaN(time))
           state.since = Math.floor(time / 1000);
         turnFact(turn, {
           turns: 1,

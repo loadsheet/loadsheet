@@ -176,10 +176,10 @@ const threadPart: TallyPart = {
         model: "claude-opus-5-5",
         // [first, last, requests, tokens, context, since]
         runs: [
-          ...[t0, t0 + 60, 2, 1_000, 800, t0 - 10],
-          ...[t0 + 200, t0 + 400, 4, 4_000, 3_000, t0 - 10],
-          ...[t0 + 1_000, t0 + 1_000, 1, 500, 400, t0 + 990],
-        ],
+          [t0, t0 + 60, 2, 1_000, 800, t0 - 10],
+          [t0 + 200, t0 + 400, 4, 4_000, 3_000, t0 - 10],
+          [t0 + 1_000, t0 + 1_000, 1, 500, 400, t0 + 990],
+        ].flat(),
       },
       {
         harness: "claude-code",
@@ -295,6 +295,39 @@ describe("thread queries", () => {
     expect(answer.coverage.map((each) => [each.matched, each.total])).toEqual([
       [1, 2],
       [1, 1],
+      [1, 1],
+    ]);
+  });
+
+  it("spend-after-pull leaves out a thread whose harness records no prompts", () => {
+    // Runs with since -1: the harness never said when the user prompted.
+    const unbounded = queryTables(
+      [
+        {
+          ...threadPart,
+          harness: "codex",
+          tally: {
+            ...threadPart.tally,
+            spend: [
+              {
+                ...threadPart.tally.spend![0]!,
+                harness: "codex",
+                runs: [t0 + 200, t0 + 400, 4, 4_000, 3_000, -1],
+              },
+            ],
+          },
+        },
+      ],
+      { since: "2026-11-09", until: "2026-11-30" },
+      { pulls: [{ ...pull, harness: "codex", state: "merged", id: "t1", linkedAt: t0 + 100 }] },
+    );
+    expect(unbounded.runs[0]!.since).toBeNull();
+    const answer = findQuery("spend-after-pull")!.run(unbounded, {});
+    expect(answer.sections[0]!.rows).toEqual([]);
+    expect(answer.coverage.map((each) => [each.matched, each.total])).toEqual([
+      [1, 1],
+      [1, 1],
+      [0, 1],
     ]);
   });
 
@@ -320,9 +353,28 @@ describe("thread queries", () => {
         joined: 1,
         tokens: 7_500,
         perMerged: 7_500,
+        covered: "partial",
       },
     ]);
     expect(answer.coverage[0]).toMatchObject({ matched: 1, total: 2 });
+  });
+
+  it("cost-per-merged-pull gives no estimate when no pull request has tokens", () => {
+    const unmatched = queryTables(
+      [threadPart],
+      { since: "2026-11-09", until: "2026-11-30" },
+      {
+        pulls: [{ ...pull, state: "merged" }],
+      },
+    );
+    const answer = findQuery("cost-per-merged-pull")!.run(unmatched, {});
+    expect(answer.sections[0]!.rows[0]).toMatchObject({
+      merged: 1,
+      joined: 0,
+      tokens: null,
+      perMerged: null,
+      covered: "none",
+    });
   });
 
   it("first-turn-context lists every thread's first request by entrypoint", () => {
