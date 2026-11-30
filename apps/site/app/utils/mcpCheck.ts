@@ -87,8 +87,8 @@ export function useMcpCheck(deps: McpCheckDeps, initialUrl: string) {
     try {
       const r = await deps.scan(next);
       if (id !== run) return;
+      // Sampling calls a third party's tools from this tab, so it waits for the visitor to sign in.
       result.value = r;
-      sampleable.value = true;
     } catch (e) {
       if (id !== run) return;
       const res = e as {

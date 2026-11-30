@@ -234,7 +234,7 @@ describe("sample calls from the tab", () => {
     expect(outcome).toEqual({ state: "failed", reason: "network" });
   });
 
-  test("puts the answers and the refused list in the report, keeping its CI command", async () => {
+  test("offers no sampling after a check without sign-in, so a shared link calls no tool", async () => {
     const net = fixtureFetch();
     vi.stubGlobal("fetch", net.fetch);
     const scan = vi.fn(async () => ({ ...checkSession(session()), ci: "npx loadsheet mcp x" }));
@@ -250,14 +250,11 @@ describe("sample calls from the tab", () => {
       "",
     );
     await check.scan(FIXTURE);
-    expect(check.canSample.value).toBe(true);
-    await check.sample();
-    expect(scan).toHaveBeenCalledTimes(1);
-    expect(net.called).toEqual(["search_orders"]);
-    expect(net.auths.every((auth) => auth === null)).toBe(true);
     expect(check.result.value?.ci).toBe("npx loadsheet mcp x");
-    expect(check.refused.value).toEqual([{ name: "cancel_order", reason: "not-read-only" }]);
-    expect(check.sampling.value).toBe(false);
+    expect(check.canSample.value).toBe(false);
+    await check.sample();
+    expect(net.called).toEqual([]);
+    expect(check.refused.value).toBeUndefined();
   });
 });
 
