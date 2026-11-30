@@ -1,6 +1,5 @@
 // How fleetrc runs the sync engine: the host that loads its manifest (config.json's spec, the
 // tailnet policy's, or one passed in), names its agents and their folders, and words its notes.
-import { recordHosts } from "./hosts/index.ts";
 import type { Places } from "./io/index.ts";
 import { agentTargets, formerTargets } from "./agents.ts";
 import { AGENT_KINDS } from "./kinds.ts";
@@ -12,6 +11,7 @@ import {
   loadManifest,
   ManifestError,
   readConfig,
+  recordConfiguredFleet,
   remoteManifest,
   sameManifest,
   stagePolicyManifest,
@@ -92,12 +92,15 @@ async function followTailnet(
   return { spec: found.spec };
 }
 
-/** The host a sync of fleetrc's manifest runs with; `loaded` is the manifest once it loaded. */
+/**
+ * The host a sync of fleetrc's manifest runs with; `loaded` is the manifest once it loaded, `spec`
+ * the spec it loaded from.
+ */
 export function manifestHost(
   where: Places,
   options: Pick<SyncOptions, "manifest" | "loaded" | "skipTimerCheck"> = {},
-): SyncHost & { loaded?: LoadedManifest } {
-  const host: SyncHost & { loaded?: LoadedManifest } = {
+): SyncHost & { loaded?: LoadedManifest; spec?: string } {
+  const host: SyncHost & { loaded?: LoadedManifest; spec?: string } = {
     async load({ offline, dryRun, cacheRoot, only, warnings }) {
       // A remote manifest's file is a cache copy (a scratch one in a dry run), so reports name its spec.
       const savedSpec =
@@ -134,6 +137,7 @@ export function manifestHost(
         warnings.push(`the tailnet policy now names the manifest ${spec}, not ${savedSpec}`);
       }
       host.loaded = loaded;
+      host.spec = spec;
       return { plan: loaded, name: remoteManifest(spec) ? spec : loaded.root.file };
     },
     targets: agentTargets,
@@ -158,13 +162,15 @@ export function manifestHost(
 
 /**
  * Syncs fleetrc's manifest, then records the fleet it names, for programs that run on its hosts
- * without reading the manifest.
+ * without reading the manifest. Only the configured manifest's fleet is recorded, not the fleet of a
+ * one-off `--manifest`.
  */
 export async function syncManifest(options: SyncOptions = {}): Promise<Report> {
   const { manifest, loaded, skipTimerCheck, ...engine } = options;
   const where = places();
   const host = manifestHost(where, { manifest, loaded, skipTimerCheck });
   const report = await sync(where, host, engine);
-  if (!engine.dryRun && host.loaded) recordHosts(where, host.loaded.root.fleet);
+  if (!engine.dryRun && host.loaded && host.spec !== undefined)
+    await recordConfiguredFleet(host.spec, host.loaded.root.file, host.loaded.root.fleet);
   return report;
 }

@@ -43,11 +43,11 @@ export interface RunResult {
  * running after `timeoutMs` has none either. Here it is stopped then, with what it started; over
  * ssh see `stoppable`. A command that exited keeps its code, even when something it left running
  * held its output open until then. With `here` "leave out" the command runs on no host that is this
- * machine, here or over ssh.
+ * machine, here or over ssh. Pass a resolver to verify routes with the exact command SSH will run.
  */
 export async function runOnHosts(
   places: Places,
-  targets: readonly FleetTarget[],
+  targets: readonly FleetTarget[] | ((remoteCommand: string) => Promise<readonly FleetTarget[]>),
   argv: readonly [string, ...string[]],
   timeoutMs = 30_000,
   { here = true }: { here?: boolean | "leave out" } = {},
@@ -157,9 +157,10 @@ export async function runOnHosts(
     };
   };
   try {
+    const resolved = typeof targets === "function" ? await targets(remoteCommand) : targets;
     const results = await Promise.all([
       ...(here === true ? [local()] : []),
-      ...targets.map(remote),
+      ...resolved.map(remote),
     ]);
     return results.filter((result) => result !== undefined);
   } finally {

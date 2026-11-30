@@ -19,6 +19,8 @@ export interface Places {
   /** Per-user config: where `config.json` lives. */
   readonly config: string;
   readonly formerProgram?: string;
+  /** Keep an existing hook ownership key instead of using the default namespaced key. */
+  readonly legacyHookMark?: string;
 }
 
 /** The environment variable `name` of the program: `<PROGRAM>_<name>`. */

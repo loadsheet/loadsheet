@@ -26,7 +26,9 @@ export function readPlacesFrom(from: Places) {
 }
 
 /** fleetrc's places on this machine now, which the io functions are given. */
-export const places = (): Places => override ?? standardPlaces(PROGRAM, installedStateDir());
+export const places = (): Places =>
+  override ??
+  Object.freeze({ ...standardPlaces(PROGRAM, installedStateDir()), legacyHookMark: PROGRAM });
 
 /** Where `config.json` lives: XDG config, else %APPDATA% on Windows, else ~/.config. */
 export const configDir = (): string => places().config;

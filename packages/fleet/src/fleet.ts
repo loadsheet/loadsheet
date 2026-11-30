@@ -20,6 +20,7 @@ type FleetInvocation = {
   version: string;
   dryRun?: boolean;
   setup?: InitSetup;
+  remoteCommand?: string;
 };
 
 export interface HostResult {
@@ -335,14 +336,14 @@ export function resolveFleet(
   entries: readonly string[],
   addresses?: (name: string) => Promise<string[]>,
   timeoutMs = 30_000,
-  { action, version, dryRun = false, setup }: FleetInvocation = {
+  { action, version, dryRun = false, setup, remoteCommand }: FleetInvocation = {
     action: "status",
     version: "0.0.0",
   },
   coveredByTags?: Set<string>,
 ) {
   return resolveHosts(places(), entries, {
-    remoteCommand: sshRemoteCommand(action, version, dryRun, setup),
+    remoteCommand: remoteCommand ?? sshRemoteCommand(action, version, dryRun, setup),
     // Only a named host can be one of a remembered peer's destinations.
     cached: entries.some((entry) => !isTag(entry)) ? readCache() : {},
     addresses,

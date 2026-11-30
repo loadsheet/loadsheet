@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { hostname, tmpdir } from "node:os";
@@ -57,9 +58,17 @@ import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 const args = process.argv.slice(2);
 appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + "\\n");
+const probe = args[0] === "-G";
+if (probe) args.shift();
 while (args[0] === "-o") args.splice(0, 2);
 if (args[0] === "--") args.shift();
-const [host, command] = args;
+const [destination, command] = args;
+if (probe && destination === "100.64.0.2") {
+  process.stdout.write("hostname 100.64.0.2\\nuser test\\nport 22\\n");
+  process.exit(0);
+}
+if (probe) process.exit(1);
+const host = destination === "100.64.0.2" ? "box" : destination;
 if (!["box", "extra", "junk", "broken", "slow"].includes(host)) {
   process.stderr.write("ssh: connect to host " + host + " port 22: Connection refused ${SECRET}\\n");
   process.exit(255);
@@ -281,6 +290,105 @@ describe("loadsheet with a fleet", () => {
       expect(parseReport(JSON.parse(result.stdout)).mode).toBe("local");
       expect(sshCalls()).toBe(false);
     });
+  });
+
+  it("keeps bare --fleet on the configured manifest after one-off sync and fleet add", () => {
+    manifest(["box"]);
+    const config = join(root, "config", "fleetrc", "config.json");
+    const original = readFileSync(config, "utf8");
+    const alternate = join(root, "alternate.json");
+    const record = join(root, "state", "fleetrc", "hosts.json");
+    writeFileSync(
+      alternate,
+      JSON.stringify({ agents: ["claude-code"], sources: [], fleet: ["extra"] }),
+    );
+    try {
+      for (const command of [
+        ["sync", "--offline"],
+        ["sync", "--offline", "--manifest", alternate],
+        ["fleet", "add", "gone", "--manifest", alternate],
+      ]) {
+        const run = loadsheet(["fleet", ...command]);
+        expect(run.status, run.stderr).toBe(0);
+        expect(readFileSync(config, "utf8")).toBe(original);
+        expect(JSON.parse(readFileSync(record, "utf8"))).toEqual({ version: 1, hosts: ["box"] });
+      }
+      const report = loadsheet(["--fleet", "--json"]);
+      expect(report.status, report.stderr).toBe(0);
+      expect(machinesOf(report)).toEqual([
+        [hostname(), true],
+        [`${hostname()} (box)`, true],
+      ]);
+    } finally {
+      rmSync(record, { force: true });
+    }
+  });
+
+  it("refreshes the recorded fleet when fleet add edits the configured manifest through its real path", () => {
+    manifest(["box"]);
+    const config = join(root, "config", "fleetrc", "config.json");
+    const record = join(root, "state", "fleetrc", "hosts.json");
+    const directory = join(root, "manifest");
+    const alias = join(root, "manifest-alias");
+    symlinkSync(directory, alias, "junction");
+    writeFileSync(config, JSON.stringify({ manifest: alias }));
+    try {
+      const sync = loadsheet(["fleet", "sync", "--offline"]);
+      expect(sync.status, sync.stderr).toBe(0);
+      expect(JSON.parse(readFileSync(record, "utf8"))).toEqual({ version: 1, hosts: ["box"] });
+
+      const add = loadsheet(["fleet", "fleet", "add", "extra", "--manifest", directory]);
+      expect(add.status, add.stderr).toBe(0);
+      expect(JSON.parse(readFileSync(record, "utf8"))).toEqual({
+        version: 1,
+        hosts: ["box", "extra"],
+      });
+
+      const report = loadsheet(["--fleet", "--json"]);
+      expect(report.status, report.stderr).toBe(0);
+      expect(machinesOf(report)).toContainEqual([`${hostname()} (extra)`, true]);
+    } finally {
+      rmSync(record, { force: true });
+      rmSync(alias);
+      manifest(["box"]);
+    }
+  });
+
+  it("uses the exact dispatched SSH command for route verification and keeps tags in follow-ups", () => {
+    const tailscale = join(root, "bin", "test-tailscale");
+    writeFileSync(
+      tailscale,
+      `#!${process.execPath}\nconsole.log(${JSON.stringify(
+        JSON.stringify({
+          CurrentTailnet: { MagicDNSEnabled: false },
+          Peer: {
+            box: {
+              HostName: "box",
+              TailscaleIPs: ["100.64.0.2"],
+              Online: true,
+              Tags: ["tag:servers"],
+            },
+          },
+        }),
+      )});\n`,
+      { mode: 0o755 },
+    );
+    rmSync(log, { force: true });
+    const run = loadsheet(["--fleet=tag:servers", "--no-cache", ...findings], {
+      FLEETRC_TAILSCALE: tailscale,
+    });
+    expect(run.status, run.stderr).toBe(0);
+    const calls = readFileSync(log, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as string[]);
+    const probe = calls.find((args) => args[0] === "-G");
+    const dispatch = calls.find((args) => args[0] !== "-G");
+    expect(probe?.at(-2)).toBe("100.64.0.2");
+    expect(dispatch?.at(-2)).toBe("100.64.0.2");
+    expect(dispatch?.at(-1)).toBe(probe?.at(-1));
+    for (const args of ["claude", "--ui", "--json"])
+      expect(run.stdout).toContain(`npx loadsheet ${args} --fleet=tag:servers`);
   });
 
   it.each([

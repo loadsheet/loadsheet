@@ -3,7 +3,7 @@ import type { Backfill, Coverage, Day, Finding, Report, Settings, Usage } from "
 import type { Format, Style } from "./summary.ts";
 import { promptCacheDays } from "./prompt-cache.ts";
 import { pullTotals, sumPullRows, type PullRow } from "./pulls.ts";
-import { harnessName } from "./summary.ts";
+import { harnessName, reportCommand } from "./summary.ts";
 import { visible } from "./text.ts";
 import { REPORT_THREADS, threadTotals, type ThreadTotal } from "./usage.ts";
 
@@ -146,6 +146,8 @@ export const usageTotals = (usage: Usage | undefined): UsageTotals => {
 export interface UsageViewOptions {
   /** Colours the output; plain text when absent. */
   style?: Style;
+  /** Shell-ready fleet selector for follow-up commands, if explicitly chosen. */
+  fleetFlag?: string;
 }
 
 const WIDTH = 80;
@@ -408,7 +410,7 @@ const threadsBlock = (report: Report, style: Style, all: number) => {
   return out;
 };
 
-const fixesBlock = (report: Report, style: Style) => {
+const fixesBlock = (report: Report, style: Style, fleetFlag?: string) => {
   const findings = report.findings.filter((finding) => FIX_WORDS[finding.rule]);
   if (!findings.length) return [];
   const out = ["", style("bold", "Fixes")];
@@ -428,7 +430,7 @@ const fixesBlock = (report: Report, style: Style) => {
     }
   }
   if (findings.some((finding) => finding.fixes.length)) {
-    const run = `npx loadsheet --json${report.mode === "fleet" ? " --fleet" : ""}`;
+    const run = reportCommand(report, "--json", fleetFlag);
     const line = `${cell(style, "dim", "Apply fixes", 15)}ask your agent to run ${style("cyan", run)}`;
     const tail = "; it gets the exact edits";
     // The explanation goes when it would push the line past the width.
@@ -568,6 +570,6 @@ export const renderUsage = (report: Report, options: UsageViewOptions = {}): str
   const used = new Set(totals.harnesses.map((row) => row.name));
   const settings = settingsBlock(report, style, used);
   if (settings.length) out.push("", style("bold", "Settings"), ...settings);
-  out.push(...fixesBlock(report, style));
+  out.push(...fixesBlock(report, style, options.fleetFlag));
   return `${out.join("\n")}\n`;
 };
