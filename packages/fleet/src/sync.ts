@@ -12,7 +12,7 @@ import { dirname, join } from "node:path";
 import { setImmediate as yieldToWatchdog } from "node:timers/promises";
 import { agentTargets, formerTargets } from "./agents.ts";
 import { UserError } from "./errors.ts";
-import { checkForks, unresolvedFiles } from "./edits.ts";
+import { activeMergeRecovery, checkForks, unresolvedFiles } from "./edits.ts";
 import { exec, stopAll } from "./exec.ts";
 import { syncEntries } from "./entrysync.ts";
 import { adoptFileCopyEdits, itemId, itemName, itemPath, linkFiles, parseItemId } from "./files.ts";
@@ -565,6 +565,12 @@ export async function sync(options: SyncOptions = {}): Promise<Report> {
     prefetch = prefetchGitSources(loaded.sources.filter(fetchedNow), cacheDir, dryRun);
     for (const source of loaded.sources) {
       await yieldToWatchdog();
+      try {
+        checkStoreRecovery(source.id);
+      } catch (error) {
+        results.push({ ...failedResult(source, errorText(error)), skills: lastLinked(source.id) });
+        continue;
+      }
       const before = state.sources[source.id];
       if (before && isVendoredKind(before.kind) && !isVendoredKind(source.kind)) {
         // Linked in place now: the vendored copies go, and edited ones are kept in the backup.
@@ -623,13 +629,18 @@ export async function sync(options: SyncOptions = {}): Promise<Report> {
       warnings.push(
         `kept ${missing.join(", ")} as last synced, because ${loaded.failed.join(", ")} did not load`,
       );
-    } else if (!dryRun) {
+    } else {
       for (const id of missing)
         try {
-          warnings.push(
-            ...retireStore(id, state, backupRoot, `${id} is no longer in the manifest`),
-          );
+          checkStoreRecovery(id);
+          if (!dryRun)
+            warnings.push(
+              ...retireStore(id, state, backupRoot, `${id} is no longer in the manifest`),
+            );
         } catch (error) {
+          keepFiles.add(id);
+          for (const skill of lastLinked(id))
+            carried.push({ name: skill.name, target: skill.dir, source: id });
           warnings.push(
             `${id} is no longer in the manifest, but its store stays: ${errorText(error)}`,
           );
@@ -1044,6 +1055,25 @@ function adoptCopyEdits(
     }
   }
   return said;
+}
+
+function checkStoreRecovery(id: string) {
+  const store = paths.store(id);
+  for (const kind of [undefined, ...ITEM_KINDS]) {
+    const parent = kind === undefined ? join(store, "live") : join(store, kind, "live");
+    if (!existsSync(parent)) continue;
+    for (const name of readdirSync(parent)) {
+      const live = join(parent, name);
+      if (!lstat(live)?.isDirectory()) continue;
+      const recovery = activeMergeRecovery(live);
+      if (recovery !== undefined) {
+        const item = kind === undefined ? name : itemId(kind, itemPath(name));
+        throw new UserError(
+          `${item} has an interrupted merge at ${recovery}; restore ${id} to the manifest if removed, then run \`${cliName()} merge ${item}\` before syncing this source`,
+        );
+      }
+    }
+  }
 }
 
 /**

@@ -900,6 +900,11 @@ function lstatMergeScratch(scratch: string) {
   }
 }
 
+export function activeMergeRecovery(live: string): string | undefined {
+  const scratch = readMergeRecoveryPointer(mergeRecoveryPointer(realpathSync(live)));
+  return scratch !== undefined && lstatMergeScratch(scratch) !== undefined ? scratch : undefined;
+}
+
 /** Recover before hashing; fallback workspaces beside the target are excluded from skill copies. */
 function recoverMergeUnit(live: string, dryRun: boolean) {
   const pointer = mergeRecoveryPointer(live);
@@ -1327,7 +1332,10 @@ export async function mergeSkill(
     );
   const { records, key, store } = kept(state, source, { name, item });
   if (!existsSync(store.upstream)) {
-    if (resolved) return { merged: [], conflicts: [], resolved, into: store.live };
+    const live = existsSync(store.live) ? realpathSync(store.live) : undefined;
+    const recovering = live !== undefined && activeMergeRecovery(live) !== undefined;
+    if (live !== undefined) recoverMergeUnit(live, dryRun);
+    if (resolved || recovering) return record({ merged: [], conflicts: [] }, store.live);
     throw new UserError(`${name} has no upstream change to merge; \`fleetrc sync\` fetches one`);
   }
   const hashes = hashDir(store.upstream);
@@ -1376,8 +1384,8 @@ export async function forkSkill(
   const store = storePaths(paths.store(source.id), name);
   if (!existsSync(store.live))
     throw new UserError(`${name} has no copy on this machine yet; run \`fleetrc sync\``);
-  const recovery = readMergeRecoveryPointer(mergeRecoveryPointer(realpathSync(store.live)));
-  if (recovery !== undefined && lstatMergeScratch(recovery) !== undefined)
+  const recovery = activeMergeRecovery(store.live);
+  if (recovery !== undefined)
     throw new UserError(
       `${name} has an interrupted merge at ${recovery}; run \`fleetrc merge ${name}\` before forking`,
     );

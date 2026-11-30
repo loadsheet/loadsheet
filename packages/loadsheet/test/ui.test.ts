@@ -22,6 +22,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import pkg from "../package.json" with { type: "json" };
 import { MAX_FILES, readSkillFolder } from "../src/skill-files.ts";
 import { injectReport, MARKER, writeBuild } from "../src/ui.ts";
+import { distinctSshHost } from "./fake-ssh.ts";
 
 // Runs the built CLI, so `pnpm build` comes first. The web UI is a stub with one module script and
 // one asset, named by LOADSHEET_WEB_DIR.
@@ -585,7 +586,8 @@ while (args[0] === "-o") args.splice(0, 2);
 if (args[0] === "--") args.shift();
 const [host, command] = args;
 if (host !== "box") process.exit(255);
-const run = spawnSync("sh", ["-c", command.replaceAll(/fleetrc-run-\\w+/g, "fleetrc-run-elsewhere")], {
+${distinctSshHost}
+const run = spawnSync("sh", ["-c", remoteCommand], {
   stdio: "inherit",
   env: { ...process.env, HOME: ${JSON.stringify(box)}, XDG_CACHE_HOME: ${JSON.stringify(join(box, ".cache"))} },
 });
