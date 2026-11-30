@@ -7,16 +7,21 @@ import { firstSentence } from "../src/lib/context";
 import {
   Fixes,
   Landing,
+  MySkills,
   NotFound,
   Overlays,
   Pack,
   Report,
   ReportShell,
+  SkillPack,
+  Skills,
   Usage,
   Wrapped,
   bundledPacks,
   createLoadsheet,
   exampleReport,
+  type SkillCatalog,
+  type SkillFiles as SkillFilesList,
 } from "../src/index";
 
 // The views as Nuxt will render them on its server: no DOM, state from the installed loadsheet, links by name.
@@ -33,6 +38,7 @@ async function render(url: string, pack?: Record<string, unknown>, report?: Repo
           { path: "", name: "report", component: Report },
           { path: "fixes", name: "fixes", component: Fixes },
           { path: "usage", name: "usage", component: Usage },
+          { path: "skills", name: "my-skills", component: MySkills },
         ],
       },
       { path: "/wrapped", name: "wrapped", component: Wrapped },
@@ -42,6 +48,72 @@ async function render(url: string, pack?: Record<string, unknown>, report?: Repo
   });
   const app = createSSRApp({ render: () => [h(RouterView), h(Overlays)] })
     .use(createLoadsheet({ report, shareBase: () => "https://loadsheet.dev/" }))
+    .use(router);
+  await router.push(url);
+  await router.isReady();
+  return renderToString(app);
+}
+
+// A reviewed pack as loadsheet.dev mounts it: the catalog and the pack's file list come from its own data.
+const catalog: SkillCatalog = {
+  measuredAt: "2026-11-01",
+  unmeasured: [],
+  packs: [
+    {
+      slug: "acme/skills",
+      title: "Acme skills",
+      by: "Acme",
+      repo: "acme/skills",
+      sha: "abc1234",
+      stars: 10,
+      pushed: "2026-10-30",
+      jobs: [],
+      items: [
+        {
+          name: "review",
+          path: "skills/review",
+          tokens: 120,
+          listed: 480,
+          body: 2000,
+          description: "Review a change.",
+        },
+        { name: "ship", path: "skills/ship", tokens: 0, listed: 0, body: 800, description: "" },
+      ],
+      findings: [{ rule: "expensive-description", item: "skill:review", evidence: {} }],
+    },
+  ],
+  copy: {
+    index: { title: "Skill packs", sub: "Reviewed." },
+    packs: { "acme/skills": { what: "Acme's.", pick: "Pick.", skip: "Skip.", post: ["Post."] } },
+    compare: {},
+  },
+};
+async function renderSkillPack(url: string, mainSize = 4000) {
+  const files: SkillFilesList = {
+    files: [
+      { path: "skills/review/SKILL.md", size: mainSize },
+      { path: "skills/review/refs/guide.md", size: 900 },
+      { path: "skills/review/logo.png", size: 2048, binary: true },
+      { path: "skills/ship/SKILL.md", size: 1200 },
+    ],
+  };
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: "/skills", name: "skills", component: Skills, props: { catalog } },
+      {
+        path: "/skills/:slug+",
+        name: "skill-pack",
+        component: SkillPack,
+        props: { catalog, files },
+      },
+      { path: "/skills/compare/:job", name: "skill-compare", component: NotFound },
+      { path: "/pack/:slug+", name: "pack", component: Pack },
+      { path: "/", name: "home", component: Landing },
+    ],
+  });
+  const app = createSSRApp({ render: () => h(RouterView) })
+    .use(createLoadsheet({ shareBase: () => "https://loadsheet.dev/" }))
     .use(router);
   await router.push(url);
   await router.isReady();
@@ -88,6 +160,42 @@ describe("the views on a server", () => {
     const none = { ...exampleReport, usage: { ...exampleReport.usage!, tokens: [] } };
     expect(await render("/wrapped", undefined, none)).toContain("Nothing to wrap yet");
     expect(await render("/report/usage", undefined, none)).not.toContain('href="/wrapped"');
+  });
+
+  it("render the Skills page without asking for files", async () => {
+    // Skills is a page in the header, after Usage, and the one marked on its own route.
+    const nav = (html: string) => html.match(/<nav class="pages"[^]*?<\/nav>/)?.[0] ?? "";
+    expect(nav(await render("/report"))).toMatch(/Usage<\/a>.*href="\/report\/skills"[^>]*>Skills/);
+    const html = await render("/report/skills");
+    expect(nav(html)).toMatch(/aria-current="page" href="\/report\/skills"/);
+    expect(html).toContain('class="sk-t sk-mine"');
+    expect(html).toContain('aria-sort="descending"');
+    expect(html).toContain('class="tcell"');
+    expect(html).toContain(">Last used<");
+    expect(html).not.toContain("Reading the folder");
+
+    // Recorded calls show when the report can't read every kind of call; only "never" needs both.
+    const partial = await render("/report/skills", undefined, { ...exampleReport, coverage: [] });
+    expect(partial).toContain(">Last used<");
+    expect(partial).toContain("Used <b>");
+    expect(partial).not.toContain("Never used");
+
+    // With no use to show, the use columns leave and it sorts by tokens.
+    const unused = {
+      ...exampleReport,
+      coverage: [],
+      sheet: exampleReport.sheet.map((sheet) => ({
+        ...sheet,
+        lines: sheet.lines.map((l) => ({
+          ...l,
+          use: { ...l.use, byModel: 0, byUser: 0, lastUsed: undefined },
+        })),
+      })),
+    };
+    const unread = await render("/report/skills", undefined, unused);
+    expect(unread).not.toContain(">Last used<");
+    expect(unread).not.toContain("Used <b>");
+    expect(unread).toMatch(/aria-sort="descending"[^]*?Tokens every session/);
   });
 
   it("run where there is no document", () => {
@@ -194,6 +302,20 @@ describe("the views on a server", () => {
     [{ error: { code: "rate-limited", message: "" } }, "Try again"],
   ])("render a pack's state %j", async (props, text) => {
     expect(await render("/pack/someone/else", props)).toContain(text);
+  });
+
+  it("render a reviewed pack's files with its skills' listing tokens, before any text loads", async () => {
+    const html = await renderSkillPack("/skills/acme/skills");
+    expect(html).toContain('class="sk-fb"');
+    expect(html).toContain("skills/review/SKILL.md");
+    expect(html).toContain("120 tokens every session");
+    expect(html).toContain("long description");
+    expect(html).toContain("Loading from GitHub…");
+    const big = await renderSkillPack("/skills/acme/skills", 300_000);
+    expect(big).toContain("Too large to show here.");
+    expect(big).toContain(
+      'href="https://github.com/acme/skills/blob/abc1234/skills/review/SKILL.md"',
+    );
   });
 
   it("link to the pack page by name, one slug segment per folder", async () => {

@@ -8,6 +8,7 @@ import { dirname, extname, isAbsolute, join, relative, resolve, sep } from "node
 import { fileURLToPath } from "node:url";
 import { parseReport, type Report } from "@loadsheet/schema";
 import pkg from "../package.json" with { type: "json" };
+import { localSkills, readSkillFolder, readSkillMains, type LocalSkills } from "./skill-files.ts";
 
 /** The file `build` leaves in its folder: the files it wrote, so a later build replaces only those. */
 export const MARKER = ".loadsheet-build";
@@ -261,8 +262,25 @@ const TYPES: Record<string, string> = {
   ".txt": "text/plain; charset=utf-8",
 };
 
-/** Serves the page and the UI's files from memory on 127.0.0.1 until the process is stopped. */
-const serve = (web: string, html: string, port: number, hash = "") => {
+/**
+ * Where the served page asks for the files of each skill's folder. Only the page on 127.0.0.1 has
+ * it: a `build` folder may be hosted, so it carries none.
+ */
+export const SKILL_FILES = "skill-files.json";
+
+/**
+ * Serves the page and the UI's files from memory on 127.0.0.1 until the process is stopped, and the
+ * files of the skills `local` holds at SKILL_FILES, read from disk on each request so an edited
+ * skill shows.
+ */
+const serve = (
+  web: string,
+  html: string,
+  report: Report,
+  local: LocalSkills,
+  port: number,
+  hash = "",
+) => {
   // Only these paths are served, so no request reaches a file outside the UI's folder.
   const files = new Map<string, Buffer>(
     distFiles(web).map((file) => [
@@ -291,10 +309,27 @@ const serve = (web: string, html: string, port: number, hash = "") => {
     if (request.method !== "GET" && request.method !== "HEAD")
       return send(405, "Method not allowed\n");
     let path: string;
+    let url: URL;
     try {
-      path = decodeURIComponent(new URL(request.url ?? "/", "http://x").pathname).slice(1);
+      url = new URL(request.url ?? "/", "http://x");
+      path = decodeURIComponent(url.pathname).slice(1);
     } catch {
       return send(400, "Bad request\n");
+    }
+    if (path === SKILL_FILES) {
+      // The browser already keeps another site from reading the answer; a browser that says the
+      // request comes from another site does not get one at all.
+      const site = request.headers["sec-fetch-site"];
+      if (site !== undefined && site !== "same-origin" && site !== "none")
+        return send(403, "Forbidden\n");
+      // Without `path`, every skill's SKILL.md; with it, the whole folder of the skill the Report
+      // lists at that path, and nothing for a path it does not list or this machine has no skill at.
+      const at = url.searchParams.get("path");
+      if (at === null)
+        return send(200, JSON.stringify(readSkillMains(report, local)), TYPES[".json"]);
+      const folder = readSkillFolder(report, local, at);
+      if (!folder) return send(404, "Not found\n");
+      return send(200, JSON.stringify(folder), TYPES[".json"]);
     }
     const body = files.get(path === "" ? "index.html" : path);
     if (body === undefined) return send(404, "Not found\n");
@@ -345,12 +380,15 @@ export async function run(argv: string[]): Promise<void> {
   if (web === undefined)
     fail("This build of loadsheet has no web UI, so it cannot run build or --ui.", 1);
 
-  const html = injectReport(readFileSync(join(web, "index.html"), "utf8"), buildReport(forward));
+  const report = buildReport(forward);
+  const html = injectReport(readFileSync(join(web, "index.html"), "utf8"), report);
   if (build) {
     const dir = out ?? "loadsheet-report";
     await writeBuild(resolve(dir), web, html);
     process.stdout.write(`Wrote the report to ${join(dir, "index.html")}\n`);
   } else {
-    serve(web, html, portNumber, wrapped ? "#/wrapped" : "");
+    // The skills of this machine's own scan, not the Report's lines: a fleet's are other machines'.
+    const local = report.mode === "pack" ? new Map() : await localSkills();
+    serve(web, html, report, local, portNumber, wrapped ? "#/wrapped" : "");
   }
 }
