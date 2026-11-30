@@ -8,7 +8,11 @@ import { describe, expect, it } from "vite-plus/test";
 
 const fleetDir = fileURLToPath(new URL("../", import.meta.url));
 
-const CORE = [{ dist: ["io.mjs", "io.d.mts"], src: "src/io" }];
+const CORE = [
+  { dist: ["io.mjs", "io.d.mts"], src: "src/io" },
+  { dist: ["definitions.mjs", "definitions.d.mts"], src: "src/definitions" },
+  { dist: ["hosts.mjs", "hosts.d.mts"], src: "src/hosts" },
+];
 
 /** Names that belong to fleetrc, the program, and its old name. */
 const PROGRAM_NAMES = /fleetrc|skillfleet/i;
@@ -29,8 +33,11 @@ function reachable(entry: string): string[] {
   const visit = (file: string) => {
     if (seen.has(file)) return;
     seen.add(file);
-    for (const specifier of relativeImports(readFileSync(file, "utf8")))
-      visit(resolve(dirname(file), specifier));
+    for (const specifier of relativeImports(readFileSync(file, "utf8"))) {
+      const target = resolve(dirname(file), specifier);
+      // A declaration file names a shared chunk by its .mjs; the types are in its .d.mts.
+      visit(file.endsWith(".d.mts") ? target.replace(/\.mjs$/, ".d.mts") : target);
+    }
   };
   visit(join(fleetDir, "dist", entry));
   return [...seen];
@@ -59,13 +66,14 @@ describe("core boundary", () => {
         expect(named).toEqual([]);
       });
 
-    it(`${src} imports nothing from outside ${src}`, () => {
+    it(`${src} imports nothing from outside the core`, () => {
       const root = join(fleetDir, src);
+      const core = CORE.map((entry) => join(fleetDir, entry.src));
       const outside = sourceFiles(root).flatMap((file) =>
         relativeImports(readFileSync(file, "utf8"))
           .filter((specifier) => {
             const target = resolve(dirname(file), specifier);
-            return target !== root && !target.startsWith(root + sep);
+            return !core.some((folder) => target === folder || target.startsWith(folder + sep));
           })
           .map((specifier) => `${relative(fleetDir, file)} imports ${specifier}`),
       );

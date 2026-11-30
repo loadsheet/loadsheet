@@ -51,7 +51,7 @@ import {
 } from "./manifest.ts";
 import { paths, places } from "./paths.ts";
 import type { Report } from "./report.ts";
-import { CLAUDE_PLUGIN_NAME } from "./hookdefs.ts";
+import { claudePluginName } from "./definitions/index.ts";
 import { cloneAt, confirmCloneSkills, type SourceResult } from "./sources.ts";
 import { sync } from "./sync.ts";
 
@@ -102,7 +102,9 @@ export interface InitPlan {
 function entries(dir: string): string[] {
   try {
     // ~/.claude/skills/fleetrc is fleetrc's own plugin folder (entrysync.ts), not a skill.
-    return readdirSync(dir).filter((name) => !name.startsWith(".") && name !== CLAUDE_PLUGIN_NAME);
+    return readdirSync(dir).filter(
+      (name) => !name.startsWith(".") && name !== claudePluginName(places()),
+    );
   } catch {
     return [];
   }

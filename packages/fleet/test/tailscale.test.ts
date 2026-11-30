@@ -10,7 +10,8 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { tailscaleFallbacks, tailscaleStatus } from "../src/tailscale.ts";
+import { tailscaleFallbacks, tailscaleStatus } from "../src/hosts/index.ts";
+import { places } from "../src/paths.ts";
 import { machine, type Machine, names, remote, sha256, skills } from "./fixture.ts";
 
 /**
@@ -83,16 +84,18 @@ describe("finding the tailscale CLI", () => {
         vi.stubEnv("FLEETRC_TAILSCALE", undefined);
         vi.stubEnv("FLEETRC_TEST_APP", "yes");
         vi.stubEnv("TAILSCALE_BE_CLI", "0");
-        expect(await tailscaleStatus([], 5_000, [missing, broken, cli])).toEqual({ status });
-        expect(await tailscaleStatus([], 5_000, [app])).toEqual({ status });
-        expect(await tailscaleStatus([], 5_000, [stopped, cli])).toEqual({
+        expect(await tailscaleStatus(places(), [], 5_000, [missing, broken, cli])).toEqual({
+          status,
+        });
+        expect(await tailscaleStatus(places(), [], 5_000, [app])).toEqual({ status });
+        expect(await tailscaleStatus(places(), [], 5_000, [stopped, cli])).toEqual({
           error: "`tailscale status` failed: not connected",
         });
-        expect(await tailscaleStatus([], 5_000, [missing, broken])).toEqual({
+        expect(await tailscaleStatus(places(), [], 5_000, [missing, broken])).toEqual({
           error: "tailscale is not installed, or not on PATH",
         });
         vi.stubEnv("FLEETRC_TAILSCALE", "tailscale");
-        expect(await tailscaleStatus([], 5_000, [cli])).toEqual({
+        expect(await tailscaleStatus(places(), [], 5_000, [cli])).toEqual({
           error: "tailscale is not installed, or not on PATH",
         });
       } finally {

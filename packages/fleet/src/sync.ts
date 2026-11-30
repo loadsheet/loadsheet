@@ -48,6 +48,7 @@ import {
   tildify,
 } from "./io/index.ts";
 import { activeMergeRecovery, checkForks, unresolvedFiles } from "./edits.ts";
+import { recordHosts } from "./hosts/index.ts";
 import { syncEntries } from "./entrysync.ts";
 import { adoptFileCopyEdits, itemId, itemName, itemPath, linkFiles, parseItemId } from "./files.ts";
 import { ITEM_KINDS } from "./kinds.ts";
@@ -68,7 +69,7 @@ import {
 } from "./manifest.ts";
 import { paths, places } from "./paths.ts";
 import type { HookRun, Report } from "./report.ts";
-import { CLAUDE_PLUGIN_NAME } from "./hookdefs.ts";
+import { claudePluginName } from "./definitions/index.ts";
 import {
   failedResult,
   prefetchGitSources,
@@ -671,7 +672,7 @@ export async function sync(options: SyncOptions = {}): Promise<Report> {
       for (const skill of result.skills) {
         if (preview?.omit(skill.dir)) continue;
         // ~/.claude/skills/fleetrc is the plugin that carries Claude Code's hooks (entrysync.ts).
-        if (nameKey(skill.name) === nameKey(CLAUDE_PLUGIN_NAME)) {
+        if (nameKey(skill.name) === nameKey(claudePluginName(places()))) {
           warnings.push(
             `${result.id}: the skill ${skill.name} is not linked: fleetrc keeps that name for the plugin that carries Claude Code's hooks`,
           );
@@ -960,6 +961,8 @@ export async function sync(options: SyncOptions = {}): Promise<Report> {
     report.finishedAt = new Date().toISOString();
     if (!dryRun) {
       writeJson(paths.lastRun(), report);
+      // The fleet as this sync read it, for programs that run on its hosts without reading the manifest.
+      recordHosts(places(), loaded.root.fleet);
       if (loaded.root.report) {
         const run = await exec(loaded.root.report.run, [], {
           shell: true,

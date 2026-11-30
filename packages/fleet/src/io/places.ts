@@ -89,6 +89,8 @@ export function placePaths(source: Places | (() => Places)) {
     lastRun: () => join(state(), "last-run.json"),
     initPending: () => join(state(), "init-pending"),
     fleet: () => join(state(), "fleet.json"),
+    /** The hosts of the last fleet a sync or a fleet edit saw (hosts/record.ts). */
+    hosts: () => join(state(), "hosts.json"),
     /** Claude Code sessions, one record each. */
     sessions: () => join(state(), "sessions"),
     lock: () => join(state(), "sync.lock"),

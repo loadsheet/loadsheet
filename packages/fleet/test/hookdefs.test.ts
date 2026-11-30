@@ -1,14 +1,18 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   claudePluginFiles,
-  HOOK_MARK,
   codexHooksWith,
   grokHookFiles,
   grokHookName,
+  hookMark,
   HookFileError,
   type HookEvents,
   parseHookFile,
-} from "../src/hookdefs.ts";
+} from "../src/definitions/index.ts";
+import type { Places } from "../src/io/index.ts";
+import { places } from "../src/paths.ts";
+
+const HOOK_MARK = hookMark(places());
 
 const hooksFile = (hooks: unknown, extra: Record<string, unknown> = {}) =>
   JSON.stringify({ ...extra, hooks });
@@ -279,7 +283,7 @@ describe("parseHookFile", () => {
 
 describe("claudePluginFiles", () => {
   it("writes the plugin manifest and one hooks.json with every definition, in name order", () => {
-    const files = claudePluginFiles({
+    const files = claudePluginFiles(places(), {
       log: LOG,
       format: FORMAT,
       late: { SessionStart: [{ hooks: [command("late")] }] },
@@ -303,22 +307,50 @@ describe("claudePluginFiles", () => {
   });
 
   it("writes nothing when there are no Claude Code hooks, so the folder goes", () => {
-    expect(claudePluginFiles({})).toEqual({});
+    expect(claudePluginFiles(places(), {})).toEqual({});
   });
 });
 
 describe("grokHookFiles", () => {
   it("writes one owned file per definition", () => {
-    expect(grokHookFiles({ log: LOG, format: FORMAT })).toEqual({
+    expect(grokHookFiles(places(), { log: LOG, format: FORMAT })).toEqual({
       "fleetrc-format.json": `${JSON.stringify({ hooks: FORMAT }, null, 2)}\n`,
       "fleetrc-log.json": `${JSON.stringify({ hooks: LOG }, null, 2)}\n`,
     });
-    expect(grokHookName("fleetrc-log.json")).toBe("log");
-    expect(grokHookName("session-start.json")).toBeUndefined();
+    expect(grokHookName(places(), "fleetrc-log.json")).toBe("log");
+    expect(grokHookName(places(), "session-start.json")).toBeUndefined();
   });
 
   it("refuses a name that can't be a file name", () => {
-    expect(() => grokHookFiles({ "a/b": LOG })).toThrow('Hook definition "a/b" contains a slash');
+    expect(() => grokHookFiles(places(), { "a/b": LOG })).toThrow(
+      'Hook definition "a/b" contains a slash',
+    );
+  });
+});
+
+describe("another program's hooks", () => {
+  const other: Places = {
+    program: "deskhooks",
+    state: "/nowhere/state",
+    config: "/nowhere/config",
+  };
+
+  it("carry its name in the plugin, Grok's files and Codex's mark, never fleetrc's", () => {
+    const plugin = claudePluginFiles(other, { log: LOG });
+    expect(JSON.parse(plugin[".claude-plugin/plugin.json"]!)).toMatchObject({
+      name: "deskhooks",
+      author: { name: "deskhooks" },
+    });
+    expect(Object.keys(grokHookFiles(other, { log: LOG }))).toEqual(["deskhooks-log.json"]);
+    expect(grokHookName(other, "deskhooks-log.json")).toBe("log");
+    expect(grokHookName(other, "fleetrc-log.json")).toBeUndefined();
+    expect(grokHookName(other, "deskhooks-.json")).toBeUndefined();
+    const codex = codexHooksWith(other, undefined, { log: LOG });
+    expect((codex.file.hooks as HookEvents).SessionStart![0]).toEqual({
+      deskhooks: "log",
+      ...LOG.SessionStart![0],
+    });
+    expect(JSON.stringify([plugin, codex.file])).not.toContain("fleetrc");
   });
 });
 
@@ -332,7 +364,7 @@ describe("codexHooksWith", () => {
   );
 
   it("appends to a missing file and marks the groups", () => {
-    const result = codexHooksWith(undefined, { log: LOG });
+    const result = codexHooksWith(places(), undefined, { log: LOG });
     expect(result.file).toEqual({
       hooks: { SessionStart: [{ [HOOK_MARK]: "log", ...LOG.SessionStart![0] }] },
     });
@@ -349,7 +381,7 @@ describe("codexHooksWith", () => {
         PreToolUse: [user("guard", "Bash")],
       },
     };
-    const first = codexHooksWith(current, { log: LOG, format: FORMAT });
+    const first = codexHooksWith(places(), current, { log: LOG, format: FORMAT });
     const after = first.file.hooks as Record<string, unknown[]>;
     expect(first.file.description).toBe("mine");
     expect(after.SessionStart!.slice(0, 2)).toEqual(current.hooks.SessionStart);
@@ -359,7 +391,7 @@ describe("codexHooksWith", () => {
 
     // A user adds a group after ours; then ours changes, and then goes.
     after.SessionStart!.push(user("later"));
-    const changed = codexHooksWith(first.file, {
+    const changed = codexHooksWith(places(), first.file, {
       log: { SessionStart: [{ hooks: [command("log-v2")] }] },
       format: FORMAT,
     });
@@ -372,14 +404,14 @@ describe("codexHooksWith", () => {
     ]);
     expect(changed.review).toEqual([{ name: "log", event: "SessionStart", index: 2 }]);
 
-    const removed = codexHooksWith(changed.file, { format: FORMAT });
+    const removed = codexHooksWith(places(), changed.file, { format: FORMAT });
     const removedHooks = removed.file.hooks as Record<string, unknown[]>;
     expect(removedHooks.SessionStart![2]).toEqual({ [HOOK_MARK]: "", hooks: [] });
     expect(removedHooks.SessionStart![3]).toEqual(user("later"));
     expect(removed.review).toEqual([]);
 
     // A new group takes the free slot instead of going to the end.
-    const reused = codexHooksWith(removed.file, { format: FORMAT, log: LOG });
+    const reused = codexHooksWith(places(), removed.file, { format: FORMAT, log: LOG });
     expect((reused.file.hooks as Record<string, unknown[]>).SessionStart![2]).toEqual({
       [HOOK_MARK]: "log",
       ...LOG.SessionStart![0],
@@ -389,20 +421,21 @@ describe("codexHooksWith", () => {
 
   it("drops trailing slots and events it emptied, and changes nothing when nothing changed", () => {
     const first = codexHooksWith(
+      places(),
       { hooks: { SessionStart: [user("echo hi")] } },
       { log: LOG, format: FORMAT },
     );
-    const again = codexHooksWith(first.file, { log: LOG, format: FORMAT });
+    const again = codexHooksWith(places(), first.file, { log: LOG, format: FORMAT });
     expect(again.changed).toBe(false);
     expect(again.review).toEqual([]);
     expect(again.slots).toEqual(first.slots);
 
-    const gone = codexHooksWith(first.file, {});
+    const gone = codexHooksWith(places(), first.file, {});
     expect(gone.file).toEqual({ hooks: { SessionStart: [user("echo hi")] } });
     expect(gone.changed).toBe(true);
     expect(gone.slots).toEqual([]);
 
-    expect(codexHooksWith(undefined, {})).toEqual({
+    expect(codexHooksWith(places(), undefined, {})).toEqual({
       file: {},
       changed: false,
       slots: [],
@@ -414,10 +447,12 @@ describe("codexHooksWith", () => {
     const two: HookEvents = {
       SessionStart: [{ hooks: [command("a")] }, { hooks: [command("b")] }],
     };
-    const first = codexHooksWith({ hooks: { SessionStart: [user("x")] } }, { two });
+    const first = codexHooksWith(places(), { hooks: { SessionStart: [user("x")] } }, { two });
     const first2 = first.file.hooks as Record<string, unknown[]>;
     first2.SessionStart!.splice(2, 0, user("between"));
-    const next = codexHooksWith(first.file, { two: { SessionStart: [{ hooks: [command("a")] }] } });
+    const next = codexHooksWith(places(), first.file, {
+      two: { SessionStart: [{ hooks: [command("a")] }] },
+    });
     expect((next.file.hooks as Record<string, unknown[]>).SessionStart).toEqual([
       user("x"),
       { [HOOK_MARK]: "two", hooks: [command("a")] },
@@ -441,7 +476,7 @@ describe("codexHooksWith", () => {
       },
     };
     const three = { SessionStart: [...two.SessionStart!, { hooks: [command("c")] }] };
-    const next = codexHooksWith(start, { two: three });
+    const next = codexHooksWith(places(), start, { two: three });
     expect((next.file.hooks as Record<string, unknown[]>).SessionStart).toEqual([
       { [HOOK_MARK]: "", hooks: [] },
       { [HOOK_MARK]: "two", hooks: [command("a")] },
@@ -452,8 +487,8 @@ describe("codexHooksWith", () => {
   });
 
   it("refuses a file that isn't a hooks file", () => {
-    expect(() => codexHooksWith([], {})).toThrow(HookFileError);
-    expect(() => codexHooksWith({ hooks: { SessionStart: {} } }, { log: LOG })).toThrow(
+    expect(() => codexHooksWith(places(), [], {})).toThrow(HookFileError);
+    expect(() => codexHooksWith(places(), { hooks: { SessionStart: {} } }, { log: LOG })).toThrow(
       `Codex's hooks.json has "SessionStart" that isn't a list of groups`,
     );
   });

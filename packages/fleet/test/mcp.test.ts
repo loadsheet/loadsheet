@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
-import { MCP_AGENTS, McpFileError, mcpEntries, parseMcpFile, parseTemplate } from "../src/mcp.ts";
+import {
+  MCP_AGENTS,
+  McpFileError,
+  mcpEntries,
+  parseMcpFile,
+  parseTemplate,
+} from "../src/definitions/index.ts";
+import { places } from "../src/paths.ts";
 
 const file = (servers: Record<string, unknown>) => JSON.stringify({ mcpServers: servers });
 
@@ -18,14 +25,14 @@ const DEFINITIONS = file({
 });
 
 const translate = (text: string) => {
-  const { servers, problems } = parseMcpFile(text);
+  const { servers, problems } = parseMcpFile(places(), text);
   expect(problems).toEqual([]);
   return Object.fromEntries(MCP_AGENTS.map((agent) => [agent, mcpEntries(agent, servers)]));
 };
 
 describe("parseMcpFile", () => {
   it("reads stdio and remote servers", () => {
-    const { servers, problems } = parseMcpFile(DEFINITIONS);
+    const { servers, problems } = parseMcpFile(places(), DEFINITIONS);
     expect(problems).toEqual([]);
     expect(servers.github).toEqual({
       transport: "stdio",
@@ -41,15 +48,16 @@ describe("parseMcpFile", () => {
   });
 
   it("refuses a file that isn't an mcpServers object", () => {
-    expect(() => parseMcpFile("{", "mcp.json")).toThrow(McpFileError);
-    expect(() => parseMcpFile("{", "mcp.json")).toThrow(/mcp\.json is not valid JSON/);
-    expect(() => parseMcpFile(`{"servers": {}}`, "mcp.json")).toThrow(
+    expect(() => parseMcpFile(places(), "{", "mcp.json")).toThrow(McpFileError);
+    expect(() => parseMcpFile(places(), "{", "mcp.json")).toThrow(/mcp\.json is not valid JSON/);
+    expect(() => parseMcpFile(places(), `{"servers": {}}`, "mcp.json")).toThrow(
       'mcp.json must be an object with an "mcpServers" object',
     );
   });
 
   it("fails a literal header, and only that server", () => {
     const { servers, problems } = parseMcpFile(
+      places(),
       file({
         leaky: { url: "https://x.example/mcp", headers: { Authorization: "Bearer sk-live-123" } },
         fine: { url: "https://y.example/mcp", headers: { "X-Key": "${Y_KEY}" } },
@@ -75,6 +83,7 @@ describe("parseMcpFile", () => {
       "AUTH_HEADER",
     ]) {
       const { servers, problems } = parseMcpFile(
+        places(),
         file({ s: { command: "run", env: { [key]: "abc" } } }),
       );
       expect(servers).toEqual({});
@@ -84,6 +93,7 @@ describe("parseMcpFile", () => {
 
   it("passes secrets written as ${VAR}, and literals under other env keys", () => {
     const { servers, problems } = parseMcpFile(
+      places(),
       file({
         s: { command: "run", env: { API_TOKEN: "${API_TOKEN}", REGION: "eu", URL: "x" } },
         r: { type: "sse", url: "https://x.example/sse", headers: { "X-Api-Key": "${KEY}" } },
@@ -96,6 +106,7 @@ describe("parseMcpFile", () => {
 
   it("reports each broken server with what to fix", () => {
     const { servers, problems } = parseMcpFile(
+      places(),
       file({
         both: { command: "a", url: "https://x" },
         neither: { args: [] },
@@ -296,12 +307,13 @@ describe("mcpEntries", () => {
       'codex: server "env" has env "GH_TOKEN" holding a variable; Codex passes a variable on only under its own name, as GH_TOKEN = "${GH_TOKEN}"; skipped',
     ]);
     const { problems } = parseMcpFile(
+      places(),
       JSON.stringify({ mcpServers: { bad: { command: "a", env: { X: "sk_live_3${" } } } }),
       "mcp.json",
     );
     expect(problems[0]!.message).not.toContain("sk_live");
     expect(problems[0]!.message).toContain('env "X" has a `${`');
-    expect(() => parseMcpFile('{"mcpServers": sk_live_4}', "mcp.json")).toThrow(
+    expect(() => parseMcpFile(places(), '{"mcpServers": sk_live_4}', "mcp.json")).toThrow(
       /^mcp\.json is not valid JSON( at line 1 column \d+)?$/,
     );
   });
@@ -326,6 +338,7 @@ describe("mcpEntries", () => {
 
   it("gives a server only to the agents it names", () => {
     const { servers } = parseMcpFile(
+      places(),
       file({
         everywhere: { command: "a" },
         claudeOnly: { command: "b", agents: ["claude-code"] },

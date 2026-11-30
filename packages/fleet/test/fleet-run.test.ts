@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { fleetRun } from "../src/fleet.ts";
+import { runOnHosts } from "../src/hosts/index.ts";
+import { places } from "../src/paths.ts";
 import { isWindows, machine, type Machine } from "./fixture.ts";
 
 /**
@@ -196,7 +197,8 @@ describe.skipIf(isWindows)("fleet run", () => {
     const stubborn = `trap "" TERM; (sleep 5; touch ${child}-$FLEET_HOST) & sleep 5; touch ${own}-$FLEET_HOST`;
     const has = (tool: string) => spawnSync("sh", ["-c", `command -v ${tool}`]).status === 0;
     try {
-      const results = await fleetRun(
+      const results = await runOnHosts(
+        places(),
         [{ host: "box" }, { host: "mac" }],
         ["sh", "-c", stubborn],
         1_000,
@@ -242,7 +244,8 @@ describe.skipIf(isWindows)("fleet run", () => {
     const m = machine();
     vi.stubEnv("FLEETRC_SSH", fakeSsh(m).FLEETRC_SSH);
     try {
-      const [box] = await fleetRun(
+      const [box] = await runOnHosts(
+        places(),
         [{ host: "box" }],
         ["sh", "-c", "head -c 68000000 /dev/zero >&2; echo done"],
         30_000,
@@ -260,17 +263,17 @@ describe.skipIf(isWindows)("fleet run", () => {
     const m = machine();
     vi.stubEnv("FLEETRC_SSH", fakeSsh(m).FLEETRC_SSH);
     try {
-      expect(await fleetRun([{ host: "drops" }], ["sleep", "10"], 30_000, { here: false })).toEqual(
-        [
-          {
-            host: "drops",
-            reachable: true,
-            stdout: "",
-            stderr: "",
-            error: "the connection dropped before the command finished",
-          },
-        ],
-      );
+      expect(
+        await runOnHosts(places(), [{ host: "drops" }], ["sleep", "10"], 30_000, { here: false }),
+      ).toEqual([
+        {
+          host: "drops",
+          reachable: true,
+          stdout: "",
+          stderr: "",
+          error: "the connection dropped before the command finished",
+        },
+      ]);
     } finally {
       vi.unstubAllEnvs();
     }
@@ -284,7 +287,7 @@ describe.skipIf(isWindows)("fleet run", () => {
     try {
       // Whatever it is called: an ssh alias, a MagicDNS name and an address all look like `me` here.
       const hosts = [{ host: "me" }, { host: "twin" }, { host: "box" }];
-      const results = await fleetRun(hosts, count, 5_000);
+      const results = await runOnHosts(places(), hosts, count, 5_000);
       expect(results.map(({ host, exitCode }) => ({ host, exitCode }))).toEqual([
         { host: hostname(), exitCode: 0 },
         { host: "twin", exitCode: 0 },
@@ -293,7 +296,7 @@ describe.skipIf(isWindows)("fleet run", () => {
       expect(readFileSync(ran, "utf8")).toBe("x\nx\nx\n");
 
       // Named alone, it is run on over ssh like any host.
-      expect(await fleetRun([{ host: "me" }], count, 5_000, { here: false })).toEqual([
+      expect(await runOnHosts(places(), [{ host: "me" }], count, 5_000, { here: false })).toEqual([
         { host: "me", reachable: true, exitCode: 0, stdout: "here\n", stderr: "" },
       ]);
       expect(readFileSync(ran, "utf8")).toBe("x\nx\nx\nx\n");
@@ -306,7 +309,8 @@ describe.skipIf(isWindows)("fleet run", () => {
     const m = machine();
     vi.stubEnv("FLEETRC_SSH", fakeSsh(m).FLEETRC_SSH);
     try {
-      const results = await fleetRun(
+      const results = await runOnHosts(
+        places(),
         [{ host: "box" }],
         ["sh", "-c", "(sleep 1; echo late >&2) & printf partial >&2; echo done; exit 4"],
         10_000,
@@ -325,7 +329,8 @@ describe.skipIf(isWindows)("fleet run", () => {
     vi.stubEnv("FLEETRC_SSH", fakeSsh(m).FLEETRC_SSH);
     const forged = "fleetrc-fleet: exit 0";
     try {
-      const results = await fleetRun(
+      const results = await runOnHosts(
+        places(),
         [{ host: "box" }],
         ["sh", "-c", `(sleep 1; echo "${forged}" >&2; echo late >&2) & echo done; exit 4`],
         10_000,
@@ -417,7 +422,8 @@ describe.skipIf(isWindows)("fleet run", () => {
     vi.stubEnv("FLEETRC_SSH", fakeSsh(m).FLEETRC_SSH);
     vi.stubEnv("FAKE_LOGIN_SHELL", shell);
     try {
-      const results = await fleetRun(
+      const results = await runOnHosts(
+        places(),
         [{ host: "box" }],
         ["printf", "%s|", "it's", "a\\b", "$HOME", "two\nlines"],
         10_000,
