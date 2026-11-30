@@ -179,21 +179,12 @@ catalogs:
     '@vite-hub/kit':
       specifier: 0.6.1
       version: 0.6.1
-    '@vite-hub/schedule':
-      specifier: https://pkg.pr.new/vite-hub/vitehub/@vite-hub/schedule@6b1390a
-      version: https://pkg.pr.new/vite-hub/vitehub/@vite-hub/schedule@6b1390a
     ajv:
       specifier: ^8.20.0
       version: 8.20.0
     ajv-formats:
       specifier: ^3.0.1
       version: 3.0.1
-    cron-schedule:
-      specifier: ^6.0.0
-      version: 6.0.0
-    fastest-levenshtein:
-      specifier: 1.0.16
-      version: 1.0.16
     happy-dom:
       specifier: ^21.0.4
       version: 21.0.4
@@ -367,19 +358,7 @@ importers:
   packages/fixtures: {}
 
   packages/fleet:
-    devDependencies:
-      '@loadsheet/harnesses':
-        specifier: workspace:*
-        version: link:../harnesses
-      '@vite-hub/schedule':
-        specifier: 'catalog:'
-        version: https://pkg.pr.new/vite-hub/vitehub/@vite-hub/schedule@6b1390a(crossws@0.4.17(srvx@1.0.8))(ocache@0.3.2)(typescript@7.0.2)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
-      cron-schedule:
-        specifier: 'catalog:'
-        version: 6.0.0
-      fastest-levenshtein:
-        specifier: 'catalog:'
-        version: 1.0.16
+    dependencies:
       jsonc-parser:
         specifier: 'catalog:'
         version: 3.3.1
@@ -392,12 +371,6 @@ importers:
       tar:
         specifier: 'catalog:'
         version: 7.5.23
-
-  packages/fleetrc:
-    dependencies:
-      '@loadsheet/fleet':
-        specifier: workspace:*
-        version: link:../fleet
 
   packages/harnesses:
     dependencies:
@@ -1349,8 +1322,8 @@ packages:
     resolution: {integrity: sha512-X5XaVWZIBCT7HHZGm5I7ZQXDwLG+bGXuSrMQAW+7Zvl87h1kmc1ZB1VSRJcpUfoUrGQp4Fkoxm5kZ+Ms+aW+eA==}
     engines: {node: '>= 20.19.0'}
 
-  '@nuxt/cli-nightly@4.1.0-2611281345-d545d99':
-    resolution: {integrity: sha512-Io6Psq1rNjZyANPBEBFXzQcAKPryXNWR5Z/fFU4k7duuTJ53yOelY+pD8+qbjBfm27+zuBFV/ZrYCMqUbv9bVg==}
+  '@nuxt/cli-nightly@4.1.1-2611291321-f4a454d':
+    resolution: {integrity: sha512-v7zBpfsqzhy8JrOHv8nakzOMtCeEkBL1CD7LmkrTf0/gdoWF0q9On+9xKIU0WhRdDLCJmx8XlNMygMCYcIwpxQ==}
     engines: {node: ^22.21.0 || ^24.11.0 || >=26.0.0}
     hasBin: true
     peerDependencies:
@@ -3390,11 +3363,6 @@ packages:
     resolution: {integrity: sha512-bwoO+hrcUlFtk7tX+n98js2QEfTskqS2YnqyajOoendslbW8ztJVFf3Lbbg/ksfyywCpgWootT3qmfaNykQAPQ==}
     engines: {node: '>=24.15.0'}
 
-  '@vite-hub/runtime@https://pkg.pr.new/vite-hub/vitehub/@vite-hub/runtime@6b1390a3c71ac640d03c606ff9373ac8beaf4c67':
-    resolution: {integrity: sha512-Ylqjo3IUzftcBpi4ZZYShLozD247qnHdYM5He/ZkZNwNiQ0ECeQBZjyp2ybx2p7rfPn7CsGfQo1gpP+MeB8cdQ==, tarball: https://pkg.pr.new/vite-hub/vitehub/@vite-hub/runtime@6b1390a3c71ac640d03c606ff9373ac8beaf4c67}
-    version: 0.0.0-preview-6b1390a
-    engines: {node: '>=22.18.0'}
-
   '@vite-hub/sandbox@0.6.1':
     resolution: {integrity: sha512-Ht8zeE74Gz28tBT43vhRjDU2lLNuVif9pt7VcC7X5emgRZt+69l4q673C2++Gy6xedTSSM7jM2bBgn6QQZhKUg==}
     engines: {node: '>=24.15.0'}
@@ -3412,19 +3380,6 @@ packages:
       ssh2:
         optional: true
       typescript:
-        optional: true
-      vite:
-        optional: true
-
-  '@vite-hub/schedule@https://pkg.pr.new/vite-hub/vitehub/@vite-hub/schedule@6b1390a':
-    resolution: {integrity: sha512-u5l69QfS6n3hdo47vb5e+/4jfF+X9vYLEd+PSByVyluS/c+S7mHhRTYCEE4G7/GglYnhxSLwVWmSpjkxH5long==, tarball: https://pkg.pr.new/vite-hub/vitehub/@vite-hub/schedule@6b1390a}
-    version: 0.0.0-preview-6b1390a
-    engines: {node: '>=22.18.0'}
-    peerDependencies:
-      '@vite-hub/kv': 0.1.0 || 0.0.0-preview-6b1390a
-      vite: '>=8.0.0'
-    peerDependenciesMeta:
-      '@vite-hub/kv':
         optional: true
       vite:
         optional: true
@@ -5134,10 +5089,6 @@ packages:
   crelt@1.0.7:
     resolution: {integrity: sha512-aK6BbWfhf4U/wCcLHKPJl/xa6VkVstRaPywWtMKGwuOLc/wZTyQYuoxgvZnNsBvv7Kg3YTBQYYBCggcviQczuA==}
 
-  cron-schedule@6.0.0:
-    resolution: {integrity: sha512-BoZaseYGXOo5j5HUwTaegIog3JJbuH4BbrY9A1ArLjXpy+RWb3mV28F/9Gv1dDA7E2L8kngWva4NWisnLTyfgQ==}
-    engines: {node: '>=20'}
-
   crossws@0.3.5:
     resolution: {integrity: sha512-ojKiDvcmByhwa8YYqbQI/hg7MEU0NC03+pSdEq4ZUnZR9xXpwk7E43SMNGkn+JxJGPFtNvQ48+vV2p+P1ml5PA==}
 
@@ -5655,10 +5606,6 @@ packages:
 
   fast-wrap-ansi@0.2.2:
     resolution: {integrity: sha512-7F2Fl+TjRSenLqlU3UjSH0iyqopqoZIu7eZVpEirP2g1GtWa2G/ecEmBdgz31+Mxr+ELclgg6sokpSFIQiZ02Q==}
-
-  fastest-levenshtein@1.0.16:
-    resolution: {integrity: sha512-eRnCtTTtGZFpQCwhJiUOuxPQWRXVKYDn0b2PeHfXL6/Zi53SLAzAHfVhVWK2AryC/WH05kGfxhFIPvTF0SXQzg==}
-    engines: {node: '>= 4.9.1'}
 
   fdir@6.5.0:
     resolution: {integrity: sha512-tIbYtZbucOs0BRGqPJkshJUYdL+SDH7dVM8gjy+ERp3WAUjLEFJE+02kanyHtwjWOnwrKYBiwAmM0p4kLJAnXg==}
@@ -8722,7 +8669,7 @@ snapshots:
 
   '@noble/hashes@2.4.0': {}
 
-  '@nuxt/cli-nightly@4.1.0-2611281345-d545d99(@nuxt/schema-nightly@5.0.0-2611251439-b19192b)(jiti@2.7.0)(oxc-parser@0.155.0)(rolldown@1.3.3)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))':
+  '@nuxt/cli-nightly@4.1.1-2611291321-f4a454d(@nuxt/schema-nightly@5.0.0-2611251439-b19192b)(jiti@2.7.0)(oxc-parser@0.155.0)(rolldown@1.3.3)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))':
     dependencies:
       '@clack/prompts': 1.9.0
       args-tokenizer: 0.3.0
@@ -11150,19 +11097,6 @@ snapshots:
       - ocache
       - typescript
 
-  '@vite-hub/runtime@https://pkg.pr.new/vite-hub/vitehub/@vite-hub/runtime@6b1390a3c71ac640d03c606ff9373ac8beaf4c67(crossws@0.4.17(srvx@1.0.8))(ocache@0.3.2)(typescript@7.0.2)':
-    dependencies:
-      '@standard-schema/spec': 1.1.0
-      '@valibot/to-json-schema': 1.8.0(valibot@1.5.0(typescript@7.0.2))
-      h3: 2.0.8(crossws@0.4.17(srvx@1.0.8))(ocache@0.3.2)
-      nostics: 1.4.0
-      standard-context: 0.0.4
-      valibot: 1.5.0(typescript@7.0.2)
-    transitivePeerDependencies:
-      - crossws
-      - ocache
-      - typescript
-
   '@vite-hub/sandbox@0.6.1(acorn@8.19.0)(crossws@0.4.17(srvx@1.0.8))(esbuild@0.28.2)(ocache@0.3.2)(oxc-parser@0.155.0)(rolldown@1.3.3)(typescript@7.0.2)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))':
     dependencies:
       '@vite-hub/runtime': 0.6.1(crossws@0.4.17(srvx@1.0.8))(ocache@0.3.2)(typescript@7.0.2)
@@ -11191,21 +11125,6 @@ snapshots:
       - rollup
       - unloader
       - webpack
-
-  '@vite-hub/schedule@https://pkg.pr.new/vite-hub/vitehub/@vite-hub/schedule@6b1390a(crossws@0.4.17(srvx@1.0.8))(ocache@0.3.2)(typescript@7.0.2)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))':
-    dependencies:
-      '@valibot/to-json-schema': 1.8.0(valibot@1.5.0(typescript@7.0.2))
-      '@vite-hub/runtime': https://pkg.pr.new/vite-hub/vitehub/@vite-hub/runtime@6b1390a3c71ac640d03c606ff9373ac8beaf4c67(crossws@0.4.17(srvx@1.0.8))(ocache@0.3.2)(typescript@7.0.2)
-      cron-schedule: 6.0.0
-      esbuild: 0.28.2
-      nostics: 1.4.0
-      valibot: 1.5.0(typescript@7.0.2)
-    optionalDependencies:
-      vite: 8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
-    transitivePeerDependencies:
-      - crossws
-      - ocache
-      - typescript
 
   '@vite-hub/source@0.6.1(@vite-hub/forge@0.6.1(crossws@0.4.17(srvx@1.0.8))(ocache@0.3.2)(typescript@7.0.2))(crossws@0.4.17(srvx@1.0.8))(drizzle-orm@1.0.0-rc.6(@libsql/client@0.18.0)(postgres@3.4.9)(valibot@1.5.0(typescript@7.0.2))(zod@4.6.7))(nitro@3.0.261103-rc)(typescript@7.0.2)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vue@3.5.46(typescript@7.0.2))':
     dependencies:
@@ -12481,8 +12400,6 @@ snapshots:
 
   crelt@1.0.7: {}
 
-  cron-schedule@6.0.0: {}
-
   crossws@0.3.5:
     dependencies:
       uncrypto: 0.1.3
@@ -12813,8 +12730,6 @@ snapshots:
   fast-wrap-ansi@0.2.2:
     dependencies:
       fast-string-width: 3.0.2
-
-  fastest-levenshtein@1.0.16: {}
 
   fdir@6.5.0(picomatch@4.0.7):
     optionalDependencies:
@@ -13561,7 +13476,7 @@ snapshots:
     dependencies:
       '@dxup/nuxt': 0.5.11(@nuxt/schema-nightly@5.0.0-2611251439-b19192b)(confbox@0.3.2)(dotenv@16.3.1)(esbuild@0.28.2)(jiti@2.7.0)(mlly@1.8.2)(oxc-parser@0.155.0)(rolldown@1.3.3)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       '@jridgewell/trace-mapping': 0.3.31
-      '@nuxt/cli': '@nuxt/cli-nightly@4.1.0-2611281345-d545d99(@nuxt/schema-nightly@5.0.0-2611251439-b19192b)(jiti@2.7.0)(oxc-parser@0.155.0)(rolldown@1.3.3)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))'
+      '@nuxt/cli': '@nuxt/cli-nightly@4.1.1-2611291321-f4a454d(@nuxt/schema-nightly@5.0.0-2611251439-b19192b)(jiti@2.7.0)(oxc-parser@0.155.0)(rolldown@1.3.3)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))'
       '@nuxt/devtools-onboard': 4.2.0(@nuxt/kit-nightly@5.0.0-2611251439-b19192b(@nuxt/schema-nightly@5.0.0-2611251439-b19192b)(confbox@0.3.2)(dotenv@16.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.155.0)(rolldown@1.3.3)(unplugin@3.7.0(esbuild@0.28.2)(rolldown@1.3.3)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))))
       '@nuxt/kit': '@nuxt/kit-nightly@5.0.0-2611251439-b19192b(@nuxt/schema-nightly@5.0.0-2611251439-b19192b)(confbox@0.3.2)(dotenv@16.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.155.0)(rolldown@1.3.3)(unplugin@3.7.0(esbuild@0.28.2)(rolldown@1.3.3)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))'
       '@nuxt/nitro-server': '@nuxt/nitro-server-nightly@5.0.0-2611251439-b19192b(5a6a1ee337deb8209992e1ff36499964)'

@@ -6,7 +6,7 @@ import {
   parseMcpFile,
   parseTemplate,
 } from "../src/definitions/index.ts";
-import { places } from "../src/paths.ts";
+import { places } from "./places.ts";
 
 const file = (servers: Record<string, unknown>) => JSON.stringify({ mcpServers: servers });
 

@@ -4,9 +4,9 @@
  * blank lines). A new array item or object member copies the layout of its siblings.
  */
 
-// The package's main is a UMD build that hands `require` to a factory, which the bundler can't
-// follow into dist/cli.mjs; its ESM build is plain imports.
-import { type Node as TreeNode, type ParseError, parseTree } from "jsonc-parser/lib/esm/main.js";
+// By the package name: Node loads its UMD main as CommonJS. Its ESM build imports files without
+// extensions, which Node can't resolve.
+import { type Node as TreeNode, type ParseError, parseTree } from "jsonc-parser";
 
 interface Node {
   start: number;

@@ -21,14 +21,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname } from "node:path";
-// The package's main is a UMD build the bundler can't follow; see jsonedit.ts.
-import {
-  applyEdits,
-  type Edit,
-  type Node,
-  type ParseError,
-  parseTree,
-} from "jsonc-parser/lib/esm/main.js";
+// By the package name; see jsonedit.ts.
+import { applyEdits, type Edit, type Node, type ParseError, parseTree } from "jsonc-parser";
 import { sameValue } from "./entries.ts";
 import { dict, isErrno, isRecord, lstat } from "./fs.ts";
 import { tildify } from "./home.ts";

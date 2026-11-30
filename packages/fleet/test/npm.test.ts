@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { create } from "tar";
 import { expect, it, onTestFinished } from "vite-plus/test";
 import { fetchNpm } from "../src/io/npm.ts";
-import { places } from "../src/paths.ts";
+import { places } from "./places.ts";
 
 function registry(root: string, base: string, value: string, rejectedStatus?: number) {
   const tarball = join(root, "package.tgz");

@@ -24,7 +24,7 @@ import {
   readConfigFile,
   valueAt,
 } from "../src/io/configfile.ts";
-import { places } from "../src/paths.ts";
+import { places } from "./places.ts";
 
 const isWindows = process.platform === "win32";
 const dirs: string[] = [];

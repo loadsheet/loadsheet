@@ -1,11 +1,34 @@
+// Running a command on hosts over ssh, through a fake ssh that runs it on this machine: no test
+// reaches a real host. FLEETRC_SSH names the fake, as the places' program is fleetrc.
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { runOnHosts } from "../src/hosts/index.ts";
-import { places } from "../src/paths.ts";
-import { isWindows, machine, type Machine } from "./fixture.ts";
+import { runOnHosts, shCommand } from "../src/hosts/index.ts";
+import { places, scratch } from "./places.ts";
+
+const isWindows = process.platform === "win32";
+
+/** A temporary folder for one test, with a home inside it. */
+interface Machine {
+  root: string;
+  home: string;
+}
+
+function machine(): Machine {
+  const root = scratch("fleet-core-hosts-");
+  const home = join(root, "home");
+  mkdirSync(home);
+  return { root, home };
+}
 
 /**
  * A fake `ssh` for FLEETRC_SSH: skips the options and the `--` after them, and runs the remote
@@ -79,116 +102,7 @@ const loginShells = isWindows
       return path ? [[name, path] as const] : [];
     });
 
-// The command's words go through sh on each host, quoted, so `$`, quotes and spaces arrive whole.
-const command = ["sh", "-c", `echo "on $FLEET_SIDE, 'quoted' words"; echo warned >&2; exit 3`];
-
-describe.skipIf(isWindows)("fleet run", () => {
-  it("runs on this machine and every host, and gives an unreachable host no exit code", async () => {
-    const m = machine();
-    const manifest = m.manifest({
-      agents: ["claude-code"],
-      sources: [],
-      fleet: ["box", "gone.example"],
-    });
-    const env = fakeSsh(m);
-    const run = await m.runWith(
-      { env },
-      "fleet",
-      "run",
-      "--manifest",
-      manifest,
-      "--timeout",
-      "5",
-      "--json",
-      "--",
-      ...command,
-    );
-    expect(run.code, run.stderr).toBe(1);
-    const results = JSON.parse(run.stdout) as Record<string, unknown>[];
-    expect(results).toEqual([
-      { host: hostname(), reachable: true, exitCode: 3, stdout: "on local, 'quoted' words\n" },
-      { host: "box", reachable: true, exitCode: 3, stdout: "on remote, 'quoted' words\n" },
-      { host: "gone.example", reachable: false, stdout: "", error: "no answer within 5 s" },
-    ]);
-    // stderr stays out of the JSON, each line after its host.
-    expect(run.stderr).toContain(`${hostname()}: warned\n`);
-    expect(run.stderr).toContain("box: warned\n");
-  });
-
-  it("prints each line after its host, and runs only on the hosts named", async () => {
-    const m = machine();
-    const manifest = m.manifest({
-      agents: ["claude-code"],
-      sources: [],
-      fleet: ["box", "gone.example"],
-    });
-    const run = await m.runWith(
-      { env: fakeSsh(m) },
-      "fleet",
-      "run",
-      "box",
-      "--manifest",
-      manifest,
-      "--",
-      "sh",
-      "-c",
-      "echo one; echo two",
-    );
-    expect(run.code, run.stderr).toBe(0);
-    expect(run.stdout).toBe("box: one\nbox: two\n");
-  });
-
-  it("returns at the deadline when the command exited and left a process holding its output", async () => {
-    const m = machine();
-    const manifest = m.manifest({ agents: ["claude-code"], sources: [], fleet: ["box"] });
-    const started = Date.now();
-    const run = await m.runWith(
-      { env: fakeSsh(m) },
-      "fleet",
-      "run",
-      "--manifest",
-      manifest,
-      "--timeout",
-      "2",
-      "--json",
-      "--",
-      "sh",
-      "-c",
-      "sleep 20 & echo started",
-    );
-    expect(Date.now() - started).toBeLessThan(15_000);
-    // The command exited before the deadline, so it keeps its code.
-    const exited = { reachable: true, exitCode: 0, stdout: "started\n" };
-    expect(JSON.parse(run.stdout)).toEqual([
-      { host: hostname(), ...exited },
-      { host: "box", ...exited },
-    ]);
-  });
-
-  it("gives a command still running at the deadline no exit code", async () => {
-    const m = machine();
-    const manifest = m.manifest({ agents: ["claude-code"], sources: [], fleet: ["box"] });
-    const run = await m.runWith(
-      { env: fakeSsh(m) },
-      "fleet",
-      "run",
-      "--manifest",
-      manifest,
-      "--timeout",
-      "1",
-      "--json",
-      "--",
-      "sh",
-      "-c",
-      "echo started; sleep 20",
-    );
-    const late = { reachable: true, stdout: "started\n" };
-    expect(JSON.parse(run.stdout)).toEqual([
-      { host: hostname(), ...late, error: "timed out after 1 s, so the command was stopped" },
-      { host: "box", ...late, error: "timed out after 1 s, so the command was told to stop" },
-    ]);
-  });
-
+describe.skipIf(isWindows)("running a command on hosts", () => {
   it("kills a command on a host that ignores being told to stop, and what it started", async () => {
     const m = machine();
     vi.stubEnv("FLEETRC_SSH", fakeSsh(m).FLEETRC_SSH);
@@ -219,26 +133,6 @@ describe.skipIf(isWindows)("fleet run", () => {
       vi.unstubAllEnvs();
     }
   }, 15_000);
-
-  it("stops what the command started on this machine at the deadline", async () => {
-    const m = machine();
-    const manifest = m.manifest({ agents: ["claude-code"], sources: [], fleet: [] });
-    const marker = join(m.home, "written-after-the-deadline");
-    await m.run(
-      "fleet",
-      "run",
-      "--manifest",
-      manifest,
-      "--timeout",
-      "1",
-      "--",
-      "sh",
-      "-c",
-      `(sleep 2; touch ${marker}) & sleep 20`,
-    );
-    await new Promise((resolve) => setTimeout(resolve, 2500));
-    expect(existsSync(marker)).toBe(false);
-  });
 
   it("still sees that a host answered after its command wrote more stderr than is kept", async () => {
     const m = machine();
@@ -350,73 +244,6 @@ describe.skipIf(isWindows)("fleet run", () => {
     }
   });
 
-  it("runs here for a tag Tailscale gives this machine", async () => {
-    const m = machine();
-    const manifest = m.manifest({ agents: ["claude-code"], sources: [], fleet: [] });
-    const tailscale = join(m.root, "tailscale.mjs");
-    const status = {
-      BackendState: "Running",
-      Self: { DNSName: "me.ts.net.", Tags: ["tag:servers"] },
-    };
-    writeFileSync(tailscale, `process.stdout.write(${JSON.stringify(JSON.stringify(status))});`);
-    const run = await m.runWith(
-      { env: { ...fakeSsh(m), FLEETRC_TAILSCALE: tailscale } },
-      "fleet",
-      "run",
-      "tag:servers",
-      "--manifest",
-      manifest,
-      "--json",
-      "--",
-      "sh",
-      "-c",
-      "echo here",
-    );
-    expect(run.code, run.stderr).toBe(0);
-    expect(JSON.parse(run.stdout)).toEqual([
-      { host: hostname(), reachable: true, exitCode: 0, stdout: "here\n" },
-    ]);
-  });
-
-  it("prefixes each CRLF line once", async () => {
-    const m = machine();
-    const manifest = m.manifest({ agents: ["claude-code"], sources: [], fleet: ["box"] });
-    const run = await m.runWith(
-      { env: fakeSsh(m) },
-      "fleet",
-      "run",
-      "box",
-      "--manifest",
-      manifest,
-      "--",
-      "printf",
-      "one\\r\\ntwo\\r\\n",
-    );
-    expect(run.code, run.stderr).toBe(0);
-    expect(run.stdout).toBe("box: one\r\nbox: two\n");
-  });
-
-  it("runs on this machine alone when the fleet is empty", async () => {
-    const m = machine();
-    const manifest = m.manifest({ agents: ["claude-code"], sources: [], fleet: [] });
-    const run = await m.runWith(
-      { env: fakeSsh(m) },
-      "fleet",
-      "run",
-      "--manifest",
-      manifest,
-      "--json",
-      "--",
-      "sh",
-      "-c",
-      "echo here",
-    );
-    expect(run.code, run.stderr).toBe(0);
-    expect(JSON.parse(run.stdout)).toEqual([
-      { host: hostname(), reachable: true, exitCode: 0, stdout: "here\n" },
-    ]);
-  });
-
   it.each(loginShells)("runs the command whole from a %s login shell", async (_, shell) => {
     const m = machine();
     vi.stubEnv("FLEETRC_SSH", fakeSsh(m).FLEETRC_SSH);
@@ -442,12 +269,60 @@ describe.skipIf(isWindows)("fleet run", () => {
       vi.unstubAllEnvs();
     }
   });
+});
 
-  it("needs a command after --", async () => {
+describe.skipIf(isWindows)("the command ssh hands the login shell", () => {
+  // Quotes, `$(...)`, backticks and backslashes, which a login shell must pass on unread.
+  const spec = `https://h.example/a'$(touch P)\`touch Q\`"; \\ \\\\ '.git//m.json`;
+  const script = [
+    `spec='${spec.replaceAll("'", `'"'"'`)}'`,
+    `printf '%s\\n' "$spec" "$HOME" '$PATH' "two words"`,
+    'set -- a \'b c\' "d\\"e"',
+    'for each in "$@"; do echo "[$each]"; done',
+    "exit 0",
+  ].join("\n");
+
+  it.each(loginShells)("reaches sh byte for byte from a %s login shell", (_, shell) => {
     const m = machine();
-    const manifest = m.manifest({ agents: ["claude-code"], sources: [], fleet: ["box"] });
-    const run = await m.run("fleet", "run", "--manifest", manifest, "--json");
-    expect(run.code).toBe(2);
-    expect(run.stderr).toContain("fleet run takes the command to run after --");
+    // A script that prints itself, so what sh read is what it prints.
+    const run = spawnSync(shell, ["-c", shCommand(places(), `cat <<'EOF'\n${script}\nEOF`)], {
+      cwd: m.root,
+      encoding: "utf8",
+    });
+    expect(run.stderr).toBe("");
+    expect(run.stdout).toBe(`${script}\n`);
+    for (const file of ["P", "Q"]) expect(existsSync(join(m.root, file))).toBe(false);
   });
+
+  it.each(["missing", "broken", "fallback"] as const)(
+    "handles a %s base64 decoder without evaluating failed output",
+    (mode) => {
+      const m = machine();
+      const bin = join(m.root, "decode-bin");
+      mkdirSync(bin);
+      const shell = which("sh");
+      symlinkSync(shell, join(bin, "sh"));
+      if (mode !== "missing") {
+        const decoder = join(bin, "base64");
+        const fallback = mode === "fallback" ? 'printf "printf complete"; exit 0' : ":";
+        writeFileSync(
+          decoder,
+          `#!/bin/sh\nif [ "$1" = -D ]; then ${fallback}; fi\nprintf "printf partial"\nexit 1\n`,
+        );
+        chmodSync(decoder, 0o755);
+      }
+      const run = spawnSync(shell, ["-c", shCommand(places(), "printf complete")], {
+        env: { PATH: bin },
+        encoding: "utf8",
+      });
+      if (mode === "fallback") {
+        expect(run.status, run.stderr).toBe(0);
+        expect(run.stdout).toBe("complete");
+      } else {
+        expect(run.status).toBe(1);
+        expect(run.stdout).toBe("");
+        expect(run.stderr).toContain("could not decode the remote script with base64");
+      }
+    },
+  );
 });
