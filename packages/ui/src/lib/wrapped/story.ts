@@ -509,31 +509,37 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
      after: id, starts right of it at the same top; top: id, shares its top;
      baseOn: id, its last baseline on that one's last baseline. */
   const ALL: [string, () => any][] = [
-    // 1 — welcome: one calm dot per harness, on a gentle diagonal; each dot stretches into its strip on the next slide
+    // 1 — welcome: one dot per harness in a row right of the headline, with the count under it; each dot
+    // stretches into its strip on the next slide
     [
       "welcome",
       () => {
-        const C = COPY.slides.welcome,
-          { y0, rh, bh } = DAYS_ROWS;
-        // the dots run from right of the headline to the right margin; one harness gets one dot, centred in that span
+        const C = COPY.slides.welcome;
+        // the row is centred in the right half; many harnesses tighten the gap before the dots would leave it
         const blocks: Record<string, any> = {},
-          d = (0.95 * CH) / CW,
           n = HARNESS_ROWS.length,
-          xa = 6.9,
-          xb = 11.3 - d,
-          step = n > 1 ? (xb - xa) / (n - 1) : 0;
+          dh = 1.25,
+          d = (dh * CH) / CW,
+          span = 4.6,
+          gap = n > 1 ? Math.min(0.28 * d, (span - n * d) / (n - 1)) : 0,
+          size = n > 1 && gap < 0.1 * d ? (span - 0.1 * d * (n - 1)) / n : d,
+          g = n > 1 ? Math.max(gap, 0.1 * d) : 0,
+          rowW = n * size + (n - 1) * g,
+          x0 = 8.85 - rowW / 2,
+          yTop = 2.2,
+          hgt = (size * CW) / CH;
         HARNESS_ROWS.forEach(({ h }, i) => {
-          const cy = y0 + i * rh + bh / 2,
-            x = n > 1 ? xa + i * step : (xa + xb) / 2;
           blocks[H_ID[h] || IDS[10 + i]!] = {
-            r: [x, cy - 0.475, d, 0.95],
+            r: [x0 + i * (size + g), yTop + (dh - hgt) / 2, size, hgt],
             c: H_COLOR[h] || "h",
             rad: 999,
             gap: 0,
             z: 2,
+            // the dots land one after another, left to right
+            delay: i * 90,
             acc:
               HARNESS_ICON[h] && ICON[HARNESS_ICON[h]]
-                ? { t: "logo", name: HARNESS_ICON[h], c: "paper", px: 40 }
+                ? { t: "logo", name: HARNESS_ICON[h], c: "paper", px: Math.round(44 * (size / d)) }
                 : null,
           };
         });
@@ -550,6 +556,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
           bg: "paper",
           fg: "ink",
           verb: "repack",
+          stagger: 0,
           blocks,
           text: [
             {
@@ -562,6 +569,8 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
               fit: 5.0,
             },
             { k: "p", x: 0.8, below: "h", gap: 36, w: 4.7, o: 0.7, t: C.local },
+            { id: "st", k: "p", x: x0, y: yTop + (dh + hgt) / 2 + 0.3, t: fill(C.stat, { n }) },
+            { k: "m", x: x0, below: "st", gap: 8, w: 11.4 - x0, o: 0.6, t: v.harnesses },
             { id: "hint", k: "m", x: 0.8, y: 6.5, t: fill(C.hint, v), o: 0.6 },
             ...(!has.doctor
               ? [

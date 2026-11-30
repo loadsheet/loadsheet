@@ -17,6 +17,8 @@ export const COPY = {
       hint: "Arrow keys, scroll, or click",
       // the story's one privacy line
       local: "Counted on this machine. Nothing was uploaded.",
+      // under the row of harness dots; {n} is how many harnesses have chats in the window
+      stat: "{n} {n|harness|harnesses}",
     },
     days: {
       // when Claude Code's history is long enough that its 30-day cleanup is what cut it off
