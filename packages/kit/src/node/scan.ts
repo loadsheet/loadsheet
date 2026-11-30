@@ -11,6 +11,7 @@ import {
 } from "@loadsheet/schema";
 import {
   buildScan,
+  relabelTally,
   sumTallies,
   type Files,
   type Harness,
@@ -18,7 +19,9 @@ import {
   type MachineReader,
   type Place,
   type ProjectHint,
+  type SessionDriver,
   type SessionStore,
+  type StoreFact,
   type Tally,
   type TranscriptFormat,
 } from "../index.ts";
@@ -33,7 +36,7 @@ import {
   type ParentContext,
   type TranscriptFile,
 } from "./reader.ts";
-import { readStore, type InputDocuments } from "./stores.ts";
+import { readDriver, readStore, type DrivenId, type InputDocuments } from "./stores.ts";
 import {
   openTranscriptPool,
   readTranscriptTally,
@@ -82,6 +85,13 @@ export interface ScanMachineOptions {
    * read, such as T3 Code's database of the agents it drives. Their Facts name their own harness.
    */
   readonly stores?: readonly MachineStore[];
+  /**
+   * Tools that drive other agents and keep a record of each session, such as Paseo. A session one
+   * recorded counts under its via: its transcripts' tallies are relabeled when they are summed, so
+   * the cache keeps the via the transcript gives, and a store with a `driven` harness gets its ids.
+   * What a record alone says counts only for a harness this scan reads no usage of.
+   */
+  readonly drivers?: readonly SessionDriver[];
   /** Called as transcript files are read: how many files and bytes of how many are done. */
   readonly onProgress?: (progress: ScanProgress) => void;
 }
@@ -217,6 +227,15 @@ interface ToRead {
   readonly bytes: number;
   /** Last changed before the window: it counts towards usage only. */
   readonly old: boolean;
+  /** The via of the driver that drove its session, which its tallies count under. */
+  readonly via?: string;
+}
+
+/** A transcript file the cache holds unchanged whose session a driver drove. */
+interface DrivenCached {
+  readonly file: CachedFile;
+  readonly old: boolean;
+  readonly via: string;
 }
 
 /** A tally's usage alone: what a transcript that last changed before the window gives. */
@@ -238,6 +257,8 @@ interface TranscriptPlan {
   /** Files the cache holds unchanged that changed in the window, and those that did not. */
   readonly fromCache: CachedFile[];
   readonly fromCacheOld: CachedFile[];
+  /** Files the cache holds unchanged whose session a driver drove, summed apart to be relabeled. */
+  readonly fromCacheDriven: DrivenCached[];
   readonly toRead: ToRead[];
   /**
    * The native session ids of successfully read files, for the stores that skip them. They stay in
@@ -260,6 +281,7 @@ const planTranscripts = async (
   place: Place,
   since: { listMs: number; windowMs: number },
   options: { tool: string; cacheDir: string | false; concurrency: number },
+  driven: ReadonlyMap<string, string> | undefined,
 ): Promise<TranscriptPlan | undefined> => {
   const format = machine.transcripts;
   // An inventory-only harness: no transcripts to read, and no cache to open for it.
@@ -298,11 +320,13 @@ const planTranscripts = async (
   }
   const fromCache: CachedFile[] = [];
   const fromCacheOld: CachedFile[] = [];
+  const fromCacheDriven: DrivenCached[] = [];
   const toRead: ToRead[] = [];
   const ids = new Set<string>();
   let cachedBytes = 0;
   for (const file of files) {
     const id = machine.sessionId?.(file.path);
+    const via = id === undefined ? undefined : drivenVia(driven, id);
     const old = file.mtimeMs < since.windowMs;
     const key = cache?.key(file.path);
     const source = format.parent?.path(file.path);
@@ -317,7 +341,8 @@ const planTranscripts = async (
     if (cached && unchanged && !cached.hasTail) {
       if (id !== undefined) ids.add(id);
       kept.set(key!, cached);
-      (old ? fromCacheOld : fromCache).push(cached);
+      if (via !== undefined) fromCacheDriven.push({ file: cached, old, via });
+      else (old ? fromCacheOld : fromCache).push(cached);
       cachedBytes += file.size;
       continue;
     }
@@ -331,6 +356,7 @@ const planTranscripts = async (
       ...(id === undefined ? {} : { id }),
       bytes: file.size - from,
       old,
+      ...(via === undefined ? {} : { via }),
       ...(key === undefined ? {} : { key }),
       ...(resume ? { resume } : {}),
     });
@@ -343,6 +369,7 @@ const planTranscripts = async (
     keptParents,
     fromCache,
     fromCacheOld,
+    fromCacheDriven,
     toRead,
     ids,
     cachedBytes,
@@ -350,7 +377,21 @@ const planTranscripts = async (
   };
 };
 
-const cachedCount = (plan: TranscriptPlan) => plan.fromCache.length + plan.fromCacheOld.length;
+const cachedCount = (plan: TranscriptPlan) =>
+  plan.fromCache.length + plan.fromCacheOld.length + plan.fromCacheDriven.length;
+
+/**
+ * The via a driver credits the session of a transcript with this id: the session's own, or, for
+ * an id below it such as a Claude Code subagent's `<session id>/subagents/...`, its parent's.
+ */
+const drivenVia = (
+  driven: ReadonlyMap<string, string> | undefined,
+  id: string,
+): string | undefined => {
+  if (!driven?.size) return undefined;
+  const slash = id.indexOf("/");
+  return driven.get(id) ?? (slash > 0 ? driven.get(id.slice(0, slash)) : undefined);
+};
 
 /**
  * Reads every plan's files that the cache does not hold, largest first across harnesses, so the
@@ -387,6 +428,7 @@ const readPlans = async (
     resume,
     bytes,
     old,
+    via,
     parentContext,
   }: (typeof reads)[number]) => {
     try {
@@ -402,8 +444,12 @@ const readPlans = async (
       if (id !== undefined) plan.ids.add(id);
       const committed =
         result.resumed && resume ? sumTallies([resume.tally, result.fresh]) : result.fresh;
-      if (old) plan.tallies.push(usageOnly(committed), usageOnly(result.tail));
-      else plan.tallies.push(committed, result.tail);
+      // The cache keeps the transcript's own via; a driver's is the Scan's alone.
+      const counted = [committed, result.tail].map((tally) => {
+        const part = old ? usageOnly(tally) : tally;
+        return via === undefined ? part : relabelTally(part, via);
+      });
+      plan.tallies.push(...counted);
       if (key !== undefined) {
         plan.kept.set(key, {
           size: file.size,
@@ -496,16 +542,21 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
       }),
     );
     inventoried.catch(() => {});
+    // The drivers' records are small and few, and the plans route by them, so they come first.
+    const driven = await readDrivers(options.drivers ?? [], place);
     const concurrency = options.concurrency ?? 16;
     // Every harness is listed at once. All settle before any failure is thrown, so no listing
     // opens the pool after the `finally` below has closed it.
     const planned = await Promise.allSettled(
       machines.map(({ harness, machine }) =>
-        planTranscripts(machine, harness.id, place, since, {
-          tool: options.tool,
-          cacheDir,
-          concurrency,
-        }).then((plan) => {
+        planTranscripts(
+          machine,
+          harness.id,
+          place,
+          since,
+          { tool: options.tool, cacheDir, concurrency },
+          driven.ids.get(harness.id),
+        ).then((plan) => {
           if (plan) growPool(plan);
           return plan;
         }),
@@ -526,7 +577,7 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
     const storesRead = reading.then(async () => {
       await pool?.close();
       const native = new Map([...plans].map(([harness, plan]) => [harness, plan.ids]));
-      return readStores(machines, options.stores ?? [], place, usage, native);
+      return readStores(machines, options.stores ?? [], place, usage, native, driven);
     });
     storesRead.catch(() => {});
 
@@ -556,6 +607,20 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
         tallies.push(plan.cache.sum(plan.fromCache, window, usage.window));
       if (plan?.cache && plan.fromCacheOld.length)
         tallies.push(plan.cache.sum(plan.fromCacheOld, false, usage.window));
+      if (plan?.cache) {
+        // Summed once per via and age, then relabeled.
+        const groups = new Map<string, { via: string; old: boolean; files: CachedFile[] }>();
+        for (const { file, old, via } of plan.fromCacheDriven) {
+          const group = groups.get(`${old} ${via}`);
+          if (group) group.files.push(file);
+          else groups.set(`${old} ${via}`, { via, old, files: [file] });
+        }
+        for (const { via, old, files } of groups.values()) {
+          tallies.push(
+            relabelTally(plan.cache.sum(files, old ? false : window, usage.window), via),
+          );
+        }
+      }
       parts.push({
         harness: harness.id,
         installed,
@@ -611,6 +676,45 @@ const EMPTY: Tally = { sessions: [], cells: [], versions: [] };
 
 type Usage = NonNullable<Scan["usage"]>;
 
+/**
+ * What the drivers' records said: by harness, the via of each session id they name; the Facts of
+ * each record, by the harness it ran; and the drivers whose records could not be listed, by the
+ * id their Coverage row takes.
+ */
+interface DriversRead {
+  readonly ids: Map<string, Map<string, string>>;
+  readonly facts: { readonly harness: string; readonly facts: readonly StoreFact[] }[];
+  readonly unread: Map<string, string[]>;
+}
+
+const readDrivers = async (
+  drivers: readonly SessionDriver[],
+  place: Place,
+): Promise<DriversRead> => {
+  const reads = await Promise.all(
+    drivers.map((driver) => readDriver(driver, place).catch(() => ({ unread: true }) as const)),
+  );
+  const read: DriversRead = { ids: new Map(), facts: [], unread: new Map() };
+  reads.forEach((each, index) => {
+    const driver = drivers[index]!;
+    if (!each) return;
+    if (!("sessions" in each)) {
+      read.unread.set(driver.harness, [...(read.unread.get(driver.harness) ?? []), driver.name]);
+      return;
+    }
+    for (const session of each.sessions) {
+      let ids = read.ids.get(session.harness);
+      if (!ids) {
+        ids = new Map();
+        read.ids.set(session.harness, ids);
+      }
+      for (const id of session.ids) ids.set(id, session.via);
+      read.facts.push({ harness: session.harness, facts: session.facts });
+    }
+  });
+  return read;
+};
+
 /** What the stores said: their usage, the stores not read, and what each backfilled, by harness. */
 interface StoresRead {
   readonly usage?: Usage;
@@ -625,7 +729,10 @@ interface StoresRead {
  * store is given its `native` harness's, and its Facts about a harness it `supplies` count only
  * when that harness is there, so no session is counted from both its transcript and a store.
  * What a store adds to a harness it supplies is that harness's backfill; a supplying store that
- * cannot be read leaves that harness's usage incomplete, so it is unread there too.
+ * cannot be read leaves that harness's usage incomplete, so it is unread there too. A store with a
+ * `driven` harness is given the sessions the drivers recorded for it. A driver's Facts count only
+ * for a harness none of `machines` reads the transcripts or stores of, which count it themselves;
+ * a driver that cannot be read is unread on its own row.
  */
 const readStores = async (
   machines: readonly { harness: Harness; machine: MachineReader<unknown> }[],
@@ -633,6 +740,7 @@ const readStores = async (
   place: Place,
   usageWindow: { window: readonly [Day, Day]; sinceMs: number },
   listed: ReadonlyMap<string, ReadonlySet<string>>,
+  driven: DriversRead,
 ): Promise<StoresRead> => {
   const [firstDay, lastDay] = usageWindow.window;
   const stores = [
@@ -646,14 +754,35 @@ const readStores = async (
   const reads = await Promise.all(
     stores.map(({ store }) => {
       const native = store.kind === "sqlite" && store.native ? listed.get(store.native) : undefined;
-      return readStore(store, place, usageWindow.sinceMs, [...(native ?? [])], documents).catch(
-        () => ({ unread: true }) as const,
-      );
+      const ids =
+        store.kind === "sqlite" && store.driven ? driven.ids.get(store.driven) : undefined;
+      const drivenIds: DrivenId[] = [...(ids ?? [])].map(([id, via]) => ({ id, via }));
+      return readStore(
+        store,
+        place,
+        usageWindow.sinceMs,
+        [...(native ?? [])],
+        documents,
+        drivenIds,
+      ).catch(() => ({ unread: true }) as const);
     }),
   );
   const counters = new Accumulator();
-  const unread = new Map<string, string[]>();
+  const unread = new Map(driven.unread);
   const backfill = new Map<string, Backfill[]>();
+  const readHere = new Set(
+    machines
+      .filter(
+        ({ machine }) =>
+          (machine.transcripts !== undefined && machine.roots !== undefined) ||
+          machine.stores !== undefined,
+      )
+      .map(({ harness }) => harness.id),
+  );
+  for (const { harness, facts } of driven.facts) {
+    if (readHere.has(harness)) continue;
+    for (const fact of facts) counters.fact(harness, fact);
+  }
   reads.forEach((read, index) => {
     const { harness, store } = stores[index]!;
     if (!read) return;

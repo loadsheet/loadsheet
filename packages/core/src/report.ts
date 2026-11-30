@@ -399,7 +399,13 @@ export const buildReport = ({
     coverage: scans
       .flatMap((scan) =>
         scan.coverage
-          .filter((row) => !wanted || wanted.has(row.harness) || unownedSupplies(scan, row))
+          .filter(
+            (row) =>
+              !wanted ||
+              wanted.has(row.harness) ||
+              row.unread?.includes("paseo-agents") ||
+              unownedSupplies(scan, row),
+          )
           .map((row) => keptCoverage(row, scan, keep)),
       )
       .sort((a, b) => compare(a.machine, b.machine) || compare(a.harness, b.harness)),

@@ -47,7 +47,8 @@ const NAMES: Record<string, string> = {
 };
 
 /** A harness's name as people write it. */
-export const harnessName = (harness: string) => NAMES[harness] ?? harness;
+export const harnessName = (harness: string) =>
+  (Object.hasOwn(NAMES, harness) ? NAMES[harness] : undefined) ?? harness;
 
 /** What a person types after `loadsheet` to name a harness: the part of its id before the dash. */
 const shortId = (harness: string) => harness.split("-")[0]!;

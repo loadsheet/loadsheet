@@ -432,16 +432,25 @@ describe("renderUsage", () => {
     report.coverage = [
       { ...row, harness: "opencode", unread: ["opencode.db"] },
       { ...row, harness: "t3-code", unread: ["statev2.sqlite"] },
+      { ...row, harness: "paseo", unread: ["paseo-agents"] },
     ];
-    report.config = { ...report.config, via: { include: [], exclude: ["t3-code"] } };
+    report.config = { ...report.config, via: { include: [], exclude: ["t3-code", "paseo"] } };
     expect(unreadUsageStores(report)).toEqual(["opencode.db"]);
     report.config.via = { include: ["t3-code"], exclude: [] };
     expect(unreadUsageStores(report)).toEqual(["statev2.sqlite"]);
+    report.config.via = { include: ["paseo"], exclude: [] };
+    expect(unreadUsageStores(report)).toEqual(["opencode.db", "paseo-agents"]);
+    report.config.via = { include: ["t3-code"], exclude: [] };
     report.config.via.exclude = ["t3-code"];
     expect(unreadUsageStores(report)).toEqual([]);
     expect(renderUsage(report)).toContain("nothing to count yet");
     report.coverage[1]!.unread!.push("unknown.sqlite");
     expect(unreadUsageStores(report)).toEqual(["unknown.sqlite"]);
+  });
+
+  it("renders an unrecognized harness that has a name inherited by ordinary objects", () => {
+    const session = { ...sessions("acme/app", 1), harness: "constructor", via: "paseo" };
+    expect(renderUsage(withUsage({ sessions: [session], tokens: [] }))).toContain("constructor");
   });
 });
 

@@ -352,13 +352,18 @@ export const unreadUsageStores = (report: Report): string[] => {
   const unread = report.coverage.flatMap((row) =>
     (row.unread ?? []).filter((store) => {
       // T3 Code's database is unread on its own row and on each harness it backfills.
-      const via =
+      const vias =
         store === "statev2.sqlite"
-          ? "t3-code"
-          : row.harness === "opencode" && store === "opencode.db"
-            ? "cli"
-            : undefined;
-      return !via || (!exclude.includes(via) && (!include.length || include.includes(via)));
+          ? ["t3-code"]
+          : store === "paseo-agents"
+            ? ["paseo"]
+            : row.harness === "opencode" && store === "opencode.db"
+              ? ["cli", "paseo"]
+              : undefined;
+      return (
+        !vias ||
+        vias.some((via) => !exclude.includes(via) && (!include.length || include.includes(via)))
+      );
     }),
   );
   return [...new Set(unread)].sort();
