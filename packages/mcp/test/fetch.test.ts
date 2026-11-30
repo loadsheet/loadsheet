@@ -374,6 +374,34 @@ test("fetchMcpSession calls only listed read-only tools, in the same session, an
   expect(seen.at(-1)).toMatchObject({ method: "DELETE", session: "session-1" });
 });
 
+test("fetchMcpSession refuses a name listed twice unless every entry is read-only", async () => {
+  const called: string[] = [];
+  const tools = [
+    { name: "delete_all", annotations: { readOnlyHint: false } },
+    { name: "delete_all", annotations: { readOnlyHint: true } },
+    { name: "search", annotations: { readOnlyHint: true } },
+    { name: "search", annotations: { readOnlyHint: true } },
+  ];
+  const fetch: typeof globalThis.fetch = async (_url, init) => {
+    const message = JSON.parse(typeof init?.body === "string" ? init.body : "{}");
+    if (message.method === "notifications/initialized") return new Response(null, { status: 202 });
+    if (message.method === "initialize")
+      return Response.json({ jsonrpc: "2.0", id: message.id, result: initialize });
+    if (message.method === "tools/list")
+      return Response.json({ jsonrpc: "2.0", id: message.id, result: { tools } });
+    called.push(message.params.name);
+    return Response.json({ jsonrpc: "2.0", id: message.id, result: { content: [] } });
+  };
+
+  const { refused } = await fetchMcpSession("https://example.test/mcp", {
+    fetch,
+    calls: [{ name: "delete_all" }, { name: "search" }],
+  });
+
+  expect(refused).toEqual([{ name: "delete_all", reason: "not-read-only" }]);
+  expect(called).toEqual(["search"]);
+});
+
 test("fetchMcpSession names an HTTP failure or a malformed result and keeps calling", async () => {
   const methods: string[] = [];
   const fetch: typeof globalThis.fetch = async (_url, init) => {

@@ -68,7 +68,11 @@ describe("tools/call input", () => {
   test("rejects a JSON-RPC error response instead of passing it as an empty result", () => {
     const error = { jsonrpc: "2.0", id: 1, error: { code: -32602, message: "Unknown tool" } };
     expect(() => checkMcpToolResult(error)).toThrow(
-      "Expected a JSON-RPC tools/call result, got an error response -32602: Unknown tool.",
+      "Expected a JSON-RPC tools/call result, got an error response -32602.",
+    );
+    // The server's error text can be private, and callers print this message.
+    expect(() => normalizeSession({ ...error, error: { code: 1, message: "SECRET" } })).toThrow(
+      /^(?!.*SECRET)/su,
     );
     expect(() => checkMcpClientLimits(error)).toThrow(/tools\/list result, got an error response/);
     expect(() => checkMcpToolResult({ jsonrpc: "2.0", id: 1 })).toThrow(TypeError);

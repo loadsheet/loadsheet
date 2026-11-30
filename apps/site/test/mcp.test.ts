@@ -119,6 +119,10 @@ describe("a session with calls", () => {
     ["at the top", { url: "https://mcp.deepwiki.com/mcp", calls: [] }],
     ["in toolList", { toolList: { tools: [], calls: [] } }],
     ["in a toolList string", { toolList: JSON.stringify({ tools: [], calls: [] }) }],
+    [
+      "in a JSON-RPC toolList",
+      { toolList: { jsonrpc: "2.0", id: 1, result: { tools: [], calls: [] } } },
+    ],
   ])("gets 400 %s, and is never read", async (_where, body) => {
     const fetch = vi.spyOn(globalThis, "fetch");
     const response = await post(body);

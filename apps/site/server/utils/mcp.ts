@@ -189,7 +189,13 @@ function carriesCalls(toolList: unknown): boolean {
       return false;
     }
   }
-  return !!list && typeof list === "object" && !Array.isArray(list) && Object.hasOwn(list, "calls");
+  const has = (value: unknown): value is Record<string, unknown> =>
+    !!value && typeof value === "object" && !Array.isArray(value);
+  // A JSON-RPC tools/list response carries its tools, and so any calls, under `result`.
+  return (
+    has(list) &&
+    (Object.hasOwn(list, "calls") || (has(list.result) && Object.hasOwn(list.result, "calls")))
+  );
 }
 
 function parseClients(value: unknown): McpClient[] | undefined {

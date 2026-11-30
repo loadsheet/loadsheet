@@ -89,11 +89,13 @@ export function normalizeToolResult(input: unknown): McpToolResult {
 }
 
 // An error response has no result to check; reading it as an empty result would pass every check.
+// The message keeps only the numeric code: the server's error text can be private, and callers
+// print this message.
 function rejectJsonRpcError(input: Record<string, unknown>, method: string): void {
   if (!("jsonrpc" in input) || !isSchema(input.error)) return;
-  const { code, message } = input.error;
+  const { code } = input.error;
   throw new TypeError(
-    `Expected a JSON-RPC ${method} result, got an error response${typeof code === "number" ? ` ${code}` : ""}${typeof message === "string" ? `: ${message}` : ""}.`,
+    `Expected a JSON-RPC ${method} result, got an error response${typeof code === "number" ? ` ${code}` : ""}.`,
   );
 }
 

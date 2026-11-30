@@ -171,6 +171,11 @@ describe("sample calls from the tab", () => {
     });
     expect(sampleArguments(patterned)).toBeUndefined();
     expect(sampleArguments(tool({ type: "object", required: ["missing"] }))).toBeUndefined();
+    // A server asking for a huge value would otherwise fill the tab's memory.
+    const huge = (q: Record<string, unknown>) =>
+      sampleArguments(tool({ type: "object", properties: { q }, required: ["q"] }));
+    expect(huge({ type: "string", minLength: 4e8 })).toBeUndefined();
+    expect(huge({ type: "array", items: { type: "integer" }, minItems: 1e9 })).toBeUndefined();
 
     const fixture = findMcpFixture("answers")!;
     const withPattern = {
@@ -197,6 +202,29 @@ describe("sample calls from the tab", () => {
     ]);
     expect(bodies.filter((body) => body.includes('"tools/call"'))).toHaveLength(1);
     expect(outcome.report.answers?.map((a) => a.tool)).toEqual(["search_orders"]);
+  });
+
+  test("never call a name also listed without readOnlyHint, and call each name once", async () => {
+    const fixture = findMcpFixture("answers")!;
+    const twice = {
+      ...fixture,
+      tools: [
+        ...fixture.tools,
+        { name: "cancel_order", annotations: { readOnlyHint: true } },
+        { name: "search_orders", annotations: { readOnlyHint: true } },
+      ],
+    };
+    const bodies: string[] = [];
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      bodies.push(typeof init?.body === "string" ? init.body : "");
+      return answerMcpFixture(twice, new Request(href(input), init));
+    };
+    const outcome = await sampleMcp(FIXTURE, { fetch });
+    if (outcome.state !== "done") throw new Error(`expected done, got ${outcome.state}`);
+    expect(outcome.refused).toEqual([{ name: "cancel_order", reason: "not-read-only" }]);
+    const calls = bodies.filter((body) => body.includes('"tools/call"'));
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toContain('"search_orders"');
   });
 
   test("say why when the tab can't reach the server", async () => {

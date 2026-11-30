@@ -61,7 +61,11 @@ export async function sampleMcp(
     const list = await fetchMcpToolList(url, { ...base, timeout: 10_000, deadline: 15_000 });
     const calls: McpSampleCall[] = [];
     const skipped: McpRefusedCall[] = [];
+    const seen = new Set<string>();
     for (const tool of list.tools) {
+      // A name listed twice is called once; fetchMcpSession refuses it unless every entry is read-only.
+      if (seen.has(tool.name)) continue;
+      seen.add(tool.name);
       // Every other tool goes to fetchMcpSession too, which names it as not read-only and never calls it.
       if (tool.annotations?.readOnlyHint !== true) {
         calls.push({ name: tool.name });
@@ -103,6 +107,8 @@ const FORMATS: Record<string, string> = {
   uuid: "00000000-0000-4000-8000-000000000000",
 };
 const MAX_DEPTH = 8;
+/** The longest string and array made up; a schema asking for more is refused rather than filling the tab. */
+const MAX_LENGTH = 1024;
 
 /**
   The smallest arguments `tool`'s input schema accepts: its required properties only, each with the least value its
@@ -166,6 +172,7 @@ function byType(
     case "string": {
       if (node.pattern !== undefined) return MISSING;
       const minLength = typeof node.minLength === "number" ? node.minLength : 0;
+      if (!(minLength <= MAX_LENGTH)) return MISSING;
       if (typeof node.format === "string") {
         const value = FORMATS[node.format];
         return value !== undefined && value.length >= minLength ? value : MISSING;
@@ -175,6 +182,7 @@ function byType(
     case "array": {
       const minItems = typeof node.minItems === "number" ? node.minItems : 0;
       if (!minItems) return [];
+      if (!(minItems <= MAX_LENGTH)) return MISSING;
       const item = sampleValue(node.items, root, depth + 1);
       return item === MISSING ? MISSING : Array.from({ length: minItems }, () => item);
     }

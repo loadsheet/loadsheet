@@ -114,16 +114,22 @@ export async function fetchMcpSession(
   const requester = connect(url, options);
   try {
     const list = await readToolList(requester.request, options);
-    const byName = new Map(list.tools.map((tool) => [tool.name, tool]));
+    // A name listed twice is read-only only when every entry says so.
+    const readOnly = new Map<string, boolean>();
+    for (const tool of list.tools)
+      readOnly.set(
+        tool.name,
+        (readOnly.get(tool.name) ?? true) && tool.annotations?.readOnlyHint === true,
+      );
     const made: McpCall[] = [];
     const refused: McpRefusedCall[] = [];
     for (const call of calls) {
-      const tool = byName.get(call.name);
-      if (!tool) {
+      const isReadOnly = readOnly.get(call.name);
+      if (isReadOnly === undefined) {
         refused.push({ name: call.name, reason: "not-listed" });
         continue;
       }
-      if (tool.annotations?.readOnlyHint !== true) {
+      if (!isReadOnly) {
         refused.push({ name: call.name, reason: "not-read-only" });
         continue;
       }

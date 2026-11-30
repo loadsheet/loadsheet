@@ -360,11 +360,6 @@ export function renderAnswer(answer: McpAnswer, indent: string, numbered = true)
   return lines;
 }
 
-/** Strips the server's own text from a JSON-RPC error that `normalizeSession` quotes. */
-function withoutServerText(message: string): string {
-  return message.replace(/(error response(?: -?\d+)?): .*$/su, "$1.");
-}
-
 /**
  * Parses JSON input and normalizes it, reporting a failure through `onError` without quoting the
  * input: JSON.parse's own message holds a slice of it, and a server's error text can be private.
@@ -384,7 +379,7 @@ export function parseJson<T>(
     return normalize(input);
   } catch (error) {
     if (!(error instanceof TypeError)) throw error;
-    onError(withoutServerText(error.message));
+    onError(error.message);
   }
 }
 
