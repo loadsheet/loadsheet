@@ -2,7 +2,7 @@
 import { createApp, h, nextTick, reactive } from "vue";
 import { RouterView, createMemoryHistory, createRouter } from "vue-router";
 import { describe, expect, it } from "vite-plus/test";
-import { Landing, Mcp, type McpSignIn, createLoadsheet } from "../src/index";
+import { Landing, Mcp, type McpCheckError, type McpSignIn, createLoadsheet } from "../src/index";
 
 const URL = "https://mcp.example.com/mcp";
 const COMMAND = `npx loadsheet mcp ${URL}`;
@@ -10,7 +10,7 @@ const COMMAND = `npx loadsheet mcp ${URL}`;
 async function mount(signIn: McpSignIn) {
   const props = reactive({
     url: URL,
-    error: { code: "auth-required", command: COMMAND, status: 401, oauth: true },
+    error: { code: "auth-required", command: COMMAND, status: 401, oauth: true } as McpCheckError,
     signIn,
   });
   const clicks: number[] = [];
@@ -64,5 +64,14 @@ describe("signing in to an MCP server from the page", () => {
     await nextTick();
     expect(button()!.disabled).toBe(true);
     expect(button()!.textContent!.trim()).toBe("Signing in…");
+  });
+
+  it("says why the last sign-in didn't finish, under the explanation", async () => {
+    const { root, props } = await mount("ready");
+    props.error = { ...props.error, message: "The sign-in was declined." };
+    await nextTick();
+    const lines = [...root.querySelectorAll(".mc-state p")].map((p) => p.textContent!.trim());
+    expect(lines[0]).toContain("the token stays in this tab");
+    expect(lines[1]).toBe("The sign-in was declined.");
   });
 });

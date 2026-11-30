@@ -2,7 +2,7 @@ import { integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core"
 import { defineDatabase } from "vite-hub/database";
 
 /**
-  How many scans `/api/mcp` ran each UTC day, by outcome: `scan-url`, `scan-json`, `auth-required` or `error:<code>`.
+  How many scans `/api/mcp` ran each UTC day, by outcome: `scan-url`, `scan-json`, `auth-required` or `error:<code>`, and how sign-ins from the page went (`oauth-ready`, `oauth-blocked`, `oauth-done`, `oauth-failed`).
   A row holds the day, the event and a count, never a URL, host or tool name.
 */
 const mcpCounters = sqliteTable(

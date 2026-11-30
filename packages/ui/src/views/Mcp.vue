@@ -284,6 +284,7 @@ const ask = computed(() =>
               You sign in between this tab and {{ host }}, and the token stays in this tab, never
               reaching loadsheet.dev.
             </p>
+            <p v-if="failed.message" class="mc-small">{{ failed.message }}</p>
             <div>
               <button
                 type="button"

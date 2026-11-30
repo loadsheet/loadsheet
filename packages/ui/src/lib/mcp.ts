@@ -39,7 +39,8 @@ export interface McpCheck {
 /**
   A failed check: the API's `error` code (or `rate-limited` for a 429), what the server said, and for a server that wants
   a token, the command that reads it locally, the HTTP status it answered (401 or 403) when known, and `oauth` when its
-  answer carried an OAuth Bearer challenge, so the visitor can sign in instead.
+  answer carried an OAuth Bearer challenge, so the visitor can sign in instead. With `oauth`, `message` is what the
+  last sign-in attempt said, such as that it was declined, shown under the sign-in button.
 */
 export interface McpCheckError {
   code: string;

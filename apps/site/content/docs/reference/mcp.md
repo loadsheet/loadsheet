@@ -31,6 +31,7 @@ Use the final endpoint URL: loadsheet does not follow redirects. The output name
 | Option                   | What it does                                                                                                                          |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
 | `--header "Name: value"` | Send this header with every request, such as `--header "Authorization: Bearer $TOKEN"`. Repeatable. loadsheet never prints its value. |
+| `--login`                | Sign in through your browser when the server answers 401 with an OAuth challenge. See [Sign in](#sign-in).                            |
 | `--client <id>`          | Check only this client. Repeatable.                                                                                                   |
 | `--max-warnings <n>`     | Also exit `1` when there are more than `<n>` warnings.                                                                                |
 | `--json`                 | Print the result as JSON, the same shape `POST /api/mcp` on loadsheet.dev answers.                                                    |
@@ -39,6 +40,35 @@ Use the final endpoint URL: loadsheet does not follow redirects. The output name
 The client ids are `claude-code`, `claude`, `claude-directory`, `chatgpt`, `codex`, `cursor`, `vscode`, `gemini-cli` and `copilot-studio`.
 
 The text output prints each error and warning with its message, its fix and a link to its code below. Info findings, such as client rewrites or confirmation prompts, get one line each. `--json` has every finding in full, with the client findings behind it, the client's source, and a client-by-tool matrix.
+
+## Sign in
+
+Some servers answer 401 until you sign in with OAuth. You can sign in from loadsheet.dev or from the CLI. Both get a token for one read, and loadsheet.dev never sees it.
+
+### On loadsheet.dev
+
+When a server's 401 asks for an OAuth sign-in, [loadsheet.dev/mcp](/mcp) shows a "Sign in to" button. Your browser runs the whole sign-in with the server and its authorization server, reads `tools/list` with the token, and checks it in the tab. The token stays in that tab and is dropped after the read. Neither the token nor the tool list goes to loadsheet.dev.
+
+After you sign in, the authorization server sends your browser back to `loadsheet.dev/mcp` with a one-time authorization code in the URL. The page takes it out of the address bar straight away. The code is useless without the PKCE verifier, which never leaves the tab.
+
+This works only when the server lets a web page call it (CORS). When it doesn't, the page gives you the CLI command instead.
+
+### With the CLI
+
+```sh
+npx loadsheet mcp https://mcp.example.com/mcp --login
+```
+
+loadsheet first reads the server without a token, and signs in only if it answers 401. It listens for the callback on `127.0.0.1` port 33418, or on any free port when that one is taken, prints the sign-in link, and opens it in your browser when it runs in a terminal. Set `BROWSER=none` to only print the link. The token is used for that one read, and it is never printed or written to disk. If you decline the sign-in, or don't finish it within 5 minutes, the command exits with `3`. `--login` can't be combined with a file or an `Authorization` header.
+
+### Client metadata
+
+Authorization servers that support client ID metadata documents read loadsheet's from these URLs:
+
+- `https://loadsheet.dev/oauth/web-client.json` for the page, which redirects to `https://loadsheet.dev/mcp`.
+- `https://loadsheet.dev/oauth/cli-client.json` for the CLI, which redirects to `http://127.0.0.1:33418/callback` or `http://127.0.0.1/callback`.
+
+Other servers get a dynamic client registration instead.
 
 ## Diagnostic Codes
 
@@ -84,12 +114,12 @@ MCP0004, indented JSON in tool output, needs the server's source, so `loadsheet 
 
 ## Exit codes
 
-| Code | Meaning                                                                                        |
-| ---- | ---------------------------------------------------------------------------------------------- |
-| `0`  | No `error` diagnostics, and the warning count is within any `--max-warnings` limit.            |
-| `1`  | At least one `error` diagnostic, or more warnings than `--max-warnings` allows.                |
-| `2`  | A bad flag, a file that can't be read, or a file that isn't a `tools/list`.                    |
-| `3`  | loadsheet can't read the server: the connection fails, it answers 401, or it returns an error. |
+| Code | Meaning                                                                                                                                                            |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `0`  | No `error` diagnostics, and the warning count is within any `--max-warnings` limit.                                                                                |
+| `1`  | At least one `error` diagnostic, or more warnings than `--max-warnings` allows.                                                                                    |
+| `2`  | A bad flag, a file that can't be read, or a file that isn't a `tools/list`.                                                                                        |
+| `3`  | loadsheet can't read the server: the connection fails, it answers 401, or it returns an error. A `--login` sign-in declined or not finished in time exits `3` too. |
 
 `info` never affects the exit code. Without `--max-warnings`, warnings alone don't fail a run.
 
