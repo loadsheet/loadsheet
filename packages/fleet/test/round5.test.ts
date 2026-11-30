@@ -23,7 +23,8 @@ import { crc32 } from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import { fleet, formatFleet } from "../src/fleet.ts";
 import { editJsonText } from "../src/io/jsonedit.ts";
-import { editManifest, isRemoteGit, loadManifest, teamGitProblem } from "../src/manifest.ts";
+import { editManifest, loadManifest } from "../src/manifest.ts";
+import { isRemoteGit, teamGitProblem } from "../src/teamurl.ts";
 import {
   clone,
   isWindows,

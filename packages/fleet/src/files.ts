@@ -32,9 +32,16 @@ import {
   segmentProblem,
   sha256,
   tildify,
+  type Places,
 } from "./io/index.ts";
-import { type FileKind, isFileKind, ITEM_KINDS, type ItemKind, kindPath } from "./kinds.ts";
-import type { Source } from "./manifest.ts";
+import {
+  type AgentKinds,
+  type FileKind,
+  isFileKind,
+  ITEM_KINDS,
+  type ItemKind,
+  type Source,
+} from "./plan.ts";
 import type { FileLink, State } from "./state.ts";
 
 /** An agent an item goes to, and for subagents and commands, its path inside that kind's folder. */
@@ -222,8 +229,13 @@ export function findFileItems(
 }
 
 /** The path `target` links at for an agent. */
-export function targetPath(kind: FileKind, target: FileTarget): string | undefined {
-  const at = kindPath(target.agent, kind);
+export function targetPath(
+  kinds: Readonly<Record<string, AgentKinds>>,
+  kind: FileKind,
+  target: FileTarget,
+): string | undefined {
+  const cell = Object.hasOwn(kinds, target.agent) ? kinds[target.agent]! : undefined;
+  const at = cell?.[kind]?.();
   if (!at) return undefined;
   return target.rel === undefined ? at : join(at, ...target.rel.split("/"));
 }
@@ -234,9 +246,9 @@ export interface FileLinksReport {
   created: string[];
   replaced: string[];
   removed: string[];
-  /** Links already where fleetrc would link, made by hand, which fleetrc now keeps. */
+  /** Links already where the program would link, made by hand, which it now keeps. */
   adopted: string[];
-  /** Files fleetrc did not make, left as they are. */
+  /** Files the program did not make, left as they are. */
   foreign: string[];
   /** Items of a later source at a path an earlier one links. */
   shadowed: { skill: string; winner: string; loser: string }[];
@@ -264,12 +276,14 @@ const hashOf = (path: string) => sha256(readFileSync(path));
 
 /**
  * Links each item of `results` for the manifest's `agents`, where each agent reads its kind. The
- * first source with an item at a path wins. A path fleetrc did not link is foreign and stays as
- * it is, unless it is a link to the file fleetrc would link, which it then keeps; a link fleetrc
- * made that no item wants now is removed. `keep` names sources whose last links stay, such as one
+ * first source with an item at a path wins. A path the program did not link is foreign and stays
+ * as it is, unless it is a link to the file the program would link, which it then keeps; a link
+ * the program made that no item wants now is removed. `keep` names sources whose last links stay, such as one
  * that failed. Records go to `state.links`, except in a dry run.
  */
 export function linkFiles(
+  places: Places,
+  kinds: Readonly<Record<string, AgentKinds>>,
   results: readonly { id: string; files: readonly FileEntry[]; error?: string }[],
   agents: readonly string[],
   state: State,
@@ -329,7 +343,7 @@ export function linkFiles(
       if (!isFileKind(entry.kind)) continue;
       for (const target of entry.agents) {
         if (!chosen.has(target.agent)) continue;
-        const path = targetPath(entry.kind, target);
+        const path = targetPath(kinds, entry.kind, target);
         if (path)
           want({
             path,
@@ -399,7 +413,7 @@ export function linkFiles(
       if (stat.isSymbolicLink()) {
         const to = linkTarget(path);
         if (samePath(to, entry.file) && !copy) {
-          // Linked where fleetrc would link: kept, and adopted when fleetrc did not make it.
+          // Linked where the program would link: kept, and adopted when it did not make it.
           if (!recorded) report.adopted.push(path);
           record(entry, "symlink");
           continue;
@@ -431,7 +445,7 @@ export function linkFiles(
         }
         // An edit sync could not take into the item (see `adoptFileCopyEdits`) stays.
         report.warnings.push(
-          `${shown} is a copy of ${entry.item} with edits fleetrc could not take, since ${entry.source} changed it too; it stays as it is`,
+          `${shown} is a copy of ${entry.item} with edits ${places.program} could not take, since ${entry.source} changed it too; it stays as it is`,
         );
         next[path] = recorded;
         report.links.push({ path, item: entry.item, source: entry.source, agent: entry.agent });
@@ -439,7 +453,7 @@ export function linkFiles(
       }
       report.foreign.push(path);
       report.warnings.push(
-        `${shown} was not made by fleetrc, so ${entry.item} from ${entry.source} is not linked there; move it away to link it`,
+        `${shown} was not made by ${places.program}, so ${entry.item} from ${entry.source} is not linked there; move it away to link it`,
       );
     } catch (error) {
       report.errors.push(`${shown}: ${errorText(error)}`);
@@ -462,7 +476,7 @@ export function linkFiles(
           : stat.isFile() && recorded.hash !== undefined && hashOf(path) === recorded.hash;
       if (!ours) {
         report.warnings.push(
-          `${tildify(path)} changed since fleetrc linked ${recorded.item} there, so it stays as it is`,
+          `${tildify(path)} changed since ${places.program} linked ${recorded.item} there, so it stays as it is`,
         );
         continue;
       }
@@ -475,7 +489,7 @@ export function linkFiles(
   }
   if (refusedLinks)
     report.warnings.push(
-      "Windows refused to link files (turn on Developer Mode to allow it), so fleetrc copied them",
+      `Windows refused to link files (turn on Developer Mode to allow it), so ${places.program} copied them`,
     );
   report.links.sort((a, b) => (a.path < b.path ? -1 : 1));
   for (const list of [

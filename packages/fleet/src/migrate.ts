@@ -15,7 +15,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
-import { getSupportedAgents } from "skills";
+import { getSupportedAgents } from "./skills.ts";
 import { codexLegacyDir, sharedSkillsDir } from "./agents.ts";
 import { AGENT_NAMES, installedHooks, installHooks } from "./agenthooks.ts";
 import {

@@ -68,6 +68,7 @@ import {
   writeJson,
   zipEntries,
   tildify,
+  type Places,
 } from "./io/index.ts";
 import {
   dropEmptyKind,
@@ -82,18 +83,19 @@ import {
   targetPath,
   treeLister,
 } from "./files.ts";
-import { isFileKind, ITEM_KINDS, type ItemKind } from "./kinds.ts";
 import {
+  type AgentKinds,
   type CloneSource,
   type GitSource,
   type InPlaceSource,
+  isFileKind,
+  ITEM_KINDS,
+  type ItemKind,
   type Source,
-  teamGitProblem,
-  teamUrlProblem,
   type VendoredSource,
-} from "./manifest.ts";
+} from "./plan.ts";
+import { teamGitProblem, teamUrlProblem } from "./teamurl.ts";
 import type { FileItems, PendingUpdate, SourceState, State } from "./state.ts";
-import { places } from "./paths.ts";
 
 export interface SkillEntry {
   name: string;
@@ -147,6 +149,9 @@ export interface SourceResult {
 }
 
 export interface SourceContext {
+  places: Places;
+  /** Where each agent reads each kind of file. */
+  kinds: Readonly<Record<string, AgentKinds>>;
   offline: boolean;
   /** `--offline` was passed: a source never fetched is an error, not a note. */
   offlineRequested?: boolean;
@@ -360,7 +365,7 @@ function escapingSkills(
 
 /**
  * Discovers skills in a folder through the `skills` package, limited to the `skills` glob's base
- * folder. Without `followLinks` (a folder fleetrc fetched, or a working clone), what configures
+ * folder. Without `followLinks` (a folder the program fetched, or a working clone), what configures
  * discovery must stay inside `bound`, the source; the caller then leaves out `escapingSkills`.
  */
 async function discover(
@@ -495,6 +500,7 @@ async function cloneSubmodules(dir: string): Promise<string[]> {
  * fetched source never has them, and a working clone has them after `git submodule update --init`.
  */
 function unfetchedSubmodules(
+  places: Places,
   source: Source,
   root: string,
   found: readonly Found[],
@@ -507,7 +513,7 @@ function unfetchedSubmodules(
     warnings.push(
       source.kind === "clone"
         ? `${source.id}: ${path} is a git submodule that is not checked out, so its skills are not linked; run \`git submodule update --init\` in ${source.path}`
-        : `${source.id}: ${path} is a git submodule, which fleetrc does not fetch, so its skills are not linked`,
+        : `${source.id}: ${path} is a git submodule, which ${places.program} does not fetch, so its skills are not linked`,
     );
   }
 }
@@ -526,6 +532,7 @@ const withBase = (glob: string | undefined, path: string | undefined) => {
 };
 
 async function discoverInPlace(
+  places: Places,
   source: InPlaceSource,
   root: string,
   warnings: string[],
@@ -599,7 +606,7 @@ async function discoverInPlace(
       return !leaves(join(dir, "SKILL.md"), path ? `${path}/SKILL.md` : "SKILL.md");
     });
     if (source.kind === "clone")
-      unfetchedSubmodules(source, root, contained, await cloneSubmodules(root), warnings);
+      unfetchedSubmodules(places, source, root, contained, await cloneSubmodules(root), warnings);
     return select(source, plainNames(source, contained, warnings), warnings).map((skill) => ({
       name: skill.name,
       path: skill.path,
@@ -639,21 +646,23 @@ export async function syncClone(
     if (ctx.offline) {
       out.status = "offline";
       neverFetched(out, ctx, `${dir} is not cloned yet`);
-      if (existsSync(dir)) out.skills = await discoverInPlace(source, dir, out.warnings);
+      if (existsSync(dir))
+        out.skills = await discoverInPlace(ctx.places, source, dir, out.warnings);
       return out;
     }
     if (ctx.dryRun) {
       out.status = "installed";
       if (lstatSync(dir, { throwIfNoEntry: false })) {
         out.previewLimitation = `${source.id}: ${dir} exists and is not a git repository`;
-        out.skills = await discoverInPlace(source, dir, out.warnings);
+        out.skills = await discoverInPlace(ctx.places, source, dir, out.warnings);
       } else {
         out.warnings.push(`${source.id}: ${dir} is not cloned yet; sync clones it`);
         // What the clone will hold, read from the repository through the (dry run's) git cache,
         // so a plan counts the skills the clone brings.
         try {
-          const upstream = await (ctx.fetchGit?.(source) ?? fetchGitSource(source, ctx.cacheDir));
-          out.skills = await discoverInPlace(source, upstream.dir, out.warnings);
+          const upstream = await (ctx.fetchGit?.(source) ??
+            fetchGitSource(ctx.places, source, ctx.cacheDir));
+          out.skills = await discoverInPlace(ctx.places, source, upstream.dir, out.warnings);
           out.to = upstream.commit;
         } catch (error) {
           out.warnings.push(`${source.id}: cannot read ${gitUrl(source.git)}: ${message(error)}`);
@@ -665,7 +674,7 @@ export async function syncClone(
       if (lstatSync(dir, { throwIfNoEntry: false }))
         throw new Error(`${dir} exists and is not a git repository`);
       await cloneAt(source, dir);
-      await nameClashes(source, dir, out.warnings, true);
+      await nameClashes(ctx.places, source, dir, out.warnings, true);
       out.status = "installed";
       out.to = await gitOut(["rev-parse", "HEAD"], dir);
       out.changed = (await gitOut(["ls-files", "-z"], dir)).split("\0").filter(Boolean);
@@ -681,7 +690,7 @@ export async function syncClone(
       out.to = before;
       if (!state.commit)
         out.changed = (await gitOut(["ls-files", "-z"], dir)).split("\0").filter(Boolean);
-      const clashes = await nameClashes(source, dir, out.warnings, !ctx.dryRun);
+      const clashes = await nameClashes(ctx.places, source, dir, out.warnings, !ctx.dryRun);
       if (ctx.offline) out.status = "offline";
       else await updateClone(source, dir, before, ctx, out, clashes);
     } catch (error) {
@@ -689,13 +698,13 @@ export async function syncClone(
       out.status = "error";
       out.error = message(error);
       out.changed = [];
-      out.skills = await discoverInPlace(source, dir, out.warnings);
+      out.skills = await discoverInPlace(ctx.places, source, dir, out.warnings);
       return out;
     }
   }
   state.commit = out.to;
   state.fetchedAt = ctx.now;
-  out.skills = await discoverInPlace(source, dir, out.warnings);
+  out.skills = await discoverInPlace(ctx.places, source, dir, out.warnings);
   return out;
 }
 
@@ -729,6 +738,7 @@ export async function cloneAt(source: Pick<CloneSource, "git" | "ref">, dir: str
 
 /** Checks what live sync can actually link before init removes a personal copy. */
 export async function confirmCloneSkills(
+  places: Places,
   source: CloneSource,
   scratch: string,
   previewCommit: string | undefined,
@@ -768,7 +778,7 @@ export async function confirmCloneSkills(
     if (expected.length !== actual.length || expected.some((part, index) => part !== actual[index]))
       return new Set();
   }
-  const skills = await discoverInPlace(source, existing ? source.path : probe, []);
+  const skills = await discoverInPlace(places, source, existing ? source.path : probe, []);
   return new Set(skills.map((skill) => skill.name));
 }
 
@@ -1054,6 +1064,7 @@ type Clashes = ReadonlyMap<string, string>;
  * every other system link.
  */
 async function nameClashes(
+  places: Places,
   source: CloneSource,
   dir: string,
   warnings: string[],
@@ -1070,7 +1081,7 @@ async function nameClashes(
   const found = collisions(entries.map((entry) => entry.path));
   for (const { path, kept } of found)
     warnings.push(
-      `${source.id}: ${kept} and ${path} differ only in case or Unicode form, so macOS and Windows check them out as one folder; fleetrc uses ${kept} there, and git's view of the other is not a local edit. Rename one of them upstream`,
+      `${source.id}: ${kept} and ${path} differ only in case or Unicode form, so macOS and Windows check them out as one folder; ${places.program} uses ${kept} there, and git's view of the other is not a local edit. Rename one of them upstream`,
     );
   const clashes = new Map<string, string>();
   if (found.length === 0) return clashes;
@@ -1168,10 +1179,10 @@ export async function syncLocal(
     out.error = `${source.local} does not exist`;
     return out;
   }
-  out.skills = await discoverInPlace(source, source.local, out.warnings);
+  out.skills = await discoverInPlace(ctx.places, source, source.local, out.warnings);
   // A folder has no commits to compare, so each skill's files are hashed, as the store's are, and
   // the changes go to hooks as paths inside the folder.
-  const now = new Map(out.skills.map((skill) => [skill.name, hashDir(places(), skill.dir)]));
+  const now = new Map(out.skills.map((skill) => [skill.name, hashDir(ctx.places, skill.dir)]));
   const at = (name: string, path: string | undefined) => filesAt(source, { name, path });
   for (const [name, record] of Object.entries(state.skills))
     if (!now.has(name))
@@ -1369,8 +1380,13 @@ const noSkills = (dir: string): SkillSource => ({
 });
 
 /** Fetches a git source into the cache under `cacheDir`. */
-const fetchGitSource = (source: GitSource | CloneSource, cacheDir: string, signal?: AbortSignal) =>
-  fetchClone(places(), gitUrl(source.git), source.ref, join(cacheDir, "git"), {
+const fetchGitSource = (
+  places: Places,
+  source: GitSource | CloneSource,
+  cacheDir: string,
+  signal?: AbortSignal,
+) =>
+  fetchClone(places, gitUrl(source.git), source.ref, join(cacheDir, "git"), {
     signal,
     // A team manifest's repository is checked again with the config of the fetch itself.
     check:
@@ -1396,7 +1412,12 @@ function hasControllingTerminal(): boolean {
  * Mixed policies and clone previews use the cache only in source order, so none can replace a
  * checkout while another source is still reading it.
  */
-export function prefetchGitSources(sources: Source[], cacheDir: string, dryRun: boolean) {
+export function prefetchGitSources(
+  places: Places,
+  sources: Source[],
+  cacheDir: string,
+  dryRun: boolean,
+) {
   const byCache = new Map<string, GitSource | null>();
   for (const source of sources) {
     if (source.kind === "clone" && dryRun) byCache.set(gitSourceKey(source), null);
@@ -1435,7 +1456,7 @@ export function prefetchGitSources(sources: Source[], cacheDir: string, dryRun: 
     const { promise, resolve, reject } = Promise.withResolvers<CachedClone>();
     promise.catch(() => {});
     const job = {
-      run: () => fetchGitSource(source, cacheDir, signal).then(resolve, reject),
+      run: () => fetchGitSource(places, source, cacheDir, signal).then(resolve, reject),
       reject,
     };
     if (urgent) jobs.unshift(job);
@@ -1456,7 +1477,7 @@ export function prefetchGitSources(sources: Source[], cacheDir: string, dryRun: 
       } catch (error) {
         if (signal.aborted || !(error instanceof GitError) || !hasControllingTerminal())
           throw error;
-        const retry = (shared && foreground.get(key)) || fetchGitSource(source, cacheDir);
+        const retry = (shared && foreground.get(key)) || fetchGitSource(places, source, cacheDir);
         if (shared) foreground.set(key, retry);
         return retry;
       }
@@ -1478,7 +1499,8 @@ async function openVendored(
 ) {
   switch (source.kind) {
     case "git": {
-      const clone = await (ctx.fetchGit?.(source) ?? fetchGitSource(source, ctx.cacheDir));
+      const clone = await (ctx.fetchGit?.(source) ??
+        fetchGitSource(ctx.places, source, ctx.cacheDir));
       const looked = lookedAt(source);
       for (const { path, kept } of clone.collisions)
         if (looked(path))
@@ -1517,19 +1539,25 @@ async function openVendored(
                 .filter(
                   (commit): commit is string => commit !== undefined && commit !== clone.commit,
                 )
-                .map((commit) => copyOfCommit(clone.repo!, commit, path, live)),
+                .map((commit) => copyOfCommit(ctx.places, clone.repo!, commit, path, live)),
             )
           ).some(Boolean),
       };
     }
     case "npm": {
-      const pkg = await fetchNpm(places(), source.npm, source.registry, join(ctx.cacheDir, "npm"), {
-        sendToken: source.sendToken,
-        // A registry a team manifest names, and where it sends the tarball, are on another machine.
-        ...(source.via !== undefined && source.registry !== undefined
-          ? { fetch: guardedFetch(teamUrlProblem) }
-          : {}),
-      });
+      const pkg = await fetchNpm(
+        ctx.places,
+        source.npm,
+        source.registry,
+        join(ctx.cacheDir, "npm"),
+        {
+          sendToken: source.sendToken,
+          // A registry a team manifest names, and where it sends the tarball, are on another machine.
+          ...(source.via !== undefined && source.registry !== undefined
+            ? { fetch: guardedFetch(teamUrlProblem) }
+            : {}),
+        },
+      );
       return {
         handle: await discover(pkg.dir, source.skills).catch((error: unknown): SkillSource => {
           if (!filesOnly(source, state) || !isDiagnostic(error, "SKILLS_NO_VALID_SKILLS"))
@@ -1543,7 +1571,7 @@ async function openVendored(
         submodules: [],
         earlier: async (path: string, live: string) =>
           earlierPackages(dirname(pkg.dir), source.npm, pkg.dir).some((dir) =>
-            sameCopy(join(dir, path), live),
+            sameCopy(ctx.places, join(dir, path), live),
           ),
       };
     }
@@ -1578,6 +1606,7 @@ function sourceBudget() {
  * Undefined, with a warning, for a skill past `SKILL_LIMITS` or the source's `SOURCE_LIMITS`.
  */
 function copyableSkill(
+  places: Places,
   source: Source,
   name: string,
   dir: string,
@@ -1636,14 +1665,14 @@ function copyableSkill(
     walk(dir, "");
     if (!folderLinks) return count(dir, files, bytes);
     const copy = join(staging, "fanned-from", name);
-    const again = copyResolved(places(), dir, copy, dir)
+    const again = copyResolved(places, dir, copy, dir)
       .filter((link) => link.reason === "again")
       .map((link) => link.path);
     if (again.length > 0)
       warnings.push(
         `${source.id}: ${name}: left out ${again.length} link${again.length === 1 ? "" : "s"} to a folder the skill holds already (${again.slice(0, 3).join(", ")}${again.length > 3 ? ", …" : ""}); each folder is copied once`,
       );
-    return count(copy, listFiles(places(), copy).length, bytesOf(copy));
+    return count(copy, listFiles(places, copy).length, bytesOf(places, copy));
   } catch (error) {
     if (error instanceof SkillTooLargeError) return skip(error.message);
     throw error;
@@ -1651,9 +1680,9 @@ function copyableSkill(
 }
 
 /** Bytes in the files under `dir`, links not followed. */
-function bytesOf(dir: string): number {
+function bytesOf(places: Places, dir: string): number {
   let total = 0;
-  for (const file of listFiles(places(), dir)) {
+  for (const file of listFiles(places, dir)) {
     const stat = lstatSync(join(dir, file));
     if (stat.isFile()) total += stat.size;
   }
@@ -1686,7 +1715,13 @@ const blobIds = (data: Buffer) => {
  * Whether the folder `live` holds exactly the files of `path` at `commit` in the repository
  * `repo`, as `skills` copies them: a copy installed then and never edited.
  */
-async function copyOfCommit(repo: string, commit: string, path: string, live: string) {
+async function copyOfCommit(
+  places: Places,
+  repo: string,
+  commit: string,
+  path: string,
+  live: string,
+) {
   const listed = await git(
     ["ls-tree", "-r", "-z", "--full-tree", commit, ...(path === "." ? [] : ["--", path])],
     { cwd: repo, allowFail: true },
@@ -1703,7 +1738,7 @@ async function copyOfCommit(repo: string, commit: string, path: string, live: st
     if (mode === "120000") return false;
     want.set(rel, id!);
   }
-  const have = listFiles(places(), live);
+  const have = listFiles(places, live);
   if (have.length !== want.size) return false;
   return have.every((rel) => {
     const id = want.get(rel);
@@ -1713,10 +1748,10 @@ async function copyOfCommit(repo: string, commit: string, path: string, live: st
 }
 
 /** Whether `dir` (a skill folder in an unpacked package) is what `skills` copied into `live`. */
-function sameCopy(dir: string, live: string) {
+function sameCopy(places: Places, dir: string, live: string) {
   if (!existsSync(dir)) return false;
-  const files = Object.entries(hashDir(places(), dir)).filter(([rel]) => !notCopied(rel));
-  return sameTree(Object.fromEntries(files), hashDir(places(), live));
+  const files = Object.entries(hashDir(places, dir)).filter(([rel]) => !notCopied(rel));
+  return sameTree(Object.fromEntries(files), hashDir(places, live));
 }
 
 /** Other versions of the npm package `spec` that the cache still holds, unpacked. */
@@ -1791,7 +1826,7 @@ function recoverStore(storeDir: string) {
  * was killed before it wrote one): the base the store keeps is what was installed. Returns their
  * names.
  */
-function rebuildRecords(state: SourceState, storeDir: string): string[] {
+function rebuildRecords(places: Places, state: SourceState, storeDir: string): string[] {
   const live = join(storeDir, "live");
   if (!existsSync(live)) return [];
   const rebuilt: string[] = [];
@@ -1800,7 +1835,7 @@ function rebuildRecords(state: SourceState, storeDir: string): string[] {
     const base = storePaths(storeDir, name).base;
     if (!existsSync(base)) continue;
     state.skills[name] = {
-      hashes: hashDir(places(), base),
+      hashes: hashDir(places, base),
       ...(state.kind === "git" ? { commit: null } : {}),
     };
     rebuilt.push(name);
@@ -1834,14 +1869,15 @@ function nothingNew(
   );
 }
 
-// The skills CLI's index reader uses global fetch. Only fleetrc's sequential sync needs this adapter.
+// The skills CLI's index reader uses global fetch. Only the sequential sync needs this adapter.
 async function withCappedFetch<T>(
+  places: Places,
   work: () => Promise<T>,
   refused: string[],
   budget: FetchBudget,
 ): Promise<T> {
   const original = globalThis.fetch;
-  globalThis.fetch = createCappedFetch(places(), refused, budget, original);
+  globalThis.fetch = createCappedFetch(places, refused, budget, original);
   try {
     return await work();
   } finally {
@@ -1858,9 +1894,10 @@ export async function syncVendored(
   // `skills` downloads and unpacks an index's archives itself, with no limit on either.
   const refused: string[] = [];
   const mismatched = new Map<string, string>();
-  const budget = indexBudget();
+  const budget = indexBudget(ctx.places);
   const out = await withTeamHosts(source, () =>
     withCappedFetch(
+      ctx.places,
       () =>
         withDigestCheck(
           () => fetchVendored(source, state, ctx, mismatched, refused, budget.skipped),
@@ -1899,7 +1936,7 @@ const INDEX_FILE = /\/\.well-known\/(?:agent-skills|skills)\/index\.json$/;
  * skill that lists too many or too deep is refused before any is fetched; an archive is measured
  * unpacked. A refused skill's name goes into `skipped`, with why.
  */
-function indexBudget(): FetchBudget & { skipped: Map<string, string> } {
+function indexBudget(places: Places): FetchBudget & { skipped: Map<string, string> } {
   const skipped = new Map<string, string>();
   /** Archive URLs, and the folder URLs a legacy index's files sit under, to skill names. */
   const archives = new Map<string, string>();
@@ -1982,7 +2019,7 @@ function indexBudget(): FetchBudget & { skipped: Map<string, string> } {
       let files = 0;
       let size = 0;
       try {
-        for (const entry of archiveFiles(url, body, unpacked)) {
+        for (const entry of archiveFiles(places, url, body, unpacked)) {
           if (tooDeep(entry.name.replace(/^\.\//, "")))
             return skip(
               name,
@@ -2008,13 +2045,14 @@ function indexBudget(): FetchBudget & { skipped: Map<string, string> } {
  * SKILL.md of a `skill-md` entry.
  */
 function* archiveFiles(
+  places: Places,
   url: string,
   body: Uint8Array,
   unpacked: Buffer | undefined,
 ): Generator<{ name: string; size: number }> {
   const ustar = body.length >= 262 && new TextDecoder().decode(body.subarray(257, 262)) === "ustar";
   if (unpacked || ustar) {
-    yield* tarFileSizes(places(), unpacked ?? body);
+    yield* tarFileSizes(places, unpacked ?? body);
     return;
   }
   let path = "";
@@ -2022,7 +2060,7 @@ function* archiveFiles(
     path = new URL(url).pathname;
   } catch {}
   if ((body[0] === 0x50 && body[1] === 0x4b) || path.toLowerCase().endsWith(".zip")) {
-    for (const entry of zipEntries(places(), body)) if (!entry.directory) yield entry;
+    for (const entry of zipEntries(places, body)) if (!entry.directory) yield entry;
     return;
   }
   yield { name: posix.basename(path) || "SKILL.md", size: body.byteLength };
@@ -2042,11 +2080,11 @@ function lookForEdits(
     const { live, base } = storePaths(ctx.storeDir, name);
     const publishing = join(ctx.storeDir, "publishing", name);
     if (!existsSync(live)) continue;
-    const now = hashDir(places(), live);
+    const now = hashDir(ctx.places, live);
     const files = changedFiles(copy.hashes, now);
-    const published = existsSync(publishing) && sameTree(hashDir(places(), publishing), now);
+    const published = existsSync(publishing) && sameTree(hashDir(ctx.places, publishing), now);
     if (existsSync(publishing) && !ctx.dryRun) {
-      if (published) replaceDir(places(), publishing, base);
+      if (published) replaceDir(ctx.places, publishing, base);
       rmSync(publishing, { recursive: true, force: true });
     }
     const receipts = publicationPaths(ctx.storeDir, name);
@@ -2056,7 +2094,7 @@ function lookForEdits(
     }
     // If the witness was already retired, the matching base still proves publication until the
     // source checkpoint saves the new hashes together with its change notifications.
-    if (published || (existsSync(base) && sameTree(hashDir(places(), base), now))) {
+    if (published || (existsSync(base) && sameTree(hashDir(ctx.places, base), now))) {
       const pathsByTree = readJsonOrNothing(join(receipts, "paths.json"));
       const receipt = isRecord(pathsByTree) ? pathsByTree[treeKey(now)] : undefined;
       const path = isRecord(receipt) ? receipt.path : receipt;
@@ -2079,7 +2117,8 @@ function lookForEdits(
       reason: pending.reason,
       files: existsSync(upstream)
         ? includeModeChanges(
-            changedFiles(state.skills[skill]?.hashes ?? {}, hashDir(places(), upstream)),
+            ctx.places,
+            changedFiles(state.skills[skill]?.hashes ?? {}, hashDir(ctx.places, upstream)),
             base,
             upstream,
           )
@@ -2190,10 +2229,10 @@ async function fetchVendored(
       );
     }
   if (!ctx.dryRun) recoverStore(ctx.storeDir);
-  const rebuilt = rebuildRecords(state, ctx.storeDir);
+  const rebuilt = rebuildRecords(ctx.places, state, ctx.storeDir);
   if (rebuilt.length > 0)
     out.warnings.push(
-      `${source.id}: state.json had no install record of ${rebuilt.join(", ")}, so fleetrc rebuilt it from the copy it kept in the store`,
+      `${source.id}: state.json had no install record of ${rebuilt.join(", ")}, so ${ctx.places.program} rebuilt it from the copy it kept in the store`,
     );
   const firstRun = state.commit === undefined && Object.keys(state.skills).length === 0;
   // Local edits are checked on every run, online or not.
@@ -2252,7 +2291,7 @@ async function fetchVendored(
     const linked = opened.root ? linkedFolders(source, opened.root, found, out.warnings) : [];
     found.push(...linked);
     if (opened.root)
-      unfetchedSubmodules(source, opened.root, found, opened.submodules, out.warnings);
+      unfetchedSubmodules(ctx.places, source, opened.root, found, opened.submodules, out.warnings);
     const chosen = select(source, plainNames(source, found, out.warnings), out.warnings);
     const listed = source.kind === "index" ? await indexEntries(source.index) : undefined;
     // A mismatched archive (a deploy in flight serving an old one) holds back only its skill.
@@ -2280,7 +2319,7 @@ async function fetchVendored(
       return out;
     }
     // In the store, on its file system, so what is staged is renamed into place, not copied.
-    if (ctx.dryRun) staging = mkdtempSync(join(tmpdir(), "fleetrc-stage-"));
+    if (ctx.dryRun) staging = mkdtempSync(join(tmpdir(), `${ctx.places.program}-stage-`));
     else {
       staging = join(ctx.storeDir, `.stage-${process.pid}`);
       rmSync(staging, { recursive: true, force: true });
@@ -2316,6 +2355,7 @@ async function fetchVendored(
       if (linked.includes(skill as LinkedFolder)) return false;
       if (!opened.root || skill.path === undefined) return true;
       const dir = copyableSkill(
+        ctx.places,
         source,
         skill.name,
         join(opened.root, skill.path),
@@ -2346,7 +2386,15 @@ async function fetchVendored(
     }
     for (const [i, link] of linked.entries()) {
       if (!chosen.includes(link)) continue;
-      const dir = copyableSkill(source, link.name, link.real, staging, budget, out.warnings);
+      const dir = copyableSkill(
+        ctx.places,
+        source,
+        link.name,
+        link.real,
+        staging,
+        budget,
+        out.warnings,
+      );
       if (!dir) {
         retainRefused(link.name);
         continue;
@@ -2382,7 +2430,7 @@ async function fetchVendored(
         heldBack,
       });
     countCopies(
-      [...staged.values()].reduce((sum, dir) => sum + listFiles(places(), dir).length, 0),
+      [...staged.values()].reduce((sum, dir) => sum + listFiles(ctx.places, dir).length, 0),
     );
     if (opened.root) linkedSkillMds(source, opened.root, chosen, staged, out.warnings);
     carryRenames(state, ctx, out, chosen, staged);
@@ -2394,8 +2442,8 @@ async function fetchVendored(
       const live = storePaths(ctx.storeDir, skill.name).live;
       if (!from || state.skills[skill.name] || skill.path === undefined || !existsSync(live))
         continue;
-      const seen = hashDir(places(), live);
-      if (sameTree(hashDir(places(), from), seen)) continue;
+      const seen = hashDir(ctx.places, live);
+      if (sameTree(hashDir(ctx.places, from), seen)) continue;
       if (await opened.earlier(skill.path, live)) earlier.set(skill.name, seen);
     }
     applyVendored(source, state, ctx, out, chosen, staged, {
@@ -2580,11 +2628,11 @@ function reportVendoredUpdate(source: Source, out: SourceResult, skill: Found, f
   out.changed.push(...files.map((file) => `${filesAt(source, skill)}${file}`));
 }
 
-const includeModeChanges = (files: string[], base: string, incoming: string) =>
+const includeModeChanges = (places: Places, files: string[], base: string, incoming: string) =>
   [
     ...new Set([
       ...files,
-      ...changedModes(executables(places(), base), executables(places(), incoming)),
+      ...changedModes(executables(places, base), executables(places, incoming)),
     ]),
   ].sort();
 
@@ -2634,18 +2682,19 @@ function applyVendored(
     path?: string,
   ) => {
     const paths = storePaths(ctx.storeDir, name);
-    const incoming = from ? hashDir(places(), from) : {};
+    const incoming = from ? hashDir(ctx.places, from) : {};
     const hasUpstream = existsSync(paths.upstream);
     const upstreamChanged = from
       ? !hasUpstream ||
         includeModeChanges(
-          changedFiles(hashDir(places(), paths.upstream), incoming),
+          ctx.places,
+          changedFiles(hashDir(ctx.places, paths.upstream), incoming),
           paths.upstream,
           from,
         ).length > 0
       : hasUpstream;
     if (write && upstreamChanged) {
-      if (from) replaceDir(places(), from, paths.upstream);
+      if (from) replaceDir(ctx.places, from, paths.upstream);
       else rmSync(paths.upstream, { recursive: true, force: true });
     }
     const since = upstreamChanged ? ctx.now : (state.pending[name]?.since ?? ctx.now);
@@ -2659,14 +2708,14 @@ function applyVendored(
   };
   // The base first: a kill between the two leaves a copy that matches its record or the update.
   const install = (from: string, paths: ReturnType<typeof storePaths>) => {
-    replaceDir(places(), from, paths.base);
-    replaceDir(places(), from, paths.live, { move: true });
+    replaceDir(ctx.places, from, paths.base);
+    replaceDir(ctx.places, from, paths.live, { move: true });
   };
   for (const skill of chosen) {
     const from = staged.get(skill.name);
     if (!from) continue;
     const paths = storePaths(ctx.storeDir, skill.name);
-    const incoming = hashDir(places(), from);
+    const incoming = hashDir(ctx.places, from);
     const record = state.skills[skill.name];
     if (!record && existsSync(paths.live)) {
       // A copy without an install record (state.json was lost): upstream becomes its base, and a
@@ -2674,11 +2723,11 @@ function applyVendored(
       const seen = earlier.get(skill.name);
       // An earlier upstream copy is updated like any other, unless an edit came since.
       const files =
-        seen && (!write || replaceUnchanged(places(), from, paths.live, seen).length === 0)
+        seen && (!write || replaceUnchanged(ctx.places, from, paths.live, seen).length === 0)
           ? []
-          : changedFiles(incoming, hashDir(places(), paths.live));
+          : changedFiles(incoming, hashDir(ctx.places, paths.live));
       if (write) {
-        replaceDir(places(), from, paths.base);
+        replaceDir(ctx.places, from, paths.base);
         state.skills[skill.name] = installed(incoming, skill.path);
       }
       out.skills.push({ name: skill.name, dir: paths.live, path: skill.path });
@@ -2688,7 +2737,7 @@ function applyVendored(
       if (files.length > 0) {
         out.edited.push({ skill: skill.name, files });
         out.warnings.push(
-          `${source.id}: ${skill.name} has no install record and differs from upstream, so it is kept as a local edit; see \`fleetrc diff ${skill.name}\``,
+          `${source.id}: ${skill.name} has no install record and differs from upstream, so it is kept as a local edit; see \`${ctx.places.program} diff ${skill.name}\``,
         );
       }
       continue;
@@ -2709,7 +2758,7 @@ function applyVendored(
     }
     const contents = changedFiles(record.hashes, incoming);
     const files = existsSync(paths.base)
-      ? includeModeChanges(contents, paths.base, from)
+      ? includeModeChanges(ctx.places, contents, paths.base, from)
       : contents;
     if (contents.length === 0) {
       if (files.length > 0) {
@@ -2735,11 +2784,11 @@ function applyVendored(
       }
       continue;
     }
-    if (edited.has(skill.name) && sameTree(hashDir(places(), paths.live), incoming)) {
+    if (edited.has(skill.name) && sameTree(hashDir(ctx.places, paths.live), incoming)) {
       // The copy is already this update: a sync killed after it replaced the copy and before it
       // saved state.json. It is no edit; the record and the base catch up.
       if (write) {
-        replaceDir(places(), from, paths.base);
+        replaceDir(ctx.places, from, paths.base);
         rmSync(paths.upstream, { recursive: true, force: true });
         state.skills[skill.name] = installed(incoming, skill.path);
         delete state.pending[skill.name];
@@ -2764,8 +2813,8 @@ function applyVendored(
         },
         [treeKey(incoming)]: { path: skill.path ?? null, commit },
       });
-      replaceDir(places(), from, publishing);
-      const late = replaceUnchanged(places(), publishing, paths.live, record.hashes);
+      replaceDir(ctx.places, from, publishing);
+      const late = replaceUnchanged(ctx.places, publishing, paths.live, record.hashes);
       if (late.length > 0) {
         rmSync(publishing, { recursive: true, force: true });
         edited.set(skill.name, late);
@@ -2773,7 +2822,7 @@ function applyVendored(
         hold(skill.name, from, "edited", files, skill.path);
         continue;
       }
-      replaceDir(places(), publishing, paths.base);
+      replaceDir(ctx.places, publishing, paths.base);
       rmSync(publishing, { recursive: true, force: true });
       rmSync(paths.upstream, { recursive: true, force: true });
       state.skills[skill.name] = installed(incoming, skill.path);
@@ -2808,7 +2857,7 @@ function applyVendored(
     }
     if (write) {
       // Edits were looked for before the fetch; one saved since then keeps the skill.
-      const late = removeUnchanged(places(), paths.live, state.skills[name]!.hashes);
+      const late = removeUnchanged(ctx.places, paths.live, state.skills[name]!.hashes);
       if (late.length > 0) {
         out.edited.push({ skill: name, files: late });
         out.warnings.push(
@@ -2843,14 +2892,18 @@ function applyVendored(
 }
 
 /** Every file a hook pattern for this source could match, named as in `changed`. */
-export async function sourceFiles(source: Source, result: SourceResult): Promise<string[]> {
+export async function sourceFiles(
+  places: Places,
+  source: Source,
+  result: SourceResult,
+): Promise<string[]> {
   if (source.kind === "clone") {
     const listed = await git(["ls-files", "-z"], { cwd: source.path, allowFail: true });
     return listed.code === 0 ? listed.stdout.split("\0").filter(Boolean) : [];
   }
   return [
     ...result.skills.flatMap((skill) =>
-      listFiles(places(), skill.dir).map((file) => `${filesAt(source, skill)}${file}`),
+      listFiles(places, skill.dir).map((file) => `${filesAt(source, skill)}${file}`),
     ),
     ...result.files.map((entry) => entry.path),
   ];
@@ -2982,7 +3035,7 @@ function approvedTargets(
     const targets = findFileItems(source, kind, pathsLister([path]), []).get(path) ?? [];
     for (const target of targets) {
       if (target.agent !== link.agent) continue;
-      if (targetPath(kind, target) === destination)
+      if (targetPath(ctx.kinds, kind, target) === destination)
         approved.set(path, [...(approved.get(path) ?? []), target]);
     }
   }
@@ -3003,7 +3056,7 @@ function reviewFileRemovals(
       if (link.source !== source.id || link.kind !== kind) continue;
       if (!link.item.startsWith(`${kind}/`)) continue;
       const target = { agent: link.agent };
-      if (targetPath(kind, target) !== destination) continue;
+      if (targetPath(ctx.kinds, kind, target) !== destination) continue;
       const path = link.item.slice(kind.length + 1);
       prior.set(path, [...(prior.get(path) ?? []), target]);
     }
@@ -3031,7 +3084,7 @@ function reviewFileRemovals(
 
 /**
  * Keeps a vendored source's files in its store, each kind in `<store>/<kind>`, as its skills are
- * kept: an edited copy holds the update, review mode waits for `fleetrc update`, and an item the
+ * kept: an edited copy holds the update, review mode waits for `update`, and an item the
  * manifest no longer names goes unless it has edits. Without `root` (offline, or the fetch failed)
  * the store keeps what it has.
  */
@@ -3057,7 +3110,7 @@ function vendoredFiles(
         delete view.pending[name];
       }
     if (!ctx.dryRun) recoverStore(kindCtx.storeDir);
-    const rebuilt = rebuildRecords(view, kindCtx.storeDir);
+    const rebuilt = rebuildRecords(ctx.places, view, kindCtx.storeDir);
     lookForEdits(source, view, kindCtx, sub);
     const selected = () =>
       findFileItems(source, kind, pathsLister(Object.keys(view.skills).map(itemPath)), []);
@@ -3077,7 +3130,7 @@ function vendoredFiles(
     if (!root) sub.skills = keptSkills(view, kindCtx.storeDir);
     else {
       const staging = ctx.dryRun
-        ? mkdtempSync(join(tmpdir(), "fleetrc-stage-"))
+        ? mkdtempSync(join(tmpdir(), `${ctx.places.program}-stage-`))
         : join(kindCtx.storeDir, `.stage-${process.pid}`);
       try {
         if (!ctx.dryRun) {

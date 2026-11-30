@@ -7,23 +7,19 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { isIPv4 } from "node:net";
-import { hostname, networkInterfaces, tmpdir } from "node:os";
 import { basename, dirname, join, normalize, sep } from "node:path";
 import { distance } from "fastest-levenshtein";
-import { getSupportedAgents } from "skills";
+import { getSupportedAgents } from "./skills.ts";
 import {
   dict,
   editJsonText,
   fetchClone,
-  git,
   gitUrl,
   hasCachedClone,
   inside,
   isRecord,
   MAX_GLOB_LENGTH,
   nameKey,
-  NO_GIT_REDIRECTS,
   readJson,
   readJsonFile,
   readJsonOrNothing,
@@ -43,96 +39,37 @@ import { tailscaleManifest } from "./tailscale.ts";
 import { cronProblem, timeZoneProblem } from "./timer.ts";
 import { LEGACY_MANIFEST_DIR, legacyWarning } from "./legacy.ts";
 import { HOOK_DEF_AGENTS } from "./definitions/index.ts";
-import { agentsWith, defaultAgents, FILE_KINDS, ITEM_KINDS, type ItemKind } from "./kinds.ts";
+import { agentsWith, defaultAgents } from "./kinds.ts";
+import {
+  FILE_KINDS,
+  type FileSpecs,
+  type Fork,
+  type Hook,
+  ITEM_KINDS,
+  type Plan,
+  type PlanRoot,
+  type Source,
+  type SourceCommon,
+  type VendoredSource,
+} from "./plan.ts";
+import { isRemoteGit, teamGitProblem, teamUrlProblem } from "./teamurl.ts";
 
-export type UpdateMode = "auto" | "review";
-
-interface SourceCommon {
-  id: string;
-  /** For a source an extended manifest declares: the root manifest's `extends` entry it came through. */
-  via?: number;
-  /** Glob of skill folders inside the source, e.g. `skills/*`. */
-  skills?: string;
-  include?: string[];
-  exclude?: string[];
-  /**
-   * Files of each kind the source gives agents: a glob inside the source for each agent id. An
-   * `mcp` file goes to every agent, under the id `*`.
-   */
-  files?: FileSpecs;
-  update: UpdateMode;
-  /** The manifest that declared the source. */
-  origin: string;
-}
-
-export type FileSpecs = Partial<Record<ItemKind, Record<string, string>>>;
-
-/** A git repository you work in: updated with fetch + fast-forward, linked in place. */
-export interface CloneSource extends SourceCommon {
-  kind: "clone";
-  git: string;
-  ref?: string;
-  path: string;
-  adopt: boolean;
-  /**
-   * Follow links that lead out of the clone, for discovery and linking. Only the root manifest
-   * sets it: a clone's links come from whoever pushes to the repository.
-   */
-  followLinks: boolean;
-}
-
-/** A git repository fleetrc keeps a copy of. */
-export interface GitSource extends SourceCommon {
-  kind: "git";
-  git: string;
-  ref?: string;
-}
-
-/** A site serving `/.well-known/agent-skills/index.json`. */
-export interface IndexSource extends SourceCommon {
-  kind: "index";
-  index: string;
-}
-
-export interface NpmSource extends SourceCommon {
-  kind: "npm";
-  npm: string;
-  registry?: string;
-  /** Send NPM_TOKEN to this registry: false when only an extended manifest names it. */
-  sendToken: boolean;
-}
-
-/** A folder on this machine, linked in place. */
-export interface LocalSource extends SourceCommon {
-  kind: "local";
-  local: string;
-  adopt: boolean;
-}
-
-export type Source = CloneSource | GitSource | IndexSource | NpmSource | LocalSource;
-export type VendoredSource = GitSource | IndexSource | NpmSource;
-export type InPlaceSource = CloneSource | LocalSource;
-
-/** Kinds copied into the store, rather than linked where they are. */
-export const isVendoredKind = (kind: Source["kind"]): kind is VendoredSource["kind"] =>
-  kind === "git" || kind === "index" || kind === "npm";
-
-export const isVendored = (source: Source): source is VendoredSource => isVendoredKind(source.kind);
-
-export interface Hook {
-  name: string;
-  run: string;
-  /** `<source>:<glob>` patterns; the hook runs when a matching file changed. */
-  on: string[];
-}
-
-export interface Fork {
-  from: string;
-  path: string;
-  upstream?: "git" | "index";
-  /** The upstream commit the fork was last merged with. Without one, merge starts from nothing in common. */
-  base?: string;
-}
+export type {
+  CloneSource,
+  FileSpecs,
+  Fork,
+  GitSource,
+  Hook,
+  InPlaceSource,
+  IndexSource,
+  LocalSource,
+  NpmSource,
+  Source,
+  SourceCommon,
+  UpdateMode,
+  VendoredSource,
+} from "./plan.ts";
+export { isVendored, isVendoredKind } from "./plan.ts";
 
 /** A manifest `extends` names, and what the extending manifest leaves out of it. */
 export interface Extends {
@@ -143,16 +80,9 @@ export interface Extends {
   excludeSources: string[];
 }
 
-export interface Manifest {
-  file: string;
+export interface Manifest extends PlanRoot {
   extends: Extends[];
-  agents: "all" | string[];
-  sources: Source[];
-  forks: Record<string, Fork>;
-  hooks: Hook[];
   fleet: string[];
-  hub?: string;
-  report?: { run: string };
   timer: { cron: string; timeZone?: string };
 }
 
@@ -594,13 +524,8 @@ export function updateConfig(change: Partial<Omit<Config, "manifest">>) {
   if (config) writeJson(paths.config(), { ...config, ...change });
 }
 
-export interface LoadedManifest {
+export interface LoadedManifest extends Plan {
   root: Manifest;
-  /** Root sources first, then each extended manifest's, in order. */
-  sources: Source[];
-  warnings: string[];
-  /** Extended manifests that could not be fetched or read: the sources they declare are unknown. */
-  failed?: string[];
 }
 
 /** The folder a repository or project keeps its manifest in. */
@@ -1078,229 +1003,6 @@ function within(root: string, file: string, spec: string) {
     throw new ManifestBoundaryError(
       `a team manifest names only manifests in its own repository or in a remote repository, not ${spec}, which is outside it`,
     );
-}
-
-/** A URL git fetches over the network: http, https, git or ssh, or ssh's `[user@]host:path`. */
-const remoteTransport = (url: string) =>
-  /^(?:https?|git|ssh|git\+ssh|ssh\+git):\/\/(?:[^@/?#\\]*@)?[a-z0-9[]/i.test(url) ||
-  // A one-letter host would be a Windows drive (C:/repo), which is a path, and `<helper>::` runs
-  // a remote helper such as ext::, which runs a command.
-  /^(?:[a-z0-9_][\w.-]*@)?[a-z0-9][\w.-]+:(?!\/\/|:)/i.test(url);
-
-/**
- * The host a git URL names: `scheme://[user@]host[:port]/…` or ssh's `[user@]host:path`. The
- * authority ends at the first `/`, `?`, `#` or `\`, as curl and the WHATWG URL parser end it, and
- * the user info at its last `@`. Undefined when parsers could read another host: an `@` after the
- * authority's end and before the path, or a `;` or `\` in the user info.
- */
-function gitHost(url: string): string | undefined {
-  const scheme = url.match(/^[a-z][a-z0-9+.-]*:\/\/([^/]*)/i);
-  if (scheme) {
-    const upToPath = scheme[1]!;
-    const authority = upToPath.match(/^[^?#\\]*/)![0];
-    if (upToPath.slice(authority.length).includes("@")) return undefined;
-    const at = authority.lastIndexOf("@");
-    if (/[;\\]/.test(authority.slice(0, Math.max(at, 0)))) return undefined;
-    return authority.slice(at + 1).match(/^(\[[^\]]*\]|[^:]*)/)![1];
-  }
-  return url.match(/^(?:[^@/:]+@)?(\[[^\]/]*\]|[^/:]+):/)?.[1];
-}
-
-/** A host as a URL parser reads it: lowercase, IP addresses in one spelling (127.1 is 127.0.0.1). */
-function canonicalHost(host: string): string | undefined {
-  try {
-    return new URL(`http://${host}/`).hostname.replace(/\.+$/, "");
-  } catch {
-    return undefined;
-  }
-}
-
-/** The 8 groups of an IPv6 address as `URL` writes it (no dotted quad), or undefined. */
-function ipv6Groups(ip: string): number[] | undefined {
-  const [head = "", tail] = ip.split("::");
-  const left = head ? head.split(":") : [];
-  const right = tail ? tail.split(":") : [];
-  const zeros = tail === undefined ? 0 : 8 - left.length - right.length;
-  const groups = [...left, ...Array<string>(Math.max(zeros, 0)).fill("0"), ...right].map((group) =>
-    Number.parseInt(group, 16),
-  );
-  return groups.length === 8 && groups.every((group) => group >= 0 && group <= 0xffff)
-    ? groups
-    : undefined;
-}
-
-/** 0.0.0.0/8, 127.0.0.0/8 and the link-local 169.254.0.0/16 reach this machine or its link. */
-function localIPv4(ip: string): boolean {
-  const [a, b] = ip.split(".").map(Number);
-  return a === 0 || a === 127 || (a === 169 && b === 254);
-}
-
-/** This machine's names and addresses, as `canonicalHost` writes them. */
-function ownHosts(): Set<string> {
-  const name = hostname().toLowerCase();
-  const short = name.split(".")[0]!;
-  const own = new Set([name, short, `${short}.local`]);
-  for (const addresses of Object.values(networkInterfaces()))
-    for (const { address, family } of addresses ?? []) {
-      const host = canonicalHost(family === "IPv6" ? `[${address.replace(/%.*$/, "")}]` : address);
-      if (host) own.add(host);
-    }
-  return own;
-}
-
-/**
- * Whether a git URL's host is this machine: localhost and *.localhost, a loopback, unspecified
- * or link-local address in any spelling, or one of the machine's own names and addresses. Private
- * ranges (10/8, 192.168/16, fc00::/7) are other machines: a team's own git server lives there.
- */
-export function isLocalHost(url: string): boolean {
-  const raw = gitHost(url);
-  return localHost(raw === undefined ? undefined : canonicalHost(raw));
-}
-
-/** Whether `host`, as `canonicalHost` writes it, is this machine (see `isLocalHost`). */
-function localHost(host: string | undefined): boolean {
-  if (!host) return true;
-  if (host === "localhost" || host.endsWith(".localhost")) return true;
-  if (ownHosts().has(host)) return true;
-  if (isIPv4(host)) return localIPv4(host);
-  if (!host.startsWith("[")) return false;
-  const groups = ipv6Groups(host.slice(1, -1));
-  if (!groups) return true;
-  // fe80::/10 is link-local.
-  if ((groups[0]! & 0xffc0) === 0xfe80) return true;
-  if (groups.slice(0, 5).some(Boolean)) return false;
-  // ::, ::1 and the IPv4-compatible ::/96; ::ffff:0:0/96 maps an IPv4 address.
-  if (groups[5] === 0) return true;
-  if (groups[5] !== 0xffff) return false;
-  const [hi, lo] = [groups[6]!, groups[7]!];
-  return localIPv4(`${hi >> 8}.${hi & 0xff}.${lo >> 8}.${lo & 0xff}`);
-}
-
-/** A URL rewrite from git config: `url.<to>.insteadOf <from>`. */
-export interface UrlRewrite {
-  from: string;
-  to: string;
-  push: boolean;
-}
-
-/**
- * The `url.<base>.insteadOf` and `pushInsteadOf` rules git reads in `cwd`: from the system,
- * global and repository config, and from the environment (GIT_CONFIG_COUNT, GIT_CONFIG_PARAMETERS).
- */
-export async function urlRewrites(cwd = tmpdir(), signal?: AbortSignal): Promise<UrlRewrite[]> {
-  const run = await git(
-    ["config", "--includes", "-z", "--get-regexp", "^url\\..*\\.(insteadof|pushinsteadof)$"],
-    { cwd, allowFail: true, signal },
-  );
-  if (run.code !== 0) return [];
-  return run.stdout
-    .split("\0")
-    .filter(Boolean)
-    .map((entry) => {
-      const newline = entry.indexOf("\n");
-      const key = entry.slice(0, newline);
-      const dot = key.lastIndexOf(".");
-      return {
-        to: key.slice("url.".length, dot),
-        from: entry.slice(newline + 1),
-        push: key.slice(dot + 1).toLowerCase() === "pushinsteadof",
-      };
-    });
-}
-
-/**
- * `url` as git rewrites it with `rules` to fetch, or to push: the longest matching prefix wins, and
- * a push URL that no `pushInsteadOf` matches is rewritten as a fetch URL, as in git.
- */
-export function rewriteUrl(url: string, rules: readonly UrlRewrite[], push = false): string {
-  const longest = (pushRules: boolean) => {
-    let best: UrlRewrite | undefined;
-    for (const rule of rules)
-      if (
-        rule.push === pushRules &&
-        url.startsWith(rule.from) &&
-        rule.from.length > (best?.from.length ?? -1)
-      )
-        best = rule;
-    return best;
-  };
-  const best = (push ? longest(true) : undefined) ?? longest(false);
-  return best ? best.to + url.slice(best.from.length) : url;
-}
-
-/**
- * Whether a git source names a repository on another machine: an http, https, git or ssh URL,
- * `[user@]host:path`, or a GitHub or GitLab shorthand, after the user's `insteadOf` and
- * `pushInsteadOf` rules rewrite it. Not a path, a file: URL or a transport such as ext::, which
- * reach this machine's files or run a command, under any alias.
- */
-export function isRemoteGit(spec: string, rules: readonly UrlRewrite[] = []): boolean {
-  const url = gitUrl(spec);
-  return [rewriteUrl(url, rules), rewriteUrl(url, rules, true)].every(otherMachine);
-}
-
-/** A URL git fetches over the network from another machine. */
-const otherMachine = (url: string) => remoteTransport(url) && !isLocalHost(url);
-
-/**
- * Why a team manifest may not name the repository `spec`, or undefined when it names one on
- * another machine. Git is asked in `cwd` which URL it fetches, so every rewrite it would apply
- * counts, wherever it is configured; `pushInsteadOf` rules count too.
- */
-export async function teamGitProblem(
-  spec: string,
-  cwd = tmpdir(),
-  signal?: AbortSignal,
-): Promise<string | undefined> {
-  const url = gitUrl(spec);
-  const asked = url.startsWith("-")
-    ? undefined
-    : await git(["ls-remote", "--get-url", "--", url], { cwd, allowFail: true, signal });
-  const fetched = asked?.code === 0 ? asked.stdout.trim() : undefined;
-  const pushed = rewriteUrl(url, await urlRewrites(cwd, signal), true);
-  const to = [fetched, pushed].find((rewritten) => rewritten !== url);
-  const rewrite = to ? `, which your git config rewrites to ${to}` : "";
-  const urls = [url, fetched, pushed];
-  if (urls.some((each) => each === undefined || !remoteTransport(each)))
-    return `a team manifest names only remote repositories (http, https, git, ssh or owner/repo), not ${spec}${rewrite}`;
-  if (urls.some((each) => isLocalHost(each!)))
-    return `a team manifest names only repositories on another machine, not ${spec}${rewrite}, which is this machine`;
-  if (fetched && /^https?:\/\//i.test(fetched)) {
-    const targets = new Set([fetched, `${fetched.replace(/\/$/, "")}/`]);
-    for (const target of targets) {
-      const config = ["config", "--type=bool", "--get-urlmatch", "http.followRedirects", target];
-      const redirects = await git([...NO_GIT_REDIRECTS, ...config], {
-        cwd,
-        allowFail: true,
-        signal,
-      });
-      if (redirects.code !== 0 || redirects.stdout.trim() !== "false")
-        return `cannot fetch team repository ${spec}${rewrite} with Git redirects disabled; check URL-specific http.followRedirects settings`;
-    }
-  }
-  return undefined;
-}
-
-/**
- * Why a team manifest's source may not fetch `url`, or undefined when it may: an http or https
- * URL on another machine, by the rule `isLocalHost` applies to git. This holds for an index or an
- * npm registry a team manifest names, for every download either sends fleetrc to, and for
- * each redirect on the way.
- */
-export function teamUrlProblem(url: string): string | undefined {
-  let parsed: URL;
-  try {
-    parsed = new URL(url);
-  } catch {
-    parsed = new URL("invalid:");
-  }
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:")
-    return `a team manifest fetches only http or https URLs, not ${url}`;
-  // The host as fetch reads it, which a backslash or `user@` in the URL cannot disguise.
-  if (localHost(canonicalHost(parsed.hostname)))
-    return `a team manifest fetches only from another machine, not ${url}, which is this machine`;
-  return undefined;
 }
 
 /** Why a team manifest may not declare this source, or undefined when it may. */

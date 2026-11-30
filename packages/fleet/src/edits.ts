@@ -40,7 +40,6 @@ import {
   isCommitRef,
   isErrno,
   isMergeScratch,
-  isRecord,
   lstat,
   mergeRecoveryPointer,
   mergeWorkspaceReceipt,
@@ -51,24 +50,22 @@ import {
   sha256,
   UserError,
   tildify,
+  type Places,
+  placePaths,
 } from "./io/index.ts";
 import { itemName, itemPath, parseItemId } from "./files.ts";
 import {
-  checkedOutPath,
-  defaultSourceId,
-  editManifest,
+  type Fork,
+  type ForkChange,
   type InPlaceSource,
   isVendored,
-  type Fork,
-  loadManifest,
-  type LoadedManifest,
-  remoteManifest,
-  teamGitProblem,
+  type ItemKind,
+  type Plan,
+  type PlanEdit,
   type Source,
-} from "./manifest.ts";
-import { paths, places } from "./paths.ts";
+} from "./plan.ts";
+import { teamGitProblem } from "./teamurl.ts";
 import { pendingGitBase, storePaths } from "./sources.ts";
-import type { ItemKind } from "./kinds.ts";
 import {
   loadState,
   saveState,
@@ -77,43 +74,10 @@ import {
   type State,
 } from "./state.ts";
 
-/** The file a command changes: the root manifest, or a working clone of the repository it is in. */
-export interface ManifestTarget {
-  file: string;
-  /** The file is in a working clone: the change reaches this machine once it is pushed. */
-  push: boolean;
-}
-
-/**
- * The file `add`, `remove`, `fleet add`, `fork` and `merge` change. A manifest kept in a git
- * repository is read from a cached copy that the next fetch resets, so it is changed only in a
- * working clone of that repository (a source with a `path`); the change then reaches this machine
- * once it is pushed. Without such a clone the command stops and says what to change upstream.
- */
-export function manifestToEdit(
-  loaded: LoadedManifest,
-  spec: string,
-  change: string,
-): ManifestTarget {
-  const remote = remoteManifest(spec);
-  if (!remote) return { file: loaded.root.file, push: false };
-  // The file the manifest was read from, which may be the old name's default (legacy.ts).
-  const path = checkedOutPath(remote.path, loaded.root.file);
-  const key = repoKey(remote.repo);
-  for (const source of loaded.root.sources)
-    if (source.kind === "clone" && repoKey(source.git) === key) {
-      const file = join(source.path, path);
-      if (existsSync(file)) return { file, push: true };
-    }
-  throw new UserError(
-    `the manifest is a copy of the repository ${gitUrl(remote.repo)}, which the next sync fetches again, so fleetrc does not change it. ${change} in ${path} there and push it, or clone it as a source with a "path" to let fleetrc edit the clone.`,
-  );
-}
-
 interface Located {
-  loaded: LoadedManifest;
+  loaded: Plan;
   state: State;
-  /** The skill's name as fleetrc keeps it, which may differ from the typed one in case or Unicode form. */
+  /** The skill's name as the program keeps it, which may differ from the typed one in case or Unicode form. */
   name: string;
   source: Source;
   /** The skill's entry under "forks", by the key the manifest gives it. */
@@ -126,7 +90,12 @@ interface Located {
  * An instruction file, subagent or command by its id, `<kind>/<path>`: prefer an active link,
  * then a pending update, then a retained installed copy.
  */
-function locateItem(loaded: LoadedManifest, state: State, typed: string): Located | undefined {
+function locateItem(
+  places: Places,
+  loaded: Plan,
+  state: State,
+  typed: string,
+): Located | undefined {
   const parsed = parseItemId(typed);
   if (!parsed) return undefined;
   const key = itemName(parsed.path);
@@ -150,12 +119,19 @@ function locateItem(loaded: LoadedManifest, state: State, typed: string): Locate
     );
   const [source] = candidates;
   if (!source)
-    throw new UserError(`no file "${typed}" is linked, pending or retained; run \`fleetrc list\``);
+    throw new UserError(
+      `no file "${typed}" is linked, pending or retained; run \`${places.program} list\``,
+    );
   return { loaded, state, name: typed, source, item: { kind: parsed.kind, key } };
 }
 
 /** Where a vendored skill or file is kept: its folders in the store and its records. */
-function kept(state: State, source: Source, located: Pick<Located, "name" | "item">) {
+function kept(
+  places: Places,
+  state: State,
+  source: Source,
+  located: Pick<Located, "name" | "item">,
+) {
   const sourceState = state.sources[source.id];
   const files = located.item ? sourceState?.files?.[located.item.kind] : undefined;
   const records: { skills: Record<string, InstalledCopy>; pending: Record<string, PendingUpdate> } =
@@ -164,8 +140,8 @@ function kept(state: State, source: Source, located: Pick<Located, "name" | "ite
       : { skills: sourceState?.skills ?? {}, pending: sourceState?.pending ?? {} };
   const key = located.item?.key ?? located.name;
   const storeDir = located.item
-    ? join(paths.store(source.id), located.item.kind)
-    : paths.store(source.id);
+    ? join(placePaths(places).store(source.id), located.item.kind)
+    : placePaths(places).store(source.id);
   // A file's patch names it `<kind>/<path>`, its folder in the store holding only the file.
   const label = located.item
     ? posix.join(located.item.kind, posix.dirname(itemPath(located.item.key)))
@@ -173,10 +149,9 @@ function kept(state: State, source: Source, located: Pick<Located, "name" | "ite
   return { records, key, store: storePaths(storeDir, key), label };
 }
 
-async function locate(spec: string, typed: string): Promise<Located> {
-  const loaded = await loadManifest(spec, { offline: true });
-  const state = loadState();
-  const item = locateItem(loaded, state, typed);
+async function locate(places: Places, loaded: Plan, typed: string): Promise<Located> {
+  const state = loadState(places);
+  const item = locateItem(places, loaded, state, typed);
   if (item) return item;
   // A linked skill, or one a review-mode source is holding back.
   const name =
@@ -191,7 +166,7 @@ async function locate(spec: string, typed: string): Promise<Located> {
     state.skills[name]?.source ??
     Object.entries(state.sources).find(([, source]) => source.pending[name])?.[0];
   const source = loaded.sources.find((candidate) => candidate.id === owner);
-  if (!source) throw new UserError(`no skill "${typed}" is linked; run \`fleetrc list\``);
+  if (!source) throw new UserError(`no skill "${typed}" is linked; run \`${places.program} list\``);
   const key = findName(Object.keys(loaded.root.forks), name);
   const fork = key === undefined ? undefined : { key, fork: loaded.root.forks[key]! };
   return { loaded, state, name, source, fork };
@@ -216,10 +191,10 @@ export function personalSkillsDir(source: InPlaceSource): string {
 
 /**
  * Throws unless `path`, where it exists, resolves inside the folder `root`: a link in a repository
- * may lead anywhere on this machine, and fleetrc reads and writes only inside it. Where `path`
+ * may lead anywhere on this machine, and the program reads and writes only inside it. Where `path`
  * does not exist yet, its nearest existing folder is checked, which is where it would be made.
  */
-export function confine(root: string, path: string, what = "it") {
+export function confine(places: Places, root: string, path: string, what = "it") {
   if (!existsSync(root)) return;
   let existing = path;
   while (!lstat(existing) && dirname(existing) !== existing) existing = dirname(existing);
@@ -231,7 +206,7 @@ export function confine(root: string, path: string, what = "it") {
   }
   if (real === undefined || !inside(realpathSync(root), real))
     throw new UserError(
-      `${tildify(path)} leads out of ${tildify(root)} through a link, so fleetrc does not ${what}`,
+      `${tildify(path)} leads out of ${tildify(root)} through a link, so ${places.program} does not ${what}`,
     );
 }
 
@@ -239,9 +214,14 @@ export function confine(root: string, path: string, what = "it") {
  * Where `fork` and `adopt` put the skill `name`: in the personal source's skills folder, which must
  * not lead out of a working clone, since its links come from whoever pushes to the repository.
  */
-export function personalDestination(source: InPlaceSource, name: string, what: string): string {
+export function personalDestination(
+  places: Places,
+  source: InPlaceSource,
+  name: string,
+  what: string,
+): string {
   const to = join(personalSkillsDir(source), name);
-  if (source.kind === "clone") confine(source.path, to, what);
+  if (source.kind === "clone") confine(places, source.path, to, what);
   return to;
 }
 
@@ -255,12 +235,12 @@ interface Side {
  * The patch from one copy of skill `name` to another. Both are copied into a scratch folder first,
  * so the headers read `local/<name>/SKILL.md` rather than store paths.
  */
-async function diffDirs(name: string, from: Side, to: Side): Promise<string> {
-  const scratch = mkdtempSync(join(tmpdir(), "fleetrc-diff-"));
+async function diffDirs(places: Places, name: string, from: Side, to: Side): Promise<string> {
+  const scratch = mkdtempSync(join(tmpdir(), `${places.program}-diff-`));
   try {
     for (const side of [from, to]) {
       const copy = join(scratch, side.label, name);
-      if (existsSync(side.dir)) copyDir(places(), side.dir, copy);
+      if (existsSync(side.dir)) copyDir(places, side.dir, copy);
       else mkdirSync(copy, { recursive: true });
     }
     const args = [
@@ -282,13 +262,13 @@ async function diffDirs(name: string, from: Side, to: Side): Promise<string> {
   }
 }
 
-function forkGitSource(loaded: LoadedManifest, fork: Fork) {
+function forkGitSource(loaded: Plan, fork: Fork) {
   return loaded.sources.find(
     (candidate) => candidate.kind === "git" && repoKey(candidate.git) === repoKey(fork.from),
   );
 }
 
-function nonGitFork(loaded: LoadedManifest, fork: Fork): boolean {
+function nonGitFork(loaded: Plan, fork: Fork): boolean {
   if (fork.from.startsWith("npm:")) return true;
   if (fork.upstream !== undefined) return fork.upstream === "index";
   return (
@@ -298,28 +278,44 @@ function nonGitFork(loaded: LoadedManifest, fork: Fork): boolean {
 }
 
 /** Index and npm forks have no Git history to compare with. */
-function gitFork(loaded: LoadedManifest, name: string, fork: Fork) {
+function gitFork(places: Places, loaded: Plan, name: string, fork: Fork) {
   if (nonGitFork(loaded, fork))
     throw new UserError(
-      `${name} was forked from ${fork.from}, which is not a git repository, so fleetrc has no upstream version to compare with; compare by hand, or fork it again from a git source`,
+      `${name} was forked from ${fork.from}, which is not a git repository, so ${places.program} has no upstream version to compare with; compare by hand, or fork it again from a git source`,
     );
 }
 
 /** The fork's folder in its upstream repository, which must not lead out of the repository. */
-async function forkUpstream(fork: { from: string; path: string }, ref?: string, team = false) {
-  const clone = await fetchClone(places(), gitUrl(fork.from), ref, join(paths.cache(), "forks"), {
-    check: team ? teamGitProblem : undefined,
-  });
+async function forkUpstream(
+  places: Places,
+  fork: { from: string; path: string },
+  ref?: string,
+  team = false,
+) {
+  const clone = await fetchClone(
+    places,
+    gitUrl(fork.from),
+    ref,
+    join(placePaths(places).cache(), "forks"),
+    {
+      check: team ? teamGitProblem : undefined,
+    },
+  );
   const dir = join(clone.dir, fork.path);
-  confine(clone.dir, dir, `read it as the fork's upstream`);
+  confine(places, clone.dir, dir, `read it as the fork's upstream`);
   return { dir, commit: clone.commit };
 }
 
 /** Resolves a fork's base, with recovery guidance for the old importer's placeholder. */
-async function forkBase(fork: Fork, key: string, team = false): Promise<string | undefined> {
+async function forkBase(
+  places: Places,
+  fork: Fork,
+  key: string,
+  team = false,
+): Promise<string | undefined> {
   if (fork.base === undefined) return undefined;
   try {
-    return (await forkUpstream(fork, fork.base, team)).dir;
+    return (await forkUpstream(places, fork, fork.base, team)).dir;
   } catch (error) {
     if (
       fork.base === "unknown" &&
@@ -327,7 +323,7 @@ async function forkBase(fork: Fork, key: string, team = false): Promise<string |
       error.result.stderr.split(/\r?\n/).includes("fatal: couldn't find remote ref unknown")
     )
       throw new UserError(
-        `the upstream has no ref named "unknown"; if an older fleetrc imported this fork without a known base, remove "base" from "forks".${JSON.stringify(key)} in your manifest and run \`fleetrc merge ${key}\` again`,
+        `the upstream has no ref named "unknown"; if an older ${places.program} imported this fork without a known base, remove "base" from "forks".${JSON.stringify(key)} in your manifest and run \`${places.program} merge ${key}\` again`,
       );
     throw error;
   }
@@ -377,7 +373,8 @@ const FORK_TREE_VERSION = "v2:";
  * with known Git provenance. Legacy forks with ambiguous origins are not fetched automatically.
  */
 export async function checkForks(
-  loaded: LoadedManifest,
+  places: Places,
+  loaded: Plan,
   results: readonly { id: string; status: string; to?: string }[],
   state: State,
   cacheDir: string,
@@ -402,7 +399,7 @@ export async function checkForks(
         team: source.via !== undefined,
         async dir() {
           const now = await fetchClone(
-            places(),
+            places,
             gitUrl(source.git),
             source.ref,
             join(cacheDir, "git"),
@@ -411,7 +408,7 @@ export async function checkForks(
             },
           );
           const dir = join(now.dir, fork.path);
-          confine(now.dir, dir, "read it as the fork's upstream");
+          confine(places, now.dir, dir, "read it as the fork's upstream");
           return dir;
         },
       };
@@ -424,7 +421,7 @@ export async function checkForks(
       )
         continue;
       try {
-        const upstream = await forkUpstream(fork);
+        const upstream = await forkUpstream(places, fork);
         head = {
           source: forkRepositoryLabel(fork.from),
           commit: upstream.commit,
@@ -450,12 +447,12 @@ export async function checkForks(
     // Without a base, nothing is known to be in common, so every upstream file counts as changed.
     if (fork.base === undefined || !head.commit.startsWith(fork.base.toLowerCase()))
       try {
-        const base = await forkBase(fork, name, head.team);
+        const base = await forkBase(places, fork, name, head.team);
         const dir = await head.dir();
-        const upstream = hashDir(places(), dir);
-        const modes = executables(places(), dir);
-        const modeChanges = changedModes(base ? executables(places(), base) : [], modes);
-        const contentChanges = changedFiles(base ? hashDir(places(), base) : {}, upstream);
+        const upstream = hashDir(places, dir);
+        const modes = executables(places, dir);
+        const modeChanges = changedModes(base ? executables(places, base) : [], modes);
+        const contentChanges = changedFiles(base ? hashDir(places, base) : {}, upstream);
         files = [...new Set([...contentChanges, ...modeChanges])].sort();
         tree += sha256(JSON.stringify([upstream, modes]));
         if (base === undefined || modeChanges.length === 0)
@@ -481,7 +478,7 @@ export async function checkForks(
 }
 
 /** What `status` says of forks that need a first merge or have upstream changes. */
-export function forkLines(state: State, loaded?: LoadedManifest): string[] {
+export function forkLines(places: Places, state: State, loaded?: Plan): string[] {
   const forks = loaded?.root.forks;
   const mergeable = (name: string) =>
     loaded === undefined || (forks?.[name] !== undefined && !nonGitFork(loaded, forks[name]));
@@ -489,7 +486,7 @@ export function forkLines(state: State, loaded?: LoadedManifest): string[] {
     .filter(([name, fork]) => fork.base === undefined && mergeable(name))
     .map(
       ([name]) =>
-        `${name}: no recorded merge base; \`fleetrc diff ${name}\` / \`fleetrc merge ${name}\``,
+        `${name}: no recorded merge base; \`${places.program} diff ${name}\` / \`${places.program} merge ${name}\``,
     );
   const changed = Object.entries(state.forks ?? {})
     .filter(
@@ -501,7 +498,7 @@ export function forkLines(state: State, loaded?: LoadedManifest): string[] {
     )
     .map(
       ([name]) =>
-        `${name}: upstream changed since you forked it; \`fleetrc diff ${name}\` / \`fleetrc merge ${name}\``,
+        `${name}: upstream changed since you forked it; \`${places.program} diff ${name}\` / \`${places.program} merge ${name}\``,
     );
   return [...missing, ...changed];
 }
@@ -532,70 +529,77 @@ export function unresolvedFiles(conflict: {
 }
 
 /** What `status` and a sync say of each skill a merge left conflicts in. */
-export function conflictLines(state: State): string[] {
+export function conflictLines(places: Places, state: State): string[] {
   return Object.entries(state.conflicts ?? {}).flatMap(([name, conflict]) => {
     const files = unresolvedFiles(conflict);
     return files.length === 0
       ? []
       : [
-          `${name}: unresolved merge conflicts in ${files.join(", ")} (${tildify(conflict.dir)}); resolve them, then run \`fleetrc merge ${name}\``,
+          `${name}: unresolved merge conflicts in ${files.join(", ")} (${tildify(conflict.dir)}); resolve them, then run \`${places.program} merge ${name}\``,
         ];
   });
 }
 
 /** A vendored skill's or file's pending update against the copy in use, or else its local edits. */
 function diffVendored(
+  places: Places,
   state: State,
   source: Source,
   located: Pick<Located, "name" | "item">,
 ): Promise<string> {
-  const { records, key, store, label } = kept(state, source, located);
+  const { records, key, store, label } = kept(places, state, source, located);
   if (Object.hasOwn(records.pending, key))
     return diffDirs(
+      places,
       label,
       { dir: store.live, label: "local" },
       { dir: store.upstream, label: "upstream" },
     );
   return diffDirs(
+    places,
     label,
     { dir: store.base, label: "upstream" },
     { dir: store.live, label: "local" },
   );
 }
 
-/** `fleetrc diff <skill>`: local edits against upstream, or a pending update against what is installed. */
-export async function diffSkill(spec: string, typed: string): Promise<string> {
-  const { loaded, state, source, name, fork, item } = await locate(spec, typed);
+/** `diff <skill>`: local edits against upstream, or a pending update against what is installed. */
+export async function diffSkill(places: Places, plan: Plan, typed: string): Promise<string> {
+  const { loaded, state, source, name, fork, item } = await locate(places, plan, typed);
   if (fork) {
-    gitFork(loaded, name, fork.fork);
-    const upstream = await forkUpstream(fork.fork);
+    gitFork(places, loaded, name, fork.fork);
+    const upstream = await forkUpstream(places, fork.fork);
     const local = state.skills[name]!.dir;
-    return diffDirs(name, { dir: upstream.dir, label: "upstream" }, { dir: local, label: "local" });
+    return diffDirs(
+      places,
+      name,
+      { dir: upstream.dir, label: "upstream" },
+      { dir: local, label: "local" },
+    );
   }
   if (!isVendored(source))
     throw new UserError(
       `${name} comes from ${source.id}, a folder you edit in place; use git there`,
     );
-  return diffVendored(state, source, { name, item });
+  return diffVendored(places, state, source, { name, item });
 }
 
 /**
- * `fleetrc diff`: every update a source is holding, as the last sync left them. A vendored
+ * `diff`: every update a source is holding, as the last sync left them. A vendored
  * source holds skills one by one; a working clone in review mode holds the commits it has not
  * merged from its upstream branch.
  */
-export async function diffPending(spec: string): Promise<string> {
-  const loaded = await loadManifest(spec, { offline: true });
-  const state = loadState();
+export async function diffPending(places: Places, loaded: Plan): Promise<string> {
+  const state = loadState(places);
   const parts: string[] = [];
   for (const source of loaded.sources) {
     if (isVendored(source)) {
       for (const name of Object.keys(state.sources[source.id]?.pending ?? {}).sort())
-        parts.push(await diffVendored(state, source, { name }));
+        parts.push(await diffVendored(places, state, source, { name }));
       for (const [kind, files] of Object.entries(state.sources[source.id]?.files ?? {}))
         for (const key of Object.keys(files.pending).sort())
           parts.push(
-            await diffVendored(state, source, {
+            await diffVendored(places, state, source, {
               name: `${kind}/${itemPath(key)}`,
               item: { kind: kind as ItemKind, key },
             }),
@@ -686,10 +690,9 @@ function writeSidecar(target: string, content: Buffer, suffix = ".upstream", bit
 const mergeExecuteBits = (entry: Stats | undefined) =>
   process.platform !== "win32" && entry?.isFile() ? entry.mode & 0o111 : 0;
 
-function mergeSnapshot(dir: string | undefined) {
+function mergeSnapshot(places: Places, dir: string | undefined) {
   const entries = new Map<string, Dirent>();
-  const hashes: ReturnType<typeof hashDir> =
-    dir === undefined ? {} : hashDir(places(), dir, entries);
+  const hashes: ReturnType<typeof hashDir> = dir === undefined ? {} : hashDir(places, dir, entries);
   const modes = new Map<string, number>();
   if (dir !== undefined && process.platform !== "win32") {
     for (const [path, entry] of entries) {
@@ -701,7 +704,8 @@ function mergeSnapshot(dir: string | undefined) {
   return { entries, hashes, modes };
 }
 
-const mergeScratchPrefix = (live: string) => `.fleetrc-merge-${sha256(basename(live))}-`;
+const mergeScratchPrefix = (places: Places, live: string) =>
+  `.${places.program}-merge-${sha256(basename(live))}-`;
 const savedMergeUnit = (scratch: string) => join(scratch, "previous", "unit");
 const mergeIncoming = (scratch: string) => join(scratch, "incoming");
 const mergeIdentity = (entry: Stats) => `${entry.dev}:${entry.ino}:${entry.birthtimeMs}`;
@@ -716,8 +720,8 @@ const mergeFingerprint = (snapshot: ReturnType<typeof mergeSnapshot>) =>
   sha256(JSON.stringify(mergeInventory(snapshot)));
 
 /** Preserve an ambiguous directory, or remove it only if the filesystem confirms it is empty. */
-function preserveUnconfirmedDirectory(target: string) {
-  const backupRoot = paths.backup();
+function preserveUnconfirmedDirectory(places: Places, target: string) {
+  const backupRoot = placePaths(places).backup();
   mkdirSync(backupRoot, { recursive: true });
   const backup = mkdtempSync(join(backupRoot, "merge-unconfirmed-"));
   const preserved = join(backup, basename(target));
@@ -743,7 +747,7 @@ function preserveUnconfirmedDirectory(target: string) {
 }
 
 /** Fill an empty or partially installed unit, accepting only entries made by this transaction. */
-function publishMergeUnit(scratch: string, unit: string, target: string) {
+function publishMergeUnit(places: Places, scratch: string, unit: string, target: string) {
   const dirs = join(scratch, "dirs");
   mkdirSync(dirs, { recursive: true });
   const put = (from: string, to: string) => {
@@ -759,7 +763,7 @@ function publishMergeUnit(scratch: string, unit: string, target: string) {
     const intent = `${record}.creating`;
     if (dest?.isDirectory() && !existsSync(record) && existsSync(intent)) {
       if (readdirSync(to).length > 0) throw occupied();
-      preserveUnconfirmedDirectory(to);
+      preserveUnconfirmedDirectory(places, to);
       dest = undefined;
     }
     if (dest === undefined) {
@@ -800,7 +804,11 @@ function cleanMergeScratch(scratch: string) {
   rmSync(scratch, { recursive: true, force: true });
 }
 
-function retireMergeScratch(scratch: string, original?: ReturnType<typeof mergeSnapshot>) {
+function retireMergeScratch(
+  places: Places,
+  scratch: string,
+  original?: ReturnType<typeof mergeSnapshot>,
+) {
   const done = join(scratch, "retired");
   const saved = savedMergeUnit(scratch);
   const previous = dirname(saved);
@@ -822,7 +830,7 @@ function retireMergeScratch(scratch: string, original?: ReturnType<typeof mergeS
       new UserError(
         `merge: cannot retire a changed saved original; previous copy kept at ${saved}. Reconcile the copies, then move the recovery folder ${scratch} aside and retry.`,
       );
-    const remaining = mergeInventory(mergeSnapshot(previous));
+    const remaining = mergeInventory(mergeSnapshot(places, previous));
     if (remaining.some((entry) => expected.get(entry[0]) !== JSON.stringify(entry)))
       throw changed();
     for (const [path, directory] of remaining) {
@@ -862,7 +870,7 @@ function retireMergeScratch(scratch: string, original?: ReturnType<typeof mergeS
 }
 
 /** An approved publication is resumed; an unapproved move is restored, never overwritten. */
-function finishMergeUnit(scratch: string, target: string) {
+function finishMergeUnit(places: Places, scratch: string, target: string) {
   const saved = savedMergeUnit(scratch);
   const publishing = join(scratch, "publish");
   let original: ReturnType<typeof mergeSnapshot>;
@@ -875,32 +883,32 @@ function finishMergeUnit(scratch: string, target: string) {
         previous?: string;
       };
       const checkPrevious = () => {
-        const snapshot = mergeSnapshot(dirname(saved));
+        const snapshot = mergeSnapshot(places, dirname(saved));
         if (mergeFingerprint(snapshot) !== expected.previous)
           throw new Error("the saved original no longer matches the publication approval");
         return snapshot;
       };
       const check = () => {
-        if (mergeFingerprint(mergeSnapshot(incoming)) !== expected.incoming)
+        if (mergeFingerprint(mergeSnapshot(places, incoming)) !== expected.incoming)
           throw new Error("the published files changed");
       };
       checkPrevious();
       check();
-      if (lstat(next) !== undefined) publishMergeUnit(scratch, next, target);
+      if (lstat(next) !== undefined) publishMergeUnit(places, scratch, next, target);
       else if (lstat(target) !== undefined)
         throw new Error(`${target} is occupied by another entry`);
       check();
       original = checkPrevious();
     } else {
-      if (lstat(saved) !== undefined) publishMergeUnit(scratch, saved, target);
-      original = mergeSnapshot(dirname(saved));
+      if (lstat(saved) !== undefined) publishMergeUnit(places, scratch, saved, target);
+      original = mergeSnapshot(places, dirname(saved));
     }
   } catch (error) {
     throw new UserError(
       `merge: could not finish replacing ${target} (${(error as Error).message}); ${lstat(saved) ? `previous copy kept at ${saved}. Reconcile the copies, then move the recovery folder ${scratch} aside and retry.` : `move the recovery folder ${scratch} aside and retry.`}`,
     );
   }
-  retireMergeScratch(scratch, original);
+  retireMergeScratch(places, scratch, original);
 }
 
 function lstatMergeScratch(scratch: string) {
@@ -912,22 +920,19 @@ function lstatMergeScratch(scratch: string) {
   }
 }
 
-export function activeMergeRecovery(live: string): string | undefined {
-  const scratch = readMergeRecoveryPointer(mergeRecoveryPointer(places(), realpathSync(live)));
+export function activeMergeRecovery(places: Places, live: string): string | undefined {
+  const scratch = readMergeRecoveryPointer(mergeRecoveryPointer(places, realpathSync(live)));
   return scratch !== undefined && lstatMergeScratch(scratch) !== undefined ? scratch : undefined;
 }
 
 /** Recover before hashing; fallback workspaces beside the target are excluded from skill copies. */
-function recoverMergeUnit(live: string, dryRun: boolean) {
-  const pointer = mergeRecoveryPointer(places(), live);
+function recoverMergeUnit(places: Places, live: string, dryRun: boolean) {
+  const pointer = mergeRecoveryPointer(places, live);
   const scratch = readMergeRecoveryPointer(pointer);
   if (scratch === undefined) return;
   const scratchParent = dirname(scratch);
   const besideLive = scratchParent === dirname(live);
-  if (
-    !isMergeScratch(places(), basename(scratch)) ||
-    (!besideLive && !inside(live, scratchParent))
-  ) {
+  if (!isMergeScratch(places, basename(scratch)) || (!besideLive && !inside(live, scratchParent))) {
     throw new UserError(`merge: invalid recovery pointer at ${pointer}`);
   }
   const entry = lstatMergeScratch(scratch);
@@ -937,7 +942,7 @@ function recoverMergeUnit(live: string, dryRun: boolean) {
   if (entry?.isDirectory()) {
     const saved = savedMergeUnit(scratch);
     if (existsSync(join(scratch, "retired"))) {
-      if (!dryRun) retireMergeScratch(scratch);
+      if (!dryRun) retireMergeScratch(places, scratch);
     } else if (lstat(saved) || existsSync(join(scratch, "publish"))) {
       const root = readFileSync(join(scratch, "target"), "utf8");
       const target = join(live, root);
@@ -953,18 +958,18 @@ function recoverMergeUnit(live: string, dryRun: boolean) {
           `merge: interrupted replacement of ${target}; recovery folder ${scratch}${dryRun ? "; rerun without --dry-run to recover" : ""}`,
         );
       }
-      finishMergeUnit(scratch, target);
-    } else if (!dryRun) retireMergeScratch(scratch, mergeSnapshot(dirname(saved)));
+      finishMergeUnit(places, scratch, target);
+    } else if (!dryRun) retireMergeScratch(places, scratch, mergeSnapshot(places, dirname(saved)));
   }
   if (!dryRun) {
-    rmSync(mergeWorkspaceReceipt(places(), scratch), { force: true });
+    rmSync(mergeWorkspaceReceipt(places, scratch), { force: true });
     rmSync(pointer, { force: true });
   }
 }
 
-function makeMergeScratch(live: string, targetParent: string) {
+function makeMergeScratch(places: Places, live: string, targetParent: string) {
   const parent = dirname(live);
-  const prefix = mergeScratchPrefix(live);
+  const prefix = mergeScratchPrefix(places, live);
   if (statSync(parent).dev === statSync(targetParent).dev) {
     try {
       return mkdtempSync(join(parent, prefix));
@@ -978,6 +983,7 @@ function makeMergeScratch(live: string, targetParent: string) {
 
 /** Stage the replacement, then check the old unit after moving it aside and before discarding it. */
 function replaceMergeUnit(
+  places: Places,
   live: string,
   root: string,
   stage: (next: string) => void,
@@ -985,15 +991,15 @@ function replaceMergeUnit(
 ): boolean {
   const target = join(live, root);
   mkdirSync(dirname(target), { recursive: true });
-  const pointer = mergeRecoveryPointer(places(), live);
+  const pointer = mergeRecoveryPointer(places, live);
   mkdirSync(dirname(pointer), { recursive: true });
-  const scratch = makeMergeScratch(live, dirname(target));
+  const scratch = makeMergeScratch(places, live, dirname(target));
   const previous = join(scratch, "previous");
   const saved = savedMergeUnit(scratch);
   const incoming = mergeIncoming(scratch);
   const next = join(incoming, "next");
   try {
-    registerMergeWorkspace(places(), scratch, pointer);
+    registerMergeWorkspace(places, scratch, pointer);
     writeFileSync(`${pointer}.tmp`, scratch);
     renameSync(`${pointer}.tmp`, pointer);
     writeFileSync(join(scratch, "target"), root);
@@ -1008,20 +1014,20 @@ function replaceMergeUnit(
         throw error;
       }
     }
-    const original = mergeSnapshot(previous);
+    const original = mergeSnapshot(places, previous);
     if (!unchanged(original) || lstat(target) !== undefined) return false;
     writeFileSync(
       join(scratch, "ready"),
       JSON.stringify({
-        incoming: mergeFingerprint(mergeSnapshot(incoming)),
+        incoming: mergeFingerprint(mergeSnapshot(places, incoming)),
         previous: mergeFingerprint(original),
       }),
     );
     renameSync(join(scratch, "ready"), join(scratch, "publish"));
     return true;
   } finally {
-    finishMergeUnit(scratch, target);
-    rmSync(mergeWorkspaceReceipt(places(), scratch), { force: true });
+    finishMergeUnit(places, scratch, target);
+    rmSync(mergeWorkspaceReceipt(places, scratch), { force: true });
     rmSync(pointer, { force: true });
   }
 }
@@ -1036,17 +1042,18 @@ function replaceMergeUnit(
  * conflict rather than treating the empty side as unchanged. A dry run writes nothing.
  */
 async function mergeTrees(
+  places: Places,
   live: string,
   base: string | undefined,
   upstream: string,
   dryRun: boolean,
 ): Promise<MergeResult> {
   const realLive = existsSync(live) ? realpathSync(live) : live;
-  recoverMergeUnit(realLive, dryRun);
+  recoverMergeUnit(places, realLive, dryRun);
   const [local, previous, next] = [
-    mergeSnapshot(live),
-    mergeSnapshot(base),
-    mergeSnapshot(upstream),
+    mergeSnapshot(places, live),
+    mergeSnapshot(places, base),
+    mergeSnapshot(places, upstream),
   ];
   const [hl, hb, hu] = [local.hashes, previous.hashes, next.hashes];
   const files = new Set([...Object.keys(hl), ...Object.keys(hb), ...Object.keys(hu)]);
@@ -1109,7 +1116,7 @@ async function mergeTrees(
         ? writeSidecar(
             at,
             Buffer.from(
-              `upstream changed ${file}, which is inside ${folder}, a link here; fleetrc does not write through links. Bring in upstream's change by hand, then delete this file and run \`fleetrc merge\` again.\n`,
+              `upstream changed ${file}, which is inside ${folder}, a link here; ${places.program} does not write through links. Bring in upstream's change by hand, then delete this file and run \`${places.program} merge\` again.\n`,
             ),
             ".upstream-conflict",
           )
@@ -1117,7 +1124,7 @@ async function mergeTrees(
           ? writeSidecar(
               at,
               Buffer.from(
-                `upstream deleted ${file}, which you changed. Keep your copy or delete it, then delete this file and run \`fleetrc merge\` again.\n`,
+                `upstream deleted ${file}, which you changed. Keep your copy or delete it, then delete this file and run \`${places.program} merge\` again.\n`,
               ),
               ".upstream-deleted",
             )
@@ -1125,7 +1132,7 @@ async function mergeTrees(
             ? writeSidecar(
                 at,
                 Buffer.from(
-                  `upstream turned ${file} into a folder, and you changed it. Bring in upstream's ${file}/ by hand, then delete this file and run \`fleetrc merge\` again.\n`,
+                  `upstream turned ${file} into a folder, and you changed it. Bring in upstream's ${file}/ by hand, then delete this file and run \`${places.program} merge\` again.\n`,
                 ),
                 ".upstream-conflict",
               )
@@ -1172,6 +1179,7 @@ async function mergeTrees(
     }
     if (!dryRun) {
       const replaced = replaceMergeUnit(
+        places,
         realLive,
         root,
         (staged) => {
@@ -1245,7 +1253,7 @@ async function mergeTrees(
       conflict(file, ub);
       continue;
     }
-    const scratch = mkdtempSync(join(tmpdir(), "fleetrc-merge-"));
+    const scratch = mkdtempSync(join(tmpdir(), `${places.program}-merge-`));
     try {
       writeFileSync(join(scratch, "base"), bb);
       writeFileSync(join(scratch, "upstream"), ub);
@@ -1284,13 +1292,14 @@ async function mergeTrees(
   return result;
 }
 
-/** `fleetrc merge <skill>`: brings upstream changes into an edited copy or a fork. */
+/** `merge <skill>`: brings upstream changes into an edited copy or a fork. */
 export async function mergeSkill(
-  spec: string,
+  places: Places,
+  plan: Plan,
   typed: string,
-  { dryRun = false } = {},
-): Promise<MergeResult & { into: string; manifest?: ManifestTarget }> {
-  const { loaded, state, source, name, fork, item } = await locate(spec, typed);
+  { dryRun = false, editForks }: { dryRun?: boolean; editForks: (change: ForkChange) => PlanEdit },
+): Promise<MergeResult & { into: string; manifest?: { file: string; push: boolean } }> {
+  const { loaded, state, source, name, fork, item } = await locate(places, plan, typed);
   // An earlier merge's conflicts: resolved by hand now, or still in the way.
   const earlier = state.conflicts?.[name];
   let resolved = false;
@@ -1298,12 +1307,12 @@ export async function mergeSkill(
     const open = unresolvedFiles(earlier);
     if (open.length > 0)
       throw new UserError(
-        `${name} still has merge conflicts in ${open.join(", ")} (${tildify(earlier.dir)}); resolve the markers (and remove the .upstream files), then run \`fleetrc merge ${name}\` again`,
+        `${name} still has merge conflicts in ${open.join(", ")} (${tildify(earlier.dir)}); resolve the markers (and remove the .upstream files), then run \`${places.program} merge ${name}\` again`,
       );
     resolved = true;
     if (!dryRun) {
       delete state.conflicts![name];
-      saveState(state);
+      saveState(places, state);
     }
   }
   /** Records the conflicts a merge left in `into`, which status, doctor and sync report. */
@@ -1314,50 +1323,42 @@ export async function mergeSkill(
         files: result.conflicts,
         ...(result.markers ? { markers: result.markers } : {}),
       };
-      saveState(state);
+      saveState(places, state);
     }
     return { ...result, ...(resolved ? { resolved } : {}), into };
   };
   if (fork) {
-    gitFork(loaded, name, fork.fork);
-    const head = await forkUpstream(fork.fork);
+    gitFork(places, loaded, name, fork.fork);
+    const head = await forkUpstream(places, fork.fork);
     const live = state.skills[name]!.dir;
-    if (source.kind === "clone") confine(source.path, live, "merge into it");
+    if (source.kind === "clone") confine(places, source.path, live, "merge into it");
     // Where the new base is recorded, checked before the merge touches a file.
-    const manifest = manifestToEdit(
-      loaded,
-      spec,
-      `Set "base" of "forks"."${fork.key}" to "${head.commit}"`,
-    );
-    const base = await forkBase(fork.fork, fork.key);
-    const result = await mergeTrees(live, base, head.dir, dryRun);
-    editManifest(
-      manifest.file,
-      (raw) => {
-        const entry = isRecord(raw.forks) ? raw.forks[fork.key] : undefined;
-        if (isRecord(entry)) entry.base = head.commit;
-      },
-      { dryRun },
-    );
-    return { ...record(result, live), manifest };
+    const edit = editForks({ key: fork.key, base: head.commit });
+    const base = await forkBase(places, fork.fork, fork.key);
+    const result = await mergeTrees(places, live, base, head.dir, dryRun);
+    if (dryRun) edit.check();
+    else edit.save();
+    return { ...record(result, live), manifest: { file: edit.file, push: edit.push } };
   }
   if (!isVendored(source))
     throw new UserError(
       `${name} comes from ${source.id}, a folder you edit in place; use git there`,
     );
-  const { records, key, store } = kept(state, source, { name, item });
+  const { records, key, store } = kept(places, state, source, { name, item });
   if (!existsSync(store.upstream)) {
     const live = existsSync(store.live) ? realpathSync(store.live) : undefined;
-    const recovering = live !== undefined && activeMergeRecovery(live) !== undefined;
-    if (live !== undefined) recoverMergeUnit(live, dryRun);
+    const recovering = live !== undefined && activeMergeRecovery(places, live) !== undefined;
+    if (live !== undefined) recoverMergeUnit(places, live, dryRun);
     if (resolved || recovering) return record({ merged: [], conflicts: [] }, store.live);
-    throw new UserError(`${name} has no upstream change to merge; \`fleetrc sync\` fetches one`);
+    throw new UserError(
+      `${name} has no upstream change to merge; \`${places.program} sync\` fetches one`,
+    );
   }
-  const hashes = hashDir(places(), store.upstream);
+  const hashes = hashDir(places, store.upstream);
   const pending = pendingGitBase(records.pending[key], hashes);
-  const result = await mergeTrees(store.live, store.base, store.upstream, dryRun);
+  const result = await mergeTrees(places, store.live, store.base, store.upstream, dryRun);
   if (dryRun) return { ...result, ...(resolved ? { resolved } : {}), into: store.live };
-  copyDir(places(), store.upstream, store.base);
+  copyDir(places, store.upstream, store.base);
   records.skills[key] = {
     ...records.skills[key],
     hashes,
@@ -1365,62 +1366,63 @@ export async function mergeSkill(
   };
   rmSync(store.upstream, { recursive: true, force: true });
   delete records.pending[key];
-  saveState(state);
+  saveState(places, state);
   return record(result, store.live);
 }
 
 /** What `fork` did, or would do in a dry run. */
 export interface Forked {
   name: string;
-  /** The copy fleetrc kept, which moves into the personal source. */
+  /** The copy the program kept, which moves into the personal source. */
   from: string;
   to: string;
   fork: Fork;
-  manifest: ManifestTarget;
+  manifest: { file: string; push: boolean };
 }
 
-/** `fleetrc fork <skill>`: moves a vendored skill into the personal repository and records where it came from. */
+/** `fork <skill>`: moves a vendored skill into the personal repository and records where it came from. */
 export async function forkSkill(
-  spec: string,
+  places: Places,
+  plan: Plan,
   typed: string,
-  { dryRun = false } = {},
+  { dryRun = false, editForks }: { dryRun?: boolean; editForks: (change: ForkChange) => PlanEdit },
 ): Promise<Forked> {
-  const { loaded, state, source, name } = await locate(spec, typed);
+  const { loaded, state, source, name } = await locate(places, plan, typed);
   if (!isVendored(source)) throw new UserError(`${name} already lives in ${source.id}`);
   if (source.kind !== "git")
     throw new UserError(
-      `fork follows a skill's upstream through its git history, and ${source.id} is ${source.kind === "npm" ? "an npm package" : "an index site"}, which has none. To edit ${name} where it is, edit it in place: sync keeps your edits and holds upstream changes for \`fleetrc merge ${name}\``,
+      `fork follows a skill's upstream through its git history, and ${source.id} is ${source.kind === "npm" ? "an npm package" : "an index site"}, which has none. To edit ${name} where it is, edit it in place: sync keeps your edits and holds upstream changes for \`${places.program} merge ${name}\``,
     );
   const personal = personalSource(loaded.sources);
   if (!personal)
     throw new UserError("no personal source: mark a git source with a path as `adopt: true`");
-  const to = personalDestination(personal, name, "fork into it");
+  const to = personalDestination(places, personal, name, "fork into it");
   if (lstat(to)) throw new UserError(`${tildify(to)} already exists`);
-  const store = storePaths(paths.store(source.id), name);
+  const store = storePaths(placePaths(places).store(source.id), name);
   if (!existsSync(store.live))
-    throw new UserError(`${name} has no copy on this machine yet; run \`fleetrc sync\``);
-  const recovery = activeMergeRecovery(store.live);
+    throw new UserError(`${name} has no copy on this machine yet; run \`${places.program} sync\``);
+  const recovery = activeMergeRecovery(places, store.live);
   if (recovery !== undefined)
     throw new UserError(
-      `${name} has an interrupted merge at ${recovery}; run \`fleetrc merge ${name}\` before forking`,
+      `${name} has an interrupted merge at ${recovery}; run \`${places.program} merge ${name}\` before forking`,
     );
   const sourceState = state.sources[source.id]!;
   const installed = sourceState.skills[name];
   if (existsSync(store.upstream)) {
-    const pending = pendingGitBase(sourceState.pending[name], hashDir(places(), store.upstream));
+    const pending = pendingGitBase(sourceState.pending[name], hashDir(places, store.upstream));
     if (!pending)
       throw new UserError(
-        `cannot verify the pending git update of ${name}; run \`fleetrc sync\` online before forking`,
+        `cannot verify the pending git update of ${name}; run \`${places.program} sync\` online before forking`,
       );
     if (pending.path !== installed?.path)
       throw new UserError(
-        `${name} moved upstream to ${pending.path}; run \`fleetrc merge ${name}\` before forking`,
+        `${name} moved upstream to ${pending.path}; run \`${places.program} merge ${name}\` before forking`,
       );
   }
   const base = installed?.commit === undefined ? sourceState.commit : installed.commit;
   if (!base || installed?.path === undefined)
     throw new UserError(
-      `cannot verify the git base of ${name}; run \`fleetrc sync\` online before forking`,
+      `cannot verify the git base of ${name}; run \`${places.program} sync\` online before forking`,
     );
   const fork: Fork = {
     from: source.git,
@@ -1428,48 +1430,35 @@ export async function forkSkill(
     base,
     upstream: "git",
   };
-  const excluded = source.origin === loaded.root.file;
-  const manifest = manifestToEdit(
-    loaded,
-    spec,
-    `Add ${JSON.stringify({ [name]: fork })} to "forks"${excluded ? ` and "${name}" to "exclude" of the source "${source.id}"` : ""}`,
-  );
-  const change = (raw: Record<string, unknown>) => {
-    raw.forks = { ...(isRecord(raw.forks) ? raw.forks : {}), [name]: fork };
-    if (excluded && Array.isArray(raw.sources)) {
-      const entry = raw.sources.find(
-        (candidate: unknown) =>
-          isRecord(candidate) && (candidate.id ?? defaultSourceId(candidate)) === source.id,
-      );
-      if (isRecord(entry)) {
-        const exclude = Array.isArray(entry.exclude) ? entry.exclude : [];
-        entry.exclude = [...new Set([...exclude, name])];
-      }
-    }
-  };
-  // Check the manifest takes the change before anything moves.
-  editManifest(manifest.file, change, { dryRun: true });
+  const edit = editForks({
+    name,
+    fork,
+    ...(source.origin === loaded.root.file ? { exclude: source.id } : {}),
+  });
+  // Check the plan takes the change before anything moves.
+  edit.check();
+  const manifest = { file: edit.file, push: edit.push };
   const result = { name, from: store.live, to, fork, manifest };
   if (dryRun) return result;
-  copyDir(places(), store.live, to);
-  editManifest(manifest.file, change);
+  copyDir(places, store.live, to);
+  edit.save();
   // A remote manifest still names this store until its working-copy edit is pushed.
   // Keep the live snapshot and its state available to existing agent links meanwhile.
   if (manifest.push) return result;
   for (const dir of Object.values(store)) rmSync(dir, { recursive: true, force: true });
   delete sourceState.skills[name];
   delete sourceState.pending[name];
-  saveState(state);
+  saveState(places, state);
   return result;
 }
 
-/** `fleetrc adopt <path>`: moves a hand-made skill folder into the personal repository. */
+/** `adopt <path>`: moves a hand-made skill folder into the personal repository. */
 export async function adoptSkill(
-  spec: string,
+  places: Places,
+  loaded: Plan,
   path: string,
   { dryRun = false } = {},
 ): Promise<{ to: string; name: string }> {
-  const loaded = await loadManifest(spec, { offline: true });
   const stat = lstat(path);
   if (!stat?.isDirectory() || !existsSync(join(path, "SKILL.md")))
     throw new UserError(`${tildify(path)} is not a skill folder (a real folder with a SKILL.md)`);
@@ -1477,8 +1466,8 @@ export async function adoptSkill(
   if (!personal)
     throw new UserError("no personal source: mark a git source with a path as `adopt: true`");
   const name = basename(path);
-  const to = personalDestination(personal, name, "adopt into it");
+  const to = personalDestination(places, personal, name, "adopt into it");
   if (lstat(to)) throw new UserError(`${tildify(to)} already exists`);
-  if (!dryRun) moveDir(places(), path, to);
+  if (!dryRun) moveDir(places, path, to);
   return { to, name };
 }

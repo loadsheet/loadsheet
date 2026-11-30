@@ -3,7 +3,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
-import { agentsWith, FILE_KINDS } from "../src/kinds.ts";
+import { agentsWith } from "../src/kinds.ts";
+import { FILE_KINDS } from "../src/plan.ts";
 import { loadManifest, parseManifest } from "../src/manifest.ts";
 
 it("limits root hook globs without dropping sources from extensions that ignore those hooks", async () => {

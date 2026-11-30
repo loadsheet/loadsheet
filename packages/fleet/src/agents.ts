@@ -2,18 +2,12 @@ import { lstatSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { agentLocations, isAgentId } from "@loadsheet/harnesses/locations";
-import { type AgentInfo, detectAgents, getSupportedAgents } from "skills";
-import { agentKindPaths, currentPlace, type FileKind } from "./kinds.ts";
+import { type AgentInfo, detectAgents, getSupportedAgents } from "./skills.ts";
+import { agentKindPaths, currentPlace } from "./kinds.ts";
+import type { AgentTarget, FileKind } from "./plan.ts";
 import type { Manifest } from "./manifest.ts";
 
-export interface AgentTarget {
-  /** Global skills folder. */
-  dir: string;
-  /** Agents that read it. */
-  agents: string[];
-  /** Other agent folders that are links to this one, so they show the same skills. */
-  aliases?: string[];
-}
+export type { AgentTarget };
 
 /** The folder every universal agent reads, and Codex's own. */
 export const sharedSkillsDir = () => resolve(join(homedir(), ".agents", "skills"));

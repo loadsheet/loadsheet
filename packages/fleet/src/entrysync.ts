@@ -1,12 +1,12 @@
-// Entries fleetrc merges into files it shares with the agents and the user: the MCP servers of a
-// source's `mcp` file and the hooks of its `agentHooks` files. Each entry fleetrc writes is
+// Entries the program merges into files it shares with the agents and the user: the MCP servers of
+// a source's `mcp` file and the hooks of its `agentHooks` files. Each entry the program writes is
 // recorded in state.json by id with the hash of its value, and entries.ts decides from that what a
 // sync may do with it, so an entry edited by hand is held, never overwritten or pruned.
 //
 //   mcp/<agent>/<server>                        a server in the agent's MCP config
-//   agentHooks/claude-code/<file>               a file of the plugin ~/.claude/skills/fleetrc
+//   agentHooks/claude-code/<file>               a file of the plugin ~/.claude/skills/<program>
 //   agentHooks/codex/<source>/<event>/<n>       the nth group of a definition in Codex's hooks.json
-//   agentHooks/grok/fleetrc-<source>.json       a hooks file of Grok's
+//   agentHooks/grok/<program>-<source>.json      a hooks file of Grok's
 //   agentHooks/gemini-cli/<source>/<event>/<n>  the nth group of a definition in Gemini's settings.json
 //   agentHooks/cursor/<source>/<event>/<n>      the nth script of a definition in Cursor's hooks.json
 //
@@ -39,6 +39,8 @@ import {
   UserError,
   valueAt,
   tildify,
+  type Places,
+  placePaths,
 } from "./io/index.ts";
 import {
   type FileEntry,
@@ -67,23 +69,21 @@ import {
   type McpServer,
   parseMcpFile,
 } from "./definitions/index.ts";
-import { AGENT_KINDS, type McpCell } from "./kinds.ts";
-import { isVendored, loadManifest, type Source } from "./manifest.ts";
-import { claudeHome, paths, places } from "./paths.ts";
+import { type AgentKinds, isVendored, type McpCell, type Plan, type Source } from "./plan.ts";
 import { loadState, type OwnedEntry, type State } from "./state.ts";
 
 export interface EntriesReport {
-  /** Entries fleetrc owns after this sync. */
+  /** Entries the program owns after this sync. */
   total: number;
   /** Entry ids written this sync, new or written again after they went missing. */
   added: string[];
   updated: string[];
   removed: string[];
-  /** Entries that already held the manifest's value, which fleetrc now owns. */
+  /** Entries that already held the manifest's value, which the program now owns. */
   adopted: string[];
-  /** Entries edited since fleetrc wrote them: neither overwritten nor pruned. */
+  /** Entries edited since the program wrote them: neither overwritten nor pruned. */
   held: { id: string; file: string }[];
-  /** Keys fleetrc would write that hold a value it did not write, left as they are. */
+  /** Keys the program would write that hold a value it did not write, left as they are. */
   foreign: { id: string; file: string }[];
   /** Codex hooks written new or changed, which Codex runs only once approved in /hooks. */
   review: string[];
@@ -123,6 +123,7 @@ interface Definitions {
 }
 
 function collect(
+  places: Places,
   sources: readonly EntrySource[],
   records: readonly [string, OwnedEntry][],
 ): Definitions {
@@ -177,7 +178,7 @@ function collect(
         }
         let parsed;
         try {
-          parsed = parseMcpFile(places(), entry.text, at);
+          parsed = parseMcpFile(places, entry.text, at);
         } catch (error) {
           if (!(error instanceof McpFileError)) throw error;
           defs.warnings.push(`${error.message}; its MCP servers stay as last synced`);
@@ -227,7 +228,7 @@ class Ledger {
     this.next = dict(Object.entries(records));
   }
 
-  /** fleetrc's record of `id`, when it is for `file`. */
+  /** The program's record of `id`, when it is for `file`. */
   record(id: string, file: string): OwnedEntry | undefined {
     const record = Object.hasOwn(this.records, id) ? this.records[id] : undefined;
     return record?.file === file ? record : undefined;
@@ -283,12 +284,12 @@ class Ledger {
 }
 
 /** Where a link leads, or why it leads nowhere. */
-function realFile(file: string): { target: string } | { error: string } {
+function realFile(places: Places, file: string): { target: string } | { error: string } {
   if (!lstat(file)?.isSymbolicLink()) return { target: file };
   try {
     return { target: realpathSync(file) };
   } catch {
-    return { error: `${tildify(file)} is a link to nothing, so fleetrc left it alone` };
+    return { error: `${tildify(file)} is a link to nothing, so ${places.program} left it alone` };
   }
 }
 
@@ -315,6 +316,8 @@ function emptyReport(): EntriesReport {
  * unless edited. Records go to `state.entries`, except in a dry run.
  */
 export function syncEntries(
+  places: Places,
+  kinds: Readonly<Record<string, AgentKinds>>,
   sources: readonly EntrySource[],
   agents: readonly string[],
   state: State,
@@ -327,7 +330,7 @@ export function syncEntries(
     ...Object.entries(ledger.records),
     ...Object.values(otherMcpEntries).flatMap((records) => Object.entries(records)),
   ];
-  const defs = collect(sources, ownership);
+  const defs = collect(places, sources, ownership);
   report.shadowed.push(...defs.shadowed);
   report.warnings.push(...defs.warnings);
   const chosen = new Set(agents);
@@ -338,28 +341,35 @@ export function syncEntries(
     ),
   );
   for (const agent of mcpAgents) {
-    const cell = AGENT_KINDS[agent]?.mcp;
+    const cell = kinds[agent]?.mcp;
     if (!cell) continue;
     try {
-      syncMcp(agent, cell, chosen.has(agent), defs, ledger, otherMcpEntries, dryRun);
+      syncMcp(places, agent, cell, chosen.has(agent), defs, ledger, otherMcpEntries, dryRun);
     } catch (error) {
       report.errors.push(`${tildify(cell.file())}: ${message(error)}`);
     }
   }
   const otherHooks = dict(Object.entries(state.otherHookEntries ?? {}));
   const steps: [HookDefAgent, (active: Ledger) => void][] = [
-    ["claude-code", (active) => claudePlugin(chosen.has("claude-code"), defs, active, dryRun)],
-    ["codex", (active) => codexHooks(chosen.has("codex"), defs, active, dryRun)],
-    ["grok", (active) => grokHooks(chosen.has("grok"), defs, active, dryRun)],
+    [
+      "claude-code",
+      (active) => claudePlugin(places, kinds, chosen.has("claude-code"), defs, active, dryRun),
+    ],
+    ["codex", (active) => codexHooks(places, kinds, chosen.has("codex"), defs, active, dryRun)],
+    ["grok", (active) => grokHooks(places, kinds, chosen.has("grok"), defs, active, dryRun)],
     [
       "gemini-cli",
-      (active) => markedHooks("gemini-cli", chosen.has("gemini-cli"), defs, active, dryRun),
+      (active) =>
+        markedHooks(places, kinds, "gemini-cli", chosen.has("gemini-cli"), defs, active, dryRun),
     ],
-    ["cursor", (active) => markedHooks("cursor", chosen.has("cursor"), defs, active, dryRun)],
+    [
+      "cursor",
+      (active) => markedHooks(places, kinds, "cursor", chosen.has("cursor"), defs, active, dryRun),
+    ],
   ];
   for (const [agent, step] of steps)
     try {
-      syncHookProfile(agent, ledger, otherHooks, step);
+      syncHookProfile(places, kinds, agent, ledger, otherHooks, step);
     } catch (error) {
       report.errors.push(`${agent} hooks: ${message(error)}`);
     }
@@ -379,16 +389,18 @@ export function syncEntries(
 }
 
 function syncHookProfile(
+  places: Places,
+  kinds: Readonly<Record<string, AgentKinds>>,
   agent: HookDefAgent,
   ledger: Ledger,
   inactive: NonNullable<State["otherHookEntries"]>,
   sync: (active: Ledger) => void,
 ) {
-  const cell = AGENT_KINDS[agent]?.agentHooks;
+  const cell = kinds[agent]?.agentHooks;
   const prefix = `agentHooks/${agent}/`;
   const dir =
     agent === "claude-code"
-      ? join(claudeHome(), "skills", claudePluginName(places()))
+      ? join(kinds["claude-code"]!.home(), "skills", claudePluginName(places))
       : cell?.style === "files"
         ? cell.dir()
         : undefined;
@@ -431,6 +443,7 @@ function desiredServers(agent: McpAgent, chosen: boolean, defs: Definitions, war
 }
 
 function syncMcp(
+  places: Places,
   agent: McpAgent,
   cell: McpCell,
   chosen: boolean,
@@ -490,7 +503,7 @@ function syncMcp(
   const moving = oldNames.filter((name) => Object.hasOwn(desired, name));
   const preview = new Ledger(old.records, emptyReport());
   if (sibling && moving.length > 0) {
-    mergeMcp(sibling, cell, prefix, moving, dict(), defs, preview, true, false);
+    mergeMcp(places, sibling, cell, prefix, moving, dict(), defs, preview, true, false);
     ledger.report.held.push(...preview.report.held);
     ledger.report.errors.push(...preview.report.errors);
   }
@@ -498,12 +511,12 @@ function syncMcp(
   const names = [...new Set([...Object.keys(desired), ...namesIn(here)])].filter(
     (name) => (Object.hasOwn(desired, name) || settled(name, here)) && !preview.next[prefix + name],
   );
-  mergeMcp(file, cell, prefix, names, desired, defs, here, dryRun, true, target);
+  mergeMcp(places, file, cell, prefix, names, desired, defs, here, dryRun, true, target);
   if (sibling) {
     const removable = oldNames.filter(
       (name) => !Object.hasOwn(desired, name) || here.confirmed.has(prefix + name),
     );
-    mergeMcp(sibling, cell, prefix, removable, dict(), defs, old, dryRun, false);
+    mergeMcp(places, sibling, cell, prefix, removable, dict(), defs, old, dryRun, false);
     byFile.set(sibling, old.next);
   }
   byFile.set(file, here.next);
@@ -539,6 +552,7 @@ function isMissingAlias(record: OwnedEntry, target: string): boolean {
 
 /** Merges `desired` into `file`, for `names`: the servers wanted there and the ones recorded. */
 function mergeMcp(
+  places: Places,
   file: string,
   cell: McpCell,
   prefix: string,
@@ -574,7 +588,7 @@ function mergeMcp(
   if (cell.format !== "toml") {
     let done: { name: string; decision: EntryDecision }[] = [];
     const result = editConfigFile(
-      places(),
+      places,
       file,
       (root) => {
         done = [];
@@ -598,7 +612,7 @@ function mergeMcp(
   }
 
   // TOML: the text read once, every entry folded into it, written once.
-  const real = realFile(file);
+  const real = realFile(places, file);
   if ("error" in real) {
     ledger.report.errors.push(real.error);
     return;
@@ -608,7 +622,7 @@ function mergeMcp(
   if (!dryRun && !release) {
     ledger.skip(
       file,
-      `${tildify(target)} is locked by another program (${tildify(`${target}.lock`)}); fleetrc will try again on the next sync`,
+      `${tildify(target)} is locked by another program (${tildify(`${target}.lock`)}); ${places.program} will try again on the next sync`,
     );
     return;
   }
@@ -627,7 +641,7 @@ function mergeMcp(
       const decision = decide(name, readTomlTable(snapshot ?? "", table, name));
       if (writes(decision) || decision.action === "prune") {
         const edited = setTomlTable(
-          places(),
+          places,
           text,
           table,
           name,
@@ -645,10 +659,10 @@ function mergeMcp(
     }
     if (text !== (snapshot ?? "") && !dryRun) {
       const mode = snapshot === undefined ? 0o600 : statSync(target).mode & 0o7777;
-      if (!replaceIfUnchanged(places(), target, snapshot, text, mode)) {
+      if (!replaceIfUnchanged(places, target, snapshot, text, mode)) {
         ledger.skip(
           file,
-          `${tildify(file)} changed while fleetrc was editing it, so nothing was written; fleetrc will try again on the next sync`,
+          `${tildify(file)} changed while ${places.program} was editing it, so nothing was written; ${places.program} will try again on the next sync`,
         );
         return;
       }
@@ -676,12 +690,19 @@ function removeEmptyDirs(dirs: readonly string[]) {
 const PLUGIN_MANIFEST = ".claude-plugin/plugin.json";
 
 /**
- * Claude Code's hooks: the plugin folder `~/.claude/skills/fleetrc`, which Claude Code loads as
- * `fleetrc@skills-dir`. Never settings.json, whose hooks Grok also runs. The folder goes when no
+ * Claude Code's hooks: the plugin folder `~/.claude/skills/<program>`, which Claude Code loads
+ * as `<program>@skills-dir`. Never settings.json, whose hooks Grok also runs. The folder goes when no
  * definition is left.
  */
-function claudePlugin(chosen: boolean, defs: Definitions, ledger: Ledger, dryRun: boolean) {
-  const dir = join(claudeHome(), "skills", claudePluginName(places()));
+function claudePlugin(
+  places: Places,
+  kinds: Readonly<Record<string, AgentKinds>>,
+  chosen: boolean,
+  defs: Definitions,
+  ledger: Ledger,
+  dryRun: boolean,
+) {
+  const dir = join(kinds["claude-code"]!.home(), "skills", claudePluginName(places));
   const prefix = "agentHooks/claude-code/";
   const recorded = ledger.ids(prefix);
   // The plugin is one folder for every source: when one of its sources did not sync, it stays.
@@ -692,7 +713,7 @@ function claudePlugin(chosen: boolean, defs: Definitions, ledger: Ledger, dryRun
   )
     return;
   const definitions = hookDefinitions("claude-code", chosen, defs);
-  const files = claudePluginFiles(places(), definitions);
+  const files = claudePluginFiles(places, definitions);
   const sources = Object.keys(definitions).sort();
   const rels = [
     ...new Set([...Object.keys(files), ...recorded.map((id) => id.slice(prefix.length))]),
@@ -701,19 +722,19 @@ function claudePlugin(chosen: boolean, defs: Definitions, ledger: Ledger, dryRun
   const stat = lstat(dir);
   if (stat && !stat.isDirectory()) {
     ledger.report.errors.push(
-      `${tildify(dir)} is not a folder fleetrc made, so Claude Code's hooks were not synced; move it away`,
+      `${tildify(dir)} is not a folder ${places.program} made, so Claude Code's hooks were not synced; move it away`,
     );
     return;
   }
-  // A folder of that name holding a file fleetrc never wrote, such as a skill's SKILL.md, is
+  // A folder of that name holding a file the program never wrote, such as a skill's SKILL.md, is
   // someone else's.
-  const strangers = stat ? listFiles(places(), dir).filter((rel) => !rels.includes(rel)) : [];
+  const strangers = stat ? listFiles(places, dir).filter((rel) => !rels.includes(rel)) : [];
   const managed = recorded.some((id) =>
     ledger.record(id, join(dir, ...id.slice(prefix.length).split("/"))),
   );
   if (strangers.length > 0 && !managed) {
     ledger.report.warnings.push(
-      `${tildify(dir)} holds ${strangers.join(", ")}, which fleetrc did not write, so Claude Code's hooks were not synced; move it away`,
+      `${tildify(dir)} holds ${strangers.join(", ")}, which ${places.program} did not write, so Claude Code's hooks were not synced; move it away`,
     );
     return;
   }
@@ -734,12 +755,12 @@ function claudePlugin(chosen: boolean, defs: Definitions, ledger: Ledger, dryRun
     for (const plan of planned)
       if (plan.rel === PLUGIN_MANIFEST && plan.decision.action === "prune")
         plan.decision = { action: "keep", record: ledger.record(prefix + plan.rel, plan.path)! };
-  // A folder of that name that fleetrc did not make is someone else's plugin or skill.
+  // A folder of that name that the program did not make is someone else's plugin or skill.
   if (planned.some(({ decision }) => decision.action === "foreign")) {
     for (const { rel, path, decision } of planned)
       if (decision.action === "foreign") ledger.settle(prefix + rel, path, decision, {});
     ledger.report.warnings.push(
-      `${tildify(dir)} holds files fleetrc did not write, so Claude Code's hooks were not synced; move it away`,
+      `${tildify(dir)} holds files ${places.program} did not write, so Claude Code's hooks were not synced; move it away`,
     );
     return;
   }
@@ -755,13 +776,13 @@ function claudePlugin(chosen: boolean, defs: Definitions, ledger: Ledger, dryRun
       try {
         if (writes(decision) || decision.action === "prune") {
           const saved = writes(decision)
-            ? replaceIfUnchanged(places(), path, snapshot, decision.value as string, 0o644)
+            ? replaceIfUnchanged(places, path, snapshot, decision.value as string, 0o644)
             : readText(path) === snapshot;
           if (!saved) {
             cleanupBlocked = true;
             ledger.skip(
               path,
-              `${tildify(path)} changed while fleetrc was writing it; fleetrc will try again on the next sync`,
+              `${tildify(path)} changed while ${places.program} was writing it; ${places.program} will try again on the next sync`,
             );
             continue;
           }
@@ -779,14 +800,14 @@ function claudePlugin(chosen: boolean, defs: Definitions, ledger: Ledger, dryRun
 }
 
 /** The groups each owner has under each event, in file order. */
-function ownedGroups(root: Record<string, unknown> | undefined) {
+function ownedGroups(places: Places, root: Record<string, unknown> | undefined) {
   const owned = new Map<string, { index: number; group: unknown }[]>();
   const hooks = root?.hooks;
   if (!isRecord(hooks)) return owned;
   for (const [event, groups] of Object.entries(hooks)) {
     if (!Array.isArray(groups)) continue;
     for (const [index, group] of groups.entries()) {
-      const owner = isRecord(group) ? group[hookMark(places())] : undefined;
+      const owner = isRecord(group) ? group[hookMark(places)] : undefined;
       if (typeof owner !== "string" || owner === "") continue;
       const key = `${owner}/${event}`;
       if (!owned.has(key)) owned.set(key, []);
@@ -849,8 +870,15 @@ function matchCodexGroups(
  * name (definitions/hooks.ts). Codex keys each hook's approval by its place in the file, so no group moves;
  * a group written new or changed waits for approval in /hooks.
  */
-function codexHooks(chosen: boolean, defs: Definitions, ledger: Ledger, dryRun: boolean) {
-  const cell = AGENT_KINDS.codex?.agentHooks;
+function codexHooks(
+  places: Places,
+  kinds: Readonly<Record<string, AgentKinds>>,
+  chosen: boolean,
+  defs: Definitions,
+  ledger: Ledger,
+  dryRun: boolean,
+) {
+  const cell = kinds.codex?.agentHooks;
   if (cell?.style !== "file") return;
   const file = cell.file();
   const prefix = "agentHooks/codex/";
@@ -860,11 +888,11 @@ function codexHooks(chosen: boolean, defs: Definitions, ledger: Ledger, dryRun: 
   let done: { id: string; decision: EntryDecision; source: string }[] = [];
   let refused: string | undefined;
   const result = editConfigFile(
-    places(),
+    places,
     file,
     (root) => {
       done = [];
-      const owned = ownedGroups(root);
+      const owned = ownedGroups(places, root);
       const recorded = new Map<string, number>();
       for (const id of ledger.ids(prefix)) {
         const [name, event, nth] = id.slice(prefix.length).split("/");
@@ -898,7 +926,7 @@ function codexHooks(chosen: boolean, defs: Definitions, ledger: Ledger, dryRun: 
           continue;
         }
         const want = (definitions[name]?.[event] ?? []).map((group) => ({
-          [hookMark(places())]: name,
+          [hookMark(places)]: name,
           ...group,
         }));
         const list: unknown[] = [];
@@ -922,7 +950,7 @@ function codexHooks(chosen: boolean, defs: Definitions, ledger: Ledger, dryRun: 
       }
       let next;
       try {
-        next = codexHooksWith(places(), root, desired, ordinals);
+        next = codexHooksWith(places, root, desired, ordinals);
       } catch (error) {
         if (!(error instanceof HookFileError)) throw error;
         refused = `${tildify(file)}: ${error.message}`;
@@ -961,9 +989,11 @@ interface ListPlan {
   add: { before: number; value: unknown }[];
 }
 
-const HOOK_SLOT = "fleetrcSlot";
+/** The key that keeps a marked hook's slot, `<program>Slot`. */
+const hookSlot = (places: Places) => `${places.program}Slot`;
 
 function hookSlots(
+  places: Places,
   list: readonly unknown[],
   indices: readonly number[],
   records: readonly (OwnedEntry | undefined)[],
@@ -972,7 +1002,7 @@ function hookSlots(
   const legacy: number[] = [];
   for (const index of indices) {
     const item = list[index];
-    const slot = isRecord(item) ? item[HOOK_SLOT] : undefined;
+    const slot = isRecord(item) ? item[hookSlot(places)] : undefined;
     if (typeof slot === "number" && Number.isSafeInteger(slot) && slot >= 0) {
       if (slots.has(slot)) return undefined;
       slots.set(slot, index);
@@ -997,19 +1027,21 @@ function hookSlots(
 }
 
 /**
- * Hooks fleetrc merges into a JSON file the agent shares with the user: Gemini CLI's matcher groups
- * in ~/.gemini/settings.json and Cursor's scripts in ~/.cursor/hooks.json. Each item fleetrc writes
- * under `hooks.<event>` carries `"fleetrc": "<source>"` and is added, changed or removed alone;
+ * Hooks the program merges into a JSON file the agent shares with the user: Gemini CLI's matcher
+ * groups in ~/.gemini/settings.json and Cursor's scripts in ~/.cursor/hooks.json. Each item it
+ * writes under `hooks.<event>` carries `"<program>": "<source>"` and is added, changed or removed alone;
  * every other item, and every other byte of the file, stays as it was.
  */
 function markedHooks(
+  places: Places,
+  kinds: Readonly<Record<string, AgentKinds>>,
   agent: "gemini-cli" | "cursor",
   chosen: boolean,
   defs: Definitions,
   ledger: Ledger,
   dryRun: boolean,
 ) {
-  const cell = AGENT_KINDS[agent]?.agentHooks;
+  const cell = kinds[agent]?.agentHooks;
   if (cell?.style !== "entries") return;
   const file = cell.file();
   const prefix = `agentHooks/${agent}/`;
@@ -1019,7 +1051,7 @@ function markedHooks(
   let done: { id: string; decision: EntryDecision; source: string }[] = [];
   let refused: string | undefined;
   const result = editConfigFile(
-    places(),
+    places,
     file,
     (root) => {
       done = [];
@@ -1035,7 +1067,7 @@ function markedHooks(
         if (!Array.isArray(items)) continue;
         lists[event] = items;
         items.forEach((item, index) => {
-          const owner = isRecord(item) ? item[hookMark(places())] : undefined;
+          const owner = isRecord(item) ? item[hookMark(places)] : undefined;
           if (typeof owner !== "string" || owner === "") return;
           const key = `${owner}/${event}`;
           owned.set(key, [...(owned.get(key) ?? []), index]);
@@ -1066,14 +1098,14 @@ function markedHooks(
         const list = lists[event] ?? [];
         const have = owned.get(key) ?? [];
         const want = (definitions[name]?.[event] ?? []).map((item) => ({
-          [hookMark(places())]: name,
+          [hookMark(places)]: name,
           ...item,
         }));
         const entryId = (slot: number) => `${prefix}${key}/${slot}`;
         const records = Array.from({ length: recorded.get(key) ?? 0 }, (_, slot) =>
           ledger.record(entryId(slot), file),
         );
-        const slots = hookSlots(list, have, records);
+        const slots = hookSlots(places, list, have, records);
         if (!slots) {
           for (const [slot, record] of records.entries())
             if (record) ledger.report.held.push({ id: entryId(slot), file });
@@ -1101,7 +1133,7 @@ function markedHooks(
               desired &&
               (!records[nth] && sameValue(current, desired)
                 ? desired
-                : { ...desired, [HOOK_SLOT]: nth }),
+                : { ...desired, [hookSlot(places)]: nth }),
           });
           done.push({ id, decision, source: name });
           if (writes(decision))
@@ -1121,7 +1153,7 @@ function markedHooks(
       )) {
         const path = ["hooks", event];
         const length = lists[event]?.length ?? 0;
-        // An event fleetrc empties goes.
+        // An event the program empties goes.
         if (length > 0 && remove.length === length && add.length === 0) {
           edits.push({ path });
           continue;
@@ -1148,9 +1180,16 @@ function markedHooks(
   else for (const { id, decision, source } of done) ledger.settle(id, file, decision, { source });
 }
 
-/** Grok's hooks: one file per definition, `~/.grok/hooks/fleetrc-<source>.json`. */
-function grokHooks(chosen: boolean, defs: Definitions, ledger: Ledger, dryRun: boolean) {
-  const cell = AGENT_KINDS.grok?.agentHooks;
+/** Grok's hooks: one file per definition, `~/.grok/hooks/<program>-<source>.json`. */
+function grokHooks(
+  places: Places,
+  kinds: Readonly<Record<string, AgentKinds>>,
+  chosen: boolean,
+  defs: Definitions,
+  ledger: Ledger,
+  dryRun: boolean,
+) {
+  const cell = kinds.grok?.agentHooks;
   if (cell?.style !== "files") return;
   const dir = cell.dir();
   const prefix = "agentHooks/grok/";
@@ -1158,7 +1197,7 @@ function grokHooks(chosen: boolean, defs: Definitions, ledger: Ledger, dryRun: b
   const files = new Map<string, { source: string; text: string }>();
   for (const [name, events] of Object.entries(definitions))
     try {
-      for (const [file, text] of Object.entries(grokHookFiles(places(), { [name]: events })))
+      for (const [file, text] of Object.entries(grokHookFiles(places, { [name]: events })))
         files.set(file, { source: name, text });
     } catch (error) {
       if (!(error instanceof HookFileError)) throw error;
@@ -1185,10 +1224,10 @@ function grokHooks(chosen: boolean, defs: Definitions, ledger: Ledger, dryRun: b
       });
       if (!dryRun) {
         if (writes(decision)) {
-          if (!replaceIfUnchanged(places(), path, current, decision.value as string, 0o644)) {
+          if (!replaceIfUnchanged(places, path, current, decision.value as string, 0o644)) {
             ledger.skip(
               path,
-              `${tildify(path)} changed while fleetrc was writing it; fleetrc will try again on the next sync`,
+              `${tildify(path)} changed while ${places.program} was writing it; ${places.program} will try again on the next sync`,
             );
             continue;
           }
@@ -1202,7 +1241,7 @@ function grokHooks(chosen: boolean, defs: Definitions, ledger: Ledger, dryRun: b
 }
 
 // ---------------------------------------------------------------------------
-// `fleetrc diff mcp/<agent>/<server>`
+// `diff mcp/<agent>/<server>`
 
 /** Whether `id` names an MCP entry, `mcp/<agent>/<server>`. */
 export function isMcpEntryId(id: string): boolean {
@@ -1211,7 +1250,7 @@ export function isMcpEntryId(id: string): boolean {
 }
 
 /** The `mcp` definition files of the manifest's sources, as the store and folders hold them now. */
-function offlineSources(sources: readonly Source[], state: State): EntrySource[] {
+function offlineSources(places: Places, sources: readonly Source[], state: State): EntrySource[] {
   return sources.map((source) => {
     const files: FileEntry[] = [];
     const add = (path: string, file: string) =>
@@ -1224,7 +1263,13 @@ function offlineSources(sources: readonly Source[], state: State): EntrySource[]
       for (const path of findFileItems(source, "mcp", pathsLister(selected), []).keys())
         add(
           path,
-          join(paths.store(source.id), "mcp", "live", itemName(path), posix.basename(path)),
+          join(
+            placePaths(places).store(source.id),
+            "mcp",
+            "live",
+            itemName(path),
+            posix.basename(path),
+          ),
         );
     } else {
       const root = source.kind === "clone" ? source.path : source.local;
@@ -1250,17 +1295,23 @@ const shown = (value: unknown) =>
     : `${JSON.stringify(value, (_key, item: unknown) => (typeof item === "bigint" ? item.toString() : item), 2)}\n`;
 
 /**
- * `fleetrc diff mcp/<agent>/<server>`: the entry in the agent's config (`local`) against what the
+ * `diff mcp/<agent>/<server>`: the entry in the agent's config (`local`) against what the
  * manifest gives it (`manifest`), from what the last sync fetched. Empty when they are the same.
  */
-export async function diffEntry(spec: string, id: string): Promise<string> {
+export async function diffEntry(
+  places: Places,
+  kinds: Readonly<Record<string, AgentKinds>>,
+  plan: () => Promise<Plan>,
+  id: string,
+): Promise<string> {
   const [, agent, name] = id.split("/") as [string, McpAgent, string];
-  const cell = AGENT_KINDS[agent]?.mcp;
-  if (!cell) throw new UserError(`fleetrc writes no MCP servers for ${agent}`);
-  const loaded = await loadManifest(spec, { offline: true });
-  const state = loadState();
+  const cell = kinds[agent]?.mcp;
+  if (!cell) throw new UserError(`${places.program} writes no MCP servers for ${agent}`);
+  const loaded = await plan();
+  const state = loadState(places);
   const defs = collect(
-    offlineSources(loaded.root.sources, state),
+    places,
+    offlineSources(places, loaded.root.sources, state),
     Object.entries(state.entries ?? {}),
   );
   const desired = mcpEntries(agent, defs.servers).entries[name];
@@ -1289,7 +1340,7 @@ export async function diffEntry(spec: string, id: string): Promise<string> {
   if (current === undefined && desired === undefined)
     throw new UserError(`${id}: neither ${tildify(file)} nor the manifest has it`);
   if (sameValue(current, desired)) return "";
-  const scratch = mkdtempSync(join(tmpdir(), "fleetrc-diff-"));
+  const scratch = mkdtempSync(join(tmpdir(), `${places.program}-diff-`));
   try {
     writeFileSync(join(scratch, "local"), shown(current));
     writeFileSync(join(scratch, "manifest"), shown(desired));
