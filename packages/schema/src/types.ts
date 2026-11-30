@@ -433,6 +433,36 @@ export interface UsagePullCell {
   oneShot: number;
 }
 
+/** One conversation's work in the last three days of a scan, as runs of model requests: what the Activity page draws. */
+export interface UsageActivityCell {
+  /** The harness id. */
+  harness: string;
+  /** The thread, as a thread cell's `id`. */
+  id: string;
+  /** The entrypoint, as a session cell's. */
+  via: string;
+  /** A hash of the subagent's own id when a subagent made the requests; absent for the thread's main conversation. */
+  agent?: string;
+  /** The project, as a session cell's. */
+  project: string;
+  /** The model, as the harness names it. */
+  model: string;
+  /** Runs of requests at most 300 seconds apart, oldest first, flattened: the first request's time, the last request's time, both in seconds since the epoch, and the requests made. */
+  runs: number[];
+}
+
+/** A subagent's type, as its parent conversation named it. */
+export interface UsageAgent {
+  /** The harness id. */
+  harness: string;
+  /** The thread, as a thread cell's `id`. */
+  id: string;
+  /** The subagent, as an activity cell's `agent`. */
+  agent: string;
+  /** Its type, such as `Explore`. */
+  type: string;
+}
+
 /** A machine's or a Report's usage history: sessions, tokens, turns, hours, tools, skills, rate limits and pull requests as counters, and threads with their titles. */
 export interface Usage {
   /** Session counters. */
@@ -455,6 +485,10 @@ export interface Usage {
   titles?: UsageTitle[];
   /** Pull requests agents opened; absent when no app read reports them. */
   pulls?: UsagePullCell[];
+  /** Each conversation's runs of requests in the scan's last three days; absent when no harness read times its requests. A Scan keeps only those days, and a Report the runs of its Scans. */
+  activity?: UsageActivityCell[];
+  /** The types of the subagents in `activity` whose parent named one. */
+  agents?: UsageAgent[];
 }
 
 /** One machine's counters for a window: what is installed and how it was used, with no text but thread titles. Scans of the same machine merge by summing their counters; Scans of different machines stay separate, and a Report is built from the list. */

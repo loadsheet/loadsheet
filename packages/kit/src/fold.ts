@@ -101,6 +101,9 @@ export const relabelTally = (tally: Tally, via: string): Tally => {
               ...(usage.turns ? { turns: usage.turns.map((cell) => ({ ...cell, via })) } : {}),
               ...(usage.skills ? { skills: usage.skills.map((cell) => ({ ...cell, via })) } : {}),
               ...(usage.pulls ? { pulls: usage.pulls.map((cell) => ({ ...cell, via })) } : {}),
+              ...(usage.activity
+                ? { activity: usage.activity.map((cell) => ({ ...cell, via })) }
+                : {}),
               ...(usage.threads
                 ? { threads: usage.threads.map((cell) => ({ ...cell, via })) }
                 : {}),

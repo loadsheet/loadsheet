@@ -1,12 +1,14 @@
 // Counters summed by key: what folding Facts, summing tallies and merging Scans share. Kept out of
 // kit's exports; the scan cache sums its encoded tallies into it without building a Tally first.
-import { mergeUsageLimit, TURN_LENGTH_SECONDS } from "@loadsheet/schema";
+import { joinRuns, mergeUsageLimit, TURN_LENGTH_SECONDS } from "@loadsheet/schema";
 import type {
   Cell,
   Day,
   SessionCell,
   Thread,
   Usage,
+  UsageActivityCell,
+  UsageAgent,
   UsageHourCell,
   UsageLimitCell,
   UsagePullCell,
@@ -41,6 +43,12 @@ const usageSkillKey = (cell: UsageSkillCell) =>
 const usageThreadKey = (cell: UsageThreadCell) =>
   [cell.day, cell.harness, cell.via, cell.project, cell.id].join(SEP);
 const titleKey = (title: { harness: string; id: string }) => [title.harness, title.id].join(SEP);
+const activityKey = (cell: Omit<UsageActivityCell, "runs">) =>
+  [cell.harness, cell.id, cell.via, cell.agent ?? "", cell.project, cell.model].join(SEP);
+const agentKey = (agent: { harness: string; id: string; agent: string }) =>
+  [agent.harness, agent.id, agent.agent].join(SEP);
+/** The UTC day of a time in seconds since the epoch. */
+const dayOfSeconds = (seconds: number): Day => new Date(seconds * 1000).toISOString().slice(0, 10);
 const usageLimitKey = (cell: UsageLimitCell) =>
   [cell.day, cell.harness, String(cell.windowMinutes).padStart(9, "0")].join(SEP);
 const usagePullKey = (cell: UsagePullCell) =>
@@ -96,6 +104,10 @@ export class Accumulator {
   /** Titles by harness and thread: the latest one set wins. */
   readonly #titles = new Map<string, UsageTitle>();
   readonly #usagePulls = new Map<string, UsagePullCell>();
+  /** Runs by conversation, project and model, unjoined until `usageResult`. */
+  readonly #activity = new Map<string, UsageActivityCell>();
+  /** Subagent types by harness, thread and subagent: the latest one set wins. */
+  readonly #agents = new Map<string, UsageAgent>();
 
   constructor(window?: Span | false, usageWindow?: Span) {
     this.keep = inSpan(window);
@@ -268,6 +280,27 @@ export class Accumulator {
     this.#titles.set(titleKey(title), { harness, id, title: title.title });
   }
 
+  /** Adds runs, flattened as an activity cell's, to the conversation's activity. */
+  activity(key: Omit<UsageActivityCell, "runs">, runs: readonly number[]): void {
+    const { harness, id, via, agent, project, model } = key;
+    const blank: UsageActivityCell = {
+      harness,
+      id,
+      via,
+      ...(agent === undefined ? {} : { agent }),
+      project,
+      model,
+      runs: [],
+    };
+    const cell = cellIn(this.#activity, activityKey(blank), blank);
+    for (const value of runs) cell.runs.push(value);
+  }
+
+  agent(agent: UsageAgent): void {
+    const { harness, id, type } = agent;
+    this.#agents.set(agentKey(agent), { harness, id, agent: agent.agent, type });
+  }
+
   /**
    * Merges a limit reading into its day's cell. A gauge: the later reading wins `usedPercent`,
    * `at` and `resetsAt` (on a tie, the higher share, so the order of merging never matters), the
@@ -376,6 +409,15 @@ export class Accumulator {
       const cell = this.usagePull(from);
       for (const counter of PULL_COUNTERS) cell[counter] += from[counter];
     }
+    for (const from of usage.activity ?? []) {
+      const runs: number[] = [];
+      for (let index = 0; index + 2 < from.runs.length; index += 3) {
+        if (this.keepUsage(dayOfSeconds(from.runs[index + 1]!)))
+          runs.push(from.runs[index]!, from.runs[index + 1]!, from.runs[index + 2]!);
+      }
+      if (runs.length) this.activity(from, runs);
+    }
+    for (const agent of usage.agents ?? []) this.agent(agent);
   }
 
   version(seen: VersionSeen): void {
@@ -460,6 +502,19 @@ export class Accumulator {
           thread.requests += fact.requests ?? 1;
           thread.tokens +=
             fact.input + fact.output + fact.cacheRead + fact.cacheWrite + (fact.unsplit ?? 0);
+          if (fact.at !== undefined) {
+            this.activity(
+              {
+                harness,
+                id: fact.threadId,
+                via: fact.via,
+                ...(fact.agent === undefined ? {} : { agent: fact.agent }),
+                project: fact.project,
+                model: fact.model,
+              },
+              [fact.at, fact.at, fact.requests ?? 1],
+            );
+          }
         }
         return;
       }
@@ -529,6 +584,9 @@ export class Accumulator {
       }
       case "usage-title":
         this.title({ harness, id: fact.threadId, title: fact.title });
+        return;
+      case "usage-agent":
+        this.agent({ harness, id: fact.threadId, agent: fact.agent, type: fact.agentType });
     }
   }
 
@@ -602,6 +660,7 @@ export class Accumulator {
       this.#usageThreads.size,
       this.#usagePulls.size,
       titles.length,
+      this.#activity.size,
     ];
     if (sizes.every((size) => size === 0)) return undefined;
     return {
@@ -629,6 +688,15 @@ export class Accumulator {
       ...(this.#usagePulls.size
         ? { pulls: sortedBy(this.#usagePulls.values(), usagePullKey) }
         : {}),
+      ...(this.#activity.size
+        ? {
+            activity: sortedBy(this.#activity.values(), activityKey).map((cell) => ({
+              ...cell,
+              runs: joinRuns(cell.runs),
+            })),
+          }
+        : {}),
+      ...(this.#agents.size ? { agents: sortedBy(this.#agents.values(), agentKey) } : {}),
     };
   }
 }
