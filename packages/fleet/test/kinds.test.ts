@@ -1,7 +1,8 @@
 // Where each agent reads an instruction file, subagents and commands, and the manifest keys that
 // send files there.
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, resolve, win32 } from "node:path";
+import { agentLocations } from "@loadsheet/harnesses/locations";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { agentTargets } from "../src/agents.ts";
 import { AGENT_KINDS, agentKindPaths, agentsWith, defaultAgents, kindPath } from "../src/kinds.ts";
@@ -77,6 +78,22 @@ describe("kindPath", () => {
       ]),
     );
   });
+
+  it.each([String.raw`\\nas\profiles\copilot`, "//nas/profiles/copilot"])(
+    "keeps the Windows share in the Copilot writer path for %s",
+    (home) => {
+      const expected = String.raw`\\nas\profiles\copilot\copilot-instructions.md`;
+      const row = agentLocations("github-copilot", {
+        home: "C:/Users/jo",
+        env: { COPILOT_HOME: home },
+      });
+      expect(win32.normalize(row.instructions!.file)).toBe(expected);
+      if (process.platform === "win32") {
+        process.env.COPILOT_HOME = home;
+        expect(kindPath("github-copilot", "instructions")).toBe(expected);
+      }
+    },
+  );
 
   it("has no path for a kind an agent does not read, or for an unknown agent", () => {
     expect(kindPath("cursor", "commands")).toBeUndefined();

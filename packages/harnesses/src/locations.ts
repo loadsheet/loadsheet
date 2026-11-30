@@ -139,27 +139,27 @@ const VSCODE_PRODUCTS = ["Code", "Code - Insiders", "VSCodium"];
 
 const userOf = (place: Place) => trimSlash(place.home);
 
-/** Claude Code's config folder: `CLAUDE_CONFIG_DIR` (`~` expanded, a relative one under home), else `~/.claude`. */
-const claudeHome = (place: Place): string => {
-  const home = userOf(place);
-  const configured = place.env.CLAUDE_CONFIG_DIR?.trim();
-  if (!configured) return `${home}/.claude`;
-  if (configured === "~" || configured.startsWith("~/"))
-    return normalPath(home + configured.slice(1));
-  return normalPath(isAbsolute(configured) ? configured : `${home}/${configured}`);
-};
+const claudeHome = (place: Place) =>
+  envDir(place, "CLAUDE_CONFIG_DIR") ?? `${userOf(place)}/.claude`;
 
 /** Codex's home: `CODEX_HOME`, a relative one under the working folder as Codex takes it, else `~/.codex`. */
-const codexHome = (place: Place) => {
-  const configured = place.env.CODEX_HOME?.replace(/\/+$/u, "");
-  if (!configured) return `${userOf(place)}/.codex`;
-  return normalPath(
-    isAbsolute(configured) ? configured : `${place.cwd ?? place.home}/${configured}`,
-  );
+const codexOverride = (place: Place) => {
+  const configured = place.env.CODEX_HOME;
+  if (!configured) return undefined;
+  const base = (place.cwd ?? place.home).replace(/\/+$/u, "");
+  return normalPath(isAbsolute(configured) ? configured : `${base}/${configured}`);
 };
 
+const codexHome = (place: Place) => codexOverride(place) ?? `${userOf(place)}/.codex`;
+
 /** The folder Gemini CLI takes for home: `GEMINI_CLI_HOME`, else the user's home. */
-const geminiBase = (place: Place) => envDir(place, "GEMINI_CLI_HOME", place.cwd) ?? userOf(place);
+const geminiOverride = (place: Place) => envDir(place, "GEMINI_CLI_HOME", place.cwd);
+const geminiBase = (place: Place) => geminiOverride(place) ?? userOf(place);
+
+/** Capture profile overrides whose meaning would change in a background process's cwd. */
+export function cwdAgentOverrides(place: Place): Record<string, string | undefined> {
+  return { CODEX_HOME: codexOverride(place), GEMINI_CLI_HOME: geminiOverride(place) };
+}
 
 /** `$XDG_CONFIG_HOME`, else `~/.config`. */
 const configHome = (place: Place) => envDir(place, "XDG_CONFIG_HOME") ?? `${userOf(place)}/.config`;

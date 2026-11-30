@@ -1052,52 +1052,62 @@ describe("init", () => {
     expect(read(m.at(".claude/skills/tool/SKILL.md"))).toBe(skillMd("tool"));
   });
 
-  it("links commands from the replacement after backing up a matching copy", async () => {
-    const m = machine({ scheduler: "empty" });
-    const files = {
-      ...skills("skills/", "tool"),
-      "skills/tool/review.md": "Review the changes.\n",
-    };
-    const upstream = remote(m, "upstream", files);
-    const personal = remote(m, "personal", {
-      ...files,
-      "skills-lock.json": JSON.stringify({
-        version: 1,
-        skills: { tool: { source: upstream.url, skillPath: "skills/tool/SKILL.md" } },
-      }),
-    });
-    const work = clone(m, personal, "code/skills");
-    const replacement = m.at("code/upstream");
-    const manifest = m.manifest({
-      agents: ["claude-code"],
-      sources: [
-        {
-          id: "personal",
-          git: personal.url,
-          path: work,
-          skills: "skills/*",
-          commands: "skills/*/review.md",
-          adopt: true,
-        },
-        {
-          id: "upstream",
-          git: upstream.url,
-          path: replacement,
-          skills: "skills/*",
-          commands: "skills/*/review.md",
-        },
-      ],
-    });
-    const init = await m.run("init", manifest, "--no-hooks", "--json");
-    expect(init.code, init.stdout + init.stderr).toBe(0);
-    const { sync } = JSON.parse(init.stdout) as { sync: Report };
-    const command = m.at(".claude/commands/tool/review.md");
-    expect(existsSync(join(work, "skills/tool"))).toBe(false);
-    expect(read(command)).toBe(files["skills/tool/review.md"]);
-    expect(sync.files.links).toContainEqual(
-      expect.objectContaining({ path: command, source: "upstream" }),
-    );
-  });
+  it.each([true, false])(
+    "backs up a matching copy only if its commands are replaced (%s)",
+    async (replaceCommands) => {
+      const m = machine({ scheduler: "empty" });
+      const files = {
+        ...skills("skills/", "tool"),
+        "skills/tool/review.md": "Review the changes.\n",
+      };
+      const upstream = remote(m, "upstream", files);
+      const personal = remote(m, "personal", {
+        ...files,
+        "skills-lock.json": JSON.stringify({
+          version: 1,
+          skills: { tool: { source: upstream.url, skillPath: "skills/tool/SKILL.md" } },
+        }),
+      });
+      const work = clone(m, personal, "code/skills");
+      const replacement = m.at("code/upstream");
+      const manifest = m.manifest({
+        agents: ["claude-code"],
+        sources: [
+          {
+            id: "personal",
+            git: personal.url,
+            path: work,
+            skills: "skills/*",
+            commands: "skills/*/review.md",
+            adopt: true,
+          },
+          ...(replaceCommands
+            ? [
+                {
+                  id: "upstream",
+                  git: upstream.url,
+                  path: replacement,
+                  skills: "skills/*",
+                  commands: "skills/*/review.md",
+                },
+              ]
+            : []),
+        ],
+      });
+      const init = await m.run("init", manifest, "--no-hooks", "--json");
+      expect(init.code, init.stdout + init.stderr).toBe(0);
+      const { sync } = JSON.parse(init.stdout) as { sync: Report };
+      const command = m.at(".claude/commands/tool/review.md");
+      expect(existsSync(join(work, "skills/tool"))).toBe(!replaceCommands);
+      expect(read(command)).toBe(files["skills/tool/review.md"]);
+      expect(sync.files.links).toContainEqual(
+        expect.objectContaining({
+          path: command,
+          source: replaceCommands ? "upstream" : "personal",
+        }),
+      );
+    },
+  );
 
   it("keeps a matching copy when live sync cannot fetch the cached replacement", async () => {
     const m = machine({ scheduler: "empty" });

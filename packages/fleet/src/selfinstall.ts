@@ -18,7 +18,9 @@ import {
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { cwdAgentOverrides } from "@loadsheet/harnesses/locations";
 import { hashDir, isErrno, lstat, sameTree, sha256 } from "./fs.ts";
+import { currentPlace } from "./kinds.ts";
 import { removeLink } from "./linker.ts";
 import { paths, tildify, xdgDir } from "./paths.ts";
 
@@ -188,15 +190,22 @@ export function timerEnv(git: string | undefined, node: string): Record<string, 
     "APPDATA",
     "LOCALAPPDATA",
     "SSH_AUTH_SOCK",
+    "CLAUDE_CONFIG_DIR",
+    "COPILOT_HOME",
+    "GROK_HOME",
+    "PI_CODING_AGENT_DIR",
+    "XDG_CONFIG_HOME",
     ...__SKILLS_AGENT_ENV__,
   ])) {
     const value = process.env[key];
     if (value) env[key] = value;
   }
-  for (const key of ["XDG_CONFIG_HOME", "XDG_STATE_HOME"] as const) {
-    const value = xdgDir(key);
+  for (const [key, value] of Object.entries(cwdAgentOverrides(currentPlace()))) {
     if (value) env[key] = value;
+    else delete env[key];
   }
+  const state = xdgDir("XDG_STATE_HOME");
+  if (state) env.XDG_STATE_HOME = state;
   return env;
 }
 

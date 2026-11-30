@@ -156,7 +156,7 @@ export interface Machine {
   at(...parts: string[]): string;
   run(...args: string[]): Promise<RunResult>;
   runWith(
-    options: { input?: string; env?: NodeJS.ProcessEnv },
+    options: { input?: string; env?: NodeJS.ProcessEnv; cwd?: string },
     ...args: string[]
   ): Promise<RunResult>;
   /** Runs the CLI with `--json` and parses the report. */
@@ -300,7 +300,7 @@ export function machine({
     run: (...args) => self.runWith({}, ...args),
     runWith: (options, ...args) =>
       spawnAsync(process.execPath, [cli, ...args], {
-        cwd: home,
+        cwd: options.cwd ?? home,
         env: { ...env, ...options.env },
         input: options.input,
       }),
