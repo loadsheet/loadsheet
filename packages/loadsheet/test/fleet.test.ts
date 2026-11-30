@@ -14,7 +14,6 @@ import { fileURLToPath } from "node:url";
 import { parseReport, parseScan } from "@loadsheet/schema";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import { fleetScans, scanOf } from "../src/fleet.ts";
-import { distinctSshHost } from "./fake-ssh.ts";
 import { remoteShellPath } from "./fleet-host.ts";
 
 // Runs the built CLI, so `pnpm build` comes first.
@@ -66,8 +65,7 @@ if (!["box", "extra", "junk", "broken", "slow"].includes(host)) {
   process.exit(255);
 }
 const home = join(${JSON.stringify(homes)}, host);
-${distinctSshHost}
-const run = spawnSync("sh", ["-c", remoteCommand], {
+const run = spawnSync("sh", ["-c", command], {
   stdio: "inherit",
   env: {
     ...process.env,
