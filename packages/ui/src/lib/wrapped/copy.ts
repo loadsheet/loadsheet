@@ -30,6 +30,8 @@ export const COPY = {
     tokens: {
       head: "tokens",
       body: "About {novels} {novels|novel|novels} at 100k tokens each. {sessions} sessions from you, {subagents} from your agents.",
+      bodySmall:
+        "Less than a novel at 100k tokens. {sessions} sessions from you, {subagents} from your agents.",
     },
     dollars: {
       head: "at public\nAPI prices",
@@ -186,13 +188,13 @@ export const COPY = {
       inDays: "in {days} {days|day|days}",
       usd: "at API prices",
       modelShare: "{share} of tokens",
-      unused: "skills never used",
+      unused: "{n|skill|skills} never used",
       unused2: "in {harness}",
       back: "tokens back in every",
       back2: "{harness} chat",
       favorite: "Favorite skill",
       favoriteUses: "{uses} {uses|use|uses}",
-      hours: "hours a day",
+      hours: "{n|hour|hours} a day",
       hours2: "your agents ran",
       agentTime: "of agent work, added up",
       weekdays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],

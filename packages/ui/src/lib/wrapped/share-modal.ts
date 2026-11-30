@@ -472,7 +472,7 @@ export function mountShareModal(root: HTMLElement, input: ShareInput, copy: any)
       hero(
         String(setup.unusedSkills),
         P.dead,
-        K.unused,
+        fill(K.unused, { n: setup.unusedSkills }),
         fill(K.unused2, { harness: setup.harness }),
         false,
       );
@@ -530,7 +530,14 @@ export function mountShareModal(root: HTMLElement, input: ShareInput, copy: any)
       const R = input.heat!,
         flat = R.flat(),
         max = Math.max(1, ...flat);
-      if (on("hours")) hero(String(input.hoursPerDay), P.ink, K.hours, K.hours2, false);
+      if (on("hours"))
+        hero(
+          String(input.hoursPerDay),
+          P.ink,
+          fill(K.hours, { n: input.hoursPerDay }),
+          K.hours2,
+          false,
+        );
       if (on("agentTime")) {
         const y = on("hours") ? 470 : 262,
           s = fitSize(input.agentTime!, (z) => `400 ${z}px ${PIXEL}`, on("hours") ? 52 : 96, LW);

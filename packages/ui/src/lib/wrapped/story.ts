@@ -582,9 +582,13 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
       "days",
       () => {
         const C = COPY.slides.days;
-        // "still on disk" only when Claude Code's 30-day cleanup is what cut the history off: its chats span
-        // about 30 days. Longer means the cleanup is off, shorter means nothing was deleted yet
-        const trimmed = HARNESS_ROWS.some((r) => r.h === "claude-code" && r.n >= 28 && r.n <= 31);
+        // "still on disk" only when Claude Code's cleanup is what cut the history off: core found a retention
+        // no longer than the window (the keep-a-year fix) and the chats span about the 30-day default
+        const cleanup = D.doctor.settingsFixes.some(
+            (f) => f.harness === "claude-code" && f.rule === "short-history",
+          ),
+          trimmed =
+            cleanup && HARNESS_ROWS.some((r) => r.h === "claude-code" && r.n >= 28 && r.n <= 31);
         const x0 = 5.5,
           span = 5.9,
           d0 = dayN(W0.firstDay),
@@ -698,12 +702,10 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
               below: "h",
               gap: 44,
               w: 4.6,
-              t: fill(C.body, {
+              // under 100k tokens there is no whole novel to count
+              t: fill(novels < 1 ? C.bodySmall : C.body, {
                 days: N,
-                novels:
-                  novels >= 1e6
-                    ? (novels / 1e6).toFixed(1) + " million"
-                    : comma(Math.max(1, novels)),
+                novels: novels >= 1e6 ? (novels / 1e6).toFixed(1) + " million" : comma(novels),
                 sessions: comma(D.totals.sessions.main),
                 subagents: comma(D.totals.sessions.subagent),
               }),
