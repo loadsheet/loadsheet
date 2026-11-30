@@ -48,6 +48,8 @@ export interface RuleSheet {
   installs: (item: Id) => Install[];
   /** Every Item this harness loads on a machine, by path; empty in pack mode. */
   itemsOn: (machine: string) => Item[];
+  /** Loads of a skill on a machine, after the window and entrypoint filters. */
+  loadsOn: (machine: string, item: Id) => number;
   /** Its usage counters on a machine, after every filter; undefined when that machine reports none. */
   usageOn: (machine: string) => Usage | undefined;
   /** What its settings set on a machine; undefined when that machine reads none. */

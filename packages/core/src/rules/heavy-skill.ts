@@ -1,10 +1,10 @@
 import type { Finding, Id } from "@loadsheet/schema";
 import { installsOf } from "../fixes.ts";
-import { defineRule, type Hit, type Install } from "./rule.ts";
+import { defineRule, type RuleSheet } from "./rule.ts";
 
-interface Heavy extends Hit {
-  /** The installs over maxChars; none for a line installed nowhere loadsheet reads. */
-  installs: Install[];
+interface Heavy {
+  sheet: RuleSheet;
+  machines: string[];
   chars: number;
 }
 
@@ -21,24 +21,23 @@ export const heavySkill = defineRule({
     for (const sheet of sheets) {
       for (const line of sheet.lines) {
         if (line.ref.kind !== "skill") continue;
-        const all = installsOf(sheet, line);
-        const installs = all.filter(({ item }) => item.chars.body > options.maxChars);
-        const chars = all.length
-          ? Math.max(0, ...installs.map(({ item }) => item.chars.body))
-          : line.chars.body;
-        if (chars <= options.maxChars) continue;
-        hits.set(line.item, [...(hits.get(line.item) ?? []), { sheet, line, installs, chars }]);
+        const installs = installsOf(sheet, line).filter(
+          ({ item }) => item.chars.body > options.maxChars,
+        );
+        if (!installs.length) continue;
+        const chars = Math.max(...installs.map(({ item }) => item.chars.body));
+        const machines = [...new Set(installs.map(({ machine }) => machine))];
+        hits.set(line.item, [...(hits.get(line.item) ?? []), { sheet, machines, chars }]);
       }
     }
     const findings: Finding[] = [];
     for (const [item, group] of hits) {
       const loads = group.reduce(
-        (total, { line }) => total + line.use.byModel + line.use.byUser,
+        (total, { sheet, machines }) =>
+          machines.reduce((sum, machine) => sum + sheet.loadsOn(machine, item), total),
         0,
       );
       if (loads < Math.max(1, options.minLoads)) continue;
-      const machinesOf = ({ line, installs }: Heavy) =>
-        installs.length ? [...new Set(installs.map(({ machine }) => machine))] : line.machines;
       findings.push({
         id: `heavy-skill:${item}`,
         rule: "heavy-skill",
@@ -47,8 +46,8 @@ export const heavySkill = defineRule({
         where:
           mode === "pack"
             ? []
-            : group.flatMap((hit) =>
-                machinesOf(hit).map((machine) => ({ machine, harness: hit.sheet.harness })),
+            : group.flatMap(({ machines, sheet }) =>
+                machines.map((machine) => ({ machine, harness: sheet.harness })),
               ),
         evidence: {
           chars: Math.max(...group.map((hit) => hit.chars)),

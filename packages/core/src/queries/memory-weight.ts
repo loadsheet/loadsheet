@@ -7,7 +7,7 @@ const LOADED_BYTES = 25 * 1024;
 export const memoryWeight = defineQuery({
   id: "memory-weight",
   title: "Memory weight",
-  why: "How much each project's auto memory weighs: the files in its memory folder, and the lines and bytes of the MEMORY.md index every session in that project loads.",
+  why: "How much each project's auto memory weighs on disk: the files in its memory folder, and the lines and bytes of its MEMORY.md index.",
   when: "Before trimming memory, to find the index that grew into a notebook and the folder that kept dated state.",
   related: ["first-turn-context"],
   run: (tables) => {
@@ -66,17 +66,17 @@ export const memoryWeight = defineQuery({
       ],
       coverage: [
         {
-          join: `memory indexes on disk a session would load whole (${LOADED_LINES} lines, 25KB)`,
+          join: `on-disk indexes within the full-load limits (${LOADED_LINES} lines, 25KB)`,
           matched: whole,
           total: indexes.length,
           unit: "indexes",
         },
       ],
       notes: [
-        "Claude Code names a project's memory folder after its git repository's root, so every worktree of a repository shares one row; ~ stands for the home directory's own folder name.",
+        "Worktrees and subdirectories of a repository share one index by default. ~ redacts a home prefix; ~unknown labels copied or unknown homes, which are inventory only.",
         "files: every file in the memory folder, MEMORY.md among them, archive/ left out; a folder with no MEMORY.md loads nothing and has no row.",
         "stale: memories that name a pull request, branch or date and are unchanged for 30 days, judged where they were read; no memory's text is kept.",
-        "Rows are indexes on disk, not ones a session was seen to load: the user settings and the environment can turn auto memory off and leave out every row, but a project's own .claude/settings.json can turn it off for that project, which loadsheet does not read.",
+        "Rows are indexes on disk, not confirmed session loads. User settings, the environment, and settings for the current project can exclude disabled or relocated default indexes; other projects' settings are not checked.",
         "Memory is as it is now: the window and --split-at do not apply.",
       ],
     };

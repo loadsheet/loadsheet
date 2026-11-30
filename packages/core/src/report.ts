@@ -163,7 +163,10 @@ const buildSheet = (
   let firstDay: Day | undefined;
   let lastDay: Day | undefined;
   const usage = new Map<Id, Usage>();
+  const skillLoads = new Map<string, Map<Id, number>>();
   for (const scan of scans) {
+    const loads = skillLoads.get(scan.machine) ?? new Map<Id, number>();
+    skillLoads.set(scan.machine, loads);
     for (const cell of scan.sessions) {
       if (cell.harness !== harness || !keep(cell)) continue;
       if (cell.sessions > 0) {
@@ -196,6 +199,9 @@ const buildSheet = (
       known.chars += cell.chars;
       known.byModel += cell.byModel;
       known.byUser += cell.byUser;
+      if (cell.item.startsWith("skill:") && cell.byModel + cell.byUser > 0) {
+        loads.set(cell.item, (loads.get(cell.item) ?? 0) + cell.byModel + cell.byUser);
+      }
       if (cell.byModel + cell.byUser > 0 && (!known.lastUsed || cell.day > known.lastUsed)) {
         known.lastUsed = cell.day;
       }
@@ -286,6 +292,7 @@ const buildSheet = (
       lines,
       installs: (item) => installs.get(item) ?? [],
       itemsOn: (machine) => itemsOn.get(machine) ?? [],
+      loadsOn: (machine, item) => skillLoads.get(machine)?.get(item) ?? 0,
       usageOn: (machine) =>
         sumUsage(
           scans.filter((scan) => scan.machine === machine).map((scan) => scan.usage),

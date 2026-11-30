@@ -33,6 +33,21 @@ describe("a shared link", () => {
     expect(local.config.ignore).toEqual(["memory:~-private-project", "skill:ignored"]);
   });
 
+  it("keeps transcript-only subagent finding identifiers out of the share link", async () => {
+    const local = structuredClone(report);
+    const finding = local.findings.find((candidate) => candidate.rule === "oversized-subagent")!;
+    finding.id = "oversized-subagent:subagent:unlisted-canary@claude-opus-5-5";
+    finding.item = "subagent:unlisted-canary";
+
+    const opened = await fromShareCode(await shareCode(local));
+    expect(JSON.stringify(opened)).not.toContain("unlisted-canary");
+    expect(opened.findings).toEqual(
+      local.findings.filter(
+        (candidate) => candidate !== finding && !candidate.item?.startsWith("memory:"),
+      ),
+    );
+  });
+
   it("omits custom settings paths and their edits without retargeting them", async () => {
     const local = structuredClone(report);
     const settingsPath = "~/workspaces/private-project/settings.json";

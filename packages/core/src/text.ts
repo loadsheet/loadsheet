@@ -441,7 +441,7 @@ const noFixReason = (report: Report, finding: Finding): string => {
     case "heavy-skill":
       return "every load puts the whole body in context; move what the agent rarely needs into files the skill points to.";
     case "oversized-subagent":
-      return "the type has no agent file you wrote, or runs on the smallest model; give it a shorter brief, or a smaller model where you start it.";
+      return "check which agent definition and model setting the runs use; give the agent a shorter brief, or choose a smaller model where you start it.";
     case "pull-waiting":
       return "each update of a watched pull request starts a turn; watch fewer pull requests, or until checks finish rather than until merged.";
     case "idle-mcp":

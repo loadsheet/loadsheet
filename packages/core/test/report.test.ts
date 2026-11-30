@@ -16,6 +16,7 @@ import {
   type UsageWakeCell,
 } from "@loadsheet/schema";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   mkdirSync,
   mkdtempSync,
@@ -26,9 +27,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
-import { memoryShellPath } from "../src/fixes.ts";
 import {
   buildReport,
   fixPrompt,
@@ -1163,7 +1163,14 @@ const memoryIndex = (name: string, lines: number, chars: number, stale = 0): Ite
   ref: { kind: "memory", name },
   scope: "project",
   chars: { listed: chars, body: 0 },
-  memory: { lines, bytes: chars, files: stale + 1, stale, modified: LAST },
+  memory: {
+    lines,
+    bytes: chars,
+    files: stale + 1,
+    stale,
+    modified: LAST,
+    folderDigest: createHash("sha256").update(name).digest("hex"),
+  },
 });
 
 describe("heavy-memory", () => {
@@ -1199,6 +1206,7 @@ describe("heavy-memory", () => {
             harnesses: ["claude-code"],
             action: "shorten",
             path: "~/.claude/projects/~-app/memory/MEMORY.md",
+            run: expect.stringContaining("node -e"),
           },
         ],
       },
@@ -1239,8 +1247,8 @@ describe("stale-memory", () => {
     ]);
     const [archive, shorten] = findings[0]!.fixes;
     expect(archive).toMatchObject({ action: "remove", path: "~/.claude/projects/~-app/memory" });
-    expect(archive!.run).toBe(
-      `cd ~/.claude/projects/"$(printf %s "$HOME" | tr -c 'A-Za-z0-9' -)"-app/memory && mkdir -p archive && ` +
+    expect(archive!.run).toContain(
+      `cd "$memory_dir" && mkdir -p archive && ` +
         "find . -maxdepth 1 -type f -name '*.md' ! -name MEMORY.md -mmin +43200 -exec awk -v " +
         "re='PR ?#?[0-9]+|pull/[0-9]+|#[0-9][0-9]+|(feat|fix|chore|refactor|docs|test|perf|ci|build|release)/[A-Za-z0-9._-]+|20[0-9][0-9]-[01][0-9]-[0-3][0-9]' " +
         "'FNR==1{f=0} FNR==1&&/^---[[:space:]]*$/{f=1;next} f&&/^---[[:space:]]*$/{f=0;next} !f&&$0~re{print FILENAME;nextfile}' {} + | " +
@@ -1286,10 +1294,11 @@ describe("stale-memory", () => {
       write("standing.md", "---\nmodified: 2026-01-02\n---\nAlways create a branch first\n", true);
       write("open.md", "---\nmodified: 2026-01-02\n---\nfix/login is open\n", false);
       write("unclosed.md", "---\nmodified: 2026-01-02\nPR #9\n", true);
-      const { findings } = findingsOf(
-        [scan("laptop", { items: [memoryIndex("~-app", 3, 90, 1)] })],
-        "stale-memory",
-      );
+      const item = memoryIndex("~-app", 3, 90, 1);
+      item.memory!.folderDigest = createHash("sha256")
+        .update(basename(join(folder, "..")))
+        .digest("hex");
+      const { findings } = findingsOf([scan("laptop", { items: [item] })], "stale-memory");
       const [archive, shorten] = findings[0]!.fixes;
       const env = { ...process.env, HOME: home };
       execFileSync("sh", ["-c", archive!.run!], { env });
@@ -1301,11 +1310,11 @@ describe("stale-memory", () => {
         "unclosed.md",
       ]);
       expect(readdirSync(join(folder, "archive"))).toEqual(["waiting.md"]);
-      const index = execFileSync("sh", ["-c", `wc -l < ${memoryShellPath(shorten!.path)}`], {
+      const index = execFileSync("sh", ["-c", shorten!.run!], {
         env,
         encoding: "utf8",
       });
-      expect(index.trim()).toBe("1");
+      expect(index.trimEnd()).toBe(join(folder, "MEMORY.md"));
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
@@ -2983,7 +2992,7 @@ describe("rules over the usage queries", () => {
    * fixtures sanitizer: skills that were loaded 20 times or more, the subagent, pull wake and spend
    * after pull cells. The clean one keeps only what falls under each rule's defaults.
    */
-  const fixture = (name: "dirty" | "clean", items: Item[] = []): Scan => {
+  const fixture = (name: "dirty" | "clean"): Scan => {
     const lines = readFileSync(
       new URL(`fixtures/usage-rules.${name}.jsonl`, import.meta.url),
       "utf8",
@@ -2995,10 +3004,7 @@ describe("rules over the usage queries", () => {
     return scan("laptop", {
       window: ["2026-11-16", "2026-11-30"],
       sessions: sessions(30, { day: "2026-11-20" }),
-      items: [
-        ...skills.map(({ name, body }) => skill(name, { chars: { listed: 120, body } })),
-        ...items,
-      ],
+      items: skills.map(({ name, body }) => skill(name, { chars: { listed: 120, body } })),
       cells: skills.map(({ name, loads }) => cell(name, 30, { byModel: loads })),
       usage: {
         sessions: [],
@@ -3052,6 +3058,26 @@ describe("rules over the usage queries", () => {
     expect(at(4425, 1000, { rules: { "heavy-skill": { maxChars: 4000 } } })).toEqual(["skill:s"]);
   });
 
+  it("heavy-skill counts only in-window loads of qualifying fleet copies on selected entrypoints", () => {
+    const short = scan("laptop", {
+      items: [skill("shared", { chars: { listed: 120, body: 1200 } })],
+      cells: [cell("shared", 30, { byModel: 25 })],
+    });
+    const long = scan("server", {
+      items: [skill("shared", { chars: { listed: 120, body: 8000 } })],
+      cells: [
+        cell("shared", 0, { via: "app", byModel: 30 }),
+        cell("shared", 0, { day: "2026-01-01", byModel: 35 }),
+      ],
+    });
+    const config = { via: { include: ["cli"] } };
+    expect(findingsOf([short, long], "heavy-skill", config).findings).toEqual([]);
+    long.cells.push(cell("shared", 30, { byModel: 18, byUser: 2 }));
+    expect(findingsOf([short, long], "heavy-skill", config).findings).toMatchObject([
+      { where: [{ machine: "server", harness: "claude-code" }], evidence: { loads: 20 } },
+    ]);
+  });
+
   it("oversized-subagent names each type and model over 100K of mean context, and is quiet under it", () => {
     expect(evidenceOf([fixture("dirty")], "oversized-subagent")).toEqual({
       "oversized-subagent:subagent:general-purpose@claude-opus-5-5": {
@@ -3076,50 +3102,62 @@ describe("rules over the usage queries", () => {
     expect(findingsOf([fixture("clean")], "oversized-subagent").findings).toEqual([]);
   });
 
-  it("oversized-subagent moves an agent file the user wrote to a smaller model, and only informs on a built-in type", () => {
-    const agent = (name: string, extra: Partial<Item> = {}): Item => ({
-      ...skill(name),
-      id: `subagent:${name}`,
-      ref: { kind: "subagent", name },
-      path: `~/.claude/agents/${name}.md`,
-      ...extra,
+  const subagentCell = {
+    day: "2026-11-20",
+    harness: "claude-code",
+    via: "cli",
+    type: "agent-1",
+    model: "claude-opus-5-5",
+    requests: 500,
+    context: 60_000_000,
+  } satisfies UsageSubagentCell;
+
+  it.each([
+    { label: "a potentially shadowed personal file", models: ["claude-opus-5-5"] },
+    { label: "Opus and Sonnet history", models: ["claude-opus-5-5", "claude-sonnet-5"] },
+  ])("oversized-subagent is informational with $label", ({ models }) => {
+    const input = scan("laptop", {
+      items: [
+        {
+          ...skill("agent-1"),
+          id: "subagent:agent-1",
+          ref: { kind: "subagent", name: "agent-1" },
+          path: "~/.claude/agents/agent-1.md",
+        },
+      ],
+      usage: {
+        sessions: [],
+        tokens: [],
+        subagents: models.map((model) => ({ ...subagentCell, model })),
+      },
     });
-    const findings = findingsOf(
-      [fixture("dirty", [agent("agent-1"), agent("general-purpose", { managedBy: "plugin" })])],
-      "oversized-subagent",
-    ).findings;
-    expect(findings.map(({ id, level, item, fixes }) => ({ id, level, item, fixes }))).toEqual([
-      {
-        id: "oversized-subagent:subagent:general-purpose@claude-opus-5-5",
-        level: "info",
-        item: "subagent:general-purpose",
-        fixes: [],
-      },
-      {
-        id: "oversized-subagent:subagent:general-purpose@claude-haiku-5-5",
-        level: "info",
-        item: "subagent:general-purpose",
-        fixes: [],
-      },
-      {
-        id: "oversized-subagent:subagent:agent-1@claude-opus-5-5",
-        level: "fix",
-        item: "subagent:agent-1",
-        fixes: [
-          {
-            machine: "laptop",
-            harnesses: ["claude-code"],
-            action: "set",
-            path: "~/.claude/agents/agent-1.md",
-            set: { key: "model", value: "sonnet" },
-          },
-        ],
-      },
-    ]);
+    const { findings } = findingsOf([input], "oversized-subagent");
+    expect(findings).toHaveLength(models.length);
+    for (const finding of findings) {
+      expect(finding).toMatchObject({ item: "subagent:agent-1", level: "info", fixes: [] });
+    }
+  });
+
+  it("oversized-subagent respects ignored types", () => {
     const ignored = findingsOf([fixture("dirty")], "oversized-subagent", {
       ignore: ["subagent:general-purpose"],
     });
     expect(ignored.items).toEqual(["subagent:agent-1"]);
+  });
+
+  it("keeps transcript-only subagent labels out of the serialized share report", () => {
+    const input = scan("laptop", {
+      usage: {
+        sessions: [],
+        tokens: [],
+        subagents: [{ ...subagentCell, type: "unlisted-canary" }],
+      },
+    });
+    const built = report([input], only("oversized-subagent"));
+    expect(built.findings).toMatchObject([{ item: "subagent:unlisted-canary" }]);
+    const payload = JSON.stringify(shareableReport(built));
+    expect(payload).not.toContain("unlisted-canary");
+    expect(parseReport(JSON.parse(payload)).findings).toEqual([]);
   });
 
   it("pull-waiting fires over 8 pull wakes a thread, with the spend after pull as evidence", () => {

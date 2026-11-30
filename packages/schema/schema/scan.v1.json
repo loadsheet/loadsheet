@@ -361,6 +361,10 @@
           "memory": {
             "type": "object",
             "properties": {
+              "folderDigest": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
               "lines": {
                 "type": "integer",
                 "minimum": 0,

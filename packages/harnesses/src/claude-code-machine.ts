@@ -37,10 +37,27 @@ const mcpConfigPath = (place: Place) =>
     : `${trimSlash(place.home)}/.claude.json`;
 
 /** The settings of the project loadsheet runs in, which can turn its auto memory off. */
-const projectSettingsPaths = ({ cwd }: Place) =>
-  cwd
-    ? ["settings.json", "settings.local.json"].map((name) => `${trimSlash(cwd)}/.claude/${name}`)
-    : [];
+const projectSettingsPaths = ({ cwd, gitWorktree, gitMainWorktree }: Place) => {
+  const primary = gitWorktree ?? cwd;
+  if (!primary) return [];
+  return [
+    `${trimSlash(primary)}/.claude/settings.json`,
+    `${trimSlash(gitMainWorktree ?? primary)}/.claude/settings.local.json`,
+  ];
+};
+
+const currentMemoryFolder = ({ cwd, gitMainWorktree, gitWorktree, env }: Place) => {
+  const explicit = env.CLAUDE_CODE_PROJECT_DIR_NAME;
+  if (
+    env.CLAUDE_CONFIG_DIR?.trim() &&
+    explicit &&
+    /^[A-Za-z0-9_-]{1,64}$/u.test(explicit) &&
+    !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/iu.test(explicit)
+  )
+    return explicit;
+  const project = gitMainWorktree ?? gitWorktree ?? cwd;
+  return project ? claudeProjectFolder(normalPath(project.replaceAll("\\", "/"))) : undefined;
+};
 
 export const claudeSources = (place: Place): string[] => {
   const config = claudeConfigDir(place);
@@ -389,13 +406,15 @@ export const claudeInventory = async (files: Files, place?: Place): Promise<Item
         };
       }
     }
-    const here = place?.cwd ? claudeProjectFolder(trimSlash(place.cwd)) : undefined;
+    const here = place ? currentMemoryFolder(place) : undefined;
     const everywhere = autoMemoryHere(settings, place);
     const inHere = autoMemoryHere(projectSettings, place);
+    const windows = place !== undefined && /^[A-Za-z]:/u.test(place.home);
     items.push(
-      ...(await claudeMemoryItems(files, config, place, (folder) =>
-        folder === here ? inHere : everywhere,
-      )),
+      ...(await claudeMemoryItems(files, config, place, (folder) => {
+        const current = windows ? folder.toLowerCase() === here?.toLowerCase() : folder === here;
+        return current ? inHere : everywhere;
+      })),
     );
   }
 

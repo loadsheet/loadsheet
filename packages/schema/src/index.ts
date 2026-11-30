@@ -253,7 +253,8 @@ const isCustomSettingsPath = (path: string) =>
  * The Report as it may leave the user's machines in a link through loadsheet.dev: a copy without
  * line descriptions, usage and backfill metadata, custom settings paths and their exact edits, or
  * auto memory lines, their findings and the config's ignores of them, whose names are the user's
- * project folders.
+ * project folders. Oversized-subagent findings stay local because their type labels come from
+ * transcripts and may not name installed agents.
  */
 export const shareableReport = (report: Report): Report => {
   const { usage: _usage, ...rest } = report;
@@ -275,7 +276,9 @@ export const shareableReport = (report: Report): Report => {
         .map(({ description: _description, ...line }) => line),
     })),
     findings: report.findings
-      .filter((finding) => !finding.item?.startsWith("memory:"))
+      .filter(
+        (finding) => finding.rule !== "oversized-subagent" && !finding.item?.startsWith("memory:"),
+      )
       .map((finding) => {
         const fixes = finding.fixes.filter((fix) => !isCustomSettingsPath(fix.path));
         return fixes.length === finding.fixes.length

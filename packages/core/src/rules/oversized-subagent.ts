@@ -1,5 +1,4 @@
-import type { Finding, Fix, Where } from "@loadsheet/schema";
-import { subagentModelFix } from "../fixes.ts";
+import type { Finding, Where } from "@loadsheet/schema";
 import { defineRule } from "./rule.ts";
 
 interface Group {
@@ -13,9 +12,8 @@ interface Group {
 /**
  * A subagent type whose requests on one model sent over maxContext input and cache tokens on
  * average, over at least minRequests requests in the window: every request pays for that context
- * again, so a large one on a large model costs the most. Where the type has an agent file the
- * user wrote, the fix moves it to a smaller model; a built-in type, such as general-purpose, or
- * one a plugin installs, has no file to change, so the finding only informs.
+ * again, so a large one on a large model costs the most. The history does not identify the
+ * effective agent definition or model setting, so the rule cannot propose an exact edit.
  */
 export const oversizedSubagent = defineRule({
   id: "oversized-subagent",
@@ -24,7 +22,6 @@ export const oversizedSubagent = defineRule({
     // Usage is no line of the sheet, so the engine's ignore filter does not reach it.
     const ignored = new Set(config.ignore);
     const groups = new Map<string, Group>();
-    const sheetOf = new Map(sheets.map((sheet) => [sheet.harness, sheet]));
     for (const sheet of sheets) {
       for (const machine of sheet.machines) {
         for (const cell of sheet.usageOn(machine)?.subagents ?? []) {
@@ -47,15 +44,11 @@ export const oversizedSubagent = defineRule({
       if (group.requests < Math.max(1, options.minRequests)) continue;
       const context = Math.round(group.context / group.requests);
       if (context <= options.maxContext) continue;
-      const fixes: Fix[] = group.where.flatMap(({ machine, harness }) => {
-        const sheet = sheetOf.get(harness)!;
-        return subagentModelFix(sheet, machine, group.type, group.model) ?? [];
-      });
       findings.push({
         // One finding per type and model; the id names the model, the item the type.
         id: `oversized-subagent:subagent:${group.type}@${group.model}`,
         rule: "oversized-subagent",
-        level: fixes.length ? "fix" : "info",
+        level: "info",
         item: `subagent:${group.type}`,
         where: group.where,
         evidence: {
@@ -64,7 +57,7 @@ export const oversizedSubagent = defineRule({
           maxContext: options.maxContext,
           minRequests: options.minRequests,
         },
-        fixes,
+        fixes: [],
       });
     }
     // The most context sent first: mean context times requests.

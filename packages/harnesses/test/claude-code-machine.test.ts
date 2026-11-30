@@ -2,7 +2,7 @@ import { findCanary } from "@loadsheet/fixtures";
 import { memoryFiles, sha256, type Files } from "@loadsheet/kit";
 import { describe, expect, it } from "vite-plus/test";
 import { claudeCode } from "../src/index.ts";
-import { looksDated, memoryName } from "../src/claude-code-memory.ts";
+import { looksDated } from "../src/claude-code-memory.ts";
 
 const machine = claudeCode.machine!;
 const SECRETS = ["sekrit", "jo@example.com", "/home/jo"];
@@ -470,7 +470,7 @@ describe("Claude Code's session ids", () => {
 
 describe("Claude Code auto memory", () => {
   const DAY = 86_400_000;
-  const place = (env: Record<string, string> = {}) => ({ home: "/home/jo", env });
+  const place = (env: Record<string, string | undefined> = {}) => ({ home: "/home/jo", env });
   const memory = "~/.claude/projects/-home-jo-work-app/memory";
   const note = (body: string) =>
     `---\nname: a note\nmetadata:\n  modified: 2026-01-02\n---\n${body}\n`;
@@ -507,13 +507,21 @@ describe("Claude Code auto memory", () => {
           bytes: 68,
           files: 4,
           stale: 1,
+          folderDigest: await sha256("-home-jo-work-app"),
           modified: new Date().toISOString().slice(0, 10),
         },
       ],
       [
         "memory:-srv-repo",
         "~/.claude/projects/-srv-repo/memory/MEMORY.md",
-        { lines: 1, bytes: 6, files: 1, stale: 0, modified: new Date().toISOString().slice(0, 10) },
+        {
+          lines: 1,
+          bytes: 6,
+          files: 1,
+          stale: 0,
+          folderDigest: await sha256("-srv-repo"),
+          modified: new Date().toISOString().slice(0, 10),
+        },
       ],
     ]);
     expect(items[0]!.chars).toEqual({ listed: 68, body: 0 });
@@ -610,10 +618,42 @@ describe("Claude Code auto memory", () => {
     expect(findCanary(items, ["Users", "Jo", "users-jo"])).toEqual([]);
   });
 
-  it("writes a home folder as ~ when it is not this home's, or no home is known", () => {
-    expect(memoryName("-home-other-app", { home: "/home/jo", env: {} })).toBe("~-app");
-    expect(memoryName("-Users-jo-app", undefined)).toBe("~-app");
-    expect(memoryName("C--Users-jo-app", undefined)).toBe("~-app");
-    expect(memoryName("-srv-app", undefined)).toBe("-srv-app");
+  it("keeps copied homes distinct, redacted and inventory-only", async () => {
+    const items = await memories({
+      ...home,
+      "~/.claude/projects/-home-old-user-work-app/memory/MEMORY.md": "copied\n",
+    });
+    const copied = items.find((item) => item.ref.name.startsWith("~unknown-"));
+    expect(copied?.memory?.bytes).toBe(7);
+    expect(copied?.memory?.folderDigest).toBeUndefined();
+    expect(JSON.stringify(items)).not.toContain("old-user");
   });
+
+  it.each([
+    ["custom", "work", "work"],
+    ["custom", "../work", "-home-jo-work-app"],
+    [undefined, "work", "-home-jo-work-app"],
+  ])(
+    "matches the project setting with config %s and override %s",
+    async (config, override, target) => {
+      const root = config ? `~/${config}` : "~/.claude";
+      const items = await machine.inventory(
+        memoryFiles({
+          [`${root}/projects/work/memory/MEMORY.md`]: "one\n",
+          [`${root}/projects/-home-jo-work-app/memory/MEMORY.md`]: "two\n",
+          "~/work/app/.claude/settings.json": '{"autoMemoryEnabled":false}',
+        }),
+        {
+          ...place({
+            CLAUDE_CODE_PROJECT_DIR_NAME: override,
+            ...(config ? { CLAUDE_CONFIG_DIR: config } : {}),
+          }),
+          cwd: "/home/jo/work/app",
+        },
+      );
+      expect(items.filter((item) => item.memory).map((item) => item.ref.name)).toEqual([
+        target === "work" ? "~-work-app" : "work",
+      ]);
+    },
+  );
 });

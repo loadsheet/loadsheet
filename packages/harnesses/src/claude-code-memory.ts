@@ -53,19 +53,17 @@ const SOME_HOME = /^(?:[A-Za-z]-)?-(?:home|[Uu]sers)-[^-]+/u;
  * The name of a project's memory: its folder, with the part that spells the home directory written
  * `~`, so neither a name nor a path holds the home's own path. The folder of the home itself is `~`.
  * A Windows home (`C:\Users\jo`, folder `C--Users-jo`) matches in any letter case, as Windows
- * paths do. Without a home, a folder under `/home/<user>`, `/Users/<user>` or `C:\Users\<user>`
- * loses that part all the same, as does one under another home, such as a config copied from
- * another machine.
+ * paths do. Copied or unknown homes get a separate opaque name rather than reusing a local alias.
  */
-export const memoryName = (folder: string, place: Place | undefined) => {
+const homeAlias = (folder: string, place: Place | undefined) => {
   const home = place ? normalPath(place.home.replaceAll("\\", "/")) : "";
-  if (!home || home === "/" || /^[A-Za-z]:\/?$/u.test(home)) return folder.replace(SOME_HOME, "~");
+  if (!home || home === "/" || /^[A-Za-z]:\/?$/u.test(home)) return undefined;
   const prefix = claudeProjectFolder(home);
   const windows = /^[A-Za-z]:/u.test(home);
   const at = windows ? folder.toLowerCase() : folder;
   const base = windows ? prefix.toLowerCase() : prefix;
   if (at === base || at.startsWith(`${base}-`)) return `~${folder.slice(prefix.length)}`;
-  return folder.replace(SOME_HOME, "~");
+  return undefined;
 };
 
 /** A name loadsheet puts in an id: the folder's characters as Claude Code writes them, or `~` before them. */
@@ -98,7 +96,10 @@ export const claudeMemoryItems = async (
   for (const [key, { root, files: names }] of folders) {
     if (!names.includes("MEMORY.md")) continue;
     const folder = key.slice(`${root}/projects/`.length);
-    const name = memoryName(folder, place);
+    const alias = homeAlias(folder, place);
+    const unknownHome = alias === undefined && SOME_HOME.test(folder);
+    const folderDigest = await sha256(folder);
+    const name = alias ?? (unknownHome ? `~unknown-${folderDigest}` : folder);
     if (!MEMORY_NAME.test(name) || name === "") continue;
     const index = await files.text(`${key}/memory/MEMORY.md`);
     if (index === undefined) continue;
@@ -120,6 +121,7 @@ export const claudeMemoryItems = async (
       bytes: bytesOf(index),
       files: names.length,
       stale,
+      ...(place && !unknownHome ? { folderDigest } : {}),
     };
     if (latest !== undefined) memory.modified = new Date(latest).toISOString().slice(0, 10);
     items.push({

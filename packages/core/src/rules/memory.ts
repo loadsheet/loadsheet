@@ -25,7 +25,8 @@ export const memoryInstalls = ({
   for (const sheet of sheets) {
     for (const machine of sheet.machines) {
       for (const item of sheet.itemsOn(machine)) {
-        if (item.ref.kind !== "memory" || !item.memory || ignored.has(item.id)) continue;
+        if (item.ref.kind !== "memory" || !item.memory?.folderDigest || ignored.has(item.id))
+          continue;
         const install = { machine, harness: sheet.harness, item, memory: item.memory };
         byItem.set(item.id, [...(byItem.get(item.id) ?? []), install]);
       }
