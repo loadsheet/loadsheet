@@ -185,6 +185,14 @@ describe("wrappedData", () => {
     expect(data.agentTime).toEqual({ hours: 2, mainHours: 1, subHours: 1, days: 0.1 });
   });
 
+  it("has no Wrapped when the token rows add up to nothing", () => {
+    const usage = {
+      ...report.usage!,
+      tokens: report.usage!.tokens.map((cell) => tokens({ day: cell.day })),
+    };
+    expect(wrappedData({ ...report, usage })).toBeUndefined();
+  });
+
   it("omits rhythm for subagent requests and turns without main requests", () => {
     const usage = {
       ...report.usage!,
@@ -230,6 +238,18 @@ describe("wrappedData", () => {
     })!;
     expect(wrappedFixes(withEdit, "claude-code")).toContainEqual({ kind: "fit-list", count: 1 });
     expect(wrappedFixes(withEdit, "codex")).toEqual([]);
+  });
+
+  it("marks skill use as unmeasured when the harness records no skill calls", () => {
+    expect(data.derived.perHarness["claude-code"]!.usesMeasured).toBe(true);
+    const blind = wrappedData({
+      ...report,
+      coverage: report.coverage.map((row) => ({
+        ...row,
+        signals: { ...row.signals, modelUse: "none" as const },
+      })),
+    })!;
+    expect(blind.derived.perHarness["claude-code"]!.usesMeasured).toBe(false);
   });
 
   it("reads the skills and fixes of the harnesses with sessions, the one with most tokens first", () => {
@@ -507,14 +527,14 @@ describe("wrappedData", () => {
 
     it("rates yelling per harness by the prompts and sessions you wrote, in the harnesses that read tone", () => {
       expect(counted.tone).toEqual({
-        prompts: 100,
-        yelled: 8,
+        // codex's 8 sessions are too few for a row, so neither its rate nor its yells, swears or thanks count
+        prompts: 60,
+        yelled: 2,
         shouted: 1,
-        swore: 3,
-        thanked: 5,
-        sessions: 40 + 8,
-        sessionsYelled: 5,
-        // codex's 8 sessions count in the total but are too few for a row of their own
+        swore: 0,
+        thanked: 0,
+        sessions: 40,
+        sessionsYelled: 1,
         perHarness: {
           "claude-code": { prompts: 60, yelled: 2, sessions: 40, sessionsYelled: 1 },
         },

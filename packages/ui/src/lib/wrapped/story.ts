@@ -83,6 +83,10 @@ const CSS = `
 #story .t.m{font-family:var(--mono);font-weight:500;font-size:calc(var(--u)*14);line-height:1.3;font-variant-numeric:tabular-nums}
 #story .t.m b{font-weight:500;opacity:.66;margin-left:.6em}
 #story .t.m.stack b{display:block;margin-left:0}
+#story .t.m.pile span{display:flex;gap:.6em;line-height:1.45}
+#story .t.m.pile span.hd{opacity:.6}
+#story .t.m.pile i{font-style:normal;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#story .t.m.pile b{margin-left:0}
 #story .t.m.chip{display:block;white-space:pre;color:inherit;font-family:var(--mono);font-weight:500;line-height:1.3;background:var(--chip);padding:calc(var(--u)*1) calc(var(--u)*5);border-radius:calc(var(--u)*3)}
 #story .t.rule{background:currentColor}
 #story .t.btn{pointer-events:auto;font-weight:600;font-size:calc(var(--u)*22);line-height:normal;letter-spacing:-.01em;padding:calc(var(--u)*17) calc(var(--u)*28);border-radius:calc(var(--u)*8);border:calc(var(--u)*2) solid currentColor;cursor:pointer;background:transparent;color:inherit;font-family:inherit}
@@ -217,7 +221,8 @@ const tokUnit = (n: number): [number, string, number] =>
           ? [1e3, "k", 0]
           : [1, "", 0];
 // Yelling rates sit under a few percent, where "<1%" would hide every difference.
-const fRate = (s: number) => (s < 0.1 ? (s ? (s * 100).toFixed(1) : "0") + "%" : fPct(s));
+const fRate = (s: number) =>
+  s < 0.1 ? (s ? (s * 100).toFixed(s < 0.001 ? 2 : 1) : "0") + "%" : fPct(s);
 const esc = (s: unknown) =>
   String(s).replace(
     /[&<>"]/g,
@@ -295,11 +300,6 @@ const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const rnd = (seed: number) => {
   let s = seed >>> 0 || 1;
   return () => (s = (s * 1664525 + 1013904223) >>> 0) / 4294967296;
-};
-const hash = (str: string) => {
-  let h = 2166136261;
-  for (const c of str) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
-  return (h >>> 0) / 4294967296;
 };
 
 /** What `window.wrapped` holds while the story is mounted, for the checks and the console. */
@@ -484,9 +484,15 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
     // a busiest day needs more than one day to beat
     busiest: D.perDay.length > 1,
     projects: D.projects.length > 0,
-    quadrant: !!HD && installed.length > 0 && installed.some((s) => s.tokens > 0),
-    doctor: !!BACK && BACK.contextWindow > 0,
-    limits: !!D.limits && D.limits.perWeek.some((w) => w.peakPct > 0),
+    quadrant: !!HD?.usesMeasured && installed.length > 0 && installed.some((s) => s.tokens > 0),
+    doctor: !!BACK && BACK.contextWindow > 0 && BACK.tokensPerChat > 0,
+    // a limit slide about a harness that took under a tenth of your tokens is about someone else's habits
+    limits:
+      !!D.limits &&
+      D.limits.perWeek.some((w) => w.peakPct > 0) &&
+      (D.harnesses.find((h) => h.harness === D.limits!.harness)?.tokens ?? 0) >=
+        0.1 * D.totals.tokens,
+    compactions: D.totals.compactions > 0,
     // core leaves these out when there is too little data for them
     // under one agent at a typical busiest hour, "0.7 agents running" reads as nothing ran
     // the record's UTC day needs a bar: an hour of work past UTC midnight, or a `--via` filter, can leave it without one
@@ -754,7 +760,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
                   novels:
                     novels >= 1e6
                       ? (novels / 1e6).toFixed(1) + " million"
-                      : comma(Number(novels.toPrecision(3))),
+                      : Number(novels.toPrecision(3)).toLocaleString("en-US"),
                 }),
                 fill(D.totals.sessions.subagent ? C.startedAgents : C.started, {
                   sessions: comma(D.totals.sessions.main),
@@ -1229,10 +1235,14 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
         const lx = gx + 12 * cw,
           // a busiest weekday and a weekend share mean nothing in less than a week
           lines = C.lines
-            .filter((_, i) => N >= 7 || (i !== 1 && i !== 2))
+            // on a weekend-only week the weekend share repeats the busiest day's
+            .filter(
+              (_, i) =>
+                (N >= 7 || (i !== 1 && i !== 2)) && !(i === 2 && bd >= 5 && byDay[11 - bd]! === 0),
+            )
             .map((l) => `<span>${esc(fill(l, v))}</span>`);
         // all sessions' working time, main and subagents, added up; shown only when the build found it
-        if (D.agentTime)
+        if (D.agentTime && D.agentTime.hours >= 0.5)
           lines.push(
             `<span class="tot" style="color:${col("instr2")}">${esc(
               fill(C.total, { agentTime: fmtSpan(D.agentTime.hours, C.span), days: N }),
@@ -1551,7 +1561,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
           maxW = 11.45,
           lp = 38;
         rows.forEach(([name, v, prov], i) => {
-          const w = Math.max(0.3, (v / rows[0]![1]) * maxW),
+          const w = Math.max(0.3, (v / Math.max(...rows.map((r) => r[1]))) * maxW),
             y = y0 + i * rh,
             c = kinds[i]!;
           const acc =
@@ -1680,8 +1690,16 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
             x: 0.8,
             y: 0.9,
             s: 170,
-            count: pct < 10 ? Math.round(pct * 10) / 10 : Math.round(pct),
-            dec: pct < 10 ? 1 : 0,
+            // one yell in thousands of chats keeps two decimals rather than reading 0.0%
+            count:
+              pct < 0.1
+                ? pct && Math.max(0.01, Math.round(pct * 100) / 100)
+                : pct < 10
+                  ? Math.round(pct * 10) / 10
+                  : Math.min(Math.round(pct), pct < 100 ? 99 : 100),
+            dec: pct < 0.1 ? 2 : pct < 10 ? 1 : 0,
+            // a near-total rate reads ">99%", like its bar label
+            pre: pct < 100 && Math.round(pct) >= 100 ? ">" : "",
             suf: "%",
             fit: 4.8,
           },
@@ -1858,114 +1876,110 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
         };
       },
     ],
-    // 10 — skills quadrant, headline harness only: everything shrinks to dots and flies
+    // 10 — skills, headline harness only: everything shrinks to dots that stack into two piles, used and never used
     [
       "quadrant",
       () => {
         const C = COPY.slides.quadrant,
           hd = HD!;
-        const inst = installed,
-          thr = hd.heavyThreshold;
-        const xMax = Math.ceil(Math.max(...inst.map((s) => s.tokens)) / 20) * 20,
-          uMax = Math.max(...inst.map((s) => s.uses));
-        const X0 = 4.9,
-          XS = 6.5,
-          YT = 0.95,
-          YB = 5.45,
-          BAND = [6.3, 7.3] as const,
-          XH = X0 + (XS * thr) / xMax;
-        const px = (s: any) => X0 + (XS * s.tokens) / xMax;
-        const key = (s: any) => s.harness + "/" + s.name,
-          byName = (n: string) => inst.find((s) => s.name === n);
-        // one use or a single used skill puts the log scale at zero: those sit on the floor of the used area
-        const pos = (s: any) =>
-          s.uses > 0
-            ? [px(s), YB - ((YB - YT) * Math.log(s.uses)) / (Math.log(uMax) || 1)]
-            : [px(s), BAND[0] + (BAND[1] - BAND[0]) * hash(key(s))];
-        const blocks: Record<string, any> = {
-          a: {
-            // flush with the two axis rules it hangs from and with the end of the horizontal one
-            r: [XH, 6.02, 11.55 - XH, 1.36],
-            c: "deadbg",
-            rad: 0,
-            gap: 0,
-            z: 0,
-            acc: { t: "hatch", c: "dead2", o: 0.55 },
-          },
-        };
-        const text: any[] = [],
-          pool = new Set<string>();
-        // the heaviest never-used skills: big red dots in the band, chips to their right
-        hd.heavyUnused.top
-          .map((t) => byName(t.name))
-          .filter((s) => s !== undefined)
-          .forEach((s, i) => {
-            const x = px(s),
-              y = BAND[0] + 0.02 + i * ((BAND[1] - BAND[0]) / 4.4);
-            blocks[["b", "c", "e", "f", "g"][i]!] = { dot: [x, y, 14], c: "dead", z: 3, from: "c" };
-            pool.add(key(s));
-            text.push({
-              k: "m",
-              cls: "chip",
-              chip: "deadbg",
-              x: x + 0.12,
-              y: y - 0.095,
-              c: "dead",
-              html: `${nm(s.name)}<b>${s.tokens}</b>`,
-            });
+        const inst = installed;
+        // skill uses come from the sheet, which looks back over its own window, not the whole Wrapped
+        const [s0, s1] = D.window.report,
+          sheetDays = Math.round((Date.parse(s1) - Date.parse(s0)) / 864e5) + 1;
+        const used = inst
+            .filter((s) => s.uses > 0)
+            .sort((a, b) => b.uses - a.uses || a.name.localeCompare(b.name)),
+          never = inst
+            .filter((s) => s.uses === 0)
+            .sort((a, b) => b.tokens - a.tokens || a.name.localeCompare(b.name));
+        // both piles share columns and pitch, so their heights compare like bars; columns grow until the taller fits
+        const PW = 3.0,
+          BASE = 5.6,
+          TALL = 4.4,
+          tall = Math.max(used.length, never.length);
+        let cols = 10;
+        while (Math.ceil(tall / cols) * (PW / cols) * (CW / CH) > TALL) cols++;
+        const px = PW / cols,
+          py = (px * CW) / CH,
+          d = (0.55 * px * CW) / U;
+        const piles = [
+          { list: used, x: 4.9, c: "skill", ids: ["h", "i", "k", "l", "m"] },
+          { list: never, x: 8.45, c: "dead", ids: ["b", "c", "e", "f", "g"] },
+        ].filter((p) => p.list.length);
+        const blocks: Record<string, any> = {},
+          parts: any[] = [],
+          text: any[] = [];
+        for (const p of piles) {
+          p.list.forEach((s, i) => {
+            const x = p.x + ((i % cols) + 0.5) * px,
+              y = BASE - (Math.floor(i / cols) + 0.5) * py;
+            if (i < p.ids.length) blocks[p.ids[i]!] = { dot: [x, y, d], c: p.c, z: 3, from: "c" };
+            else parts.push({ x, y, d, c: p.c });
           });
-        // the most-used skills: big blue dots, chips in a column to their right, a leader from each dot
-        const used = hd.topUsedSkills
-          .map((t) => byName(t.name))
-          .filter((s) => s !== undefined)
-          .map((s) => ({ s, p: pos(s) }))
-          .sort((a, b) => a.p[1]! - b.p[1]!);
-        const CX = Math.max(...used.map((u) => u.p[0]!)) + 0.5;
-        let cy = -1;
-        used.forEach(({ s, p: [x, y] }, i) => {
-          blocks[["h", "i", "k", "l", "m"][i]!] = { dot: [x, y, 13], c: "skill", z: 3, from: "c" };
-          pool.add(key(s));
-          cy = Math.max(y!, cy + 0.25);
-          text.push({ k: "line", x, y, x2: CX - 0.04, y2: cy, c: "skill", o: 0.55 });
+        }
+        const x0 = piles[0]!.x,
+          x1 = piles.at(-1)!.x + PW;
+        text.push({ k: "rule", x: x0, y: BASE, w: x1 - x0, hpx: 2, o: 0.3 });
+        const top = (n: number) => BASE - Math.ceil(n / cols) * py - 0.32;
+        const rows = (title: string, list: [string, string][]) =>
+          `<span class="hd">${esc(title)}</span>` +
+          list.map(([n, v]) => `<span><i>${esc(n)}</i><b>${esc(v)}</b></span>`).join("");
+        if (used.length) {
           text.push({
             k: "m",
-            cls: "chip",
-            chip: "paper",
-            x: CX,
-            y: cy - 0.095,
+            x: 4.9,
+            y: top(used.length),
             c: "skill",
-            html: `${nm(s.name)}<b>${comma(s.uses)}</b>`,
+            t: fill(C.used, { n: used.length }),
           });
-        });
-        const parts = inst
-          .filter((s) => !pool.has(key(s)))
-          .map((s) => {
-            const [x, y] = pos(s);
-            return {
-              x,
-              y,
-              d: 9,
-              c: s.uses > 0 ? (s.uses > 50 ? "skill" : "skill2") : s.tokens > thr ? "dead" : "h",
-            };
-          });
-        const nu = hd.neverUsed,
-          hv = hd.heavyUnused;
-        text.push(
-          { k: "rule", x: X0 - 0.15, y: 6.02, w: 11.55 - X0 + 0.15, hpx: 2, o: 0.3 },
-          { k: "rule", x: XH, y: 0.7, w: 0, wpx: 2, h: 6.75, o: 0.3, dir: "b" },
-          { k: "m", x: X0 - 0.1, y: 0.6, t: C.uses, o: 0.6 },
-          { k: "m", x: XH + 0.08, y: 0.6, t: fill(C.median, { median: comma(thr) }), o: 0.6 },
-          { k: "m", x: 11.55, y: 5.72, a: "r", t: C.perChat, o: 0.6 },
-          { k: "m", x: X0 - 0.1, y: 7.5, t: C.never, o: 0.6 },
-          {
+          text.push({
             k: "m",
-            x: 11.55,
-            y: 7.5,
-            a: "r",
+            cls: "pile",
+            x: 4.9,
+            y: 5.78,
+            w: PW,
+            html: rows(
+              C.mostUsed,
+              hd.topUsedSkills.filter((s) => s.uses > 0).map((s) => [s.name, comma(s.uses)]),
+            ),
+          });
+        }
+        if (never.length) {
+          text.push({
+            k: "m",
+            x: 8.45,
+            y: top(never.length),
             c: "dead",
-            html: `${esc(C.heavy)}<b>${esc(fill(C.heavyStat, { n: hv.count, tokens: comma(hv.tokensPerChat) }))}</b>`,
+            t: fill(C.never, { n: never.length, days: sheetDays }),
+          });
+          const heavy = never.filter((s) => s.tokens > 0).slice(0, 5);
+          if (heavy.length)
+            text.push({
+              k: "m",
+              cls: "pile",
+              x: 8.45,
+              y: 5.78,
+              w: PW,
+              c: "dead",
+              html: rows(
+                C.heaviest,
+                heavy.map((s) => [s.name, fill(C.perChat, { n: comma(s.tokens) })]),
+              ),
+            });
+        }
+        const nu = hd.neverUsed,
+          all = !never.length;
+        const loaded = inst.reduce((a, s) => a + s.tokens, 0);
+        text.push(
+          {
+            id: "n",
+            k: "num",
+            x: 0.8,
+            y: 0.95,
+            s: 210,
+            count: all ? inst.length : nu.count,
+            fit: 3.6,
           },
-          { id: "n", k: "num", x: 0.8, y: 0.95, s: 210, count: nu.count, fit: 3.6 },
           {
             id: "h",
             k: "h",
@@ -1973,7 +1987,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
             below: "n",
             gap: 6,
             s: 72,
-            t: fill(C.head, { n: nu.count }),
+            t: all ? C.headAll : fill(C.head, { n: nu.count }),
             fit: 3.6,
           },
           {
@@ -1983,29 +1997,13 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
             below: "h",
             gap: 36,
             w: 3.6,
-            t: fill(C.body, {
+            t: fill(all ? C.bodyAll : C.body, {
               harness: HNAME,
               installed: comma(inst.length),
-              tokens: comma(nu.tokensPerChat),
-              heavy: hv.count,
-              median: comma(thr),
-              heavyTokens: comma(hv.tokensPerChat),
+              tokens: comma(all ? loaded : nu.tokensPerChat),
             }),
           },
         );
-        const fav = hd.topUsedSkills && hd.topUsedSkills[0];
-        if (fav)
-          text.push({
-            id: "fav",
-            k: "p",
-            x: 0.8,
-            below: "b",
-            gap: 18,
-            w: 3.6,
-            s: 22,
-            c: "skill",
-            html: fill(esc(C.favorite), { skill: `<b>${nm(fav.name)}</b>`, uses: comma(fav.uses) }),
-          });
         return { name: "quadrant", bg: "paper", fg: "ink", verb: "dots", blocks, text, parts };
       },
     ],
@@ -2053,7 +2051,8 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
         ];
         if (starts != null)
           text.push({ k: "m", x: x0, y: 4.07, t: fill(C.starts, { n: fK(starts) }), o: 0.7 });
-        text.push({ k: "m", x: at.b, y: 4.07, c: "dead2", t: fill(C.fixes, { n: fK(fix) }) });
+        // above the bar, where it cannot meet the labels under it however thin the red segment is
+        text.push({ k: "m", x: at.b, y: 2.5, c: "dead2", t: fill(C.fixes, { n: fK(fix) }) });
         if (starts != null)
           text.push({
             k: "m",
@@ -2077,7 +2076,25 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
               usd: fUsd(back.perRequestUsd),
             }),
           },
-          { id: "s", k: "btn", x: 0.6, below: "b", gap: 40, solid: true, t: C.share, act: "share" },
+          // what the cut is made of, the same rows the button copies
+          {
+            id: "r",
+            k: "m",
+            x: 0.6,
+            below: "b",
+            gap: 22,
+            w: 9,
+            o: 0.8,
+            html: fixRows()
+              .filter((r) => r.saves > 0)
+              .slice(0, 2)
+              .map(
+                (r) =>
+                  `<span>${esc(r.title)}${r.saves ? esc(fill(C.saves, { n: shortK(r.saves) })) : ""}</span>`,
+              )
+              .join("<br>"),
+          },
+          { id: "s", k: "btn", x: 0.6, below: "r", gap: 32, solid: true, t: C.share, act: "share" },
           { id: "f", k: "btn", after: "s", gap: 14, t: C.fix, act: "fix" },
         );
         return {
