@@ -95,6 +95,7 @@ const CSS = `
 #story .seg>div{display:block;height:100%;background:currentColor;transform-origin:0 50%;transform:scaleX(0)}
 #story #mark{position:absolute;left:calc(var(--u)*20);bottom:calc(var(--u)*18);display:flex;align-items:center;gap:calc(var(--u)*8);font-family:var(--pixel);font-size:calc(var(--u)*17);line-height:1;color:var(--ink);padding:calc(var(--u)*7) calc(var(--u)*12) calc(var(--u)*7) calc(var(--u)*8);isolation:isolate;transform-origin:0 0}
 #story #markBg{position:absolute;inset:0;z-index:-1;background:var(--paper);border-radius:calc(var(--u)*7);box-shadow:0 0 0 calc(var(--u)*1) rgb(28 28 26/.16),0 calc(var(--u)*2) calc(var(--u)*8) rgb(28 28 26/.14)}
+#story #markBy{pointer-events:auto;color:inherit;opacity:.55;text-decoration:none;margin-left:calc(var(--u)*2)}#story #markBy:hover{opacity:1;text-decoration:underline}#story #markBy:focus-visible{opacity:1;outline:calc(var(--u)*2) solid var(--focus);outline-offset:calc(var(--u)*2);border-radius:calc(var(--u)*2)}
 #story #mark svg{width:calc(var(--u)*20);height:calc(var(--u)*20)}
 #story #toast{position:absolute;left:50%;bottom:calc(var(--u)*24);transform:translateX(-50%);font-family:var(--mono);font-size:calc(var(--u)*14);padding:calc(var(--u)*9) calc(var(--u)*14);border-radius:calc(var(--u)*6);background:var(--paper);color:var(--ink);opacity:0;pointer-events:none}
 #share{font-size:16px;line-height:normal;letter-spacing:normal;cursor:default;user-select:text;-webkit-user-select:text}
@@ -298,7 +299,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
   <div id="chrome">
     <div id="pop" role="tooltip" aria-hidden="true"></div>
     <div id="prog"></div>
-    <div id="mark"><div id="markBg"></div>${MARK_SVG}<span id="markText"></span></div>
+    <div id="mark"><div id="markBg"></div>${MARK_SVG}<span id="markText"></span><a id="markBy" target="_blank" rel="noopener"></a></div>
     <div id="toast" role="status"></div>
   </div>
 </div>
@@ -315,6 +316,12 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
     N = dayN(W0.lastDay) - dayN(W0.firstDay) + 1;
   doc.title = fill(COPY.title, { days: N });
   storyEl.querySelector("#markText")!.textContent = COPY.mark;
+  // the author's credit: the one live link in the chrome, so a tap on it opens X instead of turning the slide
+  const byEl = storyEl.querySelector<HTMLAnchorElement>("#markBy")!;
+  byEl.textContent = COPY.by;
+  byEl.href = COPY.byHref;
+  for (const t of ["pointerdown", "pointerup", "click"])
+    byEl.addEventListener(t, (e) => e.stopPropagation());
   // skills and doctor figures come only from D.derived, for the headline harness (never summed across harnesses)
   const HH = D.derived.headlineHarness,
     HD = HH ? D.derived.perHarness[HH] : undefined,
@@ -3165,7 +3172,8 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
   listen(window, "keydown", (e: KeyboardEvent) => {
     if (shareOpen()) return; // the card handles its own keys, Escape included
     const target = e.target as Element | null;
-    if (target?.closest && target.closest("button") && (e.key === " " || e.key === "Enter")) return;
+    if (target?.closest && target.closest("button, a") && (e.key === " " || e.key === "Enter"))
+      return;
     if (e.key === "ArrowRight" || e.key === " " || e.key === "Enter" || e.key === "PageDown") {
       e.preventDefault();
       next();
