@@ -705,11 +705,17 @@ describe("edited vendored skills", () => {
         withoutVendor.sources = withoutVendor.sources.filter(
           ({ id }: { id: string }) => id !== "vendor",
         );
-        writeFileSync(manifest, JSON.stringify(withoutVendor));
+        const other = remote(m, "other", {
+          "skills/tool/SKILL.md": skillMd("tool", "from another source"),
+        });
+        const otherSource = { id: "other", git: other.url };
+        m.manifest({ ...withoutVendor, sources: [...withoutVendor.sources, otherSource] });
         await m.run("sync");
         expect(read(saved)).toBe("late draft\n");
-        expect(read(topic)).toBe("topic v2\n");
-        writeFileSync(manifest, config);
+        const restored = JSON.parse(config);
+        m.manifest({ ...restored, sources: [...restored.sources, otherSource] });
+        await m.run("sync");
+        expect(read(m.at(".claude/skills/tool/SKILL.md"))).toContain("from another source");
         rmSync(upstream, { recursive: true });
       }
       const retry = await m.run("merge", "tool");
@@ -718,7 +724,7 @@ describe("edited vendored skills", () => {
         expect(retry.stderr).toContain(dirname(saved));
         expect(read(saved)).toBe("late draft\n");
       } else expect(existsSync(saved)).toBe(false);
-      expect(read(topic)).toBe("topic v2\n");
+      expect(read(join(live, "topic"))).toBe("topic v2\n");
     },
   );
 

@@ -60,7 +60,7 @@ import {
   teamGitProblem,
   type Source,
 } from "./manifest.ts";
-import { findName } from "./names.ts";
+import { findName, nameKey } from "./names.ts";
 import { paths, tildify } from "./paths.ts";
 import { pendingGitBase, storePaths } from "./sources.ts";
 import type { ItemKind } from "./kinds.ts";
@@ -168,11 +168,26 @@ function kept(state: State, source: Source, located: Pick<Located, "name" | "ite
   return { records, key, store: storePaths(storeDir, key), label };
 }
 
-async function locate(spec: string, typed: string): Promise<Located> {
+async function locate(spec: string, typed: string, { recover = false } = {}): Promise<Located> {
   const loaded = await loadManifest(spec, { offline: true });
   const state = loadState();
   const item = locateItem(loaded, state, typed);
   if (item) return item;
+  if (recover) {
+    const key = nameKey(typed);
+    for (const source of loaded.sources) {
+      const saved = state.sources[source.id];
+      if (!saved || !isVendored(source)) continue;
+      const active = [...new Set([...Object.keys(saved.skills), ...Object.keys(saved.pending)])]
+        .filter((name) => nameKey(name) === key)
+        .filter((name) => {
+          const { live } = storePaths(paths.store(source.id), name);
+          return existsSync(live) && activeMergeRecovery(live) !== undefined;
+        });
+      const name = findName(active, typed);
+      if (name !== undefined) return { loaded, state, name, source };
+    }
+  }
   // A linked skill, or one a review-mode source is holding back.
   const name =
     findName(
@@ -1275,7 +1290,7 @@ export async function mergeSkill(
   typed: string,
   { dryRun = false } = {},
 ): Promise<MergeResult & { into: string; manifest?: ManifestTarget }> {
-  const { loaded, state, source, name, fork, item } = await locate(spec, typed);
+  const { loaded, state, source, name, fork, item } = await locate(spec, typed, { recover: true });
   // An earlier merge's conflicts: resolved by hand now, or still in the way.
   const earlier = state.conflicts?.[name];
   let resolved = false;

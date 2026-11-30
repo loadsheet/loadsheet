@@ -70,7 +70,7 @@ import {
   sourceFiles,
   syncSource,
 } from "./sources.ts";
-import { loadState, sourceState, type State, StateFile } from "./state.ts";
+import { type FileLink, loadState, sourceState, type State, StateFile } from "./state.ts";
 import { scheduleDrift } from "./timer.ts";
 import { version } from "./version.ts";
 import { LEGACY_MANIFEST_DIR, legacyHookEnv, legacyHookNote, legacyWarning } from "./legacy.ts";
@@ -93,7 +93,10 @@ export interface SyncOptions {
     inspectConfirmed?: (links: readonly DesiredLink[], pendingCopyEdits: boolean) => void;
   };
   /** Apply init's deferred backups against live discovery; returns whether any directory moved. */
-  initBackups?: (results: readonly SourceResult[]) => boolean;
+  initBackups?: (
+    results: readonly SourceResult[],
+    carriedFiles: readonly [path: string, link: FileLink][],
+  ) => boolean;
   /** Leave out the note about a timer whose schedule the manifest changed (init installs it next). */
   skipTimerCheck?: boolean;
 }
@@ -654,7 +657,15 @@ export async function sync(options: SyncOptions = {}): Promise<Report> {
     const retainedRemovals = new Set<DesiredLink>();
     const shadowed: Report["shadowed"] = [];
     const preview = dryRun ? options.previewSkills : undefined;
-    const moved = !dryRun && options.initBackups?.(results);
+    const moved =
+      !dryRun &&
+      options.initBackups?.(
+        results,
+        Object.entries(state.links ?? {}).filter(
+          ([, { source }]) =>
+            keepFiles.has(source) || results.some((r) => r.id === source && r.error),
+        ),
+      );
     if (moved) {
       for (const result of results) {
         result.skills = result.skills.filter(({ dir }) => existsSync(join(dir, "SKILL.md")));

@@ -14,6 +14,7 @@ import { listSkills } from "skills";
 import { agentTargets, aliasOf, codexLegacyDir } from "./agents.ts";
 import { confine, personalSkillsDir, personalSource } from "./edits.ts";
 import { UserError } from "./errors.ts";
+import { type FileEntry, targetPath } from "./files.ts";
 import { isFileKind } from "./kinds.ts";
 import { dict, hashDir, inside, isRecord, lstat, moveDir, readJsonFile, sha256 } from "./fs.ts";
 import { type DesiredLink, linkTarget, readTargetManifest, removeLink } from "./linker.ts";
@@ -37,6 +38,7 @@ import { CLAUDE_PLUGIN_NAME } from "./hookdefs.ts";
 import { git, GitError } from "./exec.ts";
 import { fetchClone, gitUrl } from "./gitcache.ts";
 import { cloneAt, confirmCloneSkills, type SourceResult } from "./sources.ts";
+import type { FileLink } from "./state.ts";
 import { sync } from "./sync.ts";
 
 export type Migration =
@@ -812,6 +814,7 @@ function resolutionPaths(path: string): { paths: string[]; directories: Set<stri
 export function applySkillBackups(
   plan: InitPlan,
   results: readonly SourceResult[],
+  carriedFiles: readonly [path: string, link: FileLink][],
   done: string[],
 ) {
   const backups = plan.migrations.filter((migration) => migration.kind === "backup");
@@ -820,6 +823,11 @@ export function applySkillBackups(
   const files = results.flatMap((result) =>
     result.files.map((entry) => ({ entry, result, resolution: resolutionPaths(entry.file) })),
   );
+  const carried = carriedFiles.map(([path, link]) => ({
+    path,
+    link,
+    resolution: resolutionPaths(link.target),
+  }));
   const protectedPaths: string[] = [];
   const protectedDirectories = new Set<string>();
   let moved = false;
@@ -842,17 +850,11 @@ export function applySkillBackups(
       ((identity !== undefined && resolution.directories.has(identity)) ||
         resolution.paths.some((path) => inside(backup.path, path) || (real && inside(real, path))));
     const replacementFiles: NonNullable<ReturnType<typeof resolutionPaths>>[] = [];
-    const filesReplaced = files.every(({ entry, resolution }) => {
-      if (!existsSync(entry.file) || !wouldMove(resolution)) return true;
-      if (!isFileKind(entry.kind)) return false;
+    const hasReplacement = (matches: (entry: FileEntry) => boolean) => {
       const substitute = files.find(
         (candidate) =>
           candidate.result === winner?.result &&
-          candidate.entry.kind === entry.kind &&
-          candidate.entry.path === entry.path &&
-          entry.agents.every(({ agent, rel }) =>
-            candidate.entry.agents.some((target) => target.agent === agent && target.rel === rel),
-          ) &&
+          matches(candidate.entry) &&
           candidate.resolution !== undefined &&
           existsSync(candidate.entry.file) &&
           !wouldMove(candidate.resolution),
@@ -860,7 +862,30 @@ export function applySkillBackups(
       if (!substitute) return false;
       replacementFiles.push(substitute);
       return true;
-    });
+    };
+    const filesReplaced =
+      files.every(({ entry, resolution }) => {
+        if (!existsSync(entry.file) || !wouldMove(resolution)) return true;
+        if (!isFileKind(entry.kind)) return false;
+        return hasReplacement(
+          (candidate) =>
+            candidate.kind === entry.kind &&
+            candidate.path === entry.path &&
+            entry.agents.every(({ agent, rel }) =>
+              candidate.agents.some((target) => target.agent === agent && target.rel === rel),
+            ),
+        );
+      }) &&
+      carried.every(
+        ({ path, link, resolution }) =>
+          !existsSync(link.target) ||
+          !wouldMove(resolution) ||
+          hasReplacement(
+            (candidate) =>
+              candidate.kind === link.kind &&
+              candidate.agents.some((target) => targetPath(link.kind, target) === path),
+          ),
+      );
     if (
       winner?.name === replacement.name &&
       !winner.retainedRemoval &&

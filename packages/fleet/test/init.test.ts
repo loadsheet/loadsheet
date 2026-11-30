@@ -1052,9 +1052,11 @@ describe("init", () => {
     expect(read(m.at(".claude/skills/tool/SKILL.md"))).toBe(skillMd("tool"));
   });
 
-  it.each([true, false])(
+  it.each(["replaced", "not replaced", "carried", "carried and replaced"] as const)(
     "backs up a matching copy only if its commands are replaced (%s)",
-    async (replaceCommands) => {
+    async (mode) => {
+      const replaceCommands = mode === "replaced" || mode === "carried and replaced";
+      const carryCommands = mode === "carried" || mode === "carried and replaced";
       const m = machine({ scheduler: "empty" });
       const files = {
         ...skills("skills/", "tool"),
@@ -1070,15 +1072,27 @@ describe("init", () => {
       });
       const work = clone(m, personal, "code/skills");
       const replacement = m.at("code/upstream");
+      const team = m.at("team.json");
+      const command = m.at(".claude/commands/tool/review.md");
+      if (carryCommands) {
+        const initial = m.manifest({
+          agents: ["claude-code"],
+          sources: [{ id: "team", local: work, commands: "skills/*/review.md" }],
+        });
+        const setup = await m.run("sync", "--manifest", initial);
+        expect(setup.code, setup.stdout + setup.stderr).toBe(0);
+        expect(read(command)).toBe(files["skills/tool/review.md"]);
+      }
       const manifest = m.manifest({
         agents: ["claude-code"],
+        ...(carryCommands ? { extends: [team] } : {}),
         sources: [
           {
             id: "personal",
             git: personal.url,
             path: work,
             skills: "skills/*",
-            commands: "skills/*/review.md",
+            ...(carryCommands ? {} : { commands: "skills/*/review.md" }),
             adopt: true,
           },
           ...(replaceCommands
@@ -1097,13 +1111,12 @@ describe("init", () => {
       const init = await m.run("init", manifest, "--no-hooks", "--json");
       expect(init.code, init.stdout + init.stderr).toBe(0);
       const { sync } = JSON.parse(init.stdout) as { sync: Report };
-      const command = m.at(".claude/commands/tool/review.md");
       expect(existsSync(join(work, "skills/tool"))).toBe(!replaceCommands);
       expect(read(command)).toBe(files["skills/tool/review.md"]);
       expect(sync.files.links).toContainEqual(
         expect.objectContaining({
           path: command,
-          source: replaceCommands ? "upstream" : "personal",
+          source: replaceCommands ? "upstream" : carryCommands ? "team" : "personal",
         }),
       );
     },
