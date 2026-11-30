@@ -102,6 +102,7 @@ const CSS = `
 #story .lg{display:inline-block;width:1.2em;height:1.2em;vertical-align:-.27em;margin-right:.42em}
 #story .lg svg{display:block;width:100%;height:100%}
 #story .t.vc{transform:translateY(-50%)}
+#story .t.m.wrap{white-space:normal}
 #story .t.m.ax{font-size:calc(var(--u)*12);letter-spacing:.02em}
 #story .shape.logo svg{display:block;width:100%;height:100%}
 #story .nm{white-space:nowrap}
@@ -570,7 +571,16 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
             },
             { k: "p", x: 0.8, below: "h", gap: 36, w: 4.7, o: 0.7, t: C.local },
             { id: "st", k: "p", x: x0, y: yTop + (dh + hgt) / 2 + 0.3, t: fill(C.stat, { n }) },
-            { k: "m", x: x0, below: "st", gap: 8, w: 11.4 - x0, o: 0.6, t: v.harnesses },
+            {
+              k: "m",
+              cls: "wrap",
+              x: x0,
+              below: "st",
+              gap: 8,
+              w: 11.4 - x0,
+              o: 0.6,
+              t: v.harnesses,
+            },
             { id: "hint", k: "m", x: 0.8, y: 6.5, t: fill(C.hint, v), o: 0.6 },
             ...(!has.doctor
               ? [
@@ -1061,10 +1071,9 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
           maxH = 3.85;
         // the record is a local hour; its bar is the UTC day with the busiest hour, the same day unless it fell near midnight
         const recDay = T.peakAt.slice(0, 10),
-          ri = Math.max(
-            0,
-            days.findIndex((d) => d.day === T.peakDay),
-          );
+          pi = days.findIndex((d) => d.day === T.peakDay),
+          // an hour past UTC midnight can land on a day with no token or session row, so no bar; then the tallest bar
+          ri = pi >= 0 ? pi : Math.max(0, vals.indexOf(Math.max(...vals)));
         const blocks: Record<string, any> = {},
           text: any[] = [];
         days.forEach((d, i) => {
@@ -1701,7 +1710,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
                 ),
               ),
               // counts next to the rate, so a harness you barely use reads as a few sessions, not a habit
-              // equal rates get one line, and a rate shared with the runner-up names no hardest or easiest
+              // rates that print the same get one hedged line, and a printed rate shared with the runner-up names no hardest or easiest
               tie && esc(best.rate ? C.same : C.sameNever),
               !tie &&
                 (hs.length === 1 || fRate(best.rate) !== fRate(hs[1]!.rate)) &&
