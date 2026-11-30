@@ -884,6 +884,8 @@ export const wrappedData = (
 
   // Totals
   const sum = sumTokens(tokenCells);
+  // rows that add up to no tokens have nothing to tell; the page shows its empty state
+  if (!sum.tokens) return undefined;
   const sessionsOf = (cells: UsageSessionCell[], thread: "main" | "subagent") =>
     cells.filter((c) => c.thread === thread).reduce((a, c) => a + c.sessions, 0);
   const main = sessionsOf(sessionCells, "main");

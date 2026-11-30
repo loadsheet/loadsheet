@@ -221,7 +221,8 @@ const tokUnit = (n: number): [number, string, number] =>
           ? [1e3, "k", 0]
           : [1, "", 0];
 // Yelling rates sit under a few percent, where "<1%" would hide every difference.
-const fRate = (s: number) => (s < 0.1 ? (s ? (s * 100).toFixed(1) : "0") + "%" : fPct(s));
+const fRate = (s: number) =>
+  s < 0.1 ? (s ? (s * 100).toFixed(s < 0.001 ? 2 : 1) : "0") + "%" : fPct(s);
 const esc = (s: unknown) =>
   String(s).replace(
     /[&<>"]/g,
@@ -484,12 +485,13 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
     busiest: D.perDay.length > 1,
     projects: D.projects.length > 0,
     quadrant: !!HD && installed.length > 0 && installed.some((s) => s.tokens > 0),
-    doctor: !!BACK && BACK.contextWindow > 0,
+    doctor: !!BACK && BACK.contextWindow > 0 && BACK.tokensPerChat > 0,
     // a limit slide about a harness that took under a tenth of your tokens is about someone else's habits
     limits:
       !!D.limits &&
       D.limits.perWeek.some((w) => w.peakPct > 0) &&
-      (D.harnesses.find((h) => h.harness === D.limits!.harness)?.share ?? 0) >= 0.1,
+      (D.harnesses.find((h) => h.harness === D.limits!.harness)?.tokens ?? 0) >=
+        0.1 * D.totals.tokens,
     compactions: D.totals.compactions > 0,
     // core leaves these out when there is too little data for them
     // under one agent at a typical busiest hour, "0.7 agents running" reads as nothing ran
@@ -758,7 +760,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
                   novels:
                     novels >= 1e6
                       ? (novels / 1e6).toFixed(1) + " million"
-                      : comma(Number(novels.toPrecision(3))),
+                      : Number(novels.toPrecision(3)).toLocaleString("en-US"),
                 }),
                 fill(D.totals.sessions.subagent ? C.startedAgents : C.started, {
                   sessions: comma(D.totals.sessions.main),
@@ -1234,10 +1236,13 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
           // a busiest weekday and a weekend share mean nothing in less than a week
           lines = C.lines
             // on a weekend-only week the weekend share repeats the busiest day's
-            .filter((_, i) => (N >= 7 || (i !== 1 && i !== 2)) && !(i === 2 && bd >= 5))
+            .filter(
+              (_, i) =>
+                (N >= 7 || (i !== 1 && i !== 2)) && !(i === 2 && bd >= 5 && byDay[11 - bd]! === 0),
+            )
             .map((l) => `<span>${esc(fill(l, v))}</span>`);
         // all sessions' working time, main and subagents, added up; shown only when the build found it
-        if (D.agentTime)
+        if (D.agentTime && D.agentTime.hours >= 0.5)
           lines.push(
             `<span class="tot" style="color:${col("instr2")}">${esc(
               fill(C.total, { agentTime: fmtSpan(D.agentTime.hours, C.span), days: N }),
@@ -1556,7 +1561,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
           maxW = 11.45,
           lp = 38;
         rows.forEach(([name, v, prov], i) => {
-          const w = Math.max(0.3, (v / rows[0]![1]) * maxW),
+          const w = Math.max(0.3, (v / Math.max(...rows.map((r) => r[1]))) * maxW),
             y = y0 + i * rh,
             c = kinds[i]!;
           const acc =
@@ -1685,8 +1690,14 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
             x: 0.8,
             y: 0.9,
             s: 170,
-            count: pct < 10 ? Math.round(pct * 10) / 10 : Math.round(pct),
-            dec: pct < 10 ? 1 : 0,
+            // one yell in thousands of chats keeps two decimals rather than reading 0.0%
+            count:
+              pct < 0.1
+                ? pct && Math.max(0.01, Math.round(pct * 100) / 100)
+                : pct < 10
+                  ? Math.round(pct * 10) / 10
+                  : Math.min(Math.round(pct), pct < 100 ? 99 : 100),
+            dec: pct < 0.1 ? 2 : pct < 10 ? 1 : 0,
             suf: "%",
             fit: 4.8,
           },
@@ -1870,6 +1881,9 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
         const C = COPY.slides.quadrant,
           hd = HD!;
         const inst = installed;
+        // skill uses come from the sheet, which looks back over its own window, not the whole Wrapped
+        const [s0, s1] = D.window.report,
+          sheetDays = Math.round((Date.parse(s1) - Date.parse(s0)) / 864e5) + 1;
         const used = inst
             .filter((s) => s.uses > 0)
             .sort((a, b) => b.uses - a.uses || a.name.localeCompare(b.name)),
@@ -1934,7 +1948,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
             x: 8.45,
             y: top(never.length),
             c: "dead",
-            t: fill(C.never, { n: never.length }),
+            t: fill(C.never, { n: never.length, days: sheetDays }),
           });
           const heavy = never.filter((s) => s.tokens > 0).slice(0, 5);
           if (heavy.length)

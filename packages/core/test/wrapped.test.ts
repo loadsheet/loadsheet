@@ -185,6 +185,14 @@ describe("wrappedData", () => {
     expect(data.agentTime).toEqual({ hours: 2, mainHours: 1, subHours: 1, days: 0.1 });
   });
 
+  it("has no Wrapped when the token rows add up to nothing", () => {
+    const usage = {
+      ...report.usage!,
+      tokens: report.usage!.tokens.map((cell) => tokens({ day: cell.day })),
+    };
+    expect(wrappedData({ ...report, usage })).toBeUndefined();
+  });
+
   it("omits rhythm for subagent requests and turns without main requests", () => {
     const usage = {
       ...report.usage!,

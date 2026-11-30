@@ -132,20 +132,20 @@ export const COPY = {
     },
     compactions: {
       head: "{n|time|times} a chat\ncompacted",
-      body: "When a chat fills up, the agent swaps its history for a summary. {compacted} of your {sessions} chats got there.",
+      body: "Compacting swaps a chat’s history for a summary. It happened in {compacted} of your {sessions} chats.",
       bodyAll:
-        "When a chat fills up, the agent swaps its history for a summary. Every chat you started got there.",
+        "Compacting swaps a chat’s history for a summary. It happened in every chat you started.",
     },
     quadrant: {
-      head: "{n|skill|skills} you\nnever used",
+      head: "{n|skill|skills} you\ndon’t use",
       headAll: "skills, all\nof them used",
       body: "Out of {installed} in {harness}. Their descriptions still load into every chat: {tokens} tokens before you type.",
       bodyAll:
         "Their descriptions load into every {harness} chat: {tokens} tokens before you type.",
       used: "{n} used",
-      never: "{n} never used",
+      never: "{n} unused in {days} {days|day|days}",
       mostUsed: "most used",
-      heaviest: "heaviest never used",
+      heaviest: "heaviest unused",
       perChat: "{n} tokens",
     },
     doctor: {
@@ -207,7 +207,7 @@ export const COPY = {
       inDays: "in {days} {days|day|days}",
       usd: "at API prices",
       modelShare: "{share} of tokens",
-      unused: "{n|skill|skills} never used",
+      unused: "{n|skill|skills} you don’t use",
       unused2: "in {harness}",
       back: "tokens back in every",
       back2: "{harness} chat",

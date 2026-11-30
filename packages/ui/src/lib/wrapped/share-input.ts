@@ -78,7 +78,7 @@ export function shareInputFromWrapped(d: WrappedData, opt: ShareInputOptions = {
   const setup = harness ? d.derived.perHarness[harness] : undefined;
   const top = [...d.models].sort((a, b) => b.share - a.share)[0];
   const act = Object.values(d.rhythm?.activeHoursPerDay ?? {});
-  const favorite = setup?.topUsedSkills[0];
+  const favorite = setup?.topUsedSkills.find((s) => s.uses > 0);
   return {
     days: d.window.days,
     tokens: d.totals.tokens,
@@ -98,6 +98,9 @@ export function shareInputFromWrapped(d: WrappedData, opt: ShareInputOptions = {
         : null,
     heat: d.rhythm?.requests ?? null,
     hoursPerDay: act.length ? Math.round(act.reduce((a, b) => a + b, 0) / act.length) : null,
-    agentTime: d.agentTime && opt.span ? fmtSpan(d.agentTime.hours, opt.span) : null,
+    agentTime:
+      d.agentTime && d.agentTime.hours >= 0.5 && opt.span
+        ? fmtSpan(d.agentTime.hours, opt.span)
+        : null,
   };
 }
