@@ -382,6 +382,69 @@ describe("no canary leaves the machine", () => {
     expect(findCanary(shareableReport(report), all)).toEqual([]);
   });
 
+  const since = ["--since", new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10)];
+
+  it.each(["spend-share", "skill-weight", "first-turn-context"])(
+    "usage query %s, as text and --json",
+    (id) => {
+      for (const args of [[], ["--json"]]) {
+        const result = run("usage", "query", id, ...since, ...args);
+        expect(result.status).toBe(0);
+        expect(leaks(result.stdout + result.stderr)).toEqual([]);
+        expect(result.stdout).not.toContain(root);
+      }
+      const answer = JSON.parse(run("usage", "query", id, ...since, "--json").stdout);
+      expect(answer.query).toBe(id);
+      expect(answer.coverage.length).toBeGreaterThan(0);
+      expect(findCanary(answer, canaries)).toEqual([]);
+    },
+  );
+
+  it("usage query skill-weight counts the skills the sessions loaded", () => {
+    const answer = JSON.parse(run("usage", "query", "skill-weight", ...since, "--json").stdout);
+    expect(answer.sections[0].rows).toEqual([
+      expect.objectContaining({ skill: "brew-notes", loads: 1 }),
+      expect.objectContaining({ skill: "tide-table", loads: 1 }),
+    ]);
+  });
+
+  it("usage query --sql, every row of every table", () => {
+    for (const table of ["tokens", "conversations", "sessions", "skill_calls", "items"]) {
+      const result = run("usage", "query", ...since, "--sql", `select * from ${table}`, "--json");
+      expect(result.status).toBe(0);
+      expect(leaks(result.stdout + result.stderr)).toEqual([]);
+      expect(result.stdout).not.toContain(root);
+      const answer = JSON.parse(result.stdout);
+      expect(answer.experimental).toBe(true);
+      expect(answer.rows.length).toBeGreaterThan(0);
+      expect(findCanary(answer, canaries)).toEqual([]);
+    }
+    const text = run(
+      "usage",
+      "query",
+      ...since,
+      "--sql",
+      "select model, sum(requests) from tokens group by model",
+    );
+    expect(text.status).toBe(0);
+    expect(text.stdout).toContain("claude-opus");
+    expect(leaks(text.stdout + text.stderr)).toEqual([]);
+  });
+
+  it.each([
+    "drop table tokens",
+    "select 1; drop table tokens",
+    "insert into items (id) values ('x')",
+    "attach database 'x.db' as x",
+    "pragma table_info(tokens)",
+    "select * from pragma_table_info('tokens')",
+  ])("usage query --sql refuses %s", (sql) => {
+    const result = run("usage", "query", ...since, "--sql", sql);
+    expect(result.status).toBe(2);
+    expect(result.stdout).toBe("");
+    expect(readdirSync(home)).not.toContain("x.db");
+  });
+
   it("the Scan a fleet host prints for --scan", () => {
     const result = run("--scan", "--days", "3650");
     expect(result.status).toBe(0);

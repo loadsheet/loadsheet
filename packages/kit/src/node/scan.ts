@@ -97,6 +97,12 @@ export interface ScanMachineOptions {
   readonly drivers?: readonly SessionDriver[];
   /** Called as transcript files are read: how many files and bytes of how many are done. */
   readonly onProgress?: (progress: ScanProgress) => void;
+  /**
+   * Called once with each harness's Items and its transcripts' Tally, the cached ones decoded and
+   * the fresh ones summed, cut to the windows: before the stores add to it, projects resolve or
+   * activity is cut to its last days. `loadsheet usage query` builds its tables from it.
+   */
+  readonly onTallies?: (parts: readonly HarnessScan[]) => void;
 }
 
 /** A session store and the id its Coverage row takes when it cannot be read. */
@@ -709,6 +715,7 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
     await pool?.close();
   }
 
+  options.onTallies?.(parts);
   const built = buildScan({
     tool: options.tool,
     machine: options.machine ?? hostname(),
