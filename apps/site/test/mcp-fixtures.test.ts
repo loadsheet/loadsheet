@@ -4,7 +4,7 @@ import { answerMcpFixture, findMcpFixture } from "../server/utils/mcp-fixtures.t
 
 const URL_BASE = "https://loadsheet.dev/api/fixtures/mcp";
 
-function post(path: string, body: unknown) {
+function post(path: string, body: unknown, headers: Record<string, string> = {}) {
   const [client = "", rule] = path.split("/");
   return answerMcpFixture(
     findMcpFixture(client, rule),
@@ -13,10 +13,31 @@ function post(path: string, body: unknown) {
       headers: {
         "content-type": "application/json",
         accept: "application/json, text/event-stream",
+        ...headers,
       },
       body: typeof body === "string" ? body : JSON.stringify(body),
     }),
   );
+}
+
+/** Posts `text` as a stream of 1 KiB chunks, so the request has no Content-Length. */
+function postStream(text: string) {
+  const bytes = new TextEncoder().encode(text);
+  let offset = 0;
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (offset >= bytes.length) return controller.close();
+      controller.enqueue(bytes.slice(offset, (offset += 1024)));
+    },
+  });
+  const request = new Request(`${URL_BASE}/control`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body,
+    duplex: "half",
+  } as RequestInit);
+  expect(request.headers.get("content-length")).toBeNull();
+  return answerMcpFixture(findMcpFixture("control"), request);
 }
 
 const rpc = (id: number, method: string, params?: object) => ({
@@ -81,17 +102,59 @@ describe("the fixture MCP server", () => {
     expect(await response.text()).toBe("");
   });
 
-  test("ping, batches and unknown methods", async () => {
-    const response = await post("control", [
+  test("batches work only on 2025-03-26, the default without the version header", async () => {
+    const batch = [
       rpc(6, "ping"),
       { jsonrpc: "2.0", method: "notifications/initialized" },
       rpc(7, "nope"),
-    ]);
-    const answers = await response.json();
-    expect(answers).toEqual([
+    ];
+    const expected = [
       { jsonrpc: "2.0", id: 6, result: {} },
       { jsonrpc: "2.0", id: 7, error: { code: -32601, message: "Method not found: nope." } },
-    ]);
+    ];
+    expect(await (await post("control", batch)).json()).toEqual(expected);
+    const legacy = await post("control", batch, { "mcp-protocol-version": "2025-03-26" });
+    expect(await legacy.json()).toEqual(expected);
+    for (const version of ["2025-06-18", "2025-11-25"]) {
+      const response = await post("control", batch, { "mcp-protocol-version": version });
+      expect(response.status, version).toBe(400);
+      expect((await response.json()).error, version).toEqual({
+        code: -32600,
+        message: "Batches are not supported.",
+      });
+    }
+  });
+
+  test("a batch holds at most 10 messages and one result probe call", async () => {
+    const pings = Array.from({ length: 11 }, (_, i) => rpc(i, "ping"));
+    expect((await post("control", pings)).status).toBe(400);
+    const call = (id: number) =>
+      rpc(id, "tools/call", { name: "probe_error_result_truncated", arguments: { x: 1 } });
+    const answers = await (
+      await post("claude-code/error-result-truncated", [call(1), call(2)])
+    ).json();
+    expect(answers[0].result.isError).toBe(true);
+    expect(answers[1]).toEqual({
+      jsonrpc: "2.0",
+      id: 2,
+      error: { code: -32600, message: "A batch may call the result probe once." },
+    });
+  });
+
+  test("a body over 64 KiB is a 413 even without Content-Length", async () => {
+    const padded = (pad: string) => JSON.stringify({ ...rpc(1, "ping"), params: { pad } });
+    const ascii = await postStream(padded("a".repeat(60_000)));
+    expect(ascii.status).toBe(200);
+    // 2 bytes per character: about 80 KB on the wire, about 40 000 UTF-16 units.
+    const multibyte = padded("é".repeat(40_000));
+    expect(multibyte.length).toBeLessThan(64 * 1024);
+    const response = await postStream(multibyte);
+    expect(response.status).toBe(413);
+    expect(response.headers.get("access-control-allow-origin")).toBe("*");
+    expect((await response.json()).error).toEqual({
+      code: -32600,
+      message: "Request body too large.",
+    });
   });
 
   test("a body that isn't JSON is a parse error", async () => {

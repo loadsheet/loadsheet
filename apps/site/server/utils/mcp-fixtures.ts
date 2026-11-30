@@ -3,6 +3,9 @@ import { mcpControlFixture, mcpFixtures, type McpFixtureServer } from "@loadshee
 /** Newest first. A client that asks for one of these gets it back; any other gets the newest. */
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const MAX_BODY_BYTES = 64 * 1024;
+/** MCP 2025-06-18 dropped JSON-RPC batches. A request without the header is 2025-03-26 by the spec's default. */
+const BATCH_VERSION = "2025-03-26";
+const MAX_BATCH = 10;
 
 const CORS = {
   "access-control-allow-origin": "*",
@@ -41,11 +44,8 @@ export async function answerMcpFixture(
     return json(405, rpcError(null, -32000, "Method not allowed: POST JSON-RPC here."), {
       allow: "POST",
     });
-  if (Number(request.headers.get("content-length")) > MAX_BODY_BYTES)
-    return json(413, rpcError(null, -32600, "Request body too large."));
-  const text = await request.text();
-  if (text.length > MAX_BODY_BYTES)
-    return json(413, rpcError(null, -32600, "Request body too large."));
+  const text = await readBody(request);
+  if (text === undefined) return json(413, rpcError(null, -32600, "Request body too large."));
   let body: unknown;
   try {
     body = JSON.parse(text);
@@ -53,14 +53,49 @@ export async function answerMcpFixture(
     return json(400, rpcError(null, -32700, "Parse error."));
   }
   if (Array.isArray(body)) {
+    const version = request.headers.get("mcp-protocol-version") ?? BATCH_VERSION;
+    if (version !== BATCH_VERSION)
+      return json(400, rpcError(null, -32600, "Batches are not supported."));
     if (!body.length) return json(400, rpcError(null, -32600, "Empty batch."));
+    if (body.length > MAX_BATCH)
+      return json(400, rpcError(null, -32600, `A batch holds at most ${MAX_BATCH} messages.`));
+    // A result probe answers with a large payload, so a batch gets it once.
+    let probed = false;
     const answers = body
-      .map((message) => answer(server, message))
+      .map((message) => {
+        if (server.result && callsProbe(server, message)) {
+          if (probed)
+            return rpcError(validId(message.id), -32600, "A batch may call the result probe once.");
+          probed = true;
+        }
+        return answer(server, message);
+      })
       .filter((item) => item !== undefined);
     return answers.length ? json(200, answers) : new Response(null, { status: 202, headers: CORS });
   }
   const reply = answer(server, body);
   return reply ? json(200, reply) : new Response(null, { status: 202, headers: CORS });
+}
+
+/** The body as text, or `undefined` once it passes `MAX_BODY_BYTES`. Counts bytes as they arrive. */
+async function readBody(request: Request): Promise<string | undefined> {
+  if (Number(request.headers.get("content-length")) > MAX_BODY_BYTES) return;
+  const reader = request.body?.getReader();
+  if (!reader) return "";
+  const decoder = new TextDecoder();
+  let text = "";
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > MAX_BODY_BYTES) {
+      void reader.cancel().catch(() => {});
+      return;
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+  return text + decoder.decode();
 }
 
 /** The response to one message, or `undefined` for a notification or a client's response. */
@@ -116,6 +151,18 @@ function answer(server: McpFixtureServer, input: unknown): object | undefined {
     default:
       return rpcError(id, -32601, `Method not found: ${message.method}.`);
   }
+}
+
+function callsProbe(server: McpFixtureServer, input: unknown): input is JsonRpcMessage {
+  if (!input || typeof input !== "object") return false;
+  const { id, method, params } = input as JsonRpcMessage;
+  return (
+    id !== undefined &&
+    method === "tools/call" &&
+    !!params &&
+    typeof params === "object" &&
+    (params as { name?: unknown }).name === server.probe
+  );
 }
 
 function validId(id: unknown): JsonRpcId {
