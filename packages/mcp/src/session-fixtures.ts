@@ -1,3 +1,7 @@
+import { answerCauseSession } from "./answers/causes.fixtures.ts";
+import { answerErrorFixtures } from "./answers/errors.fixtures.ts";
+import { answerMismatchFixtures } from "./answers/mismatch.fixtures.ts";
+import { listRuleFixtures } from "./list-rules.fixtures.ts";
 import type { McpSession } from "./types.ts";
 
 /** Sits in every value a session fixture's calls carry; no report may contain it. */
@@ -93,4 +97,8 @@ export const mcpSessionFixtures = {
       },
     ],
   },
+  "answer-causes": answerCauseSession(S),
+  ...listRuleFixtures(S),
+  ...answerErrorFixtures(S),
+  ...answerMismatchFixtures(S),
 } satisfies Record<string, McpSession>;

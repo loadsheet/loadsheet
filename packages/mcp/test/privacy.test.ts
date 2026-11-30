@@ -2,7 +2,7 @@ import { expect, test } from "vite-plus/test";
 import { mcpReport, normalizeSession } from "../src/index.ts";
 import { MCP_SESSION_SENTINEL, mcpSessionFixtures } from "../src/session-fixtures.ts";
 
-const carries = (value: unknown) => JSON.stringify(value).includes(MCP_SESSION_SENTINEL);
+const carries = (value: unknown) => (JSON.stringify(value) ?? "").includes(MCP_SESSION_SENTINEL);
 
 for (const [name, session] of Object.entries(mcpSessionFixtures)) {
   test(`${name}: no argument, answer, error or structured value reaches the report`, () => {
