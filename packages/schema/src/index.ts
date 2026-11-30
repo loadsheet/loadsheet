@@ -215,6 +215,9 @@ const DEFAULT_RULES: ResolvedConfig["rules"] = {
   "cache-off": { enabled: true },
   "heavy-memory": { enabled: true, maxLines: 30, maxChars: 4000 },
   "stale-memory": { enabled: true, minFiles: 1 },
+  "heavy-skill": { enabled: true, maxChars: 6000, minLoads: 20 },
+  "oversized-subagent": { enabled: true, maxContext: 100000, minRequests: 500 },
+  "pull-waiting": { enabled: true, maxWakes: 8, minThreads: 10 },
 };
 
 /** Applies every default to a config. The result shares no objects with its input or the defaults. */

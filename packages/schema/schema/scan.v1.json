@@ -1275,6 +1275,134 @@
             "description": "A subagent's type, as its parent conversation named it."
           },
           "description": "The types of the subagents in `activity` whose parent named one."
+        },
+        "subagents": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "day": {
+                "type": "string",
+                "format": "date",
+                "description": "The UTC day."
+              },
+              "harness": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The harness id."
+              },
+              "via": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The entrypoint, as a session cell's."
+              },
+              "type": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The subagent's type, such as `Explore`, as the call that started it named it."
+              },
+              "model": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The model, as the harness names it."
+              },
+              "requests": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Requests made."
+              },
+              "context": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Input and cache tokens, summed over the requests: the prompts' size."
+              }
+            },
+            "required": ["day", "harness", "via", "type", "model", "requests", "context"],
+            "description": "Subagent requests of one type and model, on the day of each run's first request, with their prompts' size: what the oversized-subagent rule judges."
+          },
+          "description": "Subagent requests by type and model in the scan's window; absent when no subagent's type is known. A Scan's alone, for the rules: a Report leaves it out."
+        },
+        "wakes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "day": {
+                "type": "string",
+                "format": "date",
+                "description": "The UTC day the notification was written."
+              },
+              "harness": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The harness id."
+              },
+              "via": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The entrypoint, as a session cell's."
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The thread, as a thread cell's `id`."
+              },
+              "kind": {
+                "type": "string",
+                "minLength": 1,
+                "description": "What wrote it: pull, schedule, agent, relay, delegate, task or cancelled."
+              },
+              "wakes": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Turns it started."
+              }
+            },
+            "required": ["day", "harness", "via", "id", "kind", "wakes"],
+            "description": "Turns a notification of one kind started in one thread on a day, rather than the user: what the pull-waiting rule judges."
+          },
+          "description": "Turns a notification started, by thread and kind, in the scan's window; absent when no harness read reports them. A Scan's alone, for the rules."
+        },
+        "pullSpend": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "day": {
+                "type": "string",
+                "format": "date",
+                "description": "The UTC day the pull requests were opened."
+              },
+              "harness": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The harness of the thread that linked them."
+              },
+              "via": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The entrypoint, as a session cell's."
+              },
+              "pulls": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Pull requests counted."
+              },
+              "joined": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Of those, the ones whose thread was found with its runs and prompts."
+              },
+              "tokens": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Tokens those threads spent after the link, before the user's next prompt."
+              }
+            },
+            "required": ["day", "harness", "via", "pulls", "joined", "tokens"],
+            "description": "The pull requests agents opened on a day and what their threads spent after linking them: the pull-waiting rule's evidence."
+          },
+          "description": "Pull requests by day with the spend after their link, in the scan's window; absent when no store reports them. A Scan's alone, for the rules."
         }
       },
       "required": ["sessions", "tokens"],

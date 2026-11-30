@@ -156,7 +156,9 @@ describe("renderText on the fleet example", () => {
       ...fleet.findings.flatMap(({ fixes }) => fixes.map(({ path }) => text.lastIndexOf(path))),
     );
     expect(summary).toBeGreaterThan(lastFix);
-    expect(text.slice(summary).split("\n").length).toBeLessThan(22);
+    // Its heading, one row for each rule with findings, a blank line and the three closing lines.
+    const rules = new Set(fleet.findings.map(({ rule }) => rule)).size;
+    expect(text.slice(summary).trimEnd().split("\n")).toHaveLength(rules + 5);
   });
 
   it("says why a finding has no fix, in the rule's own words", () => {

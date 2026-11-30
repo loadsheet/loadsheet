@@ -88,6 +88,21 @@
       },
       "cache-off": {
         "enabled": true
+      },
+      "heavy-skill": {
+        "enabled": true,
+        "maxChars": 6000,
+        "minLoads": 20
+      },
+      "oversized-subagent": {
+        "enabled": true,
+        "maxContext": 100000,
+        "minRequests": 500
+      },
+      "pull-waiting": {
+        "enabled": true,
+        "maxWakes": 8,
+        "minThreads": 10
       }
     }
   },
@@ -350,7 +365,7 @@
           "path": "~/.claude/skills/commit-style",
           "chars": {
             "listed": 142,
-            "body": 1880
+            "body": 7292
           },
           "tokens": {
             "value": 36,
@@ -1850,6 +1865,80 @@
         "days": 18,
         "sessions": 64,
         "minDays": 30
+      },
+      "fixes": []
+    },
+    {
+      "id": "heavy-skill:skill:commit-style",
+      "rule": "heavy-skill",
+      "level": "info",
+      "item": "skill:commit-style",
+      "where": [
+        {
+          "machine": "laptop",
+          "harness": "claude-code"
+        },
+        {
+          "machine": "server",
+          "harness": "claude-code"
+        }
+      ],
+      "evidence": {
+        "chars": 7292,
+        "loads": 273,
+        "maxChars": 6000,
+        "minLoads": 20
+      },
+      "fixes": []
+    },
+    {
+      "id": "oversized-subagent:subagent:db-migrator@claude-opus-5-5",
+      "rule": "oversized-subagent",
+      "level": "fix",
+      "item": "subagent:db-migrator",
+      "where": [
+        {
+          "machine": "laptop",
+          "harness": "claude-code"
+        }
+      ],
+      "evidence": {
+        "context": 142300,
+        "requests": 1840,
+        "maxContext": 100000,
+        "minRequests": 500
+      },
+      "fixes": [
+        {
+          "machine": "laptop",
+          "harnesses": ["claude-code"],
+          "action": "set",
+          "path": "~/.claude/agents/db-migrator.md",
+          "set": {
+            "key": "model",
+            "value": "sonnet"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pull-waiting:claude-code",
+      "rule": "pull-waiting",
+      "level": "info",
+      "where": [
+        {
+          "machine": "laptop",
+          "harness": "claude-code"
+        }
+      ],
+      "evidence": {
+        "wakes": 412,
+        "threads": 31,
+        "maxWakes": 8,
+        "minThreads": 10,
+        "pulls": 58,
+        "joined": 35,
+        "tokensAfterPull": 96400000
       },
       "fixes": []
     }

@@ -547,3 +547,45 @@ export const staleMemoryFixes = (machine: string, item: Item): Fix[] => {
     shortenMemoryFix(machine, item),
   ];
 };
+
+/**
+ * The model one step smaller than `model` in Claude Code's agent aliases: Opus to Sonnet, Sonnet to
+ * Haiku. Undefined for Haiku, which has none smaller, and for a model of another family.
+ */
+const smallerModel = (model: string): string | undefined =>
+  /opus/iu.test(model) ? "sonnet" : /sonnet/iu.test(model) ? "haiku" : undefined;
+
+/**
+ * Moves a subagent type on a machine to the model one step smaller, in the frontmatter of the agent
+ * file the user wrote. Undefined for another harness, a type with no such file (a built-in one such
+ * as general-purpose), one a plugin or an installer owns, whose next update would undo the edit,
+ * and a model with none smaller.
+ */
+export const subagentModelFix = (
+  sheet: RuleSheet,
+  machine: string,
+  type: string,
+  model: string,
+): Fix | undefined => {
+  if (sheet.harness !== "claude-code") return undefined;
+  const value = smallerModel(model);
+  if (value === undefined) return undefined;
+  const item = sheet
+    .itemsOn(machine)
+    .find(
+      (each) =>
+        each.ref.kind === "subagent" &&
+        each.ref.name === type &&
+        each.managedBy === "hand" &&
+        each.path.endsWith(".md"),
+    );
+  return (
+    item && {
+      machine,
+      harnesses: [...item.harnesses],
+      action: "set",
+      path: item.path,
+      set: { key: "model", value },
+    }
+  );
+};

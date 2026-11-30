@@ -524,12 +524,19 @@ describe("examples/report.example.json is coherent", () => {
     expect(new Set(report.findings.map((finding) => finding.rule))).toEqual(new Set(RULES));
     for (const finding of report.findings) {
       expect(RULES).toContain(finding.rule);
-      // A project's memory is no line: it loads only in that project's sessions.
-      if (finding.item && !finding.item.startsWith("memory:"))
+      // A project's memory is no line: it loads only in that project's sessions. Nor is a
+      // subagent type a harness builds in, such as general-purpose.
+      if (
+        finding.item &&
+        !finding.item.startsWith("memory:") &&
+        finding.rule !== "oversized-subagent"
+      )
         expect(lines.map((line) => line.item)).toContain(finding.item);
       if (finding.pack) expect(lines.map((line) => line.pack)).toContain(finding.pack);
+      // oversized-subagent judges a type on each model apart, so its id ends with the model.
+      const model = finding.rule === "oversized-subagent" ? /@[^@]+$/u.exec(finding.id)![0] : "";
       expect(finding.id).toBe(
-        `${finding.rule}:${finding.item ?? finding.pack ?? finding.where[0]!.harness}${finding.via ? `:${finding.via}` : ""}`,
+        `${finding.rule}:${finding.item ?? finding.pack ?? finding.where[0]!.harness}${model}${finding.via ? `:${finding.via}` : ""}`,
       );
     }
   });

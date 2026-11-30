@@ -479,6 +479,56 @@ export interface UsageAgent {
   type: string;
 }
 
+/** Subagent requests of one type and model, on the day of each run's first request, with their prompts' size: what the oversized-subagent rule judges. */
+export interface UsageSubagentCell {
+  /** The UTC day. */
+  day: Day;
+  /** The harness id. */
+  harness: string;
+  /** The entrypoint, as a session cell's. */
+  via: string;
+  /** The subagent's type, such as `Explore`, as the call that started it named it. */
+  type: string;
+  /** The model, as the harness names it. */
+  model: string;
+  /** Requests made. */
+  requests: number;
+  /** Input and cache tokens, summed over the requests: the prompts' size. */
+  context: number;
+}
+
+/** Turns a notification of one kind started in one thread on a day, rather than the user: what the pull-waiting rule judges. */
+export interface UsageWakeCell {
+  /** The UTC day the notification was written. */
+  day: Day;
+  /** The harness id. */
+  harness: string;
+  /** The entrypoint, as a session cell's. */
+  via: string;
+  /** The thread, as a thread cell's `id`. */
+  id: string;
+  /** What wrote it: pull, schedule, agent, relay, delegate, task or cancelled. */
+  kind: string;
+  /** Turns it started. */
+  wakes: number;
+}
+
+/** The pull requests agents opened on a day and what their threads spent after linking them: the pull-waiting rule's evidence. */
+export interface UsagePullSpendCell {
+  /** The UTC day the pull requests were opened. */
+  day: Day;
+  /** The harness of the thread that linked them. */
+  harness: string;
+  /** The entrypoint, as a session cell's. */
+  via: string;
+  /** Pull requests counted. */
+  pulls: number;
+  /** Of those, the ones whose thread was found with its runs and prompts. */
+  joined: number;
+  /** Tokens those threads spent after the link, before the user's next prompt. */
+  tokens: number;
+}
+
 /** A machine's or a Report's usage history: sessions, tokens, turns, hours, tools, skills, rate limits and pull requests as counters, and threads with their titles. */
 export interface Usage {
   /** Session counters. */
@@ -505,6 +555,12 @@ export interface Usage {
   activity?: UsageActivityCell[];
   /** The types of the subagents in `activity` whose parent named one. */
   agents?: UsageAgent[];
+  /** Subagent requests by type and model in the scan's window; absent when no subagent's type is known. A Scan's alone, for the rules: a Report leaves it out. */
+  subagents?: UsageSubagentCell[];
+  /** Turns a notification started, by thread and kind, in the scan's window; absent when no harness read reports them. A Scan's alone, for the rules. */
+  wakes?: UsageWakeCell[];
+  /** Pull requests by day with the spend after their link, in the scan's window; absent when no store reports them. A Scan's alone, for the rules. */
+  pullSpend?: UsagePullSpendCell[];
 }
 
 /** One machine's counters for a window: what is installed and how it was used, with no text but thread titles. Scans of the same machine merge by summing their counters; Scans of different machines stay separate, and a Report is built from the list. */
@@ -547,7 +603,10 @@ export type RuleId =
   | "cache-ttl"
   | "cache-off"
   | "heavy-memory"
-  | "stale-memory";
+  | "stale-memory"
+  | "heavy-skill"
+  | "oversized-subagent"
+  | "pull-waiting";
 
 /** How strongly a finding asks for action: cut it, fix it, or know it. */
 export type Level = "cut" | "fix" | "info";
@@ -643,6 +702,27 @@ export interface RuleOptions {
   "stale-memory": {
     /** Least stale memories in one folder, default 1. */
     minFiles: number;
+  };
+  /** A skill whose body is long and loaded often. */
+  "heavy-skill": {
+    /** Most body characters, default 6000. */
+    maxChars: number;
+    /** Least loads in the window, default 20. */
+    minLoads: number;
+  };
+  /** A subagent type whose requests carry a large context on one model. */
+  "oversized-subagent": {
+    /** Most mean context tokens per request, default 100000. */
+    maxContext: number;
+    /** Least requests in the window, default 500. */
+    minRequests: number;
+  };
+  /** Threads that pull-request notifications keep waking. */
+  "pull-waiting": {
+    /** Most pull-request wakes per woken thread, default 8. */
+    maxWakes: number;
+    /** Least woken threads in the window, default 10. */
+    minThreads: number;
   };
 }
 

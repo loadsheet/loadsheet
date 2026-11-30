@@ -187,6 +187,9 @@ export const RULE: Record<string, string> = {
   "heavy-instructions": "Long instructions",
   "heavy-memory": "Long memory index",
   "stale-memory": "Stale memories",
+  "heavy-skill": "Long skill loaded often",
+  "oversized-subagent": "Large subagent context",
+  "pull-waiting": "Woken by pull requests",
   "idle-mcp": "MCP never called",
   "harness-mismatch": "Unused harness",
   drift: "Differs between machines",
@@ -216,6 +219,12 @@ export function evidence(f: Finding, r: Report): string {
       return `${n("chars")} characters, read in ${n("sessions")} sessions.`;
     case "heavy-memory":
       return `${n("lines")} lines and ${n("chars")} characters, loaded by every session in the project.`;
+    case "heavy-skill":
+      return `Its body is ${n("chars")} characters and was loaded ${n("loads")} times.`;
+    case "oversized-subagent":
+      return `${n("context")} tokens of context a request, in ${n("requests")} requests.`;
+    case "pull-waiting":
+      return `${n("wakes")} pull-request wakes in ${n("threads")} threads.`;
     case "stale-memory":
       return `${n("stale")} of its ${n("files")} files name a pull request, branch or date and haven't changed in ${n("days")} days.`;
     case "expensive-description":
