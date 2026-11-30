@@ -19,7 +19,7 @@ Change a threshold with `--rule <id>.<option>=<n>` or in the [config file](/docs
 | `harness-mismatch`      | fix   | A skill installed only for harnesses you do not use.                                                                                      | `minSessions` 1                  |
 | `drift`                 | fix   | The same skill with different contents on two machines. Fleet reports only.                                                               | none                             |
 | `heavy-instructions`    | info  | An instruction file longer than it should be. Every session that loads it pays for all of it.                                             | `maxChars` 12000                 |
-| `heavy-memory`          | fix   | A project's `MEMORY.md` index over its line or character limit. Every session in that project loads it.                                   | `maxLines` 30, `maxChars` 4000   |
+| `heavy-memory`          | fix   | A project's on-disk `MEMORY.md` index over its line or character limit. The rule does not verify session loads.                           | `maxLines` 30, `maxChars` 4000   |
 | `stale-memory`          | cut   | Memories that name a pull request, a branch or a date and have not changed in 30 days. The fix archives them; it never deletes one.       | `minFiles` 1                     |
 | `idle-mcp`              | info  | An MCP server listed and never called.                                                                                                    | `minSessions` 20                 |
 | `short-history`         | info  | Too little history to judge use. It becomes a fix when Claude Code's `cleanupPeriodDays` deletes what the window needs: the fix sets 365. | `minDays` 30                     |

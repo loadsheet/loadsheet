@@ -222,7 +222,7 @@ export function evidence(f: Finding, r: Report): string {
     case "heavy-instructions":
       return `${n("chars")} characters, read in ${n("sessions")} sessions.`;
     case "heavy-memory":
-      return `${n("lines")} lines and ${n("chars")} characters, loaded by every session in the project.`;
+      return `${n("lines")} lines and ${n("chars")} characters on disk. Session loads are not verified.`;
     case "stale-memory":
       return `${n("stale")} of its ${n("files")} files name a pull request, branch or date and haven't changed in ${n("days")} days.`;
     case "expensive-description":
