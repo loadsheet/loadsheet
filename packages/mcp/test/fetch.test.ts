@@ -87,16 +87,18 @@ test("reads initialize and every tools/list page over JSON and SSE with the sess
   ]);
 });
 
-test("reports a 401 with a hint and the status", async () => {
+test("reports a 401 with a hint, the status and its WWW-Authenticate header", async () => {
+  const challenge =
+    'Bearer resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource"';
   const url = await serve((_message, _request, response) => {
-    response.writeHead(401);
+    response.writeHead(401, { "www-authenticate": challenge });
     response.end();
   });
   const error = await fetchMcpToolList(url, { headers: { authorization: "Bearer x" } }).catch(
     (caught: unknown) => caught,
   );
   expect(error).toBeInstanceOf(McpFetchError);
-  expect(error).toMatchObject({ reason: "http", status: 401 });
+  expect(error).toMatchObject({ reason: "http", status: 401, wwwAuthenticate: challenge });
   expect((error as Error).message).toContain("needs authorization");
 });
 
