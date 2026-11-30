@@ -96,6 +96,7 @@ export interface SyncOptions {
   initBackups?: (
     results: readonly SourceResult[],
     carriedFiles: readonly [path: string, link: FileLink][],
+    agents: readonly string[],
   ) => boolean;
   /** Leave out the note about a timer whose schedule the manifest changed (init installs it next). */
   skipTimerCheck?: boolean;
@@ -542,6 +543,7 @@ export async function sync(options: SyncOptions = {}): Promise<Report> {
       if (drift) warnings.push(drift);
     }
     const targets = await agentTargets(loaded.root.agents);
+    const agents = targets.flatMap((target) => target.agents);
     const adoptionErrors: string[] = [];
     // Before the sources look for local edits, so they find the ones made in a copy.
     const previewLimitations: string[] = [];
@@ -665,6 +667,7 @@ export async function sync(options: SyncOptions = {}): Promise<Report> {
           ([, { source }]) =>
             keepFiles.has(source) || results.some((r) => r.id === source && r.error),
         ),
+        agents,
       );
     if (moved) {
       for (const result of results) {
@@ -775,12 +778,11 @@ export async function sync(options: SyncOptions = {}): Promise<Report> {
     }
 
     doing = "linking files into agent folders";
-    const fileLinks = linkFiles(
-      results,
-      targets.flatMap((target) => target.agents),
-      state,
-      { copy: options.copy, dryRun, keep: keepFiles },
-    );
+    const fileLinks = linkFiles(results, agents, state, {
+      copy: options.copy,
+      dryRun,
+      keep: keepFiles,
+    });
     doing = "merging MCP servers and hooks into agent configs";
     const rootSources = new Set(loaded.root.sources.map((source) => source.id));
     const entries = syncEntries(

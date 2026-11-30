@@ -815,6 +815,7 @@ export function applySkillBackups(
   plan: InitPlan,
   results: readonly SourceResult[],
   carriedFiles: readonly [path: string, link: FileLink][],
+  agents: readonly string[],
   done: string[],
 ) {
   const backups = plan.migrations.filter((migration) => migration.kind === "backup");
@@ -828,6 +829,7 @@ export function applySkillBackups(
     link,
     resolution: resolutionPaths(link.target),
   }));
+  const chosen = new Set(agents);
   const protectedPaths: string[] = [];
   const protectedDirectories = new Set<string>();
   let moved = false;
@@ -883,7 +885,9 @@ export function applySkillBackups(
           hasReplacement(
             (candidate) =>
               candidate.kind === link.kind &&
-              candidate.agents.some((target) => targetPath(link.kind, target) === path),
+              candidate.agents.some(
+                (target) => chosen.has(target.agent) && targetPath(link.kind, target) === path,
+              ),
           ),
       );
     if (

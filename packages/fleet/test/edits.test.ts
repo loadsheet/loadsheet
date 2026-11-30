@@ -656,13 +656,14 @@ describe("edited vendored skills", () => {
     },
   );
 
-  it.each(["unchanged", "edited", "partially removed", "sync and retire"])(
+  it.each(["unchanged", "edited", "partially removed", "sync and retire", "exact spelling"])(
     "checks the saved original on retirement retry (%s)",
     async (state) => {
       const { m, topic, manifest } = await pendingTopicReplacement();
       const marker = join(m.root, "retirement-path");
       const partial = state === "partially removed";
-      const syncAndRetire = state === "sync and retire";
+      const exactSpelling = state === "exact spelling";
+      const syncAndRetire = state === "sync and retire" || exactSpelling;
       const edited = state === "edited" || syncAndRetire;
       const live = realpathSync(dirname(topic));
       const interrupted = await mergeWithFilesystemHook(
@@ -705,9 +706,10 @@ describe("edited vendored skills", () => {
         withoutVendor.sources = withoutVendor.sources.filter(
           ({ id }: { id: string }) => id !== "vendor",
         );
-        const other = remote(m, "other", {
-          "skills/tool/SKILL.md": skillMd("tool", "from another source"),
-        });
+        const otherName = exactSpelling ? "TOOL" : "tool";
+        const otherSkill = `skills/${otherName}/SKILL.md`;
+        const otherManifest = skillMd(otherName, "from another source");
+        const other = remote(m, "other", { [otherSkill]: otherManifest });
         const otherSource = { id: "other", git: other.url };
         m.manifest({ ...withoutVendor, sources: [...withoutVendor.sources, otherSource] });
         await m.run("sync");
@@ -715,8 +717,22 @@ describe("edited vendored skills", () => {
         const restored = JSON.parse(config);
         m.manifest({ ...restored, sources: [...restored.sources, otherSource] });
         await m.run("sync");
-        expect(read(m.at(".claude/skills/tool/SKILL.md"))).toContain("from another source");
+        const linked = m.at(`.claude/skills/${otherName}`);
+        expect(read(join(linked, "SKILL.md"))).toBe(otherManifest);
         rmSync(upstream, { recursive: true });
+        if (exactSpelling) {
+          writeFileSync(join(linked, "local.md"), "local edit\n");
+          const updated = `${otherManifest}\nUpstream update.\n`;
+          other.commit({ [otherSkill]: updated });
+          expect((await m.json("sync")).pending).toContainEqual(
+            expect.objectContaining({ source: "other", skill: "TOOL" }),
+          );
+          const merge = await m.run("merge", "TOOL");
+          expect(merge.code, merge.stdout + merge.stderr).toBe(0);
+          expect(read(join(linked, "SKILL.md"))).toBe(updated);
+          expect(read(join(linked, "local.md"))).toBe("local edit\n");
+          expect(read(saved)).toBe("late draft\n");
+        }
       }
       const retry = await m.run("merge", "tool");
       expect(retry.code, retry.stdout + retry.stderr).toBe(edited ? 1 : 0);

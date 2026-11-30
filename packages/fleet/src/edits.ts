@@ -173,19 +173,18 @@ async function locate(spec: string, typed: string, { recover = false } = {}): Pr
   const state = loadState();
   const item = locateItem(loaded, state, typed);
   if (item) return item;
+  const recovering = new Map<string, Source>();
   if (recover) {
     const key = nameKey(typed);
     for (const source of loaded.sources) {
       const saved = state.sources[source.id];
       if (!saved || !isVendored(source)) continue;
-      const active = [...new Set([...Object.keys(saved.skills), ...Object.keys(saved.pending)])]
-        .filter((name) => nameKey(name) === key)
-        .filter((name) => {
-          const { live } = storePaths(paths.store(source.id), name);
-          return existsSync(live) && activeMergeRecovery(live) !== undefined;
-        });
-      const name = findName(active, typed);
-      if (name !== undefined) return { loaded, state, name, source };
+      for (const name of [...Object.keys(saved.skills), ...Object.keys(saved.pending)]) {
+        if (nameKey(name) !== key || recovering.has(name)) continue;
+        const { live } = storePaths(paths.store(source.id), name);
+        if (existsSync(live) && activeMergeRecovery(live) !== undefined)
+          recovering.set(name, source);
+      }
     }
   }
   // A linked skill, or one a review-mode source is holding back.
@@ -194,9 +193,12 @@ async function locate(spec: string, typed: string, { recover = false } = {}): Pr
       [
         ...Object.keys(state.skills),
         ...Object.values(state.sources).flatMap((source) => Object.keys(source.pending)),
+        ...recovering.keys(),
       ],
       typed,
     ) ?? typed;
+  const recoverySource = recovering.get(name);
+  if (recoverySource) return { loaded, state, name, source: recoverySource };
   const owner =
     state.skills[name]?.source ??
     Object.entries(state.sources).find(([, source]) => source.pending[name])?.[0];

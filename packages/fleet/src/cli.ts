@@ -1057,7 +1057,8 @@ async function init() {
     manifest: plan.manifestSpec,
     skipTimerCheck: withTimer,
     copy,
-    initBackups: (results, carriedFiles) => applySkillBackups(plan, results, carriedFiles, applied),
+    initBackups: (results, carriedFiles, agents) =>
+      applySkillBackups(plan, results, carriedFiles, agents, applied),
   });
   say(...applied.slice(beforeSync).map((line) => `  ${line}`));
   if (!json) console.log(reportText(report));
