@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { hostname, tmpdir } from "node:os";
@@ -320,6 +321,36 @@ describe("loadsheet with a fleet", () => {
       ]);
     } finally {
       rmSync(record, { force: true });
+    }
+  });
+
+  it("refreshes the recorded fleet when fleet add edits the configured manifest through its real path", () => {
+    manifest(["box"]);
+    const config = join(root, "config", "fleetrc", "config.json");
+    const record = join(root, "state", "fleetrc", "hosts.json");
+    const directory = join(root, "manifest");
+    const alias = join(root, "manifest-alias");
+    symlinkSync(directory, alias, "junction");
+    writeFileSync(config, JSON.stringify({ manifest: alias }));
+    try {
+      const sync = loadsheet(["fleet", "sync", "--offline"]);
+      expect(sync.status, sync.stderr).toBe(0);
+      expect(JSON.parse(readFileSync(record, "utf8"))).toEqual({ version: 1, hosts: ["box"] });
+
+      const add = loadsheet(["fleet", "fleet", "add", "extra", "--manifest", directory]);
+      expect(add.status, add.stderr).toBe(0);
+      expect(JSON.parse(readFileSync(record, "utf8"))).toEqual({
+        version: 1,
+        hosts: ["box", "extra"],
+      });
+
+      const report = loadsheet(["--fleet", "--json"]);
+      expect(report.status, report.stderr).toBe(0);
+      expect(machinesOf(report)).toContainEqual([`${hostname()} (extra)`, true]);
+    } finally {
+      rmSync(record, { force: true });
+      rmSync(alias);
+      manifest(["box"]);
     }
   });
 

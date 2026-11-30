@@ -592,10 +592,9 @@ export async function recordConfiguredFleet(spec: string, file: string, fleet: r
     sameManifest(spec, configured) ||
     (!remoteManifest(spec) &&
       !remoteManifest(configured) &&
-      file ===
-        (await locateManifest(configured, { offline: true, readOnly: true }).catch(
-          () => undefined,
-        )))
+      (await locateManifest(configured, { offline: true, readOnly: true })
+        .then((configuredFile) => realpathSync(file) === realpathSync(configuredFile))
+        .catch(() => false)))
   )
     recordHosts(places(), fleet);
 }
