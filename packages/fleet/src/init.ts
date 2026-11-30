@@ -33,6 +33,7 @@ import {
   segmentProblem,
   sha256,
   UserError,
+  tildify,
 } from "./io/index.ts";
 import {
   defaultSourceId,
@@ -47,7 +48,7 @@ import {
   remoteManifest,
   writeConfig,
 } from "./manifest.ts";
-import { paths, tildify } from "./paths.ts";
+import { paths, places } from "./paths.ts";
 import type { Report } from "./report.ts";
 import { CLAUDE_PLUGIN_NAME } from "./hookdefs.ts";
 import { cloneAt, confirmCloneSkills, type SourceResult } from "./sources.ts";
@@ -162,7 +163,7 @@ async function hasLocalGitHead(path: string): Promise<boolean> {
 function treeSignature(dir: string): string {
   return sha256(
     JSON.stringify(
-      Object.entries(hashDir(dir)).map(([file, hash]) => {
+      Object.entries(hashDir(places(), dir)).map(([file, hash]) => {
         const stat = lstat(join(dir, file));
         return [
           file,
@@ -186,6 +187,7 @@ async function matchingTree(
   try {
     if (entry.ref?.startsWith("-")) return undefined;
     const clone = await fetchClone(
+      places(),
       gitUrl(entry.source),
       entry.commit || entry.ref || undefined,
       cacheRoot,
@@ -549,7 +551,7 @@ export async function planInit(
         for (const name of entries(dir)) if (!provided.has(name)) kept.delete(name);
         continue;
       }
-      const ours = new Set(Object.keys(readTargetManifest(dir).links));
+      const ours = new Set(Object.keys(readTargetManifest(places(), dir).links));
       for (const name of entries(dir)) {
         const path = join(dir, name);
         const entry = lstat(path);
@@ -772,7 +774,7 @@ function backUp(path: string, backupRoot: string): string {
     backupRoot,
     fromHome.startsWith("..") || isAbsolute(fromHome) ? basename(path) : fromHome,
   );
-  moveDir(path, to);
+  moveDir(places(), path, to);
   return `moved ${tildify(path)} to ${tildify(to)}`;
 }
 
@@ -905,7 +907,7 @@ export function applyPlan(plan: InitPlan): string[] {
         if (!migration.replacement) done.push(backUp(migration.path, backupRoot));
         break;
       case "adopt":
-        moveDir(migration.path, migration.to);
+        moveDir(places(), migration.path, migration.to);
         done.push(
           `adopted ${tildify(migration.path)} into ${tildify(migration.to)}; commit it there`,
         );

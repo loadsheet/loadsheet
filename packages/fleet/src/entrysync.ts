@@ -38,6 +38,8 @@ import {
   setTomlTable,
   UserError,
   valueAt,
+  claudeHome,
+  tildify,
 } from "./io/index.ts";
 import {
   type FileEntry,
@@ -70,7 +72,7 @@ import {
   type McpServer,
   parseMcpFile,
 } from "./mcp.ts";
-import { claudeHome, paths, tildify } from "./paths.ts";
+import { paths, places } from "./paths.ts";
 import { loadState, type OwnedEntry, type State } from "./state.ts";
 
 export interface EntriesReport {
@@ -575,6 +577,7 @@ function mergeMcp(
   if (cell.format !== "toml") {
     let done: { name: string; decision: EntryDecision }[] = [];
     const result = editConfigFile(
+      places(),
       file,
       (root) => {
         done = [];
@@ -627,6 +630,7 @@ function mergeMcp(
       const decision = decide(name, readTomlTable(snapshot ?? "", table, name));
       if (writes(decision) || decision.action === "prune") {
         const edited = setTomlTable(
+          places(),
           text,
           table,
           name,
@@ -644,7 +648,7 @@ function mergeMcp(
     }
     if (text !== (snapshot ?? "") && !dryRun) {
       const mode = snapshot === undefined ? 0o600 : statSync(target).mode & 0o7777;
-      if (!replaceIfUnchanged(target, snapshot, text, mode)) {
+      if (!replaceIfUnchanged(places(), target, snapshot, text, mode)) {
         ledger.skip(
           file,
           `${tildify(file)} changed while fleetrc was editing it, so nothing was written; fleetrc will try again on the next sync`,
@@ -706,7 +710,7 @@ function claudePlugin(chosen: boolean, defs: Definitions, ledger: Ledger, dryRun
   }
   // A folder of that name holding a file fleetrc never wrote, such as a skill's SKILL.md, is
   // someone else's.
-  const strangers = stat ? listFiles(dir).filter((rel) => !rels.includes(rel)) : [];
+  const strangers = stat ? listFiles(places(), dir).filter((rel) => !rels.includes(rel)) : [];
   const managed = recorded.some((id) =>
     ledger.record(id, join(dir, ...id.slice(prefix.length).split("/"))),
   );
@@ -754,7 +758,7 @@ function claudePlugin(chosen: boolean, defs: Definitions, ledger: Ledger, dryRun
       try {
         if (writes(decision) || decision.action === "prune") {
           const saved = writes(decision)
-            ? replaceIfUnchanged(path, snapshot, decision.value as string, 0o644)
+            ? replaceIfUnchanged(places(), path, snapshot, decision.value as string, 0o644)
             : readText(path) === snapshot;
           if (!saved) {
             cleanupBlocked = true;
@@ -859,6 +863,7 @@ function codexHooks(chosen: boolean, defs: Definitions, ledger: Ledger, dryRun: 
   let done: { id: string; decision: EntryDecision; source: string }[] = [];
   let refused: string | undefined;
   const result = editConfigFile(
+    places(),
     file,
     (root) => {
       done = [];
@@ -1017,6 +1022,7 @@ function markedHooks(
   let done: { id: string; decision: EntryDecision; source: string }[] = [];
   let refused: string | undefined;
   const result = editConfigFile(
+    places(),
     file,
     (root) => {
       done = [];
@@ -1182,7 +1188,7 @@ function grokHooks(chosen: boolean, defs: Definitions, ledger: Ledger, dryRun: b
       });
       if (!dryRun) {
         if (writes(decision)) {
-          if (!replaceIfUnchanged(path, current, decision.value as string, 0o644)) {
+          if (!replaceIfUnchanged(places(), path, current, decision.value as string, 0o644)) {
             ledger.skip(
               path,
               `${tildify(path)} changed while fleetrc was writing it; fleetrc will try again on the next sync`,

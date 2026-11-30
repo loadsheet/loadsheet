@@ -21,6 +21,7 @@ export {
   changedModes,
   copyDir,
   copyExecuteBits,
+  copiedFiles,
   copyResolved,
   countCopies,
   dict,
@@ -82,6 +83,7 @@ export {
   MAX_GLOB_LENGTH,
   splitHookPattern,
 } from "./glob.ts";
+export { claudeHome, expandPath, tildify, xdgDir } from "./home.ts";
 export { editJsonText } from "./jsonedit.ts";
 export {
   type DesiredLink,
@@ -89,9 +91,8 @@ export {
   linkTarget,
   linkTargetDir,
   makeLink,
-  MANIFEST_FILE,
-  readRecordsFrom,
   readTargetManifest,
+  recordFile,
   removeLink,
   samePath,
   type TargetReport,
@@ -122,6 +123,7 @@ export {
   urlOrigin,
   withCappedFetch,
 } from "./npm.ts";
+export { envName, installedStateDir, placePaths, type Places, standardPlaces } from "./places.ts";
 export { notInstalled, program } from "./program.ts";
 export { tarFileSizes, zipEntries } from "./tar.ts";
 export { readTomlTable, setTomlTable } from "./tomledit.ts";

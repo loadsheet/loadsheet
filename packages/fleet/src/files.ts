@@ -31,10 +31,10 @@ import {
   samePath,
   segmentProblem,
   sha256,
+  tildify,
 } from "./io/index.ts";
 import { type FileKind, isFileKind, ITEM_KINDS, type ItemKind, kindPath } from "./kinds.ts";
 import type { Source } from "./manifest.ts";
-import { tildify } from "./paths.ts";
 import type { FileLink, State } from "./state.ts";
 
 /** An agent an item goes to, and for subagents and commands, its path inside that kind's folder. */

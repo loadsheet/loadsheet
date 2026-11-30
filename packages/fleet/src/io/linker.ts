@@ -35,15 +35,11 @@ import {
   writeJson,
 } from "./fs.ts";
 import { nameKey, segmentProblem } from "./names.ts";
-import { tildify } from "../paths.ts";
+import { tildify } from "./home.ts";
+import type { Places } from "./places.ts";
 
-export const MANIFEST_FILE = ".fleetrc-manifest.json";
-
-/** A record read where `MANIFEST_FILE` is missing: the old name's, in a dry run of the move (migrate.ts). */
-let fallbackRecord: string | undefined;
-export const readRecordsFrom = (name: string) => {
-  fallbackRecord = name;
-};
+/** The record of the links a program made in a folder: `.<program>-manifest.json`. */
+export const recordFile = (places: Pick<Places, "program">) => `.${places.program}-manifest.json`;
 
 export type LinkKind = "symlink" | "junction" | "copy";
 
@@ -75,10 +71,10 @@ export interface TargetReport {
   created: string[];
   replaced: string[];
   removed: string[];
-  /** Hand-made folders and links fleetrc did not create, left as they are. */
+  /** Hand-made folders and links the program did not create, left as they are. */
   foreign: string[];
   skipped?: string;
-  /** A folder fleetrc linked into before and no longer does: only its old links are removed. */
+  /** A folder the program linked into before and no longer does: only its old links are removed. */
   former?: boolean;
   warnings: string[];
   /** Links that could not be made, changed or removed, and folders that could not be written. */
@@ -86,24 +82,29 @@ export interface TargetReport {
 }
 
 /**
- * The links fleetrc made in `dir`. A record that does not parse reads as empty, with a
+ * The links the program made in `dir`. A record that does not parse reads as empty, with a
  * warning: links it can't prove it made are then never pruned, only re-recorded when they point
- * where fleetrc would link anyway.
+ * where the program would link anyway. Where its record is missing, the record of
+ * `places.formerProgram` is read, when that is set.
  */
-export function readTargetManifest(dir: string, warnings: string[] = []): TargetManifest {
+export function readTargetManifest(
+  places: Places,
+  dir: string,
+  warnings: string[] = [],
+): TargetManifest {
   let raw: unknown;
-  const file =
-    fallbackRecord !== undefined &&
-    !existsSync(join(dir, MANIFEST_FILE)) &&
-    existsSync(join(dir, fallbackRecord))
-      ? join(dir, fallbackRecord)
-      : join(dir, MANIFEST_FILE);
+  const own = join(dir, recordFile(places));
+  const former =
+    places.formerProgram === undefined
+      ? undefined
+      : join(dir, recordFile({ program: places.formerProgram }));
+  const file = former !== undefined && !existsSync(own) && existsSync(former) ? former : own;
   try {
     raw = readJson(file);
   } catch (error) {
     if (!(error instanceof JsonFileError)) throw error;
     warnings.push(
-      `${tildify(join(dir, MANIFEST_FILE))} is not valid JSON, so fleetrc started a new one; links it no longer knows it made stay where they are`,
+      `${tildify(own)} is not valid JSON, so ${places.program} started a new one; links it no longer knows it made stay where they are`,
     );
     return { version: 1, links: dict() };
   }
@@ -171,6 +172,7 @@ export function removeLink(path: string) {
  * no links (see `copyResolved`), since Codex and Cursor skip a skill whose SKILL.md is a link.
  */
 export function makeLink(
+  places: Places,
   link: Pick<DesiredLink, "target" | "root">,
   path: string,
   copy: boolean,
@@ -186,10 +188,10 @@ export function makeLink(
   }
   // Made beside `path` and renamed into place whole: a copy cut short would read as the user
   // deleting the files it missed, and the next sync would delete them from the skill.
-  const staging = mkdtempSync(join(dirname(path), ".fleetrc-copy-"));
+  const staging = mkdtempSync(join(dirname(path), `.${places.program}-copy-`));
   try {
     const temp = join(staging, "skill");
-    const dropped = copyResolved(link.target, temp, link.root);
+    const dropped = copyResolved(places, link.target, temp, link.root);
     renameSync(temp, path);
     return { kind: "copy", dropped };
   } finally {
@@ -209,6 +211,7 @@ const DROPPED = {
  * manifest are replaced or pruned; hand-made folders and foreign links stay, with a warning.
  */
 export function linkTargetDir(
+  places: Places,
   dir: string,
   desired: readonly DesiredLink[],
   { copy = false, dryRun = false }: { copy?: boolean; dryRun?: boolean } = {},
@@ -224,7 +227,7 @@ export function linkTargetDir(
   };
   const stat = lstat(dir);
   if (stat?.isSymbolicLink()) {
-    report.skipped = `${tildify(dir)} is a link to ${tildify(linkTarget(dir))}; run \`fleetrc init\` to give it one link per skill`;
+    report.skipped = `${tildify(dir)} is a link to ${tildify(linkTarget(dir))}; run \`${places.program} init\` to give it one link per skill`;
     return report;
   }
   if (stat && !stat.isDirectory()) {
@@ -238,7 +241,7 @@ export function linkTargetDir(
     report.errors.push(`${tildify(dir)}: ${errorText(error)}; its skills were not linked`);
     return report;
   }
-  const manifest = readTargetManifest(dir, report.warnings);
+  const manifest = readTargetManifest(places, dir, report.warnings);
   try {
     if (stat && !dryRun) recoverRenames(dir, new Set(Object.keys(manifest.links)));
   } catch (error) {
@@ -260,7 +263,7 @@ export function linkTargetDir(
         if (existing?.isSymbolicLink()) removeLink(path);
         else rmSync(path, { recursive: true, force: true });
       }
-      const { kind, dropped } = makeLink(link, path, copy);
+      const { kind, dropped } = makeLink(places, link, path, copy);
       for (const left of dropped)
         report.warnings.push(
           `${tildify(join(link.target, left.path))} links ${DROPPED[left.reason]}, so the copy in ${tildify(path)} leaves it out`,
@@ -270,7 +273,7 @@ export function linkTargetDir(
         kind,
         source: link.source,
         ...(kind === "copy"
-          ? { hashes: hashDir(path), ...(link.root ? { root: link.root } : {}) }
+          ? { hashes: hashDir(places, path), ...(link.root ? { root: link.root } : {}) }
           : {}),
       };
     }
@@ -324,33 +327,34 @@ export function linkTargetDir(
       else {
         report.foreign.push(link.name);
         report.warnings.push(
-          `${tildify(listedPath(dir, link.name))} links to ${tildify(pointsTo)}, not ${tildify(link.target)}; fleetrc did not make it, so it stays${sameFolderNote(dir, link.name)}`,
+          `${tildify(listedPath(dir, link.name))} links to ${tildify(pointsTo)}, not ${tildify(link.target)}; ${places.program} did not make it, so it stays${sameFolderNote(dir, link.name)}`,
         );
       }
       return;
     }
     if (current.isDirectory() && record?.kind === "copy") {
-      const now = hashDir(path);
+      const now = hashDir(places, path);
       if (record.hashes && !sameTree(now, record.hashes)) {
         report.warnings.push(
           `${tildify(path)} is a copy with local edits, and ${link.name} changed too since it was copied, so it is not refreshed and other agents show ${link.name} without these edits; copy them into ${tildify(link.target)} and delete this copy to make the agents agree`,
         );
         return;
       }
-      const fresh = resolvedHashes(link.target, link.root);
+      const fresh = resolvedHashes(places, link.target, link.root);
       if (
         !copy ||
         !sameTree(now, fresh) ||
         !samePath(record.target, link.target) ||
         record.root !== link.root ||
-        changedModes(executables(path), resolvedExecutables(link.target, link.root)).length > 0
+        changedModes(executables(places, path), resolvedExecutables(places, link.target, link.root))
+          .length > 0
       )
         write(link.name, link, true);
       return;
     }
     report.foreign.push(link.name);
     report.warnings.push(
-      `${tildify(listedPath(dir, link.name))} is a ${current.isDirectory() ? "folder" : "file"} fleetrc did not make, so it stays${sameFolderNote(dir, link.name)}`,
+      `${tildify(listedPath(dir, link.name))} is a ${current.isDirectory() ? "folder" : "file"} ${places.program} did not make, so it stays${sameFolderNote(dir, link.name)}`,
     );
   }
 
@@ -366,13 +370,13 @@ export function linkTargetDir(
         current?.isDirectory() &&
         record.kind === "copy" &&
         record.hashes &&
-        sameTree(hashDir(path), record.hashes)
+        sameTree(hashDir(places, path), record.hashes)
       ) {
         if (!dryRun) rmSync(path, { recursive: true, force: true });
         report.removed.push(name);
       } else if (current) {
         report.warnings.push(
-          `${tildify(path)} changed since fleetrc made it, so it is not removed`,
+          `${tildify(path)} changed since ${places.program} made it, so it is not removed`,
         );
       }
       if (!dryRun) delete manifest.links[name];
@@ -382,9 +386,9 @@ export function linkTargetDir(
     }
   }
   try {
-    if (!dryRun && existsSync(dir)) writeJson(join(dir, MANIFEST_FILE), manifest);
+    if (!dryRun && existsSync(dir)) writeJson(join(dir, recordFile(places)), manifest);
   } catch (error) {
-    failed(MANIFEST_FILE, error);
+    failed(recordFile(places), error);
   }
   return report;
 }

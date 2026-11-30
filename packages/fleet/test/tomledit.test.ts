@@ -1,6 +1,7 @@
 import { parse } from "smol-toml";
 import { describe, expect, it } from "vite-plus/test";
 import { readTomlTable, setTomlTable } from "../src/io/tomledit.ts";
+import { places } from "../src/paths.ts";
 
 // Shaped like ~/.codex/config.toml: comments, other tables, an array of tables, a multi-line array.
 const codex = `# Codex config
@@ -39,7 +40,7 @@ trust_level = "trusted"
 const github = { command: "npx", args: ["-y", "github-mcp"], env_vars: ["GITHUB_TOKEN"] };
 
 const set = (text: string, name: string, value?: unknown) => {
-  const result = setTomlTable(text, "mcp_servers", name, value);
+  const result = setTomlTable(places(), text, "mcp_servers", name, value);
   if (!("text" in result)) throw new Error(result.refused);
   return result.text;
 };
@@ -123,13 +124,13 @@ describe("setTomlTable", () => {
       `[mcp_servers]\ngithub = { command = "npx" }\n`,
       `mcp_servers.github = { command = "npx" }\n`,
     ]) {
-      const result = setTomlTable(text, "mcp_servers", "github", github);
+      const result = setTomlTable(places(), text, "mcp_servers", "github", github);
       expect(result).toEqual({ refused: expect.stringMatching(/inline/) });
     }
   });
 
   it("refuses an inline mcp_servers even for another server's name", () => {
-    expect(setTomlTable(`mcp_servers = {}\n`, "mcp_servers", "x", github)).toEqual({
+    expect(setTomlTable(places(), `mcp_servers = {}\n`, "mcp_servers", "x", github)).toEqual({
       refused: "mcp_servers is written inline",
     });
   });
@@ -139,7 +140,7 @@ describe("setTomlTable", () => {
       `mcp_servers.github.command = "npx"\n`,
       `[mcp_servers]\ngithub.command = "npx"\n`,
     ]) {
-      const result = setTomlTable(text, "mcp_servers", "github", github);
+      const result = setTomlTable(places(), text, "mcp_servers", "github", github);
       expect(result).toEqual({ refused: expect.stringMatching(/dotted keys/) });
     }
   });
@@ -150,13 +151,13 @@ describe("setTomlTable", () => {
   });
 
   it("refuses an array of tables, a document that does not parse, and a non-table value", () => {
-    expect(setTomlTable(`[[mcp_servers]]\nx = 1\n`, "mcp_servers", "x", github)).toEqual({
+    expect(setTomlTable(places(), `[[mcp_servers]]\nx = 1\n`, "mcp_servers", "x", github)).toEqual({
       refused: expect.stringMatching(/array of tables/),
     });
-    expect(setTomlTable(`a = \n`, "mcp_servers", "x", github)).toEqual({
+    expect(setTomlTable(places(), `a = \n`, "mcp_servers", "x", github)).toEqual({
       refused: expect.stringMatching(/not TOML fleetrc can edit/),
     });
-    expect(setTomlTable(``, "mcp_servers", "x", "str")).toEqual({
+    expect(setTomlTable(places(), ``, "mcp_servers", "x", "str")).toEqual({
       refused: "mcp_servers.x must be a table",
     });
   });
@@ -165,7 +166,7 @@ describe("setTomlTable", () => {
     const broken = `api_key = "sk-secret"\nb = = 1\n`;
     expect(() => readTomlTable(broken, "mcp_servers", "x")).toThrow(/at line 2, column \d+$/);
     expect(() => readTomlTable(broken, "mcp_servers", "x")).not.toThrow(/sk-secret/);
-    expect(setTomlTable(broken, "mcp_servers", "x", github)).toEqual({
+    expect(setTomlTable(places(), broken, "mcp_servers", "x", github)).toEqual({
       refused: expect.not.stringMatching(/sk-secret/),
     });
   });
@@ -180,11 +181,11 @@ describe("setTomlTable", () => {
 
   it("is generic over the table key, for Grok's config", () => {
     const grok = `[cli]\ntheme = "dark"\n\n[mcp_servers.executor]\nurl = "http://x"\n`;
-    const out = setTomlTable(grok, "mcp_servers", "executor", { url: "http://y" });
+    const out = setTomlTable(places(), grok, "mcp_servers", "executor", { url: "http://y" });
     expect(out).toEqual({
       text: `[cli]\ntheme = "dark"\n\n[mcp_servers.executor]\nurl = "http://y"\n`,
     });
-    expect(setTomlTable(grok, "other_servers", "a", { url: "u" })).toEqual({
+    expect(setTomlTable(places(), grok, "other_servers", "a", { url: "u" })).toEqual({
       text: `${grok}\n[other_servers.a]\nurl = "u"\n`,
     });
   });

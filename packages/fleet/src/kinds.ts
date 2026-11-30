@@ -5,7 +5,7 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { claudeHome, xdgDir } from "./paths.ts";
+import { claudeHome, xdgDir } from "./io/index.ts";
 
 /** Kinds of single files a source can provide, besides skills. */
 export const FILE_KINDS = ["instructions", "subagents", "commands"] as const;

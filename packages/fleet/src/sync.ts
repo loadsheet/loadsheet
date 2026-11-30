@@ -30,7 +30,7 @@ import {
   LockHeldError,
   lockText,
   lstat,
-  MANIFEST_FILE,
+  recordFile,
   moveDir,
   nameKey,
   readJsonOrNothing,
@@ -45,6 +45,7 @@ import {
   tempOwner,
   UserError,
   writeJson,
+  tildify,
 } from "./io/index.ts";
 import { checkForks, unresolvedFiles } from "./edits.ts";
 import { syncEntries } from "./entrysync.ts";
@@ -65,7 +66,7 @@ import {
   tailnetManifestSpec,
   writeConfig,
 } from "./manifest.ts";
-import { paths, tildify } from "./paths.ts";
+import { paths, places } from "./paths.ts";
 import type { HookRun, Report } from "./report.ts";
 import { CLAUDE_PLUGIN_NAME } from "./hookdefs.ts";
 import {
@@ -146,7 +147,7 @@ function acquireLock(command = "sync"): { release: () => void; note?: string } {
   const release = () => {
     if (readLock(file)?.text === mine) rmSync(file, { force: true });
   };
-  return { release, note: takeLock(file, mine) };
+  return { release, note: takeLock(places(), file, mine) };
 }
 
 /** How long a command waits for a running sync to let go of the lock; FLEETRC_LOCK_WAIT_MS sets it, for tests. */
@@ -719,7 +720,7 @@ export async function sync(options: SyncOptions = {}): Promise<Report> {
     // One folder that can't be written must not stop the others.
     const linkInto = (dir: string, links: DesiredLink[]): TargetReport => {
       try {
-        return linkTargetDir(dir, links, { copy: options.copy, dryRun });
+        return linkTargetDir(places(), dir, links, { copy: options.copy, dryRun });
       } catch (error) {
         return {
           dir,
@@ -749,12 +750,12 @@ export async function sync(options: SyncOptions = {}): Promise<Report> {
     const current = new Set(targets.map((target) => real(target.dir)));
     for (const dir of formerTargets(targets)) {
       if (!lstat(dir)?.isDirectory() || current.has(real(dir))) continue;
-      if (!existsSync(join(dir, MANIFEST_FILE))) continue;
+      if (!existsSync(join(dir, recordFile(places())))) continue;
       const former = linkInto(dir, []);
       former.former = true;
       targetReports.push(former);
-      if (!dryRun && Object.keys(readTargetManifest(dir).links).length === 0)
-        rmSync(join(dir, MANIFEST_FILE), { force: true });
+      if (!dryRun && Object.keys(readTargetManifest(places(), dir).links).length === 0)
+        rmSync(join(dir, recordFile(places())), { force: true });
     }
 
     doing = "linking files into agent folders";
@@ -989,19 +990,20 @@ function adoptCopyEdits(
 ): string[] {
   const said: string[] = [];
   for (const dir of dirs) {
-    if (!existsSync(join(dir, MANIFEST_FILE))) continue;
+    if (!existsSync(join(dir, recordFile(places())))) continue;
     try {
-      const manifest = readTargetManifest(dir);
+      const manifest = readTargetManifest(places(), dir);
       let changed = false;
       for (const [name, record] of Object.entries(manifest.links)) {
         if (record.kind !== "copy" || !record.hashes) continue;
         const copy = join(dir, name);
         try {
           if (!lstat(copy)?.isDirectory() || !lstat(record.target)?.isDirectory()) continue;
-          const now = hashDir(copy);
+          const now = hashDir(places(), copy);
           const files = changedFiles(record.hashes, now);
           if (files.length === 0) continue;
-          if (!sameTree(resolvedHashes(record.target, record.root), record.hashes)) continue;
+          if (!sameTree(resolvedHashes(places(), record.target, record.root), record.hashes))
+            continue;
           // A link moves as the file it points to, and a linked SKILL.md in place stays a link.
           if (files.some((file) => lstat(join(record.target, file))?.isSymbolicLink())) continue;
           // An edit goes into the source folder itself, never through a link on the way to it:
@@ -1043,7 +1045,7 @@ function adoptCopyEdits(
           );
         }
       }
-      if (changed) writeJson(join(dir, MANIFEST_FILE), manifest);
+      if (changed) writeJson(join(dir, recordFile(places())), manifest);
     } catch (error) {
       errors.push(`${tildify(dir)}: could not adopt copied edits: ${errorText(error)}`);
     }
@@ -1084,10 +1086,10 @@ function retireStore(id: string, state: State, backupRoot: string, why: string):
       const live = join(liveDir, name);
       if (!lstat(live)?.isDirectory()) continue;
       const record = Object.hasOwn(part.records, name) ? part.records[name] : undefined;
-      const files = record ? changedFiles(record.hashes, hashDir(live)) : [];
+      const files = record ? changedFiles(record.hashes, hashDir(places(), live)) : [];
       if (record && files.length === 0) continue;
       const to = join(part.backup, name);
-      moveDir(live, to);
+      moveDir(places(), live, to);
       said.push(
         record
           ? `${why}; ${part.name(name)} had local edits (${files.join(", ")}), so it was moved to ${tildify(to)}`

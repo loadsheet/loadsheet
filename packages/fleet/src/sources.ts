@@ -67,6 +67,7 @@ import {
   withGitTree,
   writeJson,
   zipEntries,
+  tildify,
 } from "./io/index.ts";
 import {
   dropEmptyKind,
@@ -91,8 +92,8 @@ import {
   teamUrlProblem,
   type VendoredSource,
 } from "./manifest.ts";
-import { tildify } from "./paths.ts";
 import type { FileItems, PendingUpdate, SourceState, State } from "./state.ts";
+import { places } from "./paths.ts";
 
 export interface SkillEntry {
   name: string;
@@ -1170,7 +1171,7 @@ export async function syncLocal(
   out.skills = await discoverInPlace(source, source.local, out.warnings);
   // A folder has no commits to compare, so each skill's files are hashed, as the store's are, and
   // the changes go to hooks as paths inside the folder.
-  const now = new Map(out.skills.map((skill) => [skill.name, hashDir(skill.dir)]));
+  const now = new Map(out.skills.map((skill) => [skill.name, hashDir(places(), skill.dir)]));
   const at = (name: string, path: string | undefined) => filesAt(source, { name, path });
   for (const [name, record] of Object.entries(state.skills))
     if (!now.has(name))
@@ -1369,7 +1370,7 @@ const noSkills = (dir: string): SkillSource => ({
 
 /** Fetches a git source into the cache under `cacheDir`. */
 const fetchGitSource = (source: GitSource | CloneSource, cacheDir: string, signal?: AbortSignal) =>
-  fetchClone(gitUrl(source.git), source.ref, join(cacheDir, "git"), {
+  fetchClone(places(), gitUrl(source.git), source.ref, join(cacheDir, "git"), {
     signal,
     // A team manifest's repository is checked again with the config of the fetch itself.
     check:
@@ -1522,7 +1523,7 @@ async function openVendored(
       };
     }
     case "npm": {
-      const pkg = await fetchNpm(source.npm, source.registry, join(ctx.cacheDir, "npm"), {
+      const pkg = await fetchNpm(places(), source.npm, source.registry, join(ctx.cacheDir, "npm"), {
         sendToken: source.sendToken,
         // A registry a team manifest names, and where it sends the tarball, are on another machine.
         ...(source.via !== undefined && source.registry !== undefined
@@ -1635,14 +1636,14 @@ function copyableSkill(
     walk(dir, "");
     if (!folderLinks) return count(dir, files, bytes);
     const copy = join(staging, "fanned-from", name);
-    const again = copyResolved(dir, copy, dir)
+    const again = copyResolved(places(), dir, copy, dir)
       .filter((link) => link.reason === "again")
       .map((link) => link.path);
     if (again.length > 0)
       warnings.push(
         `${source.id}: ${name}: left out ${again.length} link${again.length === 1 ? "" : "s"} to a folder the skill holds already (${again.slice(0, 3).join(", ")}${again.length > 3 ? ", …" : ""}); each folder is copied once`,
       );
-    return count(copy, listFiles(copy).length, bytesOf(copy));
+    return count(copy, listFiles(places(), copy).length, bytesOf(copy));
   } catch (error) {
     if (error instanceof SkillTooLargeError) return skip(error.message);
     throw error;
@@ -1652,7 +1653,7 @@ function copyableSkill(
 /** Bytes in the files under `dir`, links not followed. */
 function bytesOf(dir: string): number {
   let total = 0;
-  for (const file of listFiles(dir)) {
+  for (const file of listFiles(places(), dir)) {
     const stat = lstatSync(join(dir, file));
     if (stat.isFile()) total += stat.size;
   }
@@ -1702,7 +1703,7 @@ async function copyOfCommit(repo: string, commit: string, path: string, live: st
     if (mode === "120000") return false;
     want.set(rel, id!);
   }
-  const have = listFiles(live);
+  const have = listFiles(places(), live);
   if (have.length !== want.size) return false;
   return have.every((rel) => {
     const id = want.get(rel);
@@ -1714,8 +1715,8 @@ async function copyOfCommit(repo: string, commit: string, path: string, live: st
 /** Whether `dir` (a skill folder in an unpacked package) is what `skills` copied into `live`. */
 function sameCopy(dir: string, live: string) {
   if (!existsSync(dir)) return false;
-  const files = Object.entries(hashDir(dir)).filter(([rel]) => !notCopied(rel));
-  return sameTree(Object.fromEntries(files), hashDir(live));
+  const files = Object.entries(hashDir(places(), dir)).filter(([rel]) => !notCopied(rel));
+  return sameTree(Object.fromEntries(files), hashDir(places(), live));
 }
 
 /** Other versions of the npm package `spec` that the cache still holds, unpacked. */
@@ -1799,7 +1800,7 @@ function rebuildRecords(state: SourceState, storeDir: string): string[] {
     const base = storePaths(storeDir, name).base;
     if (!existsSync(base)) continue;
     state.skills[name] = {
-      hashes: hashDir(base),
+      hashes: hashDir(places(), base),
       ...(state.kind === "git" ? { commit: null } : {}),
     };
     rebuilt.push(name);
@@ -1845,6 +1846,7 @@ export async function syncVendored(
   const budget = indexBudget();
   const out = await withTeamHosts(source, () =>
     withCappedFetch(
+      places(),
       () =>
         withDigestCheck(
           () => fetchVendored(source, state, ctx, mismatched, refused, budget.skipped),
@@ -1998,7 +2000,7 @@ function* archiveFiles(
 ): Generator<{ name: string; size: number }> {
   const ustar = body.length >= 262 && new TextDecoder().decode(body.subarray(257, 262)) === "ustar";
   if (unpacked || ustar) {
-    yield* tarFileSizes(unpacked ?? body);
+    yield* tarFileSizes(places(), unpacked ?? body);
     return;
   }
   let path = "";
@@ -2006,7 +2008,7 @@ function* archiveFiles(
     path = new URL(url).pathname;
   } catch {}
   if ((body[0] === 0x50 && body[1] === 0x4b) || path.toLowerCase().endsWith(".zip")) {
-    for (const entry of zipEntries(body)) if (!entry.directory) yield entry;
+    for (const entry of zipEntries(places(), body)) if (!entry.directory) yield entry;
     return;
   }
   yield { name: posix.basename(path) || "SKILL.md", size: body.byteLength };
@@ -2026,11 +2028,11 @@ function lookForEdits(
     const { live, base } = storePaths(ctx.storeDir, name);
     const publishing = join(ctx.storeDir, "publishing", name);
     if (!existsSync(live)) continue;
-    const now = hashDir(live);
+    const now = hashDir(places(), live);
     const files = changedFiles(copy.hashes, now);
-    const published = existsSync(publishing) && sameTree(hashDir(publishing), now);
+    const published = existsSync(publishing) && sameTree(hashDir(places(), publishing), now);
     if (existsSync(publishing) && !ctx.dryRun) {
-      if (published) replaceDir(publishing, base);
+      if (published) replaceDir(places(), publishing, base);
       rmSync(publishing, { recursive: true, force: true });
     }
     const receipts = publicationPaths(ctx.storeDir, name);
@@ -2040,7 +2042,7 @@ function lookForEdits(
     }
     // If the witness was already retired, the matching base still proves publication until the
     // source checkpoint saves the new hashes together with its change notifications.
-    if (published || (existsSync(base) && sameTree(hashDir(base), now))) {
+    if (published || (existsSync(base) && sameTree(hashDir(places(), base), now))) {
       const pathsByTree = readJsonOrNothing(join(receipts, "paths.json"));
       const receipt = isRecord(pathsByTree) ? pathsByTree[treeKey(now)] : undefined;
       const path = isRecord(receipt) ? receipt.path : receipt;
@@ -2063,7 +2065,7 @@ function lookForEdits(
       reason: pending.reason,
       files: existsSync(upstream)
         ? includeModeChanges(
-            changedFiles(state.skills[skill]?.hashes ?? {}, hashDir(upstream)),
+            changedFiles(state.skills[skill]?.hashes ?? {}, hashDir(places(), upstream)),
             base,
             upstream,
           )
@@ -2365,7 +2367,9 @@ async function fetchVendored(
         installFailures,
         heldBack,
       });
-    countCopies([...staged.values()].reduce((sum, dir) => sum + listFiles(dir).length, 0));
+    countCopies(
+      [...staged.values()].reduce((sum, dir) => sum + listFiles(places(), dir).length, 0),
+    );
     if (opened.root) linkedSkillMds(source, opened.root, chosen, staged, out.warnings);
     carryRenames(state, ctx, out, chosen, staged);
     // A copy with no install record and no base (state.json and store/base lost) that differs
@@ -2376,8 +2380,8 @@ async function fetchVendored(
       const live = storePaths(ctx.storeDir, skill.name).live;
       if (!from || state.skills[skill.name] || skill.path === undefined || !existsSync(live))
         continue;
-      const seen = hashDir(live);
-      if (sameTree(hashDir(from), seen)) continue;
+      const seen = hashDir(places(), live);
+      if (sameTree(hashDir(places(), from), seen)) continue;
       if (await opened.earlier(skill.path, live)) earlier.set(skill.name, seen);
     }
     applyVendored(source, state, ctx, out, chosen, staged, {
@@ -2563,7 +2567,12 @@ function reportVendoredUpdate(source: Source, out: SourceResult, skill: Found, f
 }
 
 const includeModeChanges = (files: string[], base: string, incoming: string) =>
-  [...new Set([...files, ...changedModes(executables(base), executables(incoming))])].sort();
+  [
+    ...new Set([
+      ...files,
+      ...changedModes(executables(places(), base), executables(places(), incoming)),
+    ]),
+  ].sort();
 
 function applyVendored(
   source: VendoredSource,
@@ -2611,15 +2620,18 @@ function applyVendored(
     path?: string,
   ) => {
     const paths = storePaths(ctx.storeDir, name);
-    const incoming = from ? hashDir(from) : {};
+    const incoming = from ? hashDir(places(), from) : {};
     const hasUpstream = existsSync(paths.upstream);
     const upstreamChanged = from
       ? !hasUpstream ||
-        includeModeChanges(changedFiles(hashDir(paths.upstream), incoming), paths.upstream, from)
-          .length > 0
+        includeModeChanges(
+          changedFiles(hashDir(places(), paths.upstream), incoming),
+          paths.upstream,
+          from,
+        ).length > 0
       : hasUpstream;
     if (write && upstreamChanged) {
-      if (from) replaceDir(from, paths.upstream);
+      if (from) replaceDir(places(), from, paths.upstream);
       else rmSync(paths.upstream, { recursive: true, force: true });
     }
     const since = upstreamChanged ? ctx.now : (state.pending[name]?.since ?? ctx.now);
@@ -2633,14 +2645,14 @@ function applyVendored(
   };
   // The base first: a kill between the two leaves a copy that matches its record or the update.
   const install = (from: string, paths: ReturnType<typeof storePaths>) => {
-    replaceDir(from, paths.base);
-    replaceDir(from, paths.live, { move: true });
+    replaceDir(places(), from, paths.base);
+    replaceDir(places(), from, paths.live, { move: true });
   };
   for (const skill of chosen) {
     const from = staged.get(skill.name);
     if (!from) continue;
     const paths = storePaths(ctx.storeDir, skill.name);
-    const incoming = hashDir(from);
+    const incoming = hashDir(places(), from);
     const record = state.skills[skill.name];
     if (!record && existsSync(paths.live)) {
       // A copy without an install record (state.json was lost): upstream becomes its base, and a
@@ -2648,11 +2660,11 @@ function applyVendored(
       const seen = earlier.get(skill.name);
       // An earlier upstream copy is updated like any other, unless an edit came since.
       const files =
-        seen && (!write || replaceUnchanged(from, paths.live, seen).length === 0)
+        seen && (!write || replaceUnchanged(places(), from, paths.live, seen).length === 0)
           ? []
-          : changedFiles(incoming, hashDir(paths.live));
+          : changedFiles(incoming, hashDir(places(), paths.live));
       if (write) {
-        replaceDir(from, paths.base);
+        replaceDir(places(), from, paths.base);
         state.skills[skill.name] = installed(incoming, skill.path);
       }
       out.skills.push({ name: skill.name, dir: paths.live, path: skill.path });
@@ -2709,11 +2721,11 @@ function applyVendored(
       }
       continue;
     }
-    if (edited.has(skill.name) && sameTree(hashDir(paths.live), incoming)) {
+    if (edited.has(skill.name) && sameTree(hashDir(places(), paths.live), incoming)) {
       // The copy is already this update: a sync killed after it replaced the copy and before it
       // saved state.json. It is no edit; the record and the base catch up.
       if (write) {
-        replaceDir(from, paths.base);
+        replaceDir(places(), from, paths.base);
         rmSync(paths.upstream, { recursive: true, force: true });
         state.skills[skill.name] = installed(incoming, skill.path);
         delete state.pending[skill.name];
@@ -2738,8 +2750,8 @@ function applyVendored(
         },
         [treeKey(incoming)]: { path: skill.path ?? null, commit },
       });
-      replaceDir(from, publishing);
-      const late = replaceUnchanged(publishing, paths.live, record.hashes);
+      replaceDir(places(), from, publishing);
+      const late = replaceUnchanged(places(), publishing, paths.live, record.hashes);
       if (late.length > 0) {
         rmSync(publishing, { recursive: true, force: true });
         edited.set(skill.name, late);
@@ -2747,7 +2759,7 @@ function applyVendored(
         hold(skill.name, from, "edited", files, skill.path);
         continue;
       }
-      replaceDir(publishing, paths.base);
+      replaceDir(places(), publishing, paths.base);
       rmSync(publishing, { recursive: true, force: true });
       rmSync(paths.upstream, { recursive: true, force: true });
       state.skills[skill.name] = installed(incoming, skill.path);
@@ -2782,7 +2794,7 @@ function applyVendored(
     }
     if (write) {
       // Edits were looked for before the fetch; one saved since then keeps the skill.
-      const late = removeUnchanged(paths.live, state.skills[name]!.hashes);
+      const late = removeUnchanged(places(), paths.live, state.skills[name]!.hashes);
       if (late.length > 0) {
         out.edited.push({ skill: name, files: late });
         out.warnings.push(
@@ -2824,7 +2836,7 @@ export async function sourceFiles(source: Source, result: SourceResult): Promise
   }
   return [
     ...result.skills.flatMap((skill) =>
-      listFiles(skill.dir).map((file) => `${filesAt(source, skill)}${file}`),
+      listFiles(places(), skill.dir).map((file) => `${filesAt(source, skill)}${file}`),
     ),
     ...result.files.map((entry) => entry.path),
   ];

@@ -4,7 +4,8 @@ import { linkSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } 
 import { basename, dirname, join } from "node:path";
 import { UserError } from "./errors.ts";
 import { isErrno, isRecord, sha256 } from "./fs.ts";
-import { paths, tildify } from "../paths.ts";
+import { tildify } from "./home.ts";
+import { type Places, placePaths } from "./places.ts";
 import {
   sameBoot as bootsMatch,
   processAge,
@@ -123,7 +124,7 @@ function elsewhere(holder: LockHolder, here: Whereabouts): string | undefined {
  * namespace, so a lock taken elsewhere (two containers or two machines sharing HOME) is held until
  * it is too old.
  */
-export function staleBecause(holder: LockHolder): string | undefined {
+export function staleBecause(places: Places, holder: LockHolder): string | undefined {
   if (holder.empty && Math.abs(Date.now() - holder.at) < EMPTY_GRACE_MS) return undefined;
   const here = whereabouts();
   const { pid } = holder;
@@ -153,7 +154,7 @@ export function staleBecause(holder: LockHolder): string | undefined {
   // Every lock since 0.0.1 says when its holder started; an older one can't tell a live sync from
   // another program, and none was ever released.
   if (holder.started === undefined && holder.ticks === undefined)
-    return `an older fleetrc wrote it`;
+    return `an older ${places.program} wrote it`;
   if (holder.ticks !== undefined && sameBoot) {
     const ticks = processStartTicks(pid);
     if (ticks !== undefined && ticks !== holder.ticks) return `pid ${pid} is now another program`;
@@ -178,16 +179,16 @@ export function staleBecause(holder: LockHolder): string | undefined {
 /** Another sync, or a command that changes state.json, holds the lock and is still running. */
 export class LockHeldError extends UserError {
   readonly pid: number;
-  constructor(pid: number, where?: string, command = "sync", hint = "") {
+  constructor(places: Places, pid: number, where?: string, command = "sync", hint = "") {
     super(
-      `${command === "sync" ? "another fleetrc sync" : `fleetrc ${command}`} is running (pid ${pid}${where ? ` ${where}` : ""})${hint}`,
+      `${command === "sync" ? `another ${places.program} sync` : `${places.program} ${command}`} is running (pid ${pid}${where ? ` ${where}` : ""})${hint}`,
     );
     this.pid = pid;
   }
 }
 
-const heldError = (holder: LockHolder) =>
-  new LockHeldError(holder.pid, elsewhere(holder, whereabouts()), holder.command);
+const heldError = (places: Places, holder: LockHolder) =>
+  new LockHeldError(places, holder.pid, elsewhere(holder, whereabouts()), holder.command);
 
 /** How `takeLock` judges a lock and, in tests, lets other contenders in between its steps. */
 export interface LockOptions {
@@ -204,11 +205,12 @@ export interface LockOptions {
  * one. Throws LockHeldError while a running sync holds it, or is breaking it.
  */
 export function takeLock(
+  places: Places,
   file: string,
   mine: string,
   options: LockOptions = {},
 ): string | undefined {
-  const judge = options.staleBecause ?? staleBecause;
+  const judge = options.staleBecause ?? ((holder: LockHolder) => staleBecause(places, holder));
   const step = options.step ?? (() => {});
   let note: string | undefined;
   for (let attempt = 0; attempt < 5; attempt++) {
@@ -220,9 +222,9 @@ export function takeLock(
     const lock = readLock(file);
     if (!lock) continue;
     const reason = judge(lock.holder);
-    if (!reason) throw heldError(lock.holder);
+    if (!reason) throw heldError(places, lock.holder);
     step();
-    if (breakLock(file, lock.text, mine, judge, step))
+    if (breakLock(places, file, lock.text, mine, judge, step))
       note = `removed a stale sync lock: ${reason}`;
   }
   throw new Error(`could not take the sync lock ${tildify(file)}`);
@@ -239,6 +241,7 @@ const breakMarker = (file: string, text: string) => `${file}.${sha256(text).slic
  * that died is broken the same way. Returns whether it deleted the lock.
  */
 function breakLock(
+  places: Places,
   file: string,
   text: string,
   mine: string,
@@ -251,8 +254,8 @@ function breakLock(
     step();
     const breaker = readLock(marker);
     if (!breaker) return false;
-    if (depth >= 3 || !judge(breaker.holder)) throw heldError(breaker.holder);
-    breakLock(marker, breaker.text, mine, judge, step, depth + 1);
+    if (depth >= 3 || !judge(breaker.holder)) throw heldError(places, breaker.holder);
+    breakLock(places, marker, breaker.text, mine, judge, step, depth + 1);
     return false;
   }
   try {
@@ -308,7 +311,7 @@ export function create(file: string, text: string, link = true): boolean {
 }
 
 /** Whether a live sync, or a command that changes state.json, holds the sync lock now. */
-export function syncRunning(): boolean {
-  const lock = readLock(paths.lock());
-  return lock !== undefined && staleBecause(lock.holder) === undefined;
+export function syncRunning(places: Places): boolean {
+  const lock = readLock(placePaths(places).lock());
+  return lock !== undefined && staleBecause(places, lock.holder) === undefined;
 }

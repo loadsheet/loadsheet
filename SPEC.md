@@ -179,6 +179,8 @@ The npm bin. `cli.ts` routes to one of four places:
 
 fleetrc's whole CLI: manifests, sources, sync, agent hooks, timers and running commands over ssh. loadsheet uses two exports. `runOnFleet` runs the caller's argument list over SSH on every other fleet host, and `run` backs `loadsheet fleet`. `packages/fleetrc` is the private package that ships the `fleetrc` bin and `schema.json`.
 
+The read/write primitives fleetrc is built on sit in `src/io/` and ship as `@loadsheet/fleet/io`: files and trees, config, JSON and TOML edits, links, locks, git and npm fetches, archives. They take a frozen `Places` (`program`, `state`, `config`, optionally `formerProgram`) as their first argument instead of reading fleetrc's folders; `standardPlaces(program)` resolves them from the environment, and fleetrc passes `places()` from `src/paths.ts`. The top-level modules import io only through `src/io/index.ts`; a build plugin (`scripts/barrel-imports.ts`) splits those imports per module so the session hook loads only what it uses.
+
 ### `@loadsheet/resolve` (`packages/resolve`)
 
 Weighs a GitHub skills source for loadsheet.dev. `parsePackSource` supports GitHub source forms from `skills add`, not local paths or other hosts. `resolvePack` downloads the GitHub tarball through `githubFiles`, builds `memoryFiles`, then runs `skills.resolveSource` on a temporary local copy to discover which skills to weigh. It inventories those skills with the Claude Code adapter and calls `packReport`. `test/parity.test.ts` checks discovery against the skills CLI.

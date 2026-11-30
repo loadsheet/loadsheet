@@ -50,6 +50,7 @@ import {
   repoKey,
   sha256,
   UserError,
+  tildify,
 } from "./io/index.ts";
 import { itemName, itemPath, parseItemId } from "./files.ts";
 import {
@@ -65,7 +66,7 @@ import {
   teamGitProblem,
   type Source,
 } from "./manifest.ts";
-import { paths, tildify } from "./paths.ts";
+import { paths, places } from "./paths.ts";
 import { pendingGitBase, storePaths } from "./sources.ts";
 import type { ItemKind } from "./kinds.ts";
 import {
@@ -259,7 +260,7 @@ async function diffDirs(name: string, from: Side, to: Side): Promise<string> {
   try {
     for (const side of [from, to]) {
       const copy = join(scratch, side.label, name);
-      if (existsSync(side.dir)) copyDir(side.dir, copy);
+      if (existsSync(side.dir)) copyDir(places(), side.dir, copy);
       else mkdirSync(copy, { recursive: true });
     }
     const args = [
@@ -306,7 +307,7 @@ function gitFork(loaded: LoadedManifest, name: string, fork: Fork) {
 
 /** The fork's folder in its upstream repository, which must not lead out of the repository. */
 async function forkUpstream(fork: { from: string; path: string }, ref?: string, team = false) {
-  const clone = await fetchClone(gitUrl(fork.from), ref, join(paths.cache(), "forks"), {
+  const clone = await fetchClone(places(), gitUrl(fork.from), ref, join(paths.cache(), "forks"), {
     check: team ? teamGitProblem : undefined,
   });
   const dir = join(clone.dir, fork.path);
@@ -400,9 +401,15 @@ export async function checkForks(
         commit: result.to,
         team: source.via !== undefined,
         async dir() {
-          const now = await fetchClone(gitUrl(source.git), source.ref, join(cacheDir, "git"), {
-            offline: true,
-          });
+          const now = await fetchClone(
+            places(),
+            gitUrl(source.git),
+            source.ref,
+            join(cacheDir, "git"),
+            {
+              offline: true,
+            },
+          );
           const dir = join(now.dir, fork.path);
           confine(now.dir, dir, "read it as the fork's upstream");
           return dir;
@@ -445,10 +452,10 @@ export async function checkForks(
       try {
         const base = await forkBase(fork, name, head.team);
         const dir = await head.dir();
-        const upstream = hashDir(dir);
-        const modes = executables(dir);
-        const modeChanges = changedModes(base ? executables(base) : [], modes);
-        const contentChanges = changedFiles(base ? hashDir(base) : {}, upstream);
+        const upstream = hashDir(places(), dir);
+        const modes = executables(places(), dir);
+        const modeChanges = changedModes(base ? executables(places(), base) : [], modes);
+        const contentChanges = changedFiles(base ? hashDir(places(), base) : {}, upstream);
         files = [...new Set([...contentChanges, ...modeChanges])].sort();
         tree += sha256(JSON.stringify([upstream, modes]));
         if (base === undefined || modeChanges.length === 0)
@@ -681,7 +688,8 @@ const mergeExecuteBits = (entry: Stats | undefined) =>
 
 function mergeSnapshot(dir: string | undefined) {
   const entries = new Map<string, Dirent>();
-  const hashes: ReturnType<typeof hashDir> = dir === undefined ? {} : hashDir(dir, entries);
+  const hashes: ReturnType<typeof hashDir> =
+    dir === undefined ? {} : hashDir(places(), dir, entries);
   const modes = new Map<string, number>();
   if (dir !== undefined && process.platform !== "win32") {
     for (const [path, entry] of entries) {
@@ -906,12 +914,15 @@ function lstatMergeScratch(scratch: string) {
 
 /** Recover before hashing; fallback workspaces beside the target are excluded from skill copies. */
 function recoverMergeUnit(live: string, dryRun: boolean) {
-  const pointer = mergeRecoveryPointer(live);
+  const pointer = mergeRecoveryPointer(places(), live);
   const scratch = readMergeRecoveryPointer(pointer);
   if (scratch === undefined) return;
   const scratchParent = dirname(scratch);
   const besideLive = scratchParent === dirname(live);
-  if (!isMergeScratch(basename(scratch)) || (!besideLive && !inside(live, scratchParent))) {
+  if (
+    !isMergeScratch(places(), basename(scratch)) ||
+    (!besideLive && !inside(live, scratchParent))
+  ) {
     throw new UserError(`merge: invalid recovery pointer at ${pointer}`);
   }
   const entry = lstatMergeScratch(scratch);
@@ -941,7 +952,7 @@ function recoverMergeUnit(live: string, dryRun: boolean) {
     } else if (!dryRun) retireMergeScratch(scratch, mergeSnapshot(dirname(saved)));
   }
   if (!dryRun) {
-    rmSync(mergeWorkspaceReceipt(scratch), { force: true });
+    rmSync(mergeWorkspaceReceipt(places(), scratch), { force: true });
     rmSync(pointer, { force: true });
   }
 }
@@ -969,7 +980,7 @@ function replaceMergeUnit(
 ): boolean {
   const target = join(live, root);
   mkdirSync(dirname(target), { recursive: true });
-  const pointer = mergeRecoveryPointer(live);
+  const pointer = mergeRecoveryPointer(places(), live);
   mkdirSync(dirname(pointer), { recursive: true });
   const scratch = makeMergeScratch(live, dirname(target));
   const previous = join(scratch, "previous");
@@ -977,7 +988,7 @@ function replaceMergeUnit(
   const incoming = mergeIncoming(scratch);
   const next = join(incoming, "next");
   try {
-    registerMergeWorkspace(scratch, pointer);
+    registerMergeWorkspace(places(), scratch, pointer);
     writeFileSync(`${pointer}.tmp`, scratch);
     renameSync(`${pointer}.tmp`, pointer);
     writeFileSync(join(scratch, "target"), root);
@@ -1005,7 +1016,7 @@ function replaceMergeUnit(
     return true;
   } finally {
     finishMergeUnit(scratch, target);
-    rmSync(mergeWorkspaceReceipt(scratch), { force: true });
+    rmSync(mergeWorkspaceReceipt(places(), scratch), { force: true });
     rmSync(pointer, { force: true });
   }
 }
@@ -1334,11 +1345,11 @@ export async function mergeSkill(
     if (resolved) return { merged: [], conflicts: [], resolved, into: store.live };
     throw new UserError(`${name} has no upstream change to merge; \`fleetrc sync\` fetches one`);
   }
-  const hashes = hashDir(store.upstream);
+  const hashes = hashDir(places(), store.upstream);
   const pending = pendingGitBase(records.pending[key], hashes);
   const result = await mergeTrees(store.live, store.base, store.upstream, dryRun);
   if (dryRun) return { ...result, ...(resolved ? { resolved } : {}), into: store.live };
-  copyDir(store.upstream, store.base);
+  copyDir(places(), store.upstream, store.base);
   records.skills[key] = {
     ...records.skills[key],
     hashes,
@@ -1380,7 +1391,9 @@ export async function forkSkill(
   const store = storePaths(paths.store(source.id), name);
   if (!existsSync(store.live))
     throw new UserError(`${name} has no copy on this machine yet; run \`fleetrc sync\``);
-  const recovery = readMergeRecoveryPointer(mergeRecoveryPointer(realpathSync(store.live)));
+  const recovery = readMergeRecoveryPointer(
+    mergeRecoveryPointer(places(), realpathSync(store.live)),
+  );
   if (recovery !== undefined && lstatMergeScratch(recovery) !== undefined)
     throw new UserError(
       `${name} has an interrupted merge at ${recovery}; run \`fleetrc merge ${name}\` before forking`,
@@ -1388,7 +1401,7 @@ export async function forkSkill(
   const sourceState = state.sources[source.id]!;
   const installed = sourceState.skills[name];
   if (existsSync(store.upstream)) {
-    const pending = pendingGitBase(sourceState.pending[name], hashDir(store.upstream));
+    const pending = pendingGitBase(sourceState.pending[name], hashDir(places(), store.upstream));
     if (!pending)
       throw new UserError(
         `cannot verify the pending git update of ${name}; run \`fleetrc sync\` online before forking`,
@@ -1432,7 +1445,7 @@ export async function forkSkill(
   editManifest(manifest.file, change, { dryRun: true });
   const result = { name, from: store.live, to, fork, manifest };
   if (dryRun) return result;
-  copyDir(store.live, to);
+  copyDir(places(), store.live, to);
   editManifest(manifest.file, change);
   // A remote manifest still names this store until its working-copy edit is pushed.
   // Keep the live snapshot and its state available to existing agent links meanwhile.
@@ -1460,6 +1473,6 @@ export async function adoptSkill(
   const name = basename(path);
   const to = personalDestination(personal, name, "adopt into it");
   if (lstat(to)) throw new UserError(`${tildify(to)} already exists`);
-  if (!dryRun) moveDir(path, to);
+  if (!dryRun) moveDir(places(), path, to);
   return { to, name };
 }

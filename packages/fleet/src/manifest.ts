@@ -34,9 +34,11 @@ import {
   splitRepoPath,
   urlOrigin,
   writeJson,
+  expandPath,
+  tildify,
 } from "./io/index.ts";
 import { isTag, tagProblem } from "./fleet.ts";
-import { expandPath, paths, tildify } from "./paths.ts";
+import { paths, places } from "./paths.ts";
 import { tailscaleManifest } from "./tailscale.ts";
 import { cronProblem, timeZoneProblem } from "./timer.ts";
 import { LEGACY_MANIFEST_DIR, legacyWarning } from "./legacy.ts";
@@ -798,12 +800,23 @@ function repoIdentity(spec: string): string | undefined {
     : `${user === undefined ? "" : `${user}@`}${host}:${path}`;
 }
 
+/** `fetchClone` with fleetrc's places: what fetches a manifest's repository. */
+type Checkout = (
+  url: string,
+  ref: string | undefined,
+  root: string,
+  options?: Parameters<typeof fetchClone>[4],
+) => ReturnType<typeof fetchClone>;
+
+const fetchManifestClone: Checkout = (url, ref, root, options) =>
+  fetchClone(places(), url, ref, root, options);
+
 interface LocateOptions {
   offline?: boolean;
   readOnly?: boolean;
   cacheRoot?: string;
   base?: string;
-  checkout?: typeof fetchClone;
+  checkout?: Checkout;
 }
 
 function checkoutUrls(url: string): string[] {
@@ -903,13 +916,13 @@ export async function stagePolicyManifest(spec: string, savedSpec: string) {
       const stagingRoot = slotRoot(root, staging);
       const stagingUrls = urls.filter((alias) => active.get(checkoutKey(alias, ref)) !== staging);
       const cacheUrl = cachedUrl(stagingUrls, ref, stagingRoot);
-      const candidate = await fetchClone(url, ref, stagingRoot, {
+      const candidate = await fetchClone(places(), url, ref, stagingRoot, {
         ...options,
         cacheUrl,
       });
       for (const alias of urls) slots.delete(checkoutKey(alias, ref));
       if (previous) {
-        const current = await fetchClone(url, ref, slotRoot(root, previous.slot), {
+        const current = await fetchClone(places(), url, ref, slotRoot(root, previous.slot), {
           offline: true,
           cacheUrl: previous.cacheUrl,
         }).catch(() => undefined);
@@ -940,9 +953,9 @@ export function manifestCheckoutRoute(spec: string, base?: string) {
     config.tailscale === true &&
     !policyCacheRoots(savedSpec).includes(root);
   const fallback = slots.get("*") ?? (slots.size || isolated ? "a" : "shared");
-  const checkout: typeof fetchClone = (url, ref, _cacheRoot, options) => {
+  const checkout: Checkout = (url, ref, _cacheRoot, options) => {
     const { slot, cacheUrl } = checkoutRoute(checkoutUrls(url), ref, root, slots, fallback)!;
-    return fetchClone(url, ref, slotRoot(root, slot), { ...options, cacheUrl });
+    return fetchClone(places(), url, ref, slotRoot(root, slot), { ...options, cacheUrl });
   };
   return {
     checkout,
@@ -982,7 +995,7 @@ async function locate(
     readOnly = false,
     cacheRoot = join(paths.cache(), "manifests"),
     base = process.cwd(),
-    checkout = fetchClone,
+    checkout = fetchManifestClone,
     team,
   }: LocateOptions & { team?: { within: string } } = {},
 ): Promise<{ file: string; root: string }> {

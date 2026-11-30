@@ -8,10 +8,11 @@ import {
   JsonFileError,
   readJson,
   writeJson,
+  tildify,
 } from "./io/index.ts";
 import { FILE_KINDS, type FileKind, ITEM_KINDS, type ItemKind } from "./kinds.ts";
 import { isVendoredKind, type Source } from "./manifest.ts";
-import { paths, tildify } from "./paths.ts";
+import { paths } from "./paths.ts";
 import { skillRecord, type SkillRecord } from "./skill-record.ts";
 
 /** A vendored skill as fleetrc last installed it: the merge base for local edits. */

@@ -31,7 +31,8 @@ import {
 } from "jsonc-parser/lib/esm/main.js";
 import { sameValue } from "./entries.ts";
 import { dict, isErrno, isRecord, lstat } from "./fs.ts";
-import { tildify } from "../paths.ts";
+import { tildify } from "./home.ts";
+import type { Places } from "./places.ts";
 
 export type ConfigFormat = "json" | "jsonc";
 
@@ -391,6 +392,7 @@ export function readText(file: string): string | undefined {
  * runs before that check, for tests.
  */
 export function replaceIfUnchanged(
+  places: Places,
   target: string,
   snapshot: string | undefined,
   text: string,
@@ -400,7 +402,7 @@ export function replaceIfUnchanged(
   mkdirSync(dirname(target), { recursive: true });
   // Created with the target's mode, so a 0600 file is never readable by others, not even in its
   // copy; the umask can only narrow the mode, which fchmod restores.
-  const temp = `${target}.fleetrc-${process.pid}-${randomBytes(6).toString("hex")}.tmp`;
+  const temp = `${target}.${places.program}-${process.pid}-${randomBytes(6).toString("hex")}.tmp`;
   const fd = openSync(temp, "wx", mode ?? 0o600);
   try {
     if (mode !== undefined) fchmodSync(fd, mode);
@@ -494,6 +496,7 @@ export function readConfigFile(
  * otherwise nothing is written and the result says it was skipped.
  */
 export function editConfigFile(
+  places: Places,
   file: string,
   plan: (root: Record<string, unknown> | undefined) => readonly KeyEdit[],
   options: ConfigEditOptions = {},
@@ -506,7 +509,7 @@ export function editConfigFile(
     } catch {
       return {
         changed: false,
-        error: `${tildify(file)} is a link to ${readlinkSync(file)}, which does not exist; fleetrc left it alone`,
+        error: `${tildify(file)} is a link to ${readlinkSync(file)}, which does not exist; ${places.program} left it alone`,
       };
     }
   let release: (() => void) | undefined;
@@ -519,7 +522,7 @@ export function editConfigFile(
     if (!release)
       return {
         changed: false,
-        skipped: `${tildify(target)} is locked by another program (${tildify(`${target}.lock`)}); fleetrc will try again on the next sync`,
+        skipped: `${tildify(target)} is locked by another program (${tildify(`${target}.lock`)}); ${places.program} will try again on the next sync`,
       };
   }
   try {
@@ -548,10 +551,10 @@ export function editConfigFile(
     if (out === snapshot) return { changed: false };
     if (options.dryRun) return { changed: true };
     const mode = snapshot === undefined ? (options.mode ?? 0o600) : statSync(target).mode & 0o7777;
-    if (!replaceIfUnchanged(target, snapshot, out, mode, options.step))
+    if (!replaceIfUnchanged(places, target, snapshot, out, mode, options.step))
       return {
         changed: false,
-        skipped: `${tildify(file)} changed while fleetrc was editing it, so nothing was written; fleetrc will try again on the next sync`,
+        skipped: `${tildify(file)} changed while ${places.program} was editing it, so nothing was written; ${places.program} will try again on the next sync`,
       };
     return { changed: true };
   } finally {

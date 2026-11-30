@@ -35,6 +35,7 @@ import {
   version,
   writeFiles,
 } from "./fixture.ts";
+import { places } from "../src/paths.ts";
 
 async function init(m: Machine, manifest: string, ...args: string[]) {
   const run = await m.run("init", manifest, "--no-hooks", ...args);
@@ -68,7 +69,7 @@ describe("R7-3. a sync lock taken on another machine or in another container", (
       }),
     );
     expect(here.host).not.toBe("laptop");
-    expect(() => takeLock(file, mine())).toThrow(`(pid ${elsewherePid} on laptop)`);
+    expect(() => takeLock(places(), file, mine())).toThrow(`(pid ${elsewherePid} on laptop)`);
   });
 
   it.runIf(process.platform === "linux")(
@@ -86,7 +87,7 @@ describe("R7-3. a sync lock taken on another machine or in another container", (
           ns: "pid:[1]",
         }),
       );
-      expect(() => takeLock(file, mine())).toThrow(LockHeldError);
+      expect(() => takeLock(places(), file, mine())).toThrow(LockHeldError);
     },
   );
 
@@ -102,7 +103,7 @@ describe("R7-3. a sync lock taken on another machine or in another container", (
         uptime: 1,
       }),
     );
-    expect(takeLock(file, mine())).toContain("on laptop took it more than two hours ago");
+    expect(takeLock(places(), file, mine())).toContain("on laptop took it more than two hours ago");
   });
 
   it.runIf(process.platform === "linux")(
@@ -120,7 +121,7 @@ describe("R7-3. a sync lock taken on another machine or in another container", (
           boot: "an-earlier-boot",
         }),
       );
-      expect(takeLock(file, mine())).toContain("the machine restarted");
+      expect(takeLock(places(), file, mine())).toContain("the machine restarted");
     },
   );
 });

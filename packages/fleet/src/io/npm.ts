@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import { join, relative } from "node:path";
 import { isRecord } from "./fs.ts";
+import { envName, type Places } from "./places.ts";
 import { extractStripped, gunzipCapped, readTgz } from "./tar.ts";
 
 /** `@scope/name@1.2.3` → name and version or dist-tag (default `latest`). */
@@ -40,7 +41,7 @@ const PACKAGE_NAME = /^(?:@[a-z0-9~-][a-z0-9._~-]*\/)?[a-z0-9~-][a-z0-9._~-]*$/i
 const VERSION = /^[0-9A-Za-z](?:[0-9A-Za-z.+_-]{0,126}[0-9A-Za-z])?$/;
 const EXACT_VERSION = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]*)?$/;
 
-/** Largest tarball fleetrc downloads, and the most it unpacks to. */
+/** Largest tarball downloaded, and the most it unpacks to. */
 const TARBALL_LIMIT = 100 * 1024 * 1024;
 
 async function readCapped(
@@ -67,27 +68,23 @@ async function readCapped(
 const NO_BODY = new Set([101, 103, 204, 205, 304]);
 
 /**
- * How long a download waits for the server to answer, or for its next bytes.
- * FLEETRC_FETCH_WAIT_MS shortens it, for tests.
- */
-const waitMs = (() => {
-  const set = Number(process.env.FLEETRC_FETCH_WAIT_MS);
-  return set > 0 && set < 30_000 ? set : 30_000;
-})();
-
-/**
  * How long a download may wait: for the server to answer, for its next bytes, in all, and for all
  * the downloads of one source. A server that stops answering would otherwise hold the sync, and
- * its lock, forever.
+ * its lock, forever. `<PROGRAM>_FETCH_WAIT_MS` shortens the wait for an answer or the next bytes,
+ * for tests.
  */
-export const FETCH_LIMITS = {
-  answerMs: waitMs,
-  idleMs: waitMs,
-  totalMs: 5 * 60_000,
-  sourceMs: 15 * 60_000,
-  /** Downloads of one source at a time: `skills` starts every file of a skill at once. */
-  concurrent: 8,
-};
+export function fetchLimits(places: Places) {
+  const set = Number(process.env[envName(places, "FETCH_WAIT_MS")]);
+  const waitMs = set > 0 && set < 30_000 ? set : 30_000;
+  return {
+    answerMs: waitMs,
+    idleMs: waitMs,
+    totalMs: 5 * 60_000,
+    sourceMs: 15 * 60_000,
+    /** Downloads of one source at a time: `skills` starts every file of a skill at once. */
+    concurrent: 8,
+  };
+}
 
 /**
  * What a source's downloads may hold: `withCappedFetch` refuses a download it gives a reason for.
@@ -103,23 +100,25 @@ export interface FetchBudget {
 /**
  * Runs `work` with every fetch it makes read whole under the tarball limit, and a gzip body
  * unpacked once under the unpack limit, before `work` sees a byte. Each fetch is stopped when the
- * server takes longer than `FETCH_LIMITS` allows, and so is every fetch once `work` has spent
+ * server takes longer than `fetchLimits` allows, and so is every fetch once `work` has spent
  * `sourceMs`. The `skills` package downloads and unpacks index archives without a limit or a
  * timeout, and drops the skill when its fetch fails, so why a download was refused goes into
- * `refused`. At most `FETCH_LIMITS.concurrent` downloads run at once, and `budget` may refuse one
+ * `refused`. At most `fetchLimits(places).concurrent` downloads run at once, and `budget` may refuse one
  * before it starts or once its body is in.
  */
 export async function withCappedFetch<T>(
+  places: Places,
   work: () => Promise<T>,
   refused: string[],
   budget?: FetchBudget,
 ): Promise<T> {
+  const limits = fetchLimits(places);
   const original = globalThis.fetch;
-  const source = AbortSignal.timeout(FETCH_LIMITS.sourceMs);
+  const source = AbortSignal.timeout(limits.sourceMs);
   let running = 0;
   const waiting: (() => void)[] = [];
   const slot = async () => {
-    if (running < FETCH_LIMITS.concurrent) running++;
+    if (running < limits.concurrent) running++;
     else await new Promise<void>((done) => waiting.push(done));
   };
   // A finished download hands its slot to the next one waiting.
@@ -142,11 +141,8 @@ export async function withCappedFetch<T>(
         stop.abort(new Error(what));
       }, ms);
     const signals = [stop.signal, source, ...(init?.signal ? [init.signal] : [])];
-    const total = after(
-      FETCH_LIMITS.totalMs,
-      `took more than ${FETCH_LIMITS.totalMs / 60_000} minutes`,
-    );
-    let idle = after(FETCH_LIMITS.answerMs, `did not answer in ${FETCH_LIMITS.answerMs / 1000} s`);
+    const total = after(limits.totalMs, `took more than ${limits.totalMs / 60_000} minutes`);
+    let idle = after(limits.answerMs, `did not answer in ${limits.answerMs / 1000} s`);
     let body: Uint8Array | null = null;
     let response: Response;
     try {
@@ -154,9 +150,10 @@ export async function withCappedFetch<T>(
       if (!NO_BODY.has(response.status)) {
         body = await readCapped(response, response.url || url, () => {
           clearTimeout(idle);
-          idle = after(FETCH_LIMITS.idleMs, `sent nothing for ${FETCH_LIMITS.idleMs / 1000} s`);
+          idle = after(limits.idleMs, `sent nothing for ${limits.idleMs / 1000} s`);
         });
-        const unpacked = body[0] === 0x1f && body[1] === 0x8b ? gunzipCapped(body) : undefined;
+        const unpacked =
+          body[0] === 0x1f && body[1] === 0x8b ? gunzipCapped(places, body) : undefined;
         over = response.ok ? budget?.after(url, body, unpacked) : undefined;
         if (over) throw new Error(`${url} ${over}`);
       }
@@ -165,7 +162,7 @@ export async function withCappedFetch<T>(
       const message = why
         ? why
         : source.aborted
-          ? `the source's downloads took more than ${FETCH_LIMITS.sourceMs / 60_000} minutes`
+          ? `the source's downloads took more than ${limits.sourceMs / 60_000} minutes`
           : (error as Error).message;
       refused.push(`${url}: ${message}`);
       throw why || source.aborted ? new Error(`${url} ${message}`) : error;
@@ -251,6 +248,7 @@ export function guardedFetch(
  * `skills` has no npm source type; it discovers skills in the unpacked folder like any local path.
  */
 export async function fetchNpm(
+  places: Places,
   spec: string,
   registry: string | undefined,
   cacheRoot: string,
@@ -321,7 +319,7 @@ export async function fetchNpm(
   verify(bytes, manifest.dist, `npm ${name}@${version}`);
   let files: Map<string, Uint8Array>;
   try {
-    files = readTgz(bytes);
+    files = readTgz(places, bytes);
   } catch (error) {
     throw new Error(`npm ${name}@${version}: ${(error as Error).message}`);
   }

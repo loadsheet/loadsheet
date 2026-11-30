@@ -260,7 +260,7 @@ export async function git(
     env.GIT_ALLOW_PROTOCOL = "";
   }
   if (options.indexFile !== undefined) env.GIT_INDEX_FILE = options.indexFile;
-  // Git for Windows writes no path past 260 characters without core.longpaths, and fleetrc's
+  // Git for Windows writes no path past 260 characters without core.longpaths, and a program's
   // cache sits deep under HOME. Other systems ignore it.
   // A remote that stops sending: under 1 KB/s for a minute ends the transfer, over http(s). Other
   // transports, such as ssh, end at the timeout.

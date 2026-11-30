@@ -34,6 +34,7 @@ import {
   tgz,
   writeFiles,
 } from "./fixture.ts";
+import { places } from "../src/paths.ts";
 
 /** Runs init with --no-hooks and fails the test unless it exits 0. */
 async function init(m: Machine, manifest: string, ...args: string[]) {
@@ -305,7 +306,7 @@ describe("the lock's process-start identity", () => {
           JSON.stringify({ pid: holder.pid, started: started! - 3_600_000, at: Date.now() }),
         );
         const mine = JSON.stringify({ pid: process.pid, started: Date.now(), at: Date.now() });
-        expect(() => takeLock(file, mine)).toThrow(LockHeldError);
+        expect(() => takeLock(places(), file, mine)).toThrow(LockHeldError);
       } finally {
         holder.kill();
       }
@@ -329,7 +330,7 @@ describe("the lock's process-start identity", () => {
           JSON.stringify({ pid: holder.pid, started, at: Date.now() - 3 * 86_400_000 }),
         );
         const mine = JSON.stringify({ pid: process.pid, started: Date.now(), at: Date.now() });
-        expect(() => takeLock(file, mine)).toThrow(LockHeldError);
+        expect(() => takeLock(places(), file, mine)).toThrow(LockHeldError);
       } finally {
         holder.kill();
       }

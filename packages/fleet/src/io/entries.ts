@@ -1,6 +1,6 @@
-// Ownership of entries fleetrc merges into a config file it shares with the agent and the user,
+// Ownership of entries the program merges into a config file it shares with the agent and the user,
 // such as an MCP server in ~/.claude.json or a [mcp_servers.<name>] table in ~/.codex/config.toml.
-// fleetrc records the hash of each value it writes. What is there now, against that record and
+// The program records the hash of each value it writes. What is there now, against that record and
 // against the manifest's value, decides what a sync may do:
 //
 //   current      record              desired          action
@@ -18,7 +18,7 @@
 // Deleting a held entry by hand lets the next sync write the manifest's value.
 import { sha256 } from "./fs.ts";
 
-/** What fleetrc wrote: the file, the entry's key in it, and the hash of the value. */
+/** What the program wrote: the file, the entry's key in it, and the hash of the value. */
 export interface EntryRecord {
   file: string;
   key: string;
@@ -53,7 +53,7 @@ export interface EntryState {
   key: string;
   /** The value in the file now. */
   current?: unknown;
-  /** What fleetrc recorded writing there. */
+  /** What the program recorded writing there. */
   record?: EntryRecord;
   /** The manifest's value; undefined when the manifest no longer has the entry. */
   desired?: unknown;
@@ -67,7 +67,7 @@ export type EntryDecision =
   /** The file already holds the manifest's value: store `record`, write nothing. */
   | { action: "keep" | "adopt"; record: EntryRecord }
   /**
-   * Edited since fleetrc wrote it: leave it, keep the old record. `current` and `desired` are the
+   * Edited since the program wrote it: leave it, keep the old record. `current` and `desired` are the
    * two sides of its diff.
    */
   | {
@@ -77,7 +77,7 @@ export type EntryDecision =
       currentHash: string;
       desired: unknown;
     }
-  /** Not fleetrc's: leave it and record nothing. */
+  /** Not the program's: leave it and record nothing. */
   | { action: "foreign"; record: undefined }
   /** Nothing in the file and nothing wanted: drop the record, if any. */
   | { action: "forget" | "none"; record: undefined };

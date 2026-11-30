@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { create } from "tar";
 import { expect, it, onTestFinished } from "vite-plus/test";
 import { fetchNpm } from "../src/io/npm.ts";
+import { places } from "../src/paths.ts";
 
 function registry(root: string, base: string, value: string, rejectedStatus?: number) {
   const tarball = join(root, "package.tgz");
@@ -39,18 +40,18 @@ it("isolates npm caches by registry path and ignores unscoped entries", async ()
 
   const base = "https://registry.example";
   const firstRegistry = registry(root, base, "first");
-  const first = await fetchNpm("pkg@1.0.0", base, cache, firstRegistry);
+  const first = await fetchNpm(places(), "pkg@1.0.0", base, cache, firstRegistry);
   const other = `${base}/other`;
   await expect
-    .soft(fetchNpm("pkg@1.0.0", other, cache, firstRegistry))
+    .soft(fetchNpm(places(), "pkg@1.0.0", other, cache, firstRegistry))
     .rejects.toThrow("answered 404");
   expect.soft(readFileSync(join(first.dir, "value.txt"), "utf8")).toBe("first");
 
   const secondRegistry = registry(root, other, "second");
-  const second = await fetchNpm("pkg@latest", other, cache, secondRegistry);
+  const second = await fetchNpm(places(), "pkg@latest", other, cache, secondRegistry);
   expect(readFileSync(join(second.dir, "value.txt"), "utf8")).toBe("second");
   expect(readFileSync(join(first.dir, "value.txt"), "utf8")).toBe("first");
-  const warm = await fetchNpm("pkg@1.0.0", `${other}/`, cache, {
+  const warm = await fetchNpm(places(), "pkg@1.0.0", `${other}/`, cache, {
     fetch: async () => {
       throw new Error("a warm pin should not fetch");
     },
@@ -63,7 +64,7 @@ it.each([406, 404])("retries a packument HTTP %i with plain JSON", async (status
   onTestFinished(() => rmSync(root, { recursive: true, force: true }));
   const base = "https://registry.example";
   const server = registry(root, base, "package", status);
-  const pkg = await fetchNpm("pkg", base, join(root, "cache"), server);
+  const pkg = await fetchNpm(places(), "pkg", base, join(root, "cache"), server);
   expect(server.requests).toEqual([
     expect.stringContaining("application/vnd.npm.install-v1+json"),
     "application/json",

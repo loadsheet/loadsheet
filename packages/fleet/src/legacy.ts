@@ -4,7 +4,7 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { xdgDir } from "./paths.ts";
+import { xdgDir } from "./io/index.ts";
 
 /** The old name: of the package, the command, the launcher and the state and config folders. */
 export const LEGACY_NAME = "skillfleet";

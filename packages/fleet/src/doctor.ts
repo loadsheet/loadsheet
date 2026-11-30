@@ -22,6 +22,8 @@ import {
   readJsonOrNothing,
   samePath,
   sha256,
+  claudeHome,
+  tildify,
 } from "./io/index.ts";
 import { CLAUDE_PLUGIN_NAME } from "./hookdefs.ts";
 import {
@@ -32,7 +34,7 @@ import {
   teamGitProblem,
   updateConfig,
 } from "./manifest.ts";
-import { claudeHome, paths, tildify } from "./paths.ts";
+import { paths } from "./paths.ts";
 import { installedBuild, installedCli, launcherNode, launcherPath } from "./selfinstall.ts";
 import { loadState, type State } from "./state.ts";
 import { manifestSpec } from "./sync.ts";

@@ -1,6 +1,6 @@
 import type { TargetReport } from "./io/index.ts";
-import { tildify } from "./paths.ts";
 import type { SourceResult } from "./sources.ts";
+import { tildify } from "./io/index.ts";
 
 export interface HookRun {
   name: string;

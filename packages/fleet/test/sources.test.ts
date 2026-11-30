@@ -23,6 +23,7 @@ import {
   tgz,
   sha256,
 } from "./fixture.ts";
+import { places } from "../src/paths.ts";
 
 describe("skills and hook globs", () => {
   it("reads only *, ** and ?; brackets, braces, parentheses and ! are the characters themselves", () => {
@@ -113,8 +114,8 @@ describe("tar archives", () => {
       end,
     ]);
     expect(tar.length).toBeLessThan(100 * 1024 * 1024);
-    expect(() => tarFileSizes(tar)).toThrow(/more than 50000 entries/);
-    expect(() => readTgz(gzipSync(tar))).toThrow(/more than 50000 entries/);
+    expect(() => tarFileSizes(places(), tar)).toThrow(/more than 50000 entries/);
+    expect(() => readTgz(places(), gzipSync(tar))).toThrow(/more than 50000 entries/);
   });
 
   it("refuses more than 50,000 files", () => {
@@ -122,7 +123,7 @@ describe("tar archives", () => {
       ...Array.from({ length: 50_001 }, (_, i) => tarHeader(`p/f${i}`, 0)),
       end,
     ]);
-    expect(() => readTgz(gzipSync(tar))).toThrow(/more than 50000 entries/);
+    expect(() => readTgz(places(), gzipSync(tar))).toThrow(/more than 50000 entries/);
   });
 
   it.each(["L", "x"])("counts %s metadata even with an empty body", (type) => {
@@ -135,28 +136,28 @@ describe("tar archives", () => {
     const empty = tarHeader("meta", 0, type);
     const headers = Array.from({ length: 49_999 }, (_, index) => (index % 2 ? empty : meta));
     const last = tarHeader("p/a.md", 0);
-    expect(tarFileSizes(Buffer.concat([...headers, last, end]))).toEqual([
+    expect(tarFileSizes(places(), Buffer.concat([...headers, last, end]))).toEqual([
       { name: "p/long", size: 0 },
     ]);
     const tar = Buffer.concat([...headers, empty, last, end]);
-    expect(() => tarFileSizes(tar)).toThrow(/more than 50000 entries/);
-    expect(() => readTgz(gzipSync(tar))).toThrow(/more than 50000 entries/);
+    expect(() => tarFileSizes(places(), tar)).toThrow(/more than 50000 entries/);
+    expect(() => readTgz(places(), gzipSync(tar))).toThrow(/more than 50000 entries/);
   });
 
   it("refuses a tar gzipped twice and a header with a bad checksum", () => {
     const tar = Buffer.concat([...file("p/a.md", "a"), end]);
-    expect(() => readTgz(gzipSync(gzipSync(tar)))).toThrow(/gzipped twice/);
+    expect(() => readTgz(places(), gzipSync(gzipSync(tar)))).toThrow(/gzipped twice/);
     const bad = Buffer.from(tar);
     bad[0] = "q".charCodeAt(0);
-    expect(() => readTgz(gzipSync(bad))).toThrow(/checksum/);
-    expect(() => tarFileSizes(bad)).toThrow(/checksum/);
+    expect(() => readTgz(places(), gzipSync(bad))).toThrow(/checksum/);
+    expect(() => tarFileSizes(places(), bad)).toThrow(/checksum/);
   });
 
   it("refuses a link or a path out of the package before reading its body", () => {
     const link = Buffer.concat([tarHeader("p/l", 0, "2", "/etc/passwd"), end]);
-    expect(() => readTgz(gzipSync(link))).toThrow(/archive entry p\/l is a link/);
+    expect(() => readTgz(places(), gzipSync(link))).toThrow(/archive entry p\/l is a link/);
     const out = Buffer.concat([...file("../x.md", "x"), end]);
-    expect(() => readTgz(gzipSync(out))).toThrow(/would be written outside the package/);
+    expect(() => readTgz(places(), gzipSync(out))).toThrow(/would be written outside the package/);
   });
 
   it("reads files of every size, and only names and sizes for the index check", () => {
@@ -168,12 +169,12 @@ describe("tar archives", () => {
       tarHeader("p/dir/", 0, "5"),
       end,
     ]);
-    const files = readTgz(gzipSync(tar));
+    const files = readTgz(places(), gzipSync(tar));
     expect([...files.keys()]).toEqual(["p/empty.md", "p/SKILL.md", "p/big.bin"]);
     expect(Buffer.from(files.get("p/empty.md")!).toString()).toBe("");
     expect(Buffer.from(files.get("p/SKILL.md")!).toString()).toBe("hello");
     expect(Buffer.from(files.get("p/big.bin")!).equals(big)).toBe(true);
-    expect(tarFileSizes(tar)).toEqual([
+    expect(tarFileSizes(places(), tar)).toEqual([
       { name: "p/empty.md", size: 0 },
       { name: "p/SKILL.md", size: 5 },
       { name: "p/big.bin", size: 200_000 },

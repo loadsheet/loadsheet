@@ -15,10 +15,10 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { isRecord, lstat, readJsonOrNothing } from "./io/index.ts";
+import { isRecord, lstat, readJsonOrNothing, claudeHome } from "./io/index.ts";
 import type { lockText, readLock, takeLock } from "./io/index.ts";
 import { migrationNeeded } from "./legacy.ts";
-import { adoptInstalledPlaces, claudeHome, paths, stateDir } from "./paths.ts";
+import { adoptInstalledPlaces, paths, places, stateDir } from "./paths.ts";
 
 export const HOOK_AGENTS = ["claude-code", "codex"] as const;
 export type HookAgent = (typeof HOOK_AGENTS)[number];
@@ -60,7 +60,7 @@ function claim(
   const { lockText, readLock, takeLock } = lock;
   const mine = lockText("hook");
   try {
-    takeLock(file, mine);
+    takeLock(places(), file, mine);
   } catch {
     return undefined;
   }
@@ -151,7 +151,7 @@ async function syncIfStale(why: string) {
     writeFileSync(stamp, String(Date.now()));
     renameSync(stamp, paths.hookAttempt());
     // A running sync brings the skills up to date itself.
-    if (!syncRunning()) startSync(why, self);
+    if (!syncRunning(places())) startSync(why, self);
   } finally {
     release();
   }
@@ -198,7 +198,7 @@ export async function runHook(agent: HookAgent, promptOnly = false) {
       const { promptHook } = await import("./sessions.ts");
       const { readTargetManifest, samePath } = await import("./io/index.ts");
       const dir = join(claudeHome(), "skills");
-      const { links } = readTargetManifest(dir);
+      const { links } = readTargetManifest(places(), dir);
       const state = readJsonOrNothing(paths.state());
       const skills = Object.create(null) as Record<string, { addedAt: string }>;
       if (isRecord(state) && isRecord(state.skills))

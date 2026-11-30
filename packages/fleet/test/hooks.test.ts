@@ -38,6 +38,7 @@ import {
   systemdShim,
   writeFiles,
 } from "./fixture.ts";
+import { places } from "../src/paths.ts";
 
 const SESSION = JSON.stringify({ session_id: "s1", hook_event_name: "SessionStart" });
 const PROMPT = JSON.stringify({ session_id: "s1", hook_event_name: "UserPromptSubmit" });
@@ -199,10 +200,10 @@ describe("hook run", () => {
     expect(create(file, "another", false)).toBe(false);
     // Between that open and write, a contender finds the file empty.
     writeFileSync(file, "");
-    expect(() => takeLock(file, mine, { link: false })).toThrow(LockHeldError);
+    expect(() => takeLock(places(), file, mine, { link: false })).toThrow(LockHeldError);
     const old = new Date(Date.now() - 5000);
     utimesSync(file, old, old);
-    takeLock(file, mine, { link: false });
+    takeLock(places(), file, mine, { link: false });
     expect(read(file)).toBe(mine);
     // The hook waits it out the same way.
     const { m } = await hooked();

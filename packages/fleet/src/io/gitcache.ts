@@ -12,6 +12,7 @@ import { UserError } from "./errors.ts";
 import { git, GitError } from "./exec.ts";
 import { isRecord, isRunning, readJsonOrNothing, sha256, writeJson } from "./fs.ts";
 import { checkoutProblem, GIT_FOLDER, nameKey } from "./names.ts";
+import type { Places } from "./places.ts";
 
 /** `owner/repo` and `github:owner/repo` become GitHub HTTPS URLs; anything else is a git URL already. */
 export function gitUrl(spec: string): string {
@@ -138,6 +139,7 @@ export function hasCachedClone(url: string, ref: string | undefined, root: strin
  * files it took for untracked.
  */
 export async function fetchClone(
+  places: Places,
   url: string,
   ref: string | undefined,
   root: string,
@@ -204,18 +206,16 @@ export async function fetchClone(
       }
       const problem = await check?.(url, cache.repo);
       if (problem) throw new UserError(problem);
-      commit = await fetchCommit(
-        url,
-        ref,
-        cache.repo,
-        check ? NO_GIT_REDIRECTS : [],
+      commit = await fetchCommit(url, ref, cache.repo, {
+        places,
+        config: check ? NO_GIT_REDIRECTS : [],
         runGit,
-        signal !== undefined,
-      );
+        cancellable: signal !== undefined,
+      });
     } catch (error) {
       // The network or the remote: a cache with a commit stays for --offline and later runs.
       if (fresh) rmSync(cache.repo, { recursive: true, force: true });
-      else if (signal?.aborted) removeInterruptedFetchLocks(cache.repo);
+      else if (signal?.aborted) removeInterruptedFetchLocks(cache.repo, places);
       throw error;
     }
     try {
@@ -317,7 +317,7 @@ async function recoverTree(
 }
 
 /** Removes uncommitted locks after Git has stopped, leaving published refs and objects intact. */
-function removeInterruptedFetchLocks(repo: string) {
+function removeInterruptedFetchLocks(repo: string, places: Places) {
   for (const lock of [
     "shallow.lock",
     "packed-refs.lock",
@@ -329,7 +329,7 @@ function removeInterruptedFetchLocks(repo: string) {
     "gc.log.lock",
   ])
     rmSync(join(repo, lock), { force: true });
-  const refs = join(repo, "refs", "fleetrc");
+  const refs = join(repo, "refs", places.program);
   if (!existsSync(refs)) return;
   for (const entry of readdirSync(refs, { recursive: true, withFileTypes: true })) {
     if (entry.isFile() && entry.name.endsWith(".lock"))
@@ -337,15 +337,22 @@ function removeInterruptedFetchLocks(repo: string) {
   }
 }
 
-/** Fetches `ref` and returns its commit. A ref that is no branch or tag is read as a commit. */
+/**
+ * Fetches `ref` and returns its commit, under `refs/<program>/`. A ref that is no branch or tag is
+ * read as a commit.
+ */
 async function fetchCommit(
   url: string,
   ref: string | undefined,
   repo: string,
-  config: readonly string[],
-  runGit: typeof git,
-  cancellable: boolean,
+  {
+    places,
+    config,
+    runGit,
+    cancellable,
+  }: { places: Places; config: readonly string[]; runGit: typeof git; cancellable: boolean },
 ): Promise<string> {
+  const refs = `refs/${places.program}`;
   const maintenance = cancellable
     ? ["-c", "maintenance.autoDetach=false", "-c", "gc.autoDetach=false"]
     : [];
@@ -359,14 +366,14 @@ async function fetchCommit(
     "--no-tags",
     "--",
     url,
-    `+${ref ?? "HEAD"}:refs/fleetrc/incoming`,
+    `+${ref ?? "HEAD"}:${refs}/incoming`,
   ];
   const fetched = await runGit(args, { cwd: repo, allowFail: true, timeoutMs: 600_000 });
   if (fetched.code === 0) {
     const parsed = await runGit(["rev-parse", "--verify", "FETCH_HEAD^{commit}"], { cwd: repo });
     const commit = parsed.stdout.trim();
     // Keep the previous commit pinned through the fetch while `incoming` protects the new one.
-    await runGit(["update-ref", "refs/fleetrc/fetched", commit], { cwd: repo });
+    await runGit(["update-ref", `${refs}/fetched`, commit], { cwd: repo });
     return commit;
   }
   // A full commit id is fetched as it is; a remote gives no way to look up a shorter one, so it
@@ -385,8 +392,8 @@ async function fetchCommit(
       ...(shallow ? ["--unshallow"] : []),
       "--",
       url,
-      "+refs/heads/*:refs/fleetrc/heads/*",
-      "+refs/tags/*:refs/fleetrc/tags/*",
+      `+refs/heads/*:${refs}/heads/*`,
+      `+refs/tags/*:${refs}/tags/*`,
     ],
     { cwd: repo, timeoutMs: 600_000 },
   );

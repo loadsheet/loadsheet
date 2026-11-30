@@ -9,6 +9,7 @@
 import { parse, stringify, TomlError } from "smol-toml";
 import { sameValue } from "./entries.ts";
 import { dict, isRecord } from "./fs.ts";
+import type { Places } from "./places.ts";
 
 /** One statement of a TOML document: a whole number of lines, ending with its line break. */
 interface Statement {
@@ -178,6 +179,7 @@ export function readTomlTable(text: string, table: string, name: string): unknow
  * result would change anything but the entry.
  */
 export function setTomlTable(
+  places: Places,
   text: string,
   table: string,
   name: string,
@@ -193,7 +195,7 @@ export function setTomlTable(
     before = read(text);
     all = statements(text);
   } catch (error) {
-    return { refused: `it is not TOML fleetrc can edit: ${(error as Error).message}` };
+    return { refused: `it is not TOML ${places.program} can edit: ${(error as Error).message}` };
   }
   const entry = [table, name];
 
@@ -219,12 +221,12 @@ export function setTomlTable(
       if (key.length === 1 && key[0] === table) return { refused: `${table} is written inline` };
       if (!startsWith(key, entry)) continue;
       return {
-        refused: `${where} is written ${key.length === 2 ? "inline" : "with dotted keys"}; fleetrc edits only a [${table}.<name>] table`,
+        refused: `${where} is written ${key.length === 2 ? "inline" : "with dotted keys"}; ${places.program} edits only a [${table}.<name>] table`,
       };
     }
   }
 
-  // Blocks with only blank lines between them, such as [x] and then [x.env] as fleetrc writes
+  // Blocks with only blank lines between them, such as [x] and then [x.env] as the program writes
   // them, are one span: removed whole, they leave the lines around them as they were.
   const spans: { start: number; end: number }[] = [];
   for (const block of blocks) {

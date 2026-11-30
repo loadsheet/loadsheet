@@ -1,5 +1,4 @@
 import {
-  appendFileSync,
   chmodSync,
   constants,
   copyFileSync,
@@ -20,7 +19,7 @@ import {
 } from "node:fs";
 import { hostname } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
-import { paths } from "../paths.ts";
+import { type Places, placePaths } from "./places.ts";
 
 export type Hashes = Record<string, string>;
 
@@ -37,12 +36,23 @@ export function dict<T>(entries: Iterable<readonly [string, T]> = []): Record<st
 export const lstat = (path: string): Stats | undefined =>
   lstatSync(path, { throwIfNoEntry: false });
 
-export const isMergeScratch = (name: string) =>
-  /^\.fleetrc-merge-[a-f0-9]{64}-[a-zA-Z0-9]{6}$/.test(name);
+const patterns = new Map<string, RegExp>();
+/** `.<program>-<kind>-<rest>`, the program's name matched literally. */
+const scratchName = (places: Places, kind: string, rest: string) => {
+  const source = `^\\.${places.program.replace(/[\\^$.*+?()[\]{}|/-]/g, "\\$&")}-${kind}-${rest}$`;
+  let pattern = patterns.get(source);
+  if (!pattern) patterns.set(source, (pattern = new RegExp(source)));
+  return pattern;
+};
 
-export const mergeRecoveryPointer = (live: string) => join(paths.mergeRecovery(), sha256(live));
-export const mergeWorkspaceReceipt = (workspace: string) =>
-  join(paths.mergeRecovery(), `workspace-${sha256(workspace)}`);
+/** The scratch folder `merge` makes beside a live tree: `.<program>-merge-<sha256>-<6 characters>`. */
+export const isMergeScratch = (places: Places, name: string) =>
+  scratchName(places, "merge", "[a-f0-9]{64}-[a-zA-Z0-9]{6}").test(name);
+
+export const mergeRecoveryPointer = (places: Places, live: string) =>
+  join(placePaths(places).mergeRecovery(), sha256(live));
+export const mergeWorkspaceReceipt = (places: Places, workspace: string) =>
+  join(placePaths(places).mergeRecovery(), `workspace-${sha256(workspace)}`);
 
 export function readMergeRecoveryPointer(pointer: string) {
   try {
@@ -55,22 +65,23 @@ export function readMergeRecoveryPointer(pointer: string) {
   }
 }
 
-export function registerMergeWorkspace(workspace: string, pointer = "preserved") {
-  const receipt = mergeWorkspaceReceipt(workspace);
+export function registerMergeWorkspace(places: Places, workspace: string, pointer = "preserved") {
+  const receipt = mergeWorkspaceReceipt(places, workspace);
   mkdirSync(dirname(receipt), { recursive: true });
   writeFileSync(receipt, pointer, { flag: "wx" });
 }
 
-function mergeWorkspaces(root: string) {
+function mergeWorkspaces(places: Places, root: string) {
   let realRoot: string | undefined;
+  const unconfirmed = scratchName(places, "unconfirmed-directory", "[a-zA-Z0-9]{6}");
   return (path: string) => {
     const name = basename(path);
-    const scratch = isMergeScratch(name);
-    if (!scratch && !/^\.fleetrc-unconfirmed-directory-[a-zA-Z0-9]{6}$/.test(name)) return false;
+    const scratch = isMergeScratch(places, name);
+    if (!scratch && !unconfirmed.test(name)) return false;
     const canonical = inside(root, path)
       ? join((realRoot ??= realpathSync(root)), relative(root, path))
       : path;
-    const receipt = readMergeRecoveryPointer(mergeWorkspaceReceipt(canonical));
+    const receipt = readMergeRecoveryPointer(mergeWorkspaceReceipt(places, canonical));
     if (receipt !== undefined) {
       if (receipt !== "preserved") readMergeRecoveryPointer(receipt);
       return true;
@@ -78,8 +89,8 @@ function mergeWorkspaces(root: string) {
     if (!scratch) return false;
     for (let ancestor = dirname(canonical); ; ancestor = dirname(ancestor)) {
       if (
-        name.startsWith(`.fleetrc-merge-${sha256(basename(ancestor))}-`) &&
-        readMergeRecoveryPointer(mergeRecoveryPointer(ancestor)) === canonical
+        name.startsWith(`.${places.program}-merge-${sha256(basename(ancestor))}-`) &&
+        readMergeRecoveryPointer(mergeRecoveryPointer(places, ancestor)) === canonical
       )
         return true;
       if (ancestor === dirname(ancestor)) return false;
@@ -88,9 +99,9 @@ function mergeWorkspaces(root: string) {
 }
 
 /** sha256 of every file under `dir`, keyed by `/`-separated relative path. Links hash their target text. */
-export function hashDir(dir: string, entries?: Map<string, Dirent>): Hashes {
+export function hashDir(places: Places, dir: string, entries?: Map<string, Dirent>): Hashes {
   const hashes = dict<string>();
-  const excluded = mergeWorkspaces(dir);
+  const excluded = mergeWorkspaces(places, dir);
   const walk = (current: string) => {
     for (const entry of readdirSync(current, { withFileTypes: true })) {
       const path = join(current, entry.name);
@@ -110,9 +121,9 @@ const sorted = (hashes: Hashes): Hashes =>
   dict(Object.entries(hashes).sort(([a], [b]) => (a < b ? -1 : 1)));
 
 /** Every file and link under `dir`, as `/`-separated relative paths. */
-export function listFiles(dir: string): string[] {
+export function listFiles(places: Places, dir: string): string[] {
   const files: string[] = [];
-  const excluded = mergeWorkspaces(dir);
+  const excluded = mergeWorkspaces(places, dir);
   const walk = (current: string, prefix: string) => {
     for (const entry of readdirSync(current, { withFileTypes: true })) {
       if (entry.isDirectory()) {
@@ -131,9 +142,9 @@ const runnable = (stat: Stats) => (stat.mode & 0o111) !== 0;
  * Files under `dir` with an executable bit, as `/`-separated relative paths. Hashes hold content
  * only, so this is how a change to the bit alone shows. Windows keeps no such bit.
  */
-export function executables(dir: string): string[] {
+export function executables(places: Places, dir: string): string[] {
   if (process.platform === "win32") return [];
-  return listFiles(dir)
+  return listFiles(places, dir)
     .filter((rel) => {
       const stat = lstat(join(dir, rel));
       return stat?.isFile() === true && runnable(stat);
@@ -263,12 +274,17 @@ function ownFolders(
  * folder is copied once, so links that fan out cannot multiply it. Throws SkillTooLargeError past
  * `SKILL_LIMITS`.
  */
-function resolvedTree(dir: string, within: string | undefined, dropped: DroppedLink[]) {
+function resolvedTree(
+  places: Places,
+  dir: string,
+  within: string | undefined,
+  dropped: DroppedLink[],
+) {
   const bound = within === undefined ? undefined : realpathSync(within);
   const entries: ResolvedEntry[] = [];
   const budget = skillBudget();
   const root = realpathSync(dir);
-  const excluded = mergeWorkspaces(root);
+  const excluded = mergeWorkspaces(places, root);
   const reached = ownFolders(root, skillBudget(), excluded);
   const walk = (real: string, rel: string, open: readonly string[]) => {
     for (const name of readdirSync(real)) {
@@ -320,18 +336,18 @@ function resolvedTree(dir: string, within: string | undefined, dropped: DroppedL
  * Hashes of the copy `copyResolved(dir, within)` makes, without making it: what `hashDir` of a
  * fresh copy reads.
  */
-export function resolvedHashes(dir: string, within?: string): Hashes {
+export function resolvedHashes(places: Places, dir: string, within?: string): Hashes {
   const hashes = dict<string>();
   if (!existsSync(dir)) return hashes;
-  for (const entry of resolvedTree(dir, within, []))
+  for (const entry of resolvedTree(places, dir, within, []))
     if (!entry.dir) hashes[entry.rel] = sha256(readFileSync(entry.real));
   return sorted(hashes);
 }
 
 /** `executables` of the copy `copyResolved(dir, within)` makes, without making it. */
-export function resolvedExecutables(dir: string, within?: string): string[] {
+export function resolvedExecutables(places: Places, dir: string, within?: string): string[] {
   if (process.platform === "win32" || !existsSync(dir)) return [];
-  return resolvedTree(dir, within, [])
+  return resolvedTree(places, dir, within, [])
     .filter((entry) => !entry.dir && runnable(statSync(entry.real)))
     .map((entry) => entry.rel)
     .sort();
@@ -347,13 +363,12 @@ export function changedFiles(before: Hashes, after: Hashes): string[] {
 
 export const sameTree = (a: Hashes, b: Hashes) => changedFiles(a, b).length === 0;
 
-/** Files copied by this process. With FLEETRC_DEBUG_COPIES, the count goes to that file at exit. */
-let copiedFiles = 0;
+/** Files copied by this process, for tests that count them. */
+let copied = 0;
 export const countCopies = (files: number) => {
-  copiedFiles += files;
+  copied += files;
 };
-const copiesLog = process.env.FLEETRC_DEBUG_COPIES;
-if (copiesLog) process.on("exit", () => appendFileSync(copiesLog, `${copiedFiles}\n`));
+export const copiedFiles = () => copied;
 
 /**
  * Copies a file or folder tree; a link is copied as a link with the same target. Not cpSync: on
@@ -361,7 +376,12 @@ if (copiesLog) process.on("exit", () => appendFileSync(copiesLog, `${copiedFiles
  * A file system that can clone a file (Btrfs, XFS, APFS) shares its blocks until either side is
  * written.
  */
-function copyTree(from: string, to: string, excluded = mergeWorkspaces(from)) {
+function copyTree(
+  places: Places,
+  from: string,
+  to: string,
+  excluded = mergeWorkspaces(places, from),
+) {
   const stat = lstatSync(from);
   if (stat.isSymbolicLink()) symlinkSync(readlinkSync(from), to);
   else if (stat.isDirectory()) {
@@ -369,28 +389,33 @@ function copyTree(from: string, to: string, excluded = mergeWorkspaces(from)) {
     for (const entry of readdirSync(from, { withFileTypes: true })) {
       const path = join(from, entry.name);
       if (entry.isDirectory() && excluded(path)) continue;
-      copyTree(path, join(to, entry.name), excluded);
+      copyTree(places, path, join(to, entry.name), excluded);
     }
   } else {
     copyFileSync(from, to, constants.COPYFILE_FICLONE);
-    copiedFiles++;
+    copied++;
   }
 }
 
 /** Replaces `to` with a copy of `from`. */
-export function copyDir(from: string, to: string) {
+export function copyDir(places: Places, from: string, to: string) {
   rmSync(to, { recursive: true, force: true });
   mkdirSync(dirname(to), { recursive: true });
-  copyTree(from, to);
+  copyTree(places, from, to);
 }
 
 /**
  * Replaces `to` with a copy of the skill folder `from` that holds no links: each is copied as what
  * it resolves to (see `resolvedTree`). Returns the links it left out.
  */
-export function copyResolved(from: string, to: string, within?: string): DroppedLink[] {
+export function copyResolved(
+  places: Places,
+  from: string,
+  to: string,
+  within?: string,
+): DroppedLink[] {
   const dropped: DroppedLink[] = [];
-  const entries = resolvedTree(from, within, dropped);
+  const entries = resolvedTree(places, from, within, dropped);
   rmSync(to, { recursive: true, force: true });
   mkdirSync(to, { recursive: true });
   for (const entry of entries) {
@@ -398,7 +423,7 @@ export function copyResolved(from: string, to: string, within?: string): Dropped
     if (entry.dir) mkdirSync(path, { recursive: true });
     else {
       copyFileSync(entry.real, path, constants.COPYFILE_FICLONE);
-      copiedFiles++;
+      copied++;
     }
   }
   return dropped;
@@ -411,15 +436,15 @@ const REPLACING = /^\.(.+)\.(\d+)\.(new|old)$/;
  * beside `to` and renamed into place, so a crash leaves the old tree or the new one, never half of
  * one; `recoverReplaced` cleans up after it.
  */
-export function replaceDir(from: string, to: string, { move = false } = {}) {
+export function replaceDir(places: Places, from: string, to: string, { move = false } = {}) {
   const parent = dirname(to);
   mkdirSync(parent, { recursive: true });
   const temp = join(parent, `.${basename(to)}.${process.pid}.new`);
   const old = join(parent, `.${basename(to)}.${process.pid}.old`);
   rmSync(temp, { recursive: true, force: true });
   rmSync(old, { recursive: true, force: true });
-  if (move) moveDir(from, temp);
-  else copyTree(from, temp);
+  if (move) moveDir(places, from, temp);
+  else copyTree(places, from, temp);
   const replaced = lstat(to) !== undefined;
   if (replaced) renameSync(to, old);
   renameSync(temp, to);
@@ -432,17 +457,22 @@ export function replaceDir(from: string, to: string, { move = false } = {}) {
  * last looked is caught: the copy is checked, renamed aside in one step, and checked again before
  * the new tree takes its place.
  */
-export function replaceUnchanged(from: string, to: string, expected: Hashes): string[] {
+export function replaceUnchanged(
+  places: Places,
+  from: string,
+  to: string,
+  expected: Hashes,
+): string[] {
   const parent = dirname(to);
   const temp = join(parent, `.${basename(to)}.${process.pid}.new`);
   const old = join(parent, `.${basename(to)}.${process.pid}.old`);
   rmSync(temp, { recursive: true, force: true });
   rmSync(old, { recursive: true, force: true });
-  copyTree(from, temp);
-  let edited = changedFiles(expected, hashDir(to));
+  copyTree(places, from, temp);
+  let edited = changedFiles(expected, hashDir(places, to));
   if (edited.length === 0) {
     renameSync(to, old);
-    edited = changedFiles(expected, hashDir(old));
+    edited = changedFiles(expected, hashDir(places, old));
     if (edited.length > 0) renameSync(old, to);
     else renameSync(temp, to);
   }
@@ -456,14 +486,14 @@ export function replaceUnchanged(from: string, to: string, expected: Hashes): st
  * differ when it does not, keeping it. As in `replaceUnchanged`, an edit saved after the caller
  * last looked is caught: the folder is checked, renamed aside in one step, and checked again.
  */
-export function removeUnchanged(dir: string, expected: Hashes): string[] {
+export function removeUnchanged(places: Places, dir: string, expected: Hashes): string[] {
   if (lstat(dir) === undefined) return [];
-  let edited = changedFiles(expected, hashDir(dir));
+  let edited = changedFiles(expected, hashDir(places, dir));
   if (edited.length > 0) return edited;
   const old = join(dirname(dir), `.${basename(dir)}.${process.pid}.old`);
   rmSync(old, { recursive: true, force: true });
   renameSync(dir, old);
-  edited = changedFiles(expected, hashDir(old));
+  edited = changedFiles(expected, hashDir(places, old));
   if (edited.length > 0) renameSync(old, dir);
   else rmSync(old, { recursive: true, force: true });
   return edited;
@@ -503,13 +533,13 @@ export function isRunning(pid: number): boolean {
 }
 
 /** Moves a directory, copying when it crosses file systems. */
-export function moveDir(from: string, to: string) {
+export function moveDir(places: Places, from: string, to: string) {
   mkdirSync(dirname(to), { recursive: true });
   try {
     renameSync(from, to);
   } catch (error) {
     if (!isErrno(error, "EXDEV")) throw error;
-    copyTree(from, to);
+    copyTree(places, from, to);
     rmSync(from, { recursive: true, force: true });
   }
 }
@@ -577,7 +607,7 @@ export function readJson(path: string): unknown {
   }
 }
 
-/** `readJson` for records fleetrc rebuilds anyway (last run, fleet cache, sessions): a corrupt one reads as missing. */
+/** `readJson` for records the program rebuilds anyway (last run, fleet cache, sessions): a corrupt one reads as missing. */
 export function readJsonOrNothing(path: string): unknown {
   try {
     return readJson(path);

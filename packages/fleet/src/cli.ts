@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -24,6 +32,7 @@ import {
   mergeSkill,
 } from "./edits.ts";
 import {
+  copiedFiles,
   errorText,
   findName,
   GitError,
@@ -35,6 +44,7 @@ import {
   readJsonOrNothing,
   UserError,
   writeJson,
+  tildify,
 } from "./io/index.ts";
 import {
   commandLine,
@@ -73,7 +83,7 @@ import {
   webPage,
 } from "./manifest.ts";
 import { migrationNeeded } from "./legacy.ts";
-import { paths, stateDir, tildify } from "./paths.ts";
+import { paths, stateDir } from "./paths.ts";
 import { formatReport, type Report } from "./report.ts";
 import { diffEntry, isMcpEntryId } from "./entrysync.ts";
 import {
@@ -113,6 +123,10 @@ import {
   timerStatus,
 } from "./timer.ts";
 import { version } from "./version.ts";
+
+/** For tests: with FLEETRC_DEBUG_COPIES, the number of files this run copied goes to that file at exit. */
+const copiesLog = process.env.FLEETRC_DEBUG_COPIES;
+if (copiesLog) process.on("exit", () => appendFileSync(copiesLog, `${copiedFiles()}\n`));
 
 const isHookAgent = (agent: string | undefined): agent is HookAgent =>
   (HOOK_AGENTS as readonly (string | undefined)[]).includes(agent);

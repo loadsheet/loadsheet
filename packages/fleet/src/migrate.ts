@@ -24,14 +24,15 @@ import {
   lockText,
   lstat,
   makeLink,
-  MANIFEST_FILE,
+  recordFile,
   readJsonOrNothing,
   readLock,
-  readRecordsFrom,
   removeLink,
   takeLock,
   UserError,
   writeJson,
+  claudeHome,
+  tildify,
 } from "./io/index.ts";
 import {
   LEGACY_LAUNCHERS,
@@ -43,7 +44,7 @@ import {
   MIGRATION_MARKER,
 } from "./legacy.ts";
 import { updateConfig } from "./manifest.ts";
-import { claudeHome, configDir, paths, readPlacesFrom, stateDir, tildify } from "./paths.ts";
+import { configDir, paths, places, readPlacesFrom, stateDir } from "./paths.ts";
 import { commandOnPath, selfInstall } from "./selfinstall.ts";
 import {
   installedSchedule,
@@ -186,7 +187,7 @@ function recordDirs(homes: readonly string[]): string[] {
 function moveRecord(dir: string, moves: readonly [string, string][], oldState: string): number {
   const legacy = join(dir, LEGACY_RECORD);
   const raw = rebase(readJsonOrNothing(legacy), moves);
-  const current = readJsonOrNothing(join(dir, MANIFEST_FILE));
+  const current = readJsonOrNothing(join(dir, recordFile(places())));
   const links = {
     ...(isRecord(raw) && isRecord(raw.links) ? raw.links : {}),
     ...(isRecord(current) && isRecord(current.links) ? current.links : {}),
@@ -206,10 +207,10 @@ function moveRecord(dir: string, moves: readonly [string, string][], oldState: s
     const old = process.platform === "win32" ? oldState.toLowerCase() : oldState;
     if (from !== old && !from.startsWith(old + sep)) continue;
     removeLink(path);
-    makeLink({ target: record.target }, path, false);
+    makeLink(places(), { target: record.target }, path, false);
     relinked++;
   }
-  writeJson(join(dir, MANIFEST_FILE), { version: 1, links });
+  writeJson(join(dir, recordFile(places())), { version: 1, links });
   rmSync(legacy, { force: true });
   return relinked;
 }
@@ -256,7 +257,7 @@ export async function migrate(options: { dryRun?: boolean } = {}): Promise<Migra
       if (hadConfig) say(`would move ${tildify(oldConfig)} to ${tildify(newConfig)}`);
       for (const dir of recordDirs(agentEnv.homes))
         say(
-          `would rename ${tildify(join(dir, LEGACY_RECORD))} to ${MANIFEST_FILE} and relink its links`,
+          `would rename ${tildify(join(dir, LEGACY_RECORD))} to ${recordFile(places())} and relink its links`,
         );
       say(`would install the fleetrc launcher in place of the ${LEGACY_NAME} one`);
       for (const { agent, file } of installedHooks())
@@ -269,8 +270,12 @@ export async function migrate(options: { dryRun?: boolean } = {}): Promise<Migra
     }
     if (hadState) {
       // The rest of the dry run reads the old install, as a sync there would.
-      readPlacesFrom({ state: oldState, config: oldConfig });
-      readRecordsFrom(LEGACY_RECORD);
+      readPlacesFrom({
+        ...places(),
+        state: oldState,
+        config: oldConfig,
+        formerProgram: LEGACY_NAME,
+      });
     }
     return { lines };
   }
@@ -278,7 +283,7 @@ export async function migrate(options: { dryRun?: boolean } = {}): Promise<Migra
   const mine = lockText("migrate");
   const locks: string[] = [];
   const take = (file: string) => {
-    takeLock(file, mine);
+    takeLock(places(), file, mine);
     locks.push(file);
   };
   try {
@@ -332,7 +337,7 @@ export async function migrate(options: { dryRun?: boolean } = {}): Promise<Migra
     for (const dir of recordDirs(agentEnv.homes)) {
       const relinked = moveRecord(dir, moves, oldState);
       say(
-        `renamed ${tildify(join(dir, LEGACY_RECORD))} to ${MANIFEST_FILE}${relinked ? `, ${relinked} link${relinked === 1 ? "" : "s"} moved` : ""}`,
+        `renamed ${tildify(join(dir, LEGACY_RECORD))} to ${recordFile(places())}${relinked ? `, ${relinked} link${relinked === 1 ? "" : "s"} moved` : ""}`,
       );
     }
 

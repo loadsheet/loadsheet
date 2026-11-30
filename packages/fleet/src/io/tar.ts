@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { Parser, type ReadEntry } from "tar";
+import type { Places } from "./places.ts";
 
 /** A relative `/`-separated path that stays inside the folder it is extracted to, or undefined. */
 export function safeRelativePath(raw: string): string | undefined {
@@ -23,12 +24,14 @@ const UNPACKED_LIMIT = 100 * 1024 * 1024;
 const ENTRY_LIMIT = 50_000;
 
 /** Unpacks a gzip stream, refusing one that unpacks to more than the limit. */
-export function gunzipCapped(gz: Uint8Array): Buffer {
+export function gunzipCapped(places: Places, gz: Uint8Array): Buffer {
   try {
     return gunzipSync(gz, { maxOutputLength: UNPACKED_LIMIT });
   } catch (error) {
     if (error instanceof RangeError)
-      throw new Error("the archive unpacks to more than 100 MB, over fleetrc's size limit");
+      throw new Error(
+        `the archive unpacks to more than 100 MB, over ${places.program}'s size limit`,
+      );
     throw error;
   }
 }
@@ -36,8 +39,8 @@ export function gunzipCapped(gz: Uint8Array): Buffer {
 /** Entry types that hold a file's bytes, as `skills` extracts them. */
 const FILE_TYPES = new Set(["File", "OldFile", "ContiguousFile"]);
 
-const tooMany = () =>
-  new Error(`the archive has more than ${ENTRY_LIMIT} entries, over fleetrc's limit`);
+const tooMany = (places: Places) =>
+  new Error(`the archive has more than ${ENTRY_LIMIT} entries, over ${places.program}'s limit`);
 
 /** Parser events omit empty metadata, so count at the header boundary instead. */
 const CONSUME_HEADER = Object.getOwnPropertySymbols(Parser.prototype).find(
@@ -51,7 +54,7 @@ const END_BLOCK = Buffer.alloc(512);
  * before its body, and throws past the entry limit. All headers count, including metadata and
  * ignored entries, but not zero padding at the end of the archive.
  */
-function readTar(tar: Uint8Array, onEntry: (entry: ReadEntry) => void) {
+function readTar(places: Places, tar: Uint8Array, onEntry: (entry: ReadEntry) => void) {
   // node-tar unpacks a gzip it is given, which here would be a second one, past the unpack limit.
   if (tar[0] === 0x1f && tar[1] === 0x8b) throw new Error("the archive is gzipped twice");
   if (!CONSUME_HEADER)
@@ -67,7 +70,7 @@ function readTar(tar: Uint8Array, onEntry: (entry: ReadEntry) => void) {
   Object.defineProperty(parser, CONSUME_HEADER, {
     value(this: Parser, chunk: Buffer, offset: number) {
       if (!END_BLOCK.equals(chunk.subarray(offset, offset + 512)) && ++headers > ENTRY_LIMIT)
-        throw tooMany();
+        throw tooMany(places);
       consume.call(this, chunk, offset);
     },
   });
@@ -81,9 +84,9 @@ function readTar(tar: Uint8Array, onEntry: (entry: ReadEntry) => void) {
  * The names and sizes of the regular files in an unpacked tar, without reading their bodies.
  * Throws past the entry limit.
  */
-export function tarFileSizes(tar: Uint8Array): { name: string; size: number }[] {
+export function tarFileSizes(places: Places, tar: Uint8Array): { name: string; size: number }[] {
   const files: { name: string; size: number }[] = [];
-  readTar(tar, (entry) => {
+  readTar(places, tar, (entry) => {
     if (FILE_TYPES.has(entry.type)) files.push({ name: entry.path, size: entry.size });
     entry.resume();
   });
@@ -94,9 +97,9 @@ export function tarFileSizes(tar: Uint8Array): { name: string; size: number }[] 
  * Regular files in a .tgz, keyed by path. Throws on links, on paths that leave the archive, and
  * past the size limits, each before reading the entry's body.
  */
-export function readTgz(gz: Uint8Array): Map<string, Uint8Array> {
+export function readTgz(places: Places, gz: Uint8Array): Map<string, Uint8Array> {
   const files = new Map<string, Uint8Array>();
-  readTar(gunzipCapped(gz), (entry) => {
+  readTar(places, gunzipCapped(places, gz), (entry) => {
     const name = entry.path;
     if (entry.type === "Link" || entry.type === "SymbolicLink")
       throw new Error(`archive entry ${name} is a link`);
@@ -138,6 +141,7 @@ function safe(value: bigint, what: string): number {
  * sizes and offsets read). Throws for an archive that is not a zip, and past the entry limit.
  */
 export function* zipEntries(
+  places: Places,
   zip: Uint8Array,
 ): Generator<{ name: string; directory: boolean; size: number }> {
   const buffer = Buffer.from(zip.buffer, zip.byteOffset, zip.byteLength);
@@ -165,8 +169,7 @@ export function* zipEntries(
     entries = safe(buffer.readBigUInt64LE(record + 32), "zip64 entry count");
     offset = safe(buffer.readBigUInt64LE(record + 48), "zip64 central directory offset");
   }
-  if (entries > ENTRY_LIMIT)
-    throw new Error(`the archive has more than ${ENTRY_LIMIT} entries, over fleetrc's limit`);
+  if (entries > ENTRY_LIMIT) throw tooMany(places);
   for (let i = 0; i < entries; i++) {
     within(offset, 46, "central directory entry");
     if (buffer.readUInt32LE(offset) !== 0x02014b50) throw invalid("central directory entry");

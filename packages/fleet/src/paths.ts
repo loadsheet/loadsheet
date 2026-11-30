@@ -1,103 +1,42 @@
-import { existsSync } from "node:fs";
-import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
-import { isRecord, readJsonOrNothing } from "./io/index.ts";
+import { join } from "node:path";
+import {
+  installedStateDir,
+  isRecord,
+  type Places,
+  placePaths,
+  readJsonOrNothing,
+  standardPlaces,
+} from "./io/index.ts";
 
-export const claudeHome = () => process.env.CLAUDE_CONFIG_DIR?.trim() || join(homedir(), ".claude");
-
-/** `~` and `~/x` become paths in the home directory; relative paths resolve against `base`. */
-export function expandPath(path: string, base = process.cwd()): string {
-  if (path === "~") return homedir();
-  if (path.startsWith("~/") || path.startsWith("~\\")) return join(homedir(), path.slice(2));
-  return isAbsolute(path) ? path : resolve(base, path);
-}
-
-/** The path with the home directory written as `~`, for messages. */
-export function tildify(path: string): string {
-  const home = homedir();
-  return path === home || path.startsWith(home + "/") || path.startsWith(home + "\\")
-    ? `~${path.slice(home.length)}`
-    : path;
-}
-
-/** An XDG base directory variable, or undefined when it is unset or relative, as the XDG spec says. */
-export function xdgDir(name: "XDG_CONFIG_HOME" | "XDG_STATE_HOME"): string | undefined {
-  const value = process.env[name];
-  return value && isAbsolute(value) ? value : undefined;
-}
+/** The name fleetrc's folders, records, git refs and environment variables carry. */
+const PROGRAM = "fleetrc";
 
 /** Folders read in place of this install's for the rest of the run; see `readPlacesFrom`. */
-let places: { state: string; config: string } | undefined;
+let override: Places | undefined;
 
 /**
- * Reads the state and config folders of `from` for the rest of this run: a dry run of the move
- * from the old name (migrate.ts), which writes nothing, still shows what a sync there would do.
+ * Reads the folders of `from` for the rest of this run: a dry run of the move from the old name
+ * (migrate.ts), which writes nothing, still shows what a sync there would do.
  */
-export function readPlacesFrom(from: { state: string; config: string }) {
-  places = from;
+export function readPlacesFrom(from: Places) {
+  override = Object.freeze({ ...from });
 }
+
+/** fleetrc's places on this machine now, which the io functions are given. */
+export const places = (): Places => override ?? standardPlaces(PROGRAM);
 
 /** Where `config.json` lives: XDG config, else %APPDATA% on Windows, else ~/.config. */
-export function configDir(): string {
-  if (places) return places.config;
-  const env = process.env;
-  const xdg = xdgDir("XDG_CONFIG_HOME");
-  if (xdg) return join(xdg, "fleetrc");
-  if (process.platform === "win32" && env.APPDATA) return join(env.APPDATA, "fleetrc");
-  return join(homedir(), ".config", "fleetrc");
-}
-
-function installedStateDir(): string | undefined {
-  const script = process.argv[1];
-  if (script && basename(script) === "cli.mjs" && basename(dirname(script)) === "app")
-    return dirname(dirname(script));
-}
-
-let windowsInstalledState: string | undefined;
+export const configDir = (): string => places().config;
 
 /**
  * Per-machine state: explicit XDG state, existing Windows state or the installed copy, then the
  * platform default. The Windows installed choice stays fixed for the invocation.
  */
-export function stateDir(): string {
-  if (places) return places.state;
-  const xdg = xdgDir("XDG_STATE_HOME");
-  if (xdg) return join(xdg, "fleetrc");
-  const installed = installedStateDir();
-  const appData = process.platform === "win32" && process.env.LOCALAPPDATA;
-  if (appData) {
-    const local = join(appData, "fleetrc");
-    if (!installed || installed === local) return local;
-    return (windowsInstalledState ??= existsSync(join(local, "state.json")) ? local : installed);
-  }
-  return installed ?? join(homedir(), ".local", "state", "fleetrc");
-}
+export const stateDir = (): string => places().state;
 
-export const paths = {
-  config: () => join(configDir(), "config.json"),
-  state: () => join(stateDir(), "state.json"),
-  mergeRecovery: () => join(stateDir(), "merge-recovery"),
-  lastRun: () => join(stateDir(), "last-run.json"),
-  initPending: () => join(stateDir(), "init-pending"),
-  fleet: () => join(stateDir(), "fleet.json"),
-  /** Claude Code sessions, one record each (sessions.ts). */
-  sessions: () => join(stateDir(), "sessions"),
-  lock: () => join(stateDir(), "sync.lock"),
-  store: (source: string) => join(stateDir(), "store", source),
-  cache: () => join(stateDir(), "cache"),
-  backup: () => join(stateDir(), "backup"),
-  app: () => join(stateDir(), "app"),
-  bin: () => join(stateDir(), "bin"),
-  logs: () => join(stateDir(), "logs"),
-  /** When a session hook last started a sync, or found one running; see hook.ts. */
-  hookAttempt: () => join(stateDir(), "hook-attempt"),
-  /** When an agent's `hook run` last ran, within the hour; for `doctor`. */
-  hookRan: (agent: string) => join(stateDir(), `hook-ran-${agent}`),
-  /** The environment a sync started by a session hook runs with, saved by `hook install`. */
-  hookEnv: () => join(stateDir(), "hook-env.json"),
-};
+export const paths = placePaths(places);
 
-/** The variables that place fleetrc's config and state folders (paths.ts). */
+/** The variables that place fleetrc's config and state folders (io/places.ts). */
 const PLACES = ["XDG_CONFIG_HOME", "XDG_STATE_HOME", "APPDATA", "LOCALAPPDATA"] as const;
 
 /**

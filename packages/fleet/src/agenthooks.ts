@@ -17,11 +17,13 @@ import {
   readJson,
   readText,
   replaceIfUnchanged,
+  claudeHome,
+  tildify,
 } from "./io/index.ts";
 import { HOOK_AGENTS, type HookAgent } from "./hook.ts";
 import { eitherName, LEGACY_DISABLED } from "./legacy.ts";
-import { claudeHome, tildify } from "./paths.ts";
 import { installedCli, launcherPath, linkedNode, stableNode } from "./selfinstall.ts";
+import { places } from "./paths.ts";
 
 export { HOOK_AGENTS, type HookAgent };
 
@@ -342,7 +344,7 @@ export function editHooksFile(
     const mode = snapshot === undefined ? undefined : statSync(target).mode & 0o7777;
     // Claude Code writes settings.json too, without a lock, so a write of its between this read
     // and the rename is lost: a narrow window this check can't close.
-    if (!replaceIfUnchanged(target, snapshot, out, mode, options.step)) continue;
+    if (!replaceIfUnchanged(places(), target, snapshot, out, mode, options.step)) continue;
     return { changed: true };
   }
   return {

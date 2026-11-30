@@ -18,8 +18,17 @@ import {
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { hashDir, isErrno, lstat, removeLink, sameTree, sha256 } from "./io/index.ts";
-import { paths, tildify, xdgDir } from "./paths.ts";
+import {
+  hashDir,
+  isErrno,
+  lstat,
+  removeLink,
+  sameTree,
+  sha256,
+  tildify,
+  xdgDir,
+} from "./io/index.ts";
+import { paths, places } from "./paths.ts";
 
 /** The launcher the timer and `fleet` run: an absolute node path and fleetrc's own copy. */
 export const launcherPath = () =>
@@ -305,7 +314,7 @@ export function selfInstall(): { cli: string; launcher: string; node: string; no
   const build = join(app, id);
   mkdirSync(app, { recursive: true });
   // An unchanged copy stays as it is: the timer may be running it right now.
-  if (dist !== build && !sameTree(hashes, hashDir(build))) {
+  if (dist !== build && !sameTree(hashes, hashDir(places(), build))) {
     const temp = join(app, `.${id}.${process.pid}.tmp`);
     rmSync(temp, { recursive: true, force: true });
     mkdirSync(temp);
