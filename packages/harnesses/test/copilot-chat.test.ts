@@ -4,7 +4,7 @@ import * as NodePath from "node:path";
 import { pathToFileURL } from "node:url";
 import { findCanary } from "@loadsheet/fixtures";
 import { memoryFiles, threadHash, type Fact, type Place } from "@loadsheet/kit";
-import { readTranscript, scanMachine, type ReadPosition } from "@loadsheet/kit/node";
+import { machineItems, readTranscript, scanMachine, type ReadPosition } from "@loadsheet/kit/node";
 import { parseScan, type Item } from "@loadsheet/schema";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import {
@@ -286,9 +286,15 @@ describe("VS Code chat sessions", () => {
       };
       const skillHarnesses = async () =>
         (await scanMachine(options)).items.find((item) => item.id === "skill:review")?.harnesses;
+      const inventoryHarnesses = async () =>
+        (await machineItems(options.harnesses, options.place))
+          .filter((item) => item.id === "skill:review")
+          .flatMap((item) => item.harnesses);
       expect(await skillHarnesses()).toEqual(["copilot-chat"]);
+      expect(await inventoryHarnesses()).toEqual(["copilot-chat"]);
       await NodeFSP.writeFile(NodePath.join(home, ".copilot", "config.json"), "{}");
       expect(await skillHarnesses()).toEqual(["copilot", "copilot-chat"]);
+      expect(await inventoryHarnesses()).toEqual(["copilot", "copilot-chat"]);
     });
 
     it("replaces a cached inferred request's model and hour when result arrives", async () => {

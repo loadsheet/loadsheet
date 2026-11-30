@@ -3,33 +3,26 @@ import { Tree } from "@ui-sdk/vue/tree";
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import SkillTreeRows, { type FileNode } from "./SkillTreeRows.vue";
 import { fmt } from "../lib/report";
-import {
-  type SkillFiles,
-  type SkillItem,
-  type SkillPack,
-  blobUrl,
-  isLong,
-  rawUrl,
-} from "../lib/skills";
+import { FRONT_MATTER, type FileSource, type SourceFile } from "../lib/skills";
 
 /**
-  Every file of the pack's skills, laid out as the repository has them, and the one picked. The list comes with the
-  page; a file's text comes from GitHub at the commit the pack was measured at, when it is opened.
+  A file tree beside the file picked in it. `source` says where the files come from: a pack's repository on GitHub
+  (`packSource`), whose texts load when a file opens, or one skill's folder that `loadsheet --ui` read from disk
+  (`folderSource`), whose texts came with the list.
 */
-const props = defineProps<{ pack: SkillPack; files: SkillFiles }>();
+const props = defineProps<{ source: FileSource }>();
 
-/** Larger files open on GitHub instead. */
+/** Larger files are not fetched. */
 const MAX_TEXT = 256 * 1024;
 
-const byPath = computed(() => new Map(props.files.files.map((f) => [f.path, f])));
-const dirOf = (s: SkillItem) => (s.path === "SKILL.md" ? "" : s.path);
-const skillAt = computed(() => new Map(props.pack.items.map((s) => [dirOf(s), s])));
+const byPath = computed(() => new Map(props.source.files.map((f) => [f.path, f])));
+const skillAt = computed(() => new Map(props.source.skills.map((s) => [s.dir, s])));
 const skillMd = (dir: string) => (dir ? `${dir}/SKILL.md` : "SKILL.md");
 
 const tree = computed<FileNode[]>(() => {
   const root: FileNode[] = [];
   const dirs = new Map<string, FileNode>();
-  for (const { path } of props.files.files) {
+  for (const { path } of props.source.files) {
     const parts = path.split("/");
     let level = root;
     for (let i = 0; i < parts.length; i++) {
@@ -45,7 +38,7 @@ const tree = computed<FileNode[]>(() => {
           value,
           label: parts[i]!,
           children: [],
-          ...(s ? { skill: { tokens: s.tokens, long: isLong(props.pack, s.name) } } : {}),
+          ...(s ? { skill: { tokens: s.tokens, long: s.long } } : {}),
         };
         dirs.set(value, dir);
         level.push(dir);
@@ -74,13 +67,11 @@ function open(path: string) {
   value.value = path;
   shown.value = path;
 }
-// The heaviest skill's SKILL.md is open when the page loads.
 watch(
-  () => props.pack.slug,
+  () => props.source.id,
   () => {
     expanded.value = [];
-    const top = props.pack.items[0];
-    if (top) open(skillMd(dirOf(top)));
+    if (props.source.first) open(props.source.first);
   },
   { immediate: true },
 );
@@ -92,43 +83,50 @@ watch(value, (v) => {
 });
 
 const file = computed(() => (shown.value ? byPath.value.get(shown.value) : undefined));
-const skill = computed(() => {
-  const path = shown.value;
-  if (!path || !(path === "SKILL.md" || path.endsWith("/SKILL.md"))) return undefined;
-  return skillAt.value.get(path.split("/").slice(0, -1).join("/"));
-});
+const skill = computed(() => props.source.skills.find((s) => s.main === shown.value));
 
 type Text = { state: "loading" } | { state: "ok"; text: string } | { state: "failed" };
 const texts = reactive(new Map<string, Text>());
+const keyOf = (path: string) => `${props.source.id}\n${path}`;
 async function load(path: string) {
-  if (texts.has(path)) return;
-  texts.set(path, { state: "loading" });
+  const key = keyOf(path);
+  if (texts.has(key) || !props.source.load) return;
+  texts.set(key, { state: "loading" });
   try {
-    const res = await fetch(rawUrl(props.pack, path));
-    if (!res.ok) throw new Error(String(res.status));
-    texts.set(path, { state: "ok", text: await res.text() });
+    texts.set(key, { state: "ok", text: await props.source.load(path) });
   } catch {
-    texts.set(path, { state: "failed" });
+    texts.set(key, { state: "failed" });
   }
 }
-const readable = computed(() => !!file.value && !file.value.binary && file.value.size <= MAX_TEXT);
+const readable = (f: SourceFile) =>
+  !f.binary && (f.text !== undefined || (!!props.source.load && f.size <= MAX_TEXT));
 // Text loads only in the browser; the server renders the tree and the header.
 const mounted = ref(false);
 onMounted(() => (mounted.value = true));
 watch(
-  [shown, mounted],
-  ([path, on]) => {
-    if (on && path && readable.value) load(path);
+  [file, mounted],
+  ([f, on]) => {
+    if (on && f && f.text === undefined && readable(f)) load(f.path);
   },
   { immediate: true },
 );
-const text = computed(() => (shown.value ? texts.get(shown.value) : undefined));
+const text = computed<Text | undefined>(() => {
+  const f = file.value;
+  if (!f) return undefined;
+  return f.text !== undefined ? { state: "ok", text: f.text } : texts.get(keyOf(f.path));
+});
+const away = computed(() => (shown.value ? props.source.away?.(shown.value) : undefined));
 
 /** SKILL.md's front matter is the part every session reads; the rest loads when the skill runs. */
 const parts = computed(() => {
   const t = text.value?.state === "ok" ? text.value.text : "";
-  const m = skill.value && t.match(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/);
+  const m = skill.value && t.match(FRONT_MATTER);
   return m ? { head: m[0], body: t.slice(m[0].length) } : { head: "", body: t };
+});
+/** Past the source's limit the folder holds more files than it lists, so the count is a floor. */
+const count = computed(() => {
+  const n = props.source.files.length;
+  return props.source.more ? `${fmt(n)}+` : fmt(n);
 });
 const size = (n: number) => (n >= 1024 ? `${(n / 1024).toFixed(1)} KB` : `${n} B`);
 </script>
@@ -136,14 +134,12 @@ const size = (n: number) => (n >= 1024 ? `${(n / 1024).toFixed(1)} KB` : `${n} B
 <template>
   <div class="sk-fb">
     <div class="sk-side">
-      <div class="sk-side-h muted">
-        <span>Files</span><span class="num">{{ fmt(files.files.length) }}</span>
-      </div>
+      <div class="sk-side-h muted"><span>Files</span><span class="num">{{ count }}</span></div>
       <Tree
         v-model:value="value"
         v-model:expanded="expanded"
         :items="tree"
-        aria-label="Skill files"
+        :aria-label="source.label"
         class="sk-tree"
       >
         <SkillTreeRows :items="tree" />
@@ -154,22 +150,24 @@ const size = (n: number) => (n >= 1024 ? `${(n / 1024).toFixed(1)} KB` : `${n} B
         <span class="mono">{{ shown }}</span>
         <span class="grow" />
         <template v-if="skill">
-          <span v-if="isLong(pack, skill.name)" class="chip sk-warn">long description</span>
+          <span v-if="skill.long" class="chip sk-warn">long description</span>
           <span class="chip">{{
-            skill.tokens ? `${fmt(skill.tokens)} tokens every session` : "slash-only, 0 tokens"
+            skill.tokens || !source.slashOnly
+              ? `${fmt(skill.tokens)} tokens every session`
+              : "slash-only, 0 tokens"
           }}</span>
         </template>
         <span v-if="file" class="muted num sk-small">{{ size(file.size) }}</span>
       </div>
-      <p v-if="file && !readable" class="sk-empty muted">
+      <p v-if="file && !readable(file)" class="sk-empty muted">
         {{ file.binary ? "Not a text file." : "Too large to show here." }}
-        <a class="sk-lnk" :href="blobUrl(pack, file.path)">Open it on GitHub</a>
+        <a v-if="away" class="sk-lnk" :href="away.href">{{ away.label }}</a>
       </p>
       <p v-else-if="text?.state === 'failed'" class="sk-empty muted">
-        GitHub didn’t send this file.
-        <a class="sk-lnk" :href="blobUrl(pack, shown!)">Open it on GitHub</a>
+        {{ source.failed }}
+        <a v-if="away" class="sk-lnk" :href="away.href">{{ away.label }}</a>
       </p>
-      <p v-else-if="text?.state !== 'ok'" class="sk-empty muted">Loading from GitHub…</p>
+      <p v-else-if="text?.state !== 'ok'" class="sk-empty muted">{{ source.loading }}</p>
       <pre
         v-else
         class="sk-code"
