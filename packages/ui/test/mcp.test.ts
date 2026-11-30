@@ -232,13 +232,16 @@ describe("the MCP check page on a server", () => {
     expect(html).toContain('aria-label="Copy a link to MCP0005"');
   });
 
-  it("offers both CI commands when the standard harness can break", async () => {
+  it("explains the standard-harness flag without adding it to the copied CI command", async () => {
     const result: McpCheck = { ...check, copilotStudioStandardBreaks: true };
     const html = await render("/mcp", { url: URL, result });
     expect(html).toContain("Default check");
     expect(html).toContain(`title="${check.ci}"`);
-    expect(html).toContain("Copilot Studio standard harness");
-    expect(html).toContain(`title="${check.ci} --copilot-studio-standard"`);
+    expect(html).toContain("Copilot Studio’s standard harness");
+    expect(html).toContain("<code>--copilot-studio-standard</code>");
+    expect(html).toContain("a loadsheet version that supports it");
+    expect(html).not.toContain(`title="${check.ci} --copilot-studio-standard"`);
+    expect(html.match(/aria-label="Copy command"/g)).toHaveLength(1);
   });
 
   it("does not offer a live CI command for a pasted report", async () => {
