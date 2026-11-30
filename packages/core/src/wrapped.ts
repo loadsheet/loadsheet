@@ -125,6 +125,8 @@ export interface WrappedWindow {
   activeDays: number;
   /** The window the Report was asked for, in days. */
   requestedDays: number;
+  /** Days of usage kept when `--days` cut usage history to them; absent when it keeps every day, so firstDay is the oldest chat. */
+  usageDays?: number;
 }
 
 export interface WrappedModel {
@@ -870,6 +872,7 @@ export const wrappedData = (
     days: dayCount(allDays[0]!, allDays.at(-1)!),
     activeDays: new Set(allDays).size,
     requestedDays: report.config.window,
+    ...(report.config.usageWindow === undefined ? {} : { usageDays: report.config.usageWindow }),
   };
 
   // Totals

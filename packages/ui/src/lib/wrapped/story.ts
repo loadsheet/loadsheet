@@ -198,7 +198,7 @@ const comma = (n: number) =>
     .toString()
     .replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 const fK = (n: number) => (n / 1e3).toFixed(1) + "k";
-const fUsd = (n: number) => (n > 0 && n < 0.5 ? "<$1" : "$" + comma(n));
+const fUsd = (n: number) => (n > 0 && n < 1 ? "<$1" : "$" + comma(n));
 // a share under 1% or just short of all of it never rounds to "0%" or "100%"
 const fPct = (s: number) =>
   s * 100 < 1 ? "<1%" : s < 1 && Math.round(s * 100) === 100 ? ">99%" : Math.round(s * 100) + "%";
@@ -592,9 +592,8 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
           ),
           trimmed =
             cleanup && HARNESS_ROWS.some((r) => r.h === "claude-code" && r.n >= 28 && r.n <= 31),
-          // usage history keeps every day unless `--days` cuts it to the window: chats that start on
-          // the window's first day were likely cut there, so older ones may exist
-          full = W0.firstDay === W0.report[0];
+          // `--days` cut usage history, so the first chat here need not be the oldest on the machine
+          full = W0.usageDays !== undefined;
         const x0 = 5.5,
           span = 5.9,
           d0 = dayN(W0.firstDay),
@@ -795,9 +794,10 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
             x: 0.8,
             y: 1.15,
             s: 150,
-            // under a dollar, "<$1" rather than "$0"
-            count: Math.max(1, D.dollars.usd),
-            pre: D.dollars.usd < 1 ? "<$" : "$",
+            // under a dollar, a fixed "<$1" rather than "$0" or a count from "<$0"
+            ...(D.dollars.usd < 1
+              ? { t: fUsd(D.dollars.usd) }
+              : { count: D.dollars.usd, pre: "$" }),
             sep: true,
             fit: 5.4,
           },
@@ -1783,17 +1783,22 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
               t: fill(C.head, { n: D.totals.compactions }),
               fit: L - 0.95,
             },
-            {
-              k: "p",
-              x: 0.55,
-              below: "h",
-              gap: 36,
-              w: L - 1.0,
-              t: fill(D.totals.sessionsCompacted >= main ? C.bodyAll : C.body, {
-                compacted: comma(D.totals.sessionsCompacted),
-                sessions: comma(main),
-              }),
-            },
+            // with no main sessions recorded, the count stands alone
+            ...(main > 0
+              ? [
+                  {
+                    k: "p",
+                    x: 0.55,
+                    below: "h",
+                    gap: 36,
+                    w: L - 1.0,
+                    t: fill(D.totals.sessionsCompacted >= main ? C.bodyAll : C.body, {
+                      compacted: comma(D.totals.sessionsCompacted),
+                      sessions: comma(main),
+                    }),
+                  },
+                ]
+              : []),
           ],
         };
       },
