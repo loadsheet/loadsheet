@@ -152,6 +152,8 @@ Adapters work on the `Files` and `Place` kit gives them, and never read the disk
 
 Where each agent keeps its config folder, instruction files, subagents, commands, skills, MCP servers and hooks is one table, `agentLocations(agent, place)` in `locations.ts`: adapters read their paths from it, and fleetrc's writers import it from `@loadsheet/harnesses/locations`, a chunk with no adapter code.
 
+For a custom Windows `Place` whose home and working directory use forward-slash UNC paths (such as `//server/share`), set `pathStyle: "win32"` to distinguish them from POSIX paths with two leading slashes. Local scans and fleetrc supply their native path style.
+
 ### `@loadsheet/core` (`packages/core`)
 
 - `buildReport` (`report.ts`) takes one Scan per machine and the resolved config. It filters by harness and entrypoint, sums lines over machines, and runs the rules. The `ignore` list filters the lines the rules see, not the lines or costs in the Report.

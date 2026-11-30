@@ -90,6 +90,34 @@ describe("home overrides", () => {
     expect(moved.skills?.dir).toBe("D:/profiles/copilot/skills");
   });
 
+  it.each(["//nas/profiles/copilot", String.raw`\\nas\profiles\copilot`])(
+    "preserves the UNC override %s with slash-normalized Windows home and cwd",
+    (override) => {
+      const place = {
+        home: "//corp/homes/jo",
+        cwd: "//corp/work/project",
+        pathStyle: "win32",
+        env: { COPILOT_HOME: override },
+      } satisfies Place;
+      expect(agentLocations("github-copilot", place).instructions?.file).toBe(
+        "//nas/profiles/copilot/copilot-instructions.md",
+      );
+      expect(agentLocations("github-copilot", { ...place, cwd: undefined }).skills?.dir).toBe(
+        "//nas/profiles/copilot/skills",
+      );
+    },
+  );
+
+  it("keeps explicit POSIX overrides with two leading slashes on the local root", () => {
+    const place = {
+      home: "//corp/homes/jo",
+      cwd: "//corp/work/project",
+      pathStyle: "posix",
+      env: { COPILOT_HOME: "//nas/profiles/copilot" },
+    } satisfies Place;
+    expect(agentLocations("github-copilot", place).home).toBe("/nas/profiles/copilot");
+  });
+
   it("expands ~ in a home variable", () => {
     expect(at("claude-code", { CLAUDE_CONFIG_DIR: "~/c" }).home).toBe("/home/u/c");
     expect(at("grok", { GROK_HOME: "~/g" }).home).toBe("/home/u/g");
