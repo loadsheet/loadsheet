@@ -5,7 +5,13 @@ import { RouterView, createMemoryHistory, createRouter } from "vue-router";
 import { describe, expect, it } from "vite-plus/test";
 import SkillCoverage from "../src/components/SkillCoverage.vue";
 import SkillSunburst from "../src/components/SkillSunburst.vue";
-import { ReportShell, Usage as UsageView, createLoadsheet, exampleReport } from "../src/index";
+import {
+  MySkills,
+  ReportShell,
+  Usage as UsageView,
+  createLoadsheet,
+  exampleReport,
+} from "../src/index";
 
 const DAY = "2026-11-20";
 const names = (n: number) => Array.from({ length: n }, (_, i) => `skill:s${i}`);
@@ -154,6 +160,7 @@ describe("a list opened past its top five keeps its fold row as Show less", () =
               { path: "", name: "report", component: { render: () => null } },
               { path: "fixes", name: "fixes", component: { render: () => null } },
               { path: "usage", name: "usage", component: UsageView },
+              { path: "skills", name: "my-skills", component: MySkills },
             ],
           },
         ],

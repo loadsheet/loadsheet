@@ -107,7 +107,7 @@ export const HDOC: Record<string, { label: string; url: string; what: string }> 
 const pluginOf = (l: Line) =>
   l.pack?.split("/").pop() ?? (l.ref.name.includes(":") ? l.ref.name.split(":")[0]! : "plugin");
 
-function groupOf(l: Line): string {
+export function groupOf(l: Line): string {
   if (l.scope === "project") return "project";
   if (l.scope === "plugin") return `plugin:${pluginOf(l)}`;
   return l.path?.includes("/.system/") ? "system" : "personal";

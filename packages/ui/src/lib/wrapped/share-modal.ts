@@ -3,6 +3,8 @@
  * copy the image, post it. Self-contained, so any page with Wrapped's data can mount it. Nothing is uploaded.
  */
 
+import { fill } from "./copy.ts";
+
 /** What the card shows: numbers raw, names already formatted for display. */
 export interface ShareInput {
   /** The window's length in days. */
@@ -34,9 +36,7 @@ export type ShareModal = ReturnType<typeof mountShareModal>;
 /** Mounts the dialog in `root`, hidden until `open()`; `copy` is Wrapped's COPY.share. */
 export function mountShareModal(root: HTMLElement, input: ShareInput, copy: any) {
   const T = copy,
-    K = copy.card,
-    fill = (tpl: string, v: Record<string, unknown> = {}) =>
-      String(tpl).replace(/\{(\w+)\}/g, (m, k: string) => (k in v ? String(v[k]) : m));
+    K = copy.card;
   const esc = (s: unknown) =>
     String(s).replace(
       /[&<>"]/g,
@@ -479,7 +479,7 @@ export function mountShareModal(root: HTMLElement, input: ShareInput, copy: any)
             c.clip();
             disc(x + w - 20, y + 20, Math.min(w, h) * 0.34, P.skill2);
             c.restore();
-            const v = "$" + int(input.usd!),
+            const v = input.usd! < 1 ? "<$1" : "$" + int(input.usd!),
               s = fitSize(v, (z) => `400 ${z}px ${PIXEL}`, 88, w - 48);
             font(`400 ${s}px ${PIXEL}`);
             c.fillStyle = P.paper;
@@ -511,7 +511,7 @@ export function mountShareModal(root: HTMLElement, input: ShareInput, copy: any)
       hero(
         String(setup.unusedSkills),
         P.dead,
-        K.unused,
+        fill(K.unused, { n: setup.unusedSkills }),
         fill(K.unused2, { harness: setup.harness }),
         false,
       );
@@ -569,7 +569,14 @@ export function mountShareModal(root: HTMLElement, input: ShareInput, copy: any)
       const R = input.heat!,
         flat = R.flat(),
         max = Math.max(1, ...flat);
-      if (on("hours")) hero(String(input.hoursPerDay), P.ink, K.hours, K.hours2, false);
+      if (on("hours"))
+        hero(
+          String(input.hoursPerDay),
+          P.ink,
+          fill(K.hours, { n: input.hoursPerDay }),
+          K.hours2,
+          false,
+        );
       if (on("agentTime")) {
         const y = on("hours") ? 470 : 262,
           s = fitSize(input.agentTime!, (z) => `400 ${z}px ${PIXEL}`, on("hours") ? 52 : 96, LW);
