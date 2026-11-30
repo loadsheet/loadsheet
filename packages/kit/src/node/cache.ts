@@ -1,6 +1,7 @@
 // The scan cache: the only thing loadsheet writes. Per transcript file it keeps where reading
 // stopped and the counters the committed lines gave, so a warm run reads only new bytes. Of the
-// transcript's text it holds only thread titles; no session id but hashed, no file name or path:
+// transcript's text it holds only thread titles and subagent types; no session id but hashed, no
+// file name or path:
 // files are keyed by a salted hash.
 //
 // On disk every string is an index into one table per cache file, and counters are flat tuples
@@ -15,7 +16,7 @@ import { Accumulator } from "../sum.ts";
 import type { ParentContext, ReadPosition } from "./reader.ts";
 
 /** The layout of a cache file; a change here starts every cache cold. */
-const CACHE_LAYOUT = 13;
+const CACHE_LAYOUT = 15;
 
 /** What the cache keeps for one transcript file. */
 export interface CachedFile {
@@ -268,7 +269,8 @@ const retable = (raw: unknown, from: readonly string[], to: StringTable): unknow
 };
 
 // A Tally encodes as [sessions, cells, versions, windows, usageSessions, usageTokens, usageTurns,
-// usageHours, usageTools, usageLimits, usageThreads, titles, usageSkills, listedSkills]:
+// usageHours, usageTools, usageLimits, usageThreads, titles, usageSkills, listedSkills, activity,
+// agents]:
 //   sessions:      day, harness, via, sessions, fixedTokens, measured, ...
 //   cells:         day, harness, via, [item, sessions, bare, chars, byModel, byUser, ...], ...
 //   versions:      harness, day, version, ...
@@ -290,12 +292,17 @@ const retable = (raw: unknown, from: readonly string[], to: StringTable): unknow
 //   titles:        harness, id, title, ...
 //   usageSkills:   day, harness, via, project, thread, item, calls, ...
 //   listedSkills:  day, item, ...
+//   activity:      harness, id, via, agent ("" for the main conversation), project, model,
+//                  first, last, requests, ... one tuple per run
+//   agents:        harness, id, agent, type, ...
 // Within each tuple the strings come first: `refs` is how many.
 
 /** An encoded tally, as `checkTally` accepted it. */
 type EncodedTally = [
   number[],
   (number | number[])[],
+  number[],
+  number[],
   number[],
   number[],
   number[],
@@ -328,6 +335,9 @@ const USAGE_THREAD_REFS = 5;
 const TITLE_STRIDE = 3;
 const USAGE_SKILL_STRIDE = 7;
 const USAGE_SKILL_REFS = 6;
+const ACTIVITY_STRIDE = 9;
+const ACTIVITY_REFS = 6;
+const AGENT_STRIDE = 4;
 
 /** A limit reading's optional value as a tuple holds it. */
 const gauge = (value: number | undefined) => value ?? -1;
@@ -490,6 +500,24 @@ const encodeTally = (tally: Tally, table: StringTable): unknown => {
       cell.calls,
     );
   }
+  const activity: number[] = [];
+  for (const cell of usage?.activity ?? []) {
+    const refs = [cell.harness, cell.id, cell.via, cell.agent ?? "", cell.project, cell.model].map(
+      (text) => table.ref(text),
+    );
+    for (let index = 0; index + 2 < cell.runs.length; index += 3) {
+      activity.push(...refs, cell.runs[index]!, cell.runs[index + 1]!, cell.runs[index + 2]!);
+    }
+  }
+  const agents: number[] = [];
+  for (const agent of usage?.agents ?? []) {
+    agents.push(
+      table.ref(agent.harness),
+      table.ref(agent.id),
+      table.ref(agent.agent),
+      table.ref(agent.type),
+    );
+  }
   return [
     sessions,
     cells,
@@ -505,12 +533,14 @@ const encodeTally = (tally: Tally, table: StringTable): unknown => {
     titles,
     usageSkills,
     (tally.listedSkills ?? []).flatMap((listed) => [table.ref(listed.day), table.ref(listed.item)]),
+    activity,
+    agents,
   ];
 };
 
 /** Throws Malformed unless `raw` is an encoded tally. */
 const checkTally = (raw: unknown, decoder: Decoder): EncodedTally => {
-  if (!Array.isArray(raw) || raw.length !== 14) throw new Malformed();
+  if (!Array.isArray(raw) || raw.length !== 16) throw new Malformed();
   const [
     sessions,
     groups,
@@ -526,6 +556,8 @@ const checkTally = (raw: unknown, decoder: Decoder): EncodedTally => {
     titles,
     usageSkills,
     listedSkills,
+    activity,
+    agents,
   ] = raw as unknown[];
   const flatSessions = decoder.tuples(sessions, 6);
   for (let index = 0; index < flatSessions.length; index += 6) {
@@ -632,6 +664,13 @@ const checkTally = (raw: unknown, decoder: Decoder): EncodedTally => {
     decoder.day(flatListed[index]);
     decoder.text(flatListed[index + 1]);
   }
+  const flatActivity = decoder.tuples(activity, ACTIVITY_STRIDE);
+  for (let index = 0; index < flatActivity.length; index += ACTIVITY_STRIDE) {
+    for (let at = 0; at < ACTIVITY_REFS; at += 1) decoder.text(flatActivity[index + at]);
+    for (let at = ACTIVITY_REFS; at < ACTIVITY_STRIDE; at += 1)
+      decoder.count(flatActivity[index + at]);
+  }
+  for (const ref of decoder.tuples(agents, AGENT_STRIDE)) decoder.text(ref);
   return raw as EncodedTally;
 };
 
@@ -652,6 +691,8 @@ const addTally = (sum: Accumulator, raw: EncodedTally, strings: readonly string[
     titles,
     usageSkills,
     listedSkills,
+    activity,
+    agents,
   ] = raw;
   for (let index = 0; index < sessions.length; index += 6) {
     const day = strings[sessions[index]!]!;
@@ -844,6 +885,31 @@ const addTally = (sum: Accumulator, raw: EncodedTally, strings: readonly string[
   }
   for (let index = 0; index < listedSkills.length; index += 2)
     sum.listedSkill(strings[listedSkills[index]!]!, strings[listedSkills[index + 1]!]!);
+  for (let index = 0; index < activity.length; index += ACTIVITY_STRIDE) {
+    const at = (offset: number) => activity[index + offset]!;
+    const last = at(7);
+    if (!sum.keepUsage(new Date(last * 1000).toISOString().slice(0, 10))) continue;
+    const agent = strings[at(3)]!;
+    sum.activity(
+      {
+        harness: strings[at(0)]!,
+        id: strings[at(1)]!,
+        via: strings[at(2)]!,
+        ...(agent ? { agent } : {}),
+        project: strings[at(4)]!,
+        model: strings[at(5)]!,
+      },
+      [at(6), last, at(8)],
+    );
+  }
+  for (let index = 0; index < agents.length; index += AGENT_STRIDE) {
+    sum.agent({
+      harness: strings[agents[index]!]!,
+      id: strings[agents[index + 1]!]!,
+      agent: strings[agents[index + 2]!]!,
+      type: strings[agents[index + 3]!]!,
+    });
+  }
 };
 
 /** The Tally of an encoded tally. */
@@ -883,6 +949,8 @@ const retableTally = (
     titles,
     usageSkills,
     listedSkills,
+    activity,
+    agents,
   ] = raw;
   return [
     retableTuples(sessions, 6, 3, from, to),
@@ -903,6 +971,8 @@ const retableTally = (
     retableTuples(titles, TITLE_STRIDE, TITLE_STRIDE, from, to),
     retableTuples(usageSkills, USAGE_SKILL_STRIDE, USAGE_SKILL_REFS, from, to),
     retableTuples(listedSkills, 2, 2, from, to),
+    retableTuples(activity, ACTIVITY_STRIDE, ACTIVITY_REFS, from, to),
+    retableTuples(agents, AGENT_STRIDE, AGENT_STRIDE, from, to),
   ];
 };
 

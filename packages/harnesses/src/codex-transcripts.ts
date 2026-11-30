@@ -50,6 +50,8 @@ export interface CodexState {
   thread?: "main" | "subagent";
   /** The thread its requests count in, as `threadHash` gives it: a subagent's is its parent's. */
   threadId?: string;
+  /** A subagent's own conversation, as `threadHash` gives it; absent for a main one. */
+  agent?: string;
   /** The project, as a usage Fact names it: `owner/repo`, `~/...`, an absolute path outside the home, or `unknown`. */
   project?: string;
   /** The model the latest `turn_context` named. */
@@ -87,6 +89,8 @@ const MCP_REF = /\bmcp__([A-Za-z0-9_-]+)/gu;
 const USER_SKILL =
   /^<skill>\n<name>([^<\n]+)<\/name>\n<path>[^<\n]+<\/path>(?:\n<resource_access>[^\n]*<\/resource_access>)?\n[\s\S]*\n<\/skill>$/u;
 /** A name Codex takes for a skill: words with single spaces between them, and no markup, path or invisible characters. */
+/** A subagent role Codex names, kept as a plain name. */
+const AGENT_ROLE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/u;
 const SKILL_NAME = /^(?=.{1,128}$)[^\s<>/\\\p{C}]+(?: [^\s<>/\\\p{C}]+)*$/u;
 /** The tool whose input is code that can call MCP tools; shell tools are never scanned for `mcp__`. */
 const CODE_TOOL = "exec";
@@ -834,11 +838,27 @@ export const codexTranscripts: TranscriptFormat<CodexState> = {
       const project = projectOf(payload, place);
       state.thread = thread;
       state.project = project;
-      const parent = record(record(record(source)?.subagent)?.thread_spawn)?.parent_thread_id;
-      const id = typeof parent === "string" && parent ? parent : payload.id;
-      if (typeof id === "string" && id) state.threadId = threadHash(id);
+      const spawn = record(record(record(source)?.subagent)?.thread_spawn);
+      // A subagent names its parent in its spawn, else in the thread it was forked from.
+      const parent =
+        spawn?.parent_thread_id ?? (thread === "subagent" ? payload.forked_from_id : undefined);
+      const own = typeof payload.id === "string" && payload.id ? payload.id : undefined;
+      const id = typeof parent === "string" && parent ? parent : own;
+      if (id) state.threadId = threadHash(id);
+      if (id !== own && own) state.agent = threadHash(own);
+      const role = typeof spawn?.agent_role === "string" ? spawn.agent_role.trim() : "";
       const version = payload.cli_version;
       return [
+        ...(state.agent && state.threadId && AGENT_ROLE.test(role)
+          ? [
+              {
+                type: "usage-agent" as const,
+                threadId: state.threadId,
+                agent: state.agent,
+                agentType: role,
+              },
+            ]
+          : []),
         {
           type: "session",
           day,
@@ -997,6 +1017,11 @@ export const codexTranscripts: TranscriptFormat<CodexState> = {
             cacheRewrite: 0,
             ...active,
             ...(state.threadId ? { threadId: state.threadId } : {}),
+            ...(state.agent ? { agent: state.agent } : {}),
+            // A subagent with no parent to put it under stays off the timeline, as in Claude Code.
+            ...(Number.isNaN(time) || (state.thread === "subagent" && !state.agent)
+              ? {}
+              : { at: Math.floor(time / 1000) }),
           });
           const thread = state.thread ?? "main";
           facts.push(

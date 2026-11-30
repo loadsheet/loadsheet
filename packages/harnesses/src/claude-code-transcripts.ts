@@ -75,6 +75,8 @@ export interface ClaudeState {
   spoke?: Partial<Record<Thread, true>>;
   /** The threads with a prompt where the user yelled, counted once each. */
   yelled?: Partial<Record<Thread, true>>;
+  /** The type of each subagent started and not yet answered, by a hash of its tool call's id. */
+  agents?: Record<string, string>;
 }
 
 /** A turn in progress: what its later lines add to. */
@@ -152,6 +154,7 @@ const mcpServer = (tool: string) => /^mcp__([A-Za-z0-9_-]{1,128}?)__./u.exec(too
 /** What Claude Code writes, as a user line, where the user stopped a turn. Only this prefix is read. */
 const INTERRUPTED = "[Request interrupted by user";
 const INTERRUPTED_TOKEN = '"interrupted"';
+const AGENT_ID_TOKEN = '"agentId"';
 /** What a user line Claude Code writes for something other than a prompt starts with: no turn runs on through it. */
 const NOT_PROMPTS = ["<task-notification>", "<bash-input>"];
 const WRAPPERS = [
@@ -637,8 +640,10 @@ const skip = (line: LineBytes, state: ClaudeState): boolean => {
     if (as === "user") {
       // A tool's result does nothing, unless the user stopped the turn there; any other user
       // line may be a prompt.
+      // An Agent call's result names the subagent it started.
       return (
         line.includes(TOOL_RESULT_TOKEN) &&
+        (side || !line.includes(AGENT_ID_TOKEN)) &&
         !line.includes(INTERRUPTED_TOKEN) &&
         !line.includes(INTERRUPTED) &&
         !line.includes(COMMAND_MESSAGE)
@@ -673,6 +678,7 @@ const usageTokens = (
   state: ClaudeState,
   thread: Thread,
   threadId: string | undefined,
+  agent: string | undefined,
 ): UsageTokensFact => {
   const cacheWrite = count(usage.cache_creation_input_tokens);
   const split = isRecord(usage.cache_creation) ? usage.cache_creation : {};
@@ -714,7 +720,43 @@ const usageTokens = (
     cacheRewrite,
     ...(activeSeconds === undefined ? {} : { activeSeconds }),
     ...(threadId === undefined ? {} : { threadId }),
+    ...(agent === undefined ? {} : { agent }),
+    // A subagent that does not say which it is would draw as its parent, so it adds no activity.
+    ...(Number.isNaN(time) || (thread === "subagent" && agent === undefined)
+      ? {}
+      : { at: Math.floor(time / 1000) }),
   };
+};
+
+/**
+ * The type of the subagent an Agent or Task call's result names: the result's own `agentType`,
+ * else the one its call asked for. Forgets the call either way.
+ */
+const agentType = (
+  message: unknown,
+  result: Json,
+  threadId: string,
+  state: ClaudeState,
+): Fact[] => {
+  const content = isRecord(message) && Array.isArray(message.content) ? message.content : [];
+  const block = content.find((each) => isRecord(each) && typeof each.tool_use_id === "string");
+  const call = isRecord(block) ? idHash(block.tool_use_id as string) : undefined;
+  const asked = call === undefined ? undefined : state.agents?.[call];
+  if (call !== undefined && state.agents?.[call] !== undefined) {
+    const { [call]: _answered, ...rest } = state.agents;
+    if (Object.keys(rest).length) state.agents = rest;
+    else delete state.agents;
+  }
+  const named = typeof result.agentType === "string" ? result.agentType.trim() : asked;
+  if (named === undefined || !NAME.test(named)) return [];
+  return [
+    {
+      type: "usage-agent",
+      threadId,
+      agent: threadHash(result.agentId as string),
+      agentType: named,
+    },
+  ];
 };
 
 /** The counters of a turn Fact. */
@@ -766,6 +808,11 @@ export const claudeTranscripts: TranscriptFormat<ClaudeState> = {
     // A subagent's lines, in its own transcript or (in older versions) its parent's.
     const side = record.isSidechain === true;
     const thread: Thread = side ? "subagent" : "main";
+    // A subagent's own transcript names it on every line; older ones in its parent's do not.
+    const agent =
+      side && typeof record.agentId === "string" && record.agentId
+        ? threadHash(record.agentId)
+        : undefined;
     if (state.day === undefined) {
       if (Number.isNaN(time)) return [];
       state.day = new Date(time).toISOString().slice(0, 10);
@@ -937,6 +984,9 @@ export const claudeTranscripts: TranscriptFormat<ClaudeState> = {
       if (name !== undefined && skillNamed(name)) state.command = name;
       const open = state.open?.[thread];
       const result = isRecord(record.toolUseResult) ? record.toolUseResult : undefined;
+      if (!side && threadId && typeof result?.agentId === "string" && result.agentId) {
+        facts.push(...agentType(record.message, result, threadId, state));
+      }
       if (open && (text?.trimStart().startsWith(INTERRUPTED) || result?.interrupted === true)) {
         extend(open);
         turnFact(open, { interrupted: 1 });
@@ -1042,7 +1092,15 @@ export const claudeTranscripts: TranscriptFormat<ClaudeState> = {
           if (id === undefined) delete state.last;
           else state.last = id;
           delete state.limited;
-          const tokens = usageTokens(message.usage, message.model, time, state, thread, threadId);
+          const tokens = usageTokens(
+            message.usage,
+            message.model,
+            time,
+            state,
+            thread,
+            threadId,
+            agent,
+          );
           facts.push(tokens);
           if (moment) facts.push(...requestHours(time, thread, tokens.activeSeconds));
         }
@@ -1081,6 +1139,9 @@ export const claudeTranscripts: TranscriptFormat<ClaudeState> = {
               : "general-purpose";
           if (NAME.test(name) && !state.builtIn[name] && !BUILT_IN_AGENTS.includes(name)) {
             used(`subagent:${name}`, "model");
+          }
+          if (!side && NAME.test(name) && typeof block.id === "string") {
+            state.agents = { ...state.agents, [idHash(block.id)]: name };
           }
         } else if (server !== undefined) {
           used(`mcp:${server}`, "model");

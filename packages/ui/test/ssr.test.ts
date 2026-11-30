@@ -165,7 +165,9 @@ describe("the views on a server", () => {
   it("render the Skills page without asking for files", async () => {
     // Skills is a page in the header, after Usage, and the one marked on its own route.
     const nav = (html: string) => html.match(/<nav class="pages"[^]*?<\/nav>/)?.[0] ?? "";
-    expect(nav(await render("/report"))).toMatch(/Usage<\/a>.*href="\/report\/skills"[^>]*>Skills/);
+    expect(nav(await render("/report"))).toMatch(
+      /href="\/report\/usage"[^>]*>Usage.*href="\/report\/skills"[^>]*>Skills/,
+    );
     const html = await render("/report/skills");
     expect(nav(html)).toMatch(/aria-current="page" href="\/report\/skills"/);
     expect(html).toContain('class="sk-t sk-mine"');

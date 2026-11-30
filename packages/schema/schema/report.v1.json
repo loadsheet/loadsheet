@@ -1668,6 +1668,87 @@
             "description": "Additive counters for the pull requests agents opened in one repository, harness, entrypoint, model and day, each counted once, under the agent that first linked it. States are as last known: GitHub's when it was asked, else the app's last copy."
           },
           "description": "Pull requests agents opened; absent when no app read reports them."
+        },
+        "activity": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "harness": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The harness id."
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The thread, as a thread cell's `id`."
+              },
+              "via": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The entrypoint, as a session cell's."
+              },
+              "agent": {
+                "type": "string",
+                "minLength": 1,
+                "description": "A hash of the subagent's own id when a subagent made the requests; absent for the thread's main conversation."
+              },
+              "project": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The project, as a session cell's."
+              },
+              "model": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The model, as the harness names it."
+              },
+              "runs": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 8640000000000
+                },
+                "description": "Runs of requests at most 300 seconds apart, oldest first, flattened: the first request's time, the last request's time, both in seconds since the epoch, and the requests made."
+              }
+            },
+            "required": ["harness", "id", "via", "project", "model", "runs"],
+            "description": "One conversation's work in the last three days of a scan, as runs of model requests: what the Activity page draws."
+          },
+          "description": "Each conversation's runs of requests in the scan's last three days; absent when no harness read times its requests. A Scan keeps only those days, and a Report the runs of its Scans."
+        },
+        "agents": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "harness": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The harness id."
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The thread, as a thread cell's `id`."
+              },
+              "agent": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The subagent, as an activity cell's `agent`."
+              },
+              "type": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Its type, such as `Explore`."
+              }
+            },
+            "required": ["harness", "id", "agent", "type"],
+            "description": "A subagent's type, as its parent conversation named it."
+          },
+          "description": "The types of the subagents in `activity` whose parent named one."
         }
       },
       "required": ["sessions", "tokens"],

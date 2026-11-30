@@ -534,6 +534,12 @@ describe("foldFacts", () => {
   it("relabels every via, sums the cells that then share a key and keeps every counter", () => {
     const inputs: Fact[] = [
       ...all,
+      ...["cli", "app"].map((via, index) => ({
+        ...tokens("2026-11-20", "main", 1),
+        via,
+        threadId: "thread-a",
+        at: Date.parse("2026-11-20T10:00:00Z") / 1000 + index * 60,
+      })),
       ...["cli", "app"].map((via) => ({
         type: "usage-pull" as const,
         day: "2026-11-20",
@@ -552,6 +558,7 @@ describe("foldFacts", () => {
       ...tally.usage!.turns!,
       ...tally.usage!.skills!,
       ...tally.usage!.pulls!,
+      ...tally.usage!.activity!,
     ].map((cell) => cell.via);
     expect(new Set(vias)).toEqual(new Set(["driver"]));
     // The 20th's cli sessions and the 21st's app one keep their days; nothing else changes.
