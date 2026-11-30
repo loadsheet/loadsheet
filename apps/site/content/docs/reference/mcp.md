@@ -28,15 +28,18 @@ npx loadsheet mcp tools.json
 
 Use the final endpoint URL: loadsheet does not follow redirects. The output names only the endpoint's origin, since a path or query can hold a token.
 
-| Option                   | What it does                                                                                                                          |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `--header "Name: value"` | Send this header with every request, such as `--header "Authorization: Bearer $TOKEN"`. Repeatable. loadsheet never prints its value. |
-| `--client <id>`          | Check only this client. Repeatable.                                                                                                   |
-| `--max-warnings <n>`     | Also exit `1` when there are more than `<n>` warnings.                                                                                |
-| `--json`                 | Print the result as JSON, the same shape `POST /api/mcp` on loadsheet.dev answers.                                                    |
-| `-h`, `--help`           | Print the help.                                                                                                                       |
+| Option                      | What it does                                                                                                                          |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `--header "Name: value"`    | Send this header with every request, such as `--header "Authorization: Bearer $TOKEN"`. Repeatable. loadsheet never prints its value. |
+| `--client <id>`             | Check only this client. Repeatable.                                                                                                   |
+| `--copilot-studio-standard` | Treat findings documented for Copilot Studio's standard harness as applicable to that target.                                         |
+| `--max-warnings <n>`        | Also exit `1` when there are more than `<n>` warnings.                                                                                |
+| `--json`                    | Print the result as JSON, the same shape `POST /api/mcp` on loadsheet.dev answers.                                                    |
+| `-h`, `--help`              | Print the help.                                                                                                                       |
 
 The client ids are `claude-code`, `claude`, `claude-directory`, `chatgpt`, `codex`, `cursor`, `vscode`, `gemini-cli` and `copilot-studio`.
+
+Without a harness target, an integer `exclusiveMinimum` or `$ref` in Copilot Studio is a standard-harness warning, not a failure across Copilot Studio. To fail CI on either finding for the standard harness, use `--client copilot-studio --copilot-studio-standard` with a CLI version that lists the flag in `npx loadsheet mcp --help`.
 
 The text output prints each error and warning with its message, its fix and a link to its code below. Info findings, such as client rewrites or confirmation prompts, get one line each. `--json` has every finding in full, with the client findings behind it, the client's source, and a client-by-tool matrix.
 
@@ -166,6 +169,6 @@ Pass `clients: ["claude-code", "vscode"]` to check only the clients you support,
 | Cursor                           | Name length; results with only `structuredContent`                                                                                                                                           | [Cursor forum](https://forum.cursor.com/t/posthog-mcp-tool-names-too-long/155408/6)                                                                                                                                                                                                                        |
 | VS Code                          | Draft-07 schema, arrays without `items`, root combinators, descriptions, tool count, names, gpt-4\* description length and constraints; `structuredContent` in results                       | [microsoft/vscode source](https://github.com/microsoft/vscode/tree/24bc9d5278687dbdd90e8013b93e1daac453ae2b)                                                                                                                                                                                               |
 | Gemini CLI                       | Name characters and length                                                                                                                                                                   | [google-gemini/gemini-cli source](https://github.com/google-gemini/gemini-cli/blob/08e9a20f749aefcbda38622ac757899c3d6216e0/packages/core/src/tools/mcp-tool.ts)                                                                                                                                           |
-| Copilot Studio                   | `$ref`, numeric `exclusiveMinimum`, type arrays, `enum`                                                                                                                                      | [Copilot Studio MCP troubleshooting](https://learn.microsoft.com/en-us/microsoft-copilot-studio/mcp-troubleshooting#known-issues-and-workarounds)                                                                                                                                                          |
+| Copilot Studio                   | `$ref`, numeric `exclusiveMinimum`, type arrays, `enum` (documented for the standard harness; numeric `exclusiveMinimum` worked on the Microsoft Copilot harness)                            | [Copilot Studio MCP troubleshooting](https://learn.microsoft.com/en-us/microsoft-copilot-studio/mcp-troubleshooting#known-issues-and-workarounds)                                                                                                                                                          |
 
 Each finding in `--json` cites its client's source by URL with the date it was checked.

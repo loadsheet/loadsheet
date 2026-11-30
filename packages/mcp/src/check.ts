@@ -5,6 +5,8 @@ import type { McpClient, McpClientRule, McpFinding, McpListContext, McpRuleHits 
 export interface CheckMcpClientLimitsOptions {
   /** Clients to check against. Defaults to every client. */
   clients?: readonly McpClient[];
+  /** Treat standard-harness findings as applicable to the selected Copilot Studio target. */
+  copilotStudioStandard?: boolean;
   /**
    * The name the user gives the server in the client's config, which clients prefix to tool
    * names. Not `serverInfo.name`. Without it, name-length checks assume a one-character name.
@@ -28,7 +30,9 @@ export function checkMcpClientLimits(
     if (rule.scope === "server") findings.push(...toFindings(rule, rule.check(list, context)));
     else if (rule.scope === "tool")
       for (const tool of list.tools)
-        findings.push(...toFindings(rule, rule.check(tool, context), tool.name));
+        findings.push(
+          ...toFindings(rule, rule.check(tool, context), tool.name, options.copilotStudioStandard),
+        );
   }
   return findings;
 }
@@ -45,13 +49,22 @@ export function rulesFor(clients: readonly McpClient[] | undefined): readonly Mc
   return mcpClientRules.filter((rule) => clients.includes(rule.client));
 }
 
-export function toFindings(rule: McpClientRule, hits: McpRuleHits, tool?: string): McpFinding[] {
+export function toFindings(
+  rule: McpClientRule,
+  hits: McpRuleHits,
+  tool?: string,
+  copilotStudioStandard = false,
+): McpFinding[] {
   if (!hits) return [];
   return (Array.isArray(hits) ? hits : [hits]).map((hit) => ({
     client: rule.client,
     rule: rule.rule,
     effect: rule.effect,
-    severity: rule.severity,
+    severity:
+      rule.standardHarnessOnly && !copilotStudioStandard && rule.severity === "error"
+        ? "warn"
+        : rule.severity,
+    ...(rule.standardHarnessOnly ? { standardHarnessSeverity: rule.severity } : {}),
     confidence: hit.confidence ?? rule.confidence,
     ...(tool === undefined ? {} : { tool }),
     ...(hit.pointer ? { pointer: hit.pointer } : {}),

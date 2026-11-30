@@ -83,6 +83,8 @@ export interface McpFinding {
   effect: McpEffect;
   /** `error`: the client leaves the tool out or the request fails. `warn`: content is lost. `info`: the client rewrites something. */
   severity: "error" | "warn" | "info";
+  /** Severity on Copilot Studio's standard harness, when the finding is specific to it. */
+  standardHarnessSeverity?: McpFinding["severity"];
   /** `medium` when the consequence is inferred or the source is a forum answer. */
   confidence: "high" | "medium";
   /** Absent for server-level findings, such as instructions or tool count. */
@@ -127,6 +129,7 @@ interface McpRuleBase {
   rule: string;
   effect: McpEffect;
   severity: McpFinding["severity"];
+  standardHarnessOnly?: boolean;
   confidence: McpFinding["confidence"];
   source: McpSource;
 }

@@ -168,9 +168,12 @@ describe("tools/list rules", () => {
 
   for (const [rule, { fail, pass, options }] of Object.entries(cases)) {
     test(rule, () => {
-      const found = hits(rule, fail, options);
-      expect(found.length).toBeGreaterThan(0);
       const definition = mcpClientRules.find((candidate) => candidate.rule === rule)!;
+      const target = definition.standardHarnessOnly
+        ? { ...options, copilotStudioStandard: true }
+        : options;
+      const found = hits(rule, fail, target);
+      expect(found.length).toBeGreaterThan(0);
       for (const finding of found) {
         expect(finding).toMatchObject({
           client: definition.client,
@@ -182,7 +185,7 @@ describe("tools/list rules", () => {
         expect(finding.fix).toBeTruthy();
         expect("tool" in finding).toBe(definition.scope === "tool");
       }
-      expect(hits(rule, pass, options)).toEqual([]);
+      expect(hits(rule, pass, target)).toEqual([]);
     });
   }
 });
@@ -618,6 +621,19 @@ describe("rule details", () => {
     );
     expect(found).toHaveLength(1);
     expect(found[0]?.message).toContain("`/inputSchema/properties/b/items/enum`");
+  });
+
+  test("Copilot Studio's integer exclusiveMinimum is a standard-harness warning", () => {
+    const [finding] = hits(
+      "copilot-studio/numeric-exclusive-minimum",
+      schema(object({ count: { type: "integer", exclusiveMinimum: 0 } })),
+    );
+    expect(finding).toMatchObject({
+      severity: "warn",
+      standardHarnessSeverity: "error",
+      confidence: "medium",
+    });
+    expect(finding?.message).toContain("standard harness");
   });
 });
 
