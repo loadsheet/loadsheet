@@ -51,6 +51,9 @@ const C = {
   agentLine: "CANARY-LS-agent-line",
   agentBody: "CANARY-LS-agent-body",
   wakeText: "CANARY-LS-wake-text",
+  memoryIndex: "CANARY-LS-memory-index",
+  memoryFile: "CANARY-LS-memory-file",
+  memoryBody: "CANARY-LS-memory-body",
 } as const;
 /** Every canary. The cache and a shared Report hold none of them. */
 const all = Object.values(C);
@@ -103,6 +106,21 @@ beforeAll(() => {
     `---\nname: dock-hand\ndescription: Use when a boat ties up.\n---\n\n${C.agentBody}\n`,
   );
   write(join(home, ".claude", "CLAUDE.md"), `# House rules\n\n${C.instructionBody}\n`);
+  // A project's auto memory: an index and a memory that names a pull request, untouched for 40 days.
+  const memory = join(
+    home,
+    ".claude",
+    "projects",
+    `${home.replace(/[^A-Za-z0-9]/gu, "-")}-site`,
+    "memory",
+  );
+  write(join(memory, "MEMORY.md"), `- [${C.memoryIndex}](${C.memoryFile}.md)\n`);
+  write(
+    join(memory, `${C.memoryFile}.md`),
+    `---\nname: x\n---\nWaiting on PR #41. ${C.memoryBody}\n`,
+  );
+  const old = new Date(Date.now() - 40 * 86_400_000);
+  utimesSync(join(memory, `${C.memoryFile}.md`), old, old);
   write(
     join(home, ".claude", "settings.json"),
     JSON.stringify({
@@ -430,6 +448,7 @@ describe("no canary leaves the machine", () => {
     "wakes",
     "spend-after-pull",
     "cost-per-merged-pull",
+    "memory-weight",
   ])("usage query %s, as text and --json", (id) => {
     for (const args of [[], ["--json"]]) {
       const result = run("usage", "query", id, ...since, ...args);
@@ -441,6 +460,49 @@ describe("no canary leaves the machine", () => {
     expect(answer.query).toBe(id);
     expect(answer.coverage.length).toBeGreaterThan(0);
     expect(findCanary(answer, canaries)).toEqual([]);
+  });
+
+  it("usage query memory-weight counts the project's memory, and names it by ~", () => {
+    const answer = JSON.parse(run("usage", "query", "memory-weight", "--json").stdout);
+    expect(answer.sections[0].rows).toEqual([
+      { project: "~-site", files: 2, lines: 1, bytes: expect.any(Number), stale: 1 },
+    ]);
+  });
+
+  it("usage audit runs every named query from one scan, as text and --json", () => {
+    const text = run("usage", "audit", ...since);
+    expect(text.status).toBe(0);
+    for (const title of ["Spend by model and thread", "Skill weight", "Memory weight"])
+      expect(text.stdout).toContain(title);
+    expect(text.stdout).toContain("Coverage");
+    const json = run("usage", "audit", ...since, "--json");
+    expect(json.status).toBe(0);
+    for (const result of [text, json]) {
+      expect(leaks(result.stdout + result.stderr)).toEqual([]);
+      expect(result.stdout).not.toContain(root);
+    }
+    const answer = JSON.parse(json.stdout);
+    expect(answer.queries.map((each: { query: string }) => each.query)).toEqual([
+      "spend-share",
+      "skill-weight",
+      "first-turn-context",
+      "subagent-cost",
+      "wakes",
+      "spend-after-pull",
+      "cost-per-merged-pull",
+      "memory-weight",
+    ]);
+    for (const each of answer.queries) expect(each.coverage.length).toBeGreaterThan(0);
+    expect(findCanary(answer, canaries)).toEqual([]);
+    expect(run("usage", "audit", "spend-share").status).toBe(2);
+  });
+
+  it("stale-memory archives the memory with a command that holds no home path", () => {
+    const report = parseReport(JSON.parse(run("--json").stdout));
+    const finding = report.findings.find((each) => each.rule === "stale-memory");
+    expect(finding).toMatchObject({ item: "memory:~-site", evidence: { stale: 1, files: 2 } });
+    expect(finding!.fixes[0]!.run).toContain('"$(printf %s "$HOME"');
+    expect(JSON.stringify(finding)).not.toContain(C.home);
   });
 
   it("usage query skill-weight counts the skills the sessions loaded", () => {

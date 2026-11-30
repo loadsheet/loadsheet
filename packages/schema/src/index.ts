@@ -26,6 +26,17 @@ export const RUN_GAP_SECONDS = 300;
 /** How far back a Scan keeps activity, in seconds: three days. */
 export const ACTIVITY_SECONDS = 3 * 24 * 60 * 60;
 
+/** Days a memory that looks like dated state goes unchanged before it counts as stale. */
+export const STALE_MEMORY_DAYS = 30;
+
+/**
+ * Text that marks a memory as dated state: a pull request (`PR #12`, `pull/12`, `#123`), a branch
+ * (`feat/...` and the like, or the word), or a date. A POSIX extended regular expression with no
+ * intervals or escapes, so the scan's JavaScript and the stale-memory Fix's `awk` read it alike.
+ */
+export const DATED_STATE =
+  "PR ?#?[0-9]+|pull/[0-9]+|#[0-9][0-9]+|(feat|fix|chore|refactor|docs|test|perf|ci|build|release)/[A-Za-z0-9._-]+|[Bb]ranch|20[0-9][0-9]-[01][0-9]-[0-3][0-9]";
+
 /**
  * Lists of runs, flattened as an activity cell's `runs`, joined into the fewest runs, oldest
  * first: runs that overlap or are at most `RUN_GAP_SECONDS` apart become one, their requests
@@ -156,7 +167,13 @@ export const parseConfig: (input: unknown) => Config = parser(ConfigSchema, "con
 /** A piece of context's id, `${kind}:${name}`. */
 export const refId = (ref: Ref): Id => `${ref.kind}:${ref.name}`;
 
-const KINDS: readonly string[] = ["skill", "instructions", "mcp", "subagent"] satisfies Kind[];
+const KINDS: readonly string[] = [
+  "skill",
+  "instructions",
+  "mcp",
+  "subagent",
+  "memory",
+] satisfies Kind[];
 
 /** Splits an id into its kind and name; throws when the kind is unknown or the name is empty. */
 export const parseId = (id: Id): Ref => {
@@ -195,6 +212,8 @@ const DEFAULT_RULES: ResolvedConfig["rules"] = {
   "short-history": { enabled: true, minDays: 30 },
   "cache-ttl": { enabled: true },
   "cache-off": { enabled: true },
+  "heavy-memory": { enabled: true, maxLines: 30, maxChars: 4000 },
+  "stale-memory": { enabled: true, minFiles: 1 },
 };
 
 /** Applies every default to a config. The result shares no objects with its input or the defaults. */
@@ -228,7 +247,8 @@ const isCustomSettingsPath = (path: string) =>
 
 /**
  * The Report as it may leave the user's machines in a link through loadsheet.dev: a copy without
- * line descriptions, usage and backfill metadata, or custom settings paths and their exact edits.
+ * line descriptions, usage and backfill metadata, custom settings paths and their exact edits, or
+ * auto memory lines and their findings, whose names are the user's project folders.
  */
 export const shareableReport = (report: Report): Report => {
   const { usage: _usage, ...rest } = report;
@@ -241,13 +261,17 @@ export const shareableReport = (report: Report): Report => {
     }),
     sheet: report.sheet.map((sheet) => ({
       ...sheet,
-      lines: sheet.lines.map(({ description: _description, ...line }) => line),
+      lines: sheet.lines
+        .filter((line) => line.ref.kind !== "memory")
+        .map(({ description: _description, ...line }) => line),
     })),
-    findings: report.findings.map((finding) => {
-      const fixes = finding.fixes.filter((fix) => !isCustomSettingsPath(fix.path));
-      return fixes.length === finding.fixes.length
-        ? finding
-        : { ...finding, level: fixes.length ? finding.level : "info", fixes };
-    }),
+    findings: report.findings
+      .filter((finding) => !finding.item?.startsWith("memory:"))
+      .map((finding) => {
+        const fixes = finding.fixes.filter((fix) => !isCustomSettingsPath(fix.path));
+        return fixes.length === finding.fixes.length
+          ? finding
+          : { ...finding, level: fixes.length ? finding.level : "info", fixes };
+      }),
   };
 };

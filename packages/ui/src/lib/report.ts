@@ -108,7 +108,8 @@ export const uses = (l: Line) => l.use.byModel + l.use.byUser;
 export const isUsed = (l: Line) => uses(l) > 0;
 /** What a line adds to the average session: its tokens times the share of sessions it was in. */
 export const perSession = (l: Line) => l.tokens.value * l.exposure.share;
-export const itemName = (id: string) => id.replace(/^(skill|mcp|subagent|instructions):/, "");
+export const itemName = (id: string) =>
+  id.replace(/^(skill|mcp|subagent|instructions|memory):/, "");
 export const findingName = (f: Finding) =>
   f.item ? itemName(f.item) : (f.pack ?? (f.where[0] ? harnessName(f.where[0].harness) : f.rule));
 /** A plugin skill is named `pack:skill`; inside its pack the prefix is noise. */
@@ -127,7 +128,14 @@ export const KINDS: { id: Kind; one: string; many: string }[] = [
   { id: "skill", one: "Skill", many: "Skills" },
   { id: "agent", one: "Subagent", many: "Subagents" },
 ];
-const KIND_OF = { mcp: "mcp", instructions: "instr", skill: "skill", subagent: "agent" } as const;
+// A memory index is never a line; were one to reach the page, it reads as the instructions it is.
+const KIND_OF = {
+  mcp: "mcp",
+  instructions: "instr",
+  skill: "skill",
+  subagent: "agent",
+  memory: "instr",
+} as const;
 export const kindOf = (l: Line): Kind => KIND_OF[l.ref.kind];
 export const kindName = (k: Kind) => KINDS.find((x) => x.id === k)!.one;
 /**
@@ -177,6 +185,8 @@ export const RULE: Record<string, string> = {
   "dead-pack": "Unused pack",
   duplicate: "Installed twice",
   "heavy-instructions": "Long instructions",
+  "heavy-memory": "Long memory index",
+  "stale-memory": "Stale memories",
   "idle-mcp": "MCP never called",
   "harness-mismatch": "Unused harness",
   drift: "Differs between machines",
@@ -204,6 +214,10 @@ export function evidence(f: Finding, r: Report): string {
       return `Listed in ${n("sessions")} sessions. Never used, by the model or by you.`;
     case "heavy-instructions":
       return `${n("chars")} characters, read in ${n("sessions")} sessions.`;
+    case "heavy-memory":
+      return `${n("lines")} lines and ${n("chars")} characters, loaded by every session in the project.`;
+    case "stale-memory":
+      return `${n("stale")} of its ${n("files")} files name a pull request, branch or date and haven't changed in ${n("days")} days.`;
     case "expensive-description":
       return `Its description is ${n("listedChars")} characters and every session reads it. Aim for ${limit(r, "expensive-description")}.`;
     case "manual-only":
@@ -254,6 +268,11 @@ export function fixView(f: Finding, r: Report): FixView | undefined {
     return {
       type: "ask",
       text: `Shorten ${x.path} to under ${limit(r, "heavy-instructions")} characters`,
+    };
+  if (f.rule === "heavy-memory")
+    return {
+      type: "ask",
+      text: `Shorten ${x.path} to under ${fmt(r.config.rules["heavy-memory"].maxLines)} lines`,
     };
   if (f.rule === "expensive-description")
     return {

@@ -156,7 +156,7 @@ describe("renderText on the fleet example", () => {
       ...fleet.findings.flatMap(({ fixes }) => fixes.map(({ path }) => text.lastIndexOf(path))),
     );
     expect(summary).toBeGreaterThan(lastFix);
-    expect(text.slice(summary).split("\n").length).toBeLessThan(20);
+    expect(text.slice(summary).split("\n").length).toBeLessThan(22);
   });
 
   it("says why a finding has no fix, in the rule's own words", () => {
@@ -171,8 +171,10 @@ describe("renderText on the fleet example", () => {
     );
   });
 
-  it("fits 100 columns", () => {
-    const wide = text.split("\n").filter((row) => row.length > 100);
+  it("fits 100 columns, but for a command, which is copied whole", () => {
+    const wide = text
+      .split("\n")
+      .filter((row) => row.length > 100 && !row.trimStart().startsWith("$ "));
     expect(wide).toEqual([]);
   });
 });

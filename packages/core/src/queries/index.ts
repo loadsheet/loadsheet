@@ -1,5 +1,6 @@
 import { costPerMergedPull } from "./cost-per-merged-pull.ts";
 import { firstTurnContext } from "./first-turn-context.ts";
+import { memoryWeight } from "./memory-weight.ts";
 import type { NamedQuery } from "./query.ts";
 import { skillWeight } from "./skill-weight.ts";
 import { spendAfterPull } from "./spend-after-pull.ts";
@@ -16,6 +17,7 @@ export const queries: readonly NamedQuery[] = [
   wakes,
   spendAfterPull,
   costPerMergedPull,
+  memoryWeight,
 ];
 
 export const findQuery = (id: string): NamedQuery | undefined =>

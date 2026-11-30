@@ -208,6 +208,9 @@ const NOUN: Record<string, (n: number, report: Report, brief?: boolean) => strin
   "idle-mcp": (n) => `${plural(n, "MCP server")} never called`,
   "heavy-instructions": (n, report) =>
     `${plural(n, "instruction file")} over ${num(report.config.rules["heavy-instructions"].maxChars)} chars`,
+  "heavy-memory": (n, report) =>
+    `${plural(n, "memory index", "memory indexes")} over ${report.config.rules["heavy-memory"].maxLines} lines`,
+  "stale-memory": (n) => `${plural(n, "memory folder")} with stale memories`,
   duplicate: (n) => plural(n, "duplicate copy", "duplicate copies"),
   "harness-mismatch": (n) => `${plural(n, "item")} for a harness you do not use`,
   "invisible-skill": (n) => `${plural(n, "skill")} listed without a description`,
@@ -223,6 +226,8 @@ const VERB: Record<string, string> = {
   "manual-only": "hide",
   "idle-mcp": "turn off",
   "heavy-instructions": "trim",
+  "heavy-memory": "shorten",
+  "stale-memory": "archive",
   duplicate: "remove",
   "harness-mismatch": "remove",
   "invisible-skill": "make room for",

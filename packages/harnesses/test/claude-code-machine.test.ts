@@ -1,5 +1,5 @@
 import { findCanary } from "@loadsheet/fixtures";
-import { memoryFiles, sha256 } from "@loadsheet/kit";
+import { memoryFiles, sha256, type Files } from "@loadsheet/kit";
 import { describe, expect, it } from "vite-plus/test";
 import { claudeCode } from "../src/index.ts";
 
@@ -400,6 +400,7 @@ describe("Claude Code machine places", () => {
       "/home/jo/.claude/settings.json",
       "/home/jo/.claude/plugins/installed_plugins.json",
       "/home/jo/.claude/plugins/cache",
+      "/home/jo/.claude/projects/*/memory",
       "/home/jo/.claude.json",
       "/home/jo/.agents/.skill-lock.json",
     ]);
@@ -463,5 +464,84 @@ describe("Claude Code's session ids", () => {
       `${session}/subagents/workflows/w/agent-b.jsonl`,
     );
     expect(machine.sessionId!(`${projects}/${session}/notes.txt`)).toBeUndefined();
+  });
+});
+
+describe("Claude Code auto memory", () => {
+  const DAY = 86_400_000;
+  const place = (env: Record<string, string> = {}) => ({ home: "/home/jo", env });
+  const memory = "~/.claude/projects/-home-jo-work-app/memory";
+  const note = (body: string) =>
+    `---\nname: a note\nmetadata:\n  modified: 2026-01-02\n---\n${body}\n`;
+  /** Files with modification times, `age` days ago for each path it names and now for the rest. */
+  const withTimes = (record: Record<string, string>, age: Record<string, number>): Files => ({
+    ...memoryFiles(record),
+    modified: async (path) => (path in record ? Date.now() - (age[path] ?? 0) * DAY : undefined),
+  });
+  const home = {
+    "~/.claude/settings.json": "{}",
+    [`${memory}/MEMORY.md`]:
+      "- [Waiting](old-pr.md)\n- [Tabs](old-plain.md)\n- [Open](fresh-pr.md)\n",
+    [`${memory}/old-pr.md`]: note("sekrit: waiting on PR #41 for the release"),
+    [`${memory}/old-plain.md`]: note("sekrit: likes tabs over spaces"),
+    [`${memory}/fresh-pr.md`]: note("sekrit: pull/9 is open"),
+    [`${memory}/archive/older.md`]: note("sekrit: PR #3"),
+    "~/.claude/projects/-home-jo-no-index/memory/lost.md": note("sekrit: PR #7"),
+    "~/.claude/projects/-srv-repo/memory/MEMORY.md": "- one\n",
+  };
+  const ages = { [`${memory}/old-pr.md`]: 40, [`${memory}/old-plain.md`]: 40 };
+  const memories = async (record: Record<string, string>, env?: Record<string, string>) =>
+    (await machine.inventory(withTimes(record, ages), place(env))).filter(
+      (item) => item.ref.kind === "memory",
+    );
+
+  it("makes one item per project memory folder with an index, from counts alone", async () => {
+    const items = await memories(home);
+    expect(items.map((item) => [item.id, item.path, item.memory])).toEqual([
+      [
+        "memory:~-work-app",
+        "~/.claude/projects/~-work-app/memory/MEMORY.md",
+        {
+          lines: 3,
+          bytes: 68,
+          files: 4,
+          stale: 1,
+          modified: new Date().toISOString().slice(0, 10),
+        },
+      ],
+      [
+        "memory:-srv-repo",
+        "~/.claude/projects/-srv-repo/memory/MEMORY.md",
+        { lines: 1, bytes: 6, files: 1, stale: 0, modified: new Date().toISOString().slice(0, 10) },
+      ],
+    ]);
+    expect(items[0]!.chars).toEqual({ listed: 68, body: 0 });
+    expect(findCanary(items, ["sekrit", "/home/jo", "-home-jo"])).toEqual([]);
+  });
+
+  it("judges a memory by its text after the frontmatter, whose date every memory has", async () => {
+    const record = { ...home, [`${memory}/old-pr.md`]: note("likes tabs") };
+    expect((await memories(record))[0]!.memory!.stale).toBe(0);
+  });
+
+  it.each([
+    [
+      "autoMemoryEnabled is false",
+      { "~/.claude/settings.json": '{"autoMemoryEnabled":false}' },
+      {},
+    ],
+    [
+      "the settings' env turns it off",
+      { "~/.claude/settings.json": '{"env":{"CLAUDE_CODE_DISABLE_AUTO_MEMORY":"1"}}' },
+      {},
+    ],
+    ["the environment turns it off", {}, { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "true" }],
+    [
+      "autoMemoryDirectory moves it",
+      { "~/.claude/settings.json": '{"autoMemoryDirectory":"~/m"}' },
+      {},
+    ],
+  ])("reads no memory when %s", async (_, extra, env) => {
+    expect(await memories({ ...home, ...extra }, env)).toEqual([]);
   });
 });

@@ -55,5 +55,7 @@ export const dirFiles = async (
       if ((await stat(absolute)).size > maxBytes) return undefined;
       return readFile(absolute, "utf8");
     },
+    modified: async (path) =>
+      known.has(path) ? (await stat(join(root, path))).mtimeMs : undefined,
   };
 };

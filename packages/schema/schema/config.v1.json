@@ -49,7 +49,7 @@
       "type": "array",
       "items": {
         "type": "string",
-        "pattern": "^(skill|instructions|mcp|subagent):(?!\\s*(?:(?:\\/(?:\\.{1,2}(?=\\/))?)+(?:home|Users|var(?:\\/(?:\\.{1,2}(?=\\/))?)+home)(?:\\/(?:\\.{1,2}(?=\\/))?)+|(?:\\/(?:\\.{1,2}(?=\\/))?)+root(?:\\/|$)|[A-Za-z]:[\\\\/])).+$",
+        "pattern": "^(skill|instructions|mcp|subagent|memory):(?!\\s*(?:(?:\\/(?:\\.{1,2}(?=\\/))?)+(?:home|Users|var(?:\\/(?:\\.{1,2}(?=\\/))?)+home)(?:\\/(?:\\.{1,2}(?=\\/))?)+|(?:\\/(?:\\.{1,2}(?=\\/))?)+root(?:\\/|$)|[A-Za-z]:[\\\\/])).+$",
         "description": "A piece of context's id, `${kind}:${name}`."
       },
       "description": "Item ids never reported."
@@ -303,6 +303,51 @@
             }
           ],
           "description": "No request read the prompt cache."
+        },
+        "heavy-memory": {
+          "anyOf": [
+            {
+              "const": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "maxLines": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Most lines, default 30."
+                },
+                "maxChars": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Most characters, default 4000."
+                }
+              },
+              "required": [],
+              "additionalProperties": false
+            }
+          ],
+          "description": "An auto memory index longer than it should be."
+        },
+        "stale-memory": {
+          "anyOf": [
+            {
+              "const": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "minFiles": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Least stale memories in one folder, default 1."
+                }
+              },
+              "required": [],
+              "additionalProperties": false
+            }
+          ],
+          "description": "Memories that look like dated state and have not changed in 30 days."
         }
       },
       "required": [],

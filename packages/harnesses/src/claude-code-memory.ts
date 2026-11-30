@@ -1,0 +1,126 @@
+// Claude Code's auto memory: `<config>/projects/<project>/memory/`, a MEMORY.md index that loads at
+// the start of every session in that project, and one file per memory, read on demand. Claude Code
+// names `<project>` after the git repository's root, so every worktree and subfolder of a repository
+// shares one folder; outside a repository, after the folder the session started in. Each folder's
+// index is one Item, with counts only: no memory's text or file name leaves this file.
+import type { Files, Place } from "@loadsheet/kit";
+import { sha256 } from "@loadsheet/kit";
+import { DATED_STATE, STALE_MEMORY_DAYS, type Item, type MemoryStats } from "@loadsheet/schema";
+
+/** How Claude Code names a project's folder under `projects/`: each character but a letter or digit becomes `-`. */
+export const claudeProjectFolder = (path: string) => path.replace(/[^A-Za-z0-9]/gu, "-");
+
+const DATED = new RegExp(DATED_STATE, "u");
+
+/** The most of MEMORY.md a session loads, as Claude Code documents it: the first 200 lines or 25KB. */
+const LOADED_LINES = 200;
+const LOADED_BYTES = 25 * 1024;
+
+const bytesOf = (text: string) => new TextEncoder().encode(text).length;
+
+/** Lines as `wc -l` counts them: newline characters. */
+const linesOf = (text: string) => text.split("\n").length - 1;
+
+/** The characters of MEMORY.md a session loads. */
+const loadedChars = (text: string) => {
+  let loaded = text.split("\n").slice(0, LOADED_LINES).join("\n");
+  if (linesOf(text) >= LOADED_LINES) loaded += "\n";
+  while (bytesOf(loaded) > LOADED_BYTES) loaded = loaded.slice(0, -256);
+  return loaded.length;
+};
+
+/**
+ * A memory's text after its frontmatter, whose `modified:` date every memory carries; none when
+ * the frontmatter never closes. The stale-memory Fix's `awk` reads it the same way.
+ */
+const bodyOf = (text: string) => {
+  const lines = text.split("\n");
+  if (lines[0]?.trimEnd() !== "---") return text;
+  const end = lines.findIndex((line, index) => index > 0 && line.trimEnd() === "---");
+  return end === -1 ? "" : lines.slice(end + 1).join("\n");
+};
+
+/** Whether a memory's text, after its frontmatter, looks like dated state. */
+export const looksDated = (text: string) => DATED.test(bodyOf(text));
+
+const MEMORY = /^(.*)\/projects\/([^/]+)\/memory\/(.+)$/u;
+
+/**
+ * The name of a project's memory: its folder, with the part that spells the home directory written
+ * `~`, so neither a name nor a path holds the home's own path. The folder of the home itself is `~`.
+ */
+export const memoryName = (folder: string, place: Place | undefined) => {
+  const home = place && !/^[A-Za-z]:[\\/]/u.test(place.home) ? place.home.replace(/\/+$/u, "") : "";
+  const prefix = home ? claudeProjectFolder(home) : "";
+  if (prefix && (folder === prefix || folder.startsWith(`${prefix}-`)))
+    return `~${folder.slice(prefix.length)}`;
+  return folder;
+};
+
+/** A name loadsheet puts in an id: the folder's characters as Claude Code writes them, or `~` before them. */
+const MEMORY_NAME = /^~?[A-Za-z0-9._-]{0,200}$/u;
+
+/**
+ * One Item per project memory folder under `config` that holds a MEMORY.md, none when auto memory
+ * is off. A folder of memories with no index loads nothing, so it has no Item.
+ */
+export const claudeMemoryItems = async (
+  files: Files,
+  config: string | undefined,
+  place: Place | undefined,
+  now = Date.now(),
+): Promise<Item[]> => {
+  const folders = new Map<string, { root: string; files: string[] }>();
+  for (const path of files.paths) {
+    const match = MEMORY.exec(path);
+    if (!match || (config !== undefined && match[1] !== config)) continue;
+    const [, root, folder, rest] = match as unknown as [string, string, string, string];
+    if (rest === "archive" || rest.startsWith("archive/")) continue;
+    const key = `${root}/projects/${folder}`;
+    const entry = folders.get(key) ?? { root, files: [] };
+    entry.files.push(rest);
+    folders.set(key, entry);
+  }
+  const items: Item[] = [];
+  for (const [key, { root, files: names }] of folders) {
+    if (!names.includes("MEMORY.md")) continue;
+    const folder = key.slice(`${root}/projects/`.length);
+    const name = memoryName(folder, place);
+    if (!MEMORY_NAME.test(name) || name === "") continue;
+    const index = await files.text(`${key}/memory/MEMORY.md`);
+    if (index === undefined) continue;
+    let latest: number | undefined;
+    let stale = 0;
+    for (const file of names) {
+      const path = `${key}/memory/${file}`;
+      const modified = await files.modified?.(path);
+      if (modified !== undefined) latest = Math.max(latest ?? 0, modified);
+      // A memory is a Markdown file beside the index, as the archive command finds them.
+      if (file === "MEMORY.md" || file.includes("/") || !file.endsWith(".md")) continue;
+      if (modified === undefined) continue;
+      if (now - modified <= STALE_MEMORY_DAYS * 86_400_000) continue;
+      const text = await files.text(path);
+      if (text !== undefined && looksDated(text)) stale += 1;
+    }
+    const memory: MemoryStats = {
+      lines: linesOf(index),
+      bytes: bytesOf(index),
+      files: names.length,
+      stale,
+    };
+    if (latest !== undefined) memory.modified = new Date(latest).toISOString().slice(0, 10);
+    items.push({
+      id: `memory:${name}`,
+      ref: { kind: "memory", name },
+      harnesses: ["claude-code"],
+      scope: "project",
+      managedBy: "hand",
+      path: `${root}/projects/${name}/memory/MEMORY.md`,
+      digest: await sha256(index),
+      chars: { listed: loadedChars(index), body: 0 },
+      modelInvocable: true,
+      memory,
+    });
+  }
+  return items;
+};

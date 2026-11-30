@@ -1,6 +1,13 @@
 // What the user's agent should change, per harness and per installer. loadsheet never runs any of
 // it: a Fix names the machine, the path and, when one exists, the exact command.
-import type { Fix, Item, Line, Settings } from "@loadsheet/schema";
+import {
+  DATED_STATE,
+  STALE_MEMORY_DAYS,
+  type Fix,
+  type Item,
+  type Line,
+  type Settings,
+} from "@loadsheet/schema";
 import type { Install, RuleSheet, Unfiltered } from "./rules/rule.ts";
 
 /** A word the shell reads as itself, or the text in single quotes. */
@@ -473,5 +480,68 @@ export const retentionFixes = (sheet: RuleSheet, machine: string, window: number
     return [];
   return [
     settingFix(settings.settingsPath, machine, { key: "cleanupPeriodDays", value: RETENTION_DAYS }),
+  ];
+};
+
+/** A project's auto memory folder, from its index's path: `<config>/projects/<name>/memory/MEMORY.md`. */
+const MEMORY_INDEX = /^(.*)\/projects\/([^/]+)\/memory\/MEMORY\.md$/u;
+
+/**
+ * A project's memory folder for the shell. A name that starts with `~` stands for the folder Claude
+ * Code names after the home directory, which the shell spells again from `$HOME`, so the command
+ * holds no home path.
+ */
+const memoryFolder = (index: string) => {
+  const match = MEMORY_INDEX.exec(index);
+  if (!match) return undefined;
+  const [, config, name] = match as unknown as [string, string, string];
+  const folder = name.startsWith("~")
+    ? `"$(printf %s "$HOME" | tr -c 'A-Za-z0-9' -)"${quote(name.slice(1) || "")}`
+    : quote(name);
+  return `${shellPath(config)}/projects/${folder}/memory`;
+};
+
+/** The awk program that prints each file whose text after its frontmatter matches `re`, as the scan reads it. */
+const DATED_AWK =
+  "FNR==1{f=0} FNR==1&&/^---[[:space:]]*$/{f=1;next} f&&/^---[[:space:]]*$/{f=0;next} !f&&$0~re{print FILENAME;nextfile}";
+
+/**
+ * The command that moves a project's stale memories into `archive/` beside them, never deleting
+ * one: each Markdown file but the index, unchanged for STALE_MEMORY_DAYS, whose text looks like
+ * dated state. Claude Code stops reading a file once it leaves the folder's top level.
+ */
+export const archiveMemoryRun = (index: string) => {
+  const folder = memoryFolder(index);
+  if (!folder) return undefined;
+  const minutes = STALE_MEMORY_DAYS * 24 * 60;
+  return (
+    `cd ${folder} && mkdir -p archive && ` +
+    `find . -maxdepth 1 -type f -name '*.md' ! -name MEMORY.md -mmin +${minutes} ` +
+    `-exec awk -v re=${quote(DATED_STATE)} ${quote(DATED_AWK)} {} + | ` +
+    `while IFS= read -r f; do mv -n "$f" archive/; done`
+  );
+};
+
+/** Shortening a project's MEMORY.md index, which every session in that project loads. */
+export const shortenMemoryFix = (machine: string, item: Item): Fix => ({
+  machine,
+  harnesses: [...item.harnesses],
+  action: "shorten",
+  path: item.path,
+});
+
+/** Archiving a project's stale memories, then shortening its index of the lines that named them. */
+export const staleMemoryFixes = (machine: string, item: Item): Fix[] => {
+  const run = archiveMemoryRun(item.path);
+  const folder = item.path.replace(/\/MEMORY\.md$/u, "");
+  return [
+    {
+      machine,
+      harnesses: [...item.harnesses],
+      action: "remove",
+      path: folder,
+      ...(run ? { run } : {}),
+    },
+    shortenMemoryFix(machine, item),
   ];
 };

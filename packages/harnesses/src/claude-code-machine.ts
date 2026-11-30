@@ -10,6 +10,7 @@ import {
   claudeCodeEntryChars,
   claudeCodeListedChars,
 } from "./claude-code-listing.ts";
+import { claudeMemoryItems } from "./claude-code-memory.ts";
 import { readManagers, skillsLockPath, type Manager } from "./managed.ts";
 import { packInventory } from "./pack.ts";
 import { filesKey, isAbsolute, normalPath } from "./path.ts";
@@ -46,6 +47,8 @@ export const claudeSources = (place: Place): string[] => {
     `${config}/settings.json`,
     `${config}/plugins/installed_plugins.json`,
     `${config}/plugins/cache`,
+    // Each project's auto memory folder, a `*` that kit expands to every project.
+    `${config}/projects/*/memory`,
     mcpConfigPath(place),
     skillsLockPath(trimSlash(place.home), place.env),
   ];
@@ -267,9 +270,28 @@ const pluginItems = async (files: Files, key: string, root: string): Promise<Ite
   return items;
 };
 
+/**
+ * Whether Claude Code loads each project's auto memory from its folder under `projects/`: not when
+ * the user settings or the environment turn auto memory off, nor when `autoMemoryDirectory` moves it
+ * somewhere loadsheet does not read.
+ */
+const autoMemoryHere = (settings: Record<string, unknown>, place: Place | undefined) => {
+  const block = isRecord(settings.env) ? settings.env : {};
+  const off = (value: unknown) =>
+    typeof value === "string" && ["1", "true", "yes", "on"].includes(value.trim().toLowerCase());
+  return (
+    settings.autoMemoryEnabled !== false &&
+    settings.autoMemoryDirectory === undefined &&
+    !off(block.CLAUDE_CODE_DISABLE_AUTO_MEMORY) &&
+    !off(place?.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY)
+  );
+};
+
 /** Every piece of context Claude Code loads for the user, from the files `claudeSources` names. */
-export const claudeInventory = async (files: Files): Promise<Item[]> => {
-  const config = findConfigDir(files.paths);
+export const claudeInventory = async (files: Files, place?: Place): Promise<Item[]> => {
+  const config =
+    findConfigDir(files.paths) ??
+    (place ? filesKey(claudeConfigDir(place), place.home) : undefined);
   const items: Item[] = [];
   if (config !== undefined) {
     const settings = await readJson(files, `${config}/settings.json`);
@@ -336,6 +358,9 @@ export const claudeInventory = async (files: Files): Promise<Item[]> => {
     for (const { key, root } of await enabledPlugins(files, config, settings)) {
       items.push(...(await pluginItems(files, key, root)));
     }
+
+    if (autoMemoryHere(settings, place))
+      items.push(...(await claudeMemoryItems(files, config, place)));
   }
 
   // User MCP servers: names and a digest only, since the file also holds their secrets.

@@ -513,7 +513,9 @@ describe("examples/report.example.json is coherent", () => {
     expect(new Set(report.findings.map((finding) => finding.rule))).toEqual(new Set(RULES));
     for (const finding of report.findings) {
       expect(RULES).toContain(finding.rule);
-      if (finding.item) expect(lines.map((line) => line.item)).toContain(finding.item);
+      // A project's memory is no line: it loads only in that project's sessions.
+      if (finding.item && !finding.item.startsWith("memory:"))
+        expect(lines.map((line) => line.item)).toContain(finding.item);
       if (finding.pack) expect(lines.map((line) => line.pack)).toContain(finding.pack);
       expect(finding.id).toBe(
         `${finding.rule}:${finding.item ?? finding.pack ?? finding.where[0]!.harness}${finding.via ? `:${finding.via}` : ""}`,

@@ -47,6 +47,8 @@ export const RULES = [
   "short-history",
   "cache-ttl",
   "cache-off",
+  "heavy-memory",
+  "stale-memory",
 ] as const satisfies readonly RuleId[];
 
 /** The signals a harness can provide. */
@@ -65,7 +67,7 @@ export const SIGNALS = [
   "limits",
 ] as const satisfies readonly Signal[];
 
-const KINDS = ["skill", "instructions", "mcp", "subagent"] as const;
+const KINDS = ["skill", "instructions", "mcp", "subagent", "memory"] as const;
 
 const describe = <S extends v.GenericSchema>(schema: S, text: string) =>
   v.pipe(schema, v.description(text));
@@ -248,6 +250,25 @@ const CharsSchema = v.pipe(
   ),
 );
 
+const MemoryStatsSchema = v.pipe(
+  v.looseObject({
+    lines: count("Lines in the index."),
+    bytes: count("The index's size in bytes."),
+    files: count("Files in the memory folder, the index among them and `archive/` left out."),
+    modified: v.optional(
+      day(
+        "The UTC day the index or a file beside it last changed; absent when the files carry no times.",
+      ),
+    ),
+    stale: count(
+      "Of those files, the memories (not the index) whose text after the frontmatter names a pull request, a branch or a date, unchanged for over 30 days.",
+    ),
+  }),
+  v.description(
+    "An auto memory folder as counts, read on the machine: never a memory's text or file name.",
+  ),
+);
+
 const ItemSchema = v.pipe(
   v.looseObject({
     id: id("Its id, `${kind}:${name}`."),
@@ -285,6 +306,12 @@ const ItemSchema = v.pipe(
       describe(
         v.string(),
         "A skill's or subagent's description, the text the harness lists for it; absent for other kinds.",
+      ),
+    ),
+    memory: v.optional(
+      describe(
+        MemoryStatsSchema,
+        "A memory index's size and its folder's, as counts; absent for other kinds.",
       ),
     ),
   }),
@@ -960,6 +987,10 @@ const scanSchema = v.pipe(
               item.ref.kind === "subagent",
             "only a skill or subagent carries a description",
           ),
+          v.check(
+            (item) => item.memory === undefined || item.ref.kind === "memory",
+            "only a memory index carries memory counts",
+          ),
         ),
       ),
       "Installed pieces of context.",
@@ -1015,6 +1046,11 @@ const ruleEntries = {
   "short-history": { minDays: count("Least days of history, default 30.") },
   "cache-ttl": {},
   "cache-off": {},
+  "heavy-memory": {
+    maxLines: count("Most lines, default 30."),
+    maxChars: count("Most characters, default 4000."),
+  },
+  "stale-memory": { minFiles: count("Least stale memories in one folder, default 1.") },
 } as const satisfies Record<RuleId, v.ObjectEntries>;
 
 const ruleDocs: Record<RuleId, string> = {
@@ -1031,6 +1067,8 @@ const ruleDocs: Record<RuleId, string> = {
   "short-history": "Too little history to judge.",
   "cache-ttl": "Claude Code's prompt cache kept 5 minutes on recent days.",
   "cache-off": "No request read the prompt cache.",
+  "heavy-memory": "An auto memory index longer than it should be.",
+  "stale-memory": "Memories that look like dated state and have not changed in 30 days.",
 };
 
 const configRule = <E extends v.ObjectEntries>(entries: E, doc: string) =>
@@ -1092,6 +1130,8 @@ const configSchema = v.pipe(
           "short-history": configRule(ruleEntries["short-history"], ruleDocs["short-history"]),
           "cache-ttl": configRule(ruleEntries["cache-ttl"], ruleDocs["cache-ttl"]),
           "cache-off": configRule(ruleEntries["cache-off"], ruleDocs["cache-off"]),
+          "heavy-memory": configRule(ruleEntries["heavy-memory"], ruleDocs["heavy-memory"]),
+          "stale-memory": configRule(ruleEntries["stale-memory"], ruleDocs["stale-memory"]),
         }),
         v.description("Per rule: false turns it off, an object overrides its thresholds."),
       ),
@@ -1154,6 +1194,14 @@ const ResolvedConfigSchema = v.pipe(
         "cache-off": v.optional(resolvedRule(ruleEntries["cache-off"], ruleDocs["cache-off"]), {
           enabled: true,
         }),
+        "heavy-memory": v.optional(
+          resolvedRule(ruleEntries["heavy-memory"], ruleDocs["heavy-memory"]),
+          { enabled: true, maxLines: 30, maxChars: 4000 },
+        ),
+        "stale-memory": v.optional(
+          resolvedRule(ruleEntries["stale-memory"], ruleDocs["stale-memory"]),
+          { enabled: true, minFiles: 1 },
+        ),
       }),
       v.description("Each rule, whether it runs, and its thresholds."),
     ),

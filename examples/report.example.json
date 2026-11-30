@@ -59,6 +59,15 @@
         "enabled": true,
         "maxChars": 12000
       },
+      "heavy-memory": {
+        "enabled": true,
+        "maxLines": 30,
+        "maxChars": 4000
+      },
+      "stale-memory": {
+        "enabled": true,
+        "minFiles": 1
+      },
       "idle-mcp": {
         "enabled": true,
         "minSessions": 20
@@ -1653,6 +1662,65 @@
         "sessions": 169
       },
       "fixes": []
+    },
+    {
+      "id": "heavy-memory:memory:~-work-monorepo",
+      "rule": "heavy-memory",
+      "level": "fix",
+      "item": "memory:~-work-monorepo",
+      "where": [
+        {
+          "machine": "laptop",
+          "harness": "claude-code"
+        }
+      ],
+      "evidence": {
+        "lines": 48,
+        "chars": 5210,
+        "files": 19,
+        "maxLines": 30,
+        "maxChars": 4000
+      },
+      "fixes": [
+        {
+          "machine": "laptop",
+          "harnesses": ["claude-code"],
+          "action": "shorten",
+          "path": "~/.claude/projects/~-work-monorepo/memory/MEMORY.md"
+        }
+      ]
+    },
+    {
+      "id": "stale-memory:memory:~-work-monorepo",
+      "rule": "stale-memory",
+      "level": "cut",
+      "item": "memory:~-work-monorepo",
+      "where": [
+        {
+          "machine": "laptop",
+          "harness": "claude-code"
+        }
+      ],
+      "evidence": {
+        "stale": 6,
+        "files": 19,
+        "days": 30
+      },
+      "fixes": [
+        {
+          "machine": "laptop",
+          "harnesses": ["claude-code"],
+          "action": "remove",
+          "path": "~/.claude/projects/~-work-monorepo/memory",
+          "run": "cd ~/.claude/projects/\"$(printf %s \"$HOME\" | tr -c 'A-Za-z0-9' -)\"-work-monorepo/memory && mkdir -p archive && find . -maxdepth 1 -type f -name '*.md' ! -name MEMORY.md -mmin +43200 -exec awk -v re='PR ?#?[0-9]+|pull/[0-9]+|#[0-9][0-9]+|(feat|fix|chore|refactor|docs|test|perf|ci|build|release)/[A-Za-z0-9._-]+|[Bb]ranch|20[0-9][0-9]-[01][0-9]-[0-3][0-9]' 'FNR==1{f=0} FNR==1&&/^---[[:space:]]*$/{f=1;next} f&&/^---[[:space:]]*$/{f=0;next} !f&&$0~re{print FILENAME;nextfile}' {} + | while IFS= read -r f; do mv -n \"$f\" archive/; done"
+        },
+        {
+          "machine": "laptop",
+          "harnesses": ["claude-code"],
+          "action": "shorten",
+          "path": "~/.claude/projects/~-work-monorepo/memory/MEMORY.md"
+        }
+      ]
     },
     {
       "id": "idle-mcp:mcp:linear",
