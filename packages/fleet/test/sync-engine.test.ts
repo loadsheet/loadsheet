@@ -12,6 +12,8 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import fsPromises from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import type { Places } from "@loadsheet/fleet/io";
@@ -28,7 +30,9 @@ import {
   type Source,
   sync,
   type SyncHost,
-} from "../src/sync/index.ts";
+  withSyncLock,
+} from "@loadsheet/fleet/sync";
+import { type Routes, serveIndexV2 } from "./index-fixture.ts";
 
 const PROGRAM = "toolkit";
 
@@ -215,7 +219,7 @@ describe("the sync engine under another program's name", () => {
     );
 
     expect(report.ok, JSON.stringify(report.errors)).toBe(true);
-    expect(report).toHaveProperty(PROGRAM, "9.9.9");
+    expect(report.program).toEqual({ name: PROGRAM, version: "9.9.9" });
     expect(report).not.toHaveProperty("fleetrc");
     expect(report.manifest).toBe(planFile);
     expect(report.skills.added).toEqual(["note"]);
@@ -309,6 +313,24 @@ describe("the sync engine under another program's name", () => {
     expect(second.ok, JSON.stringify(second.errors)).toBe(true);
     expect(realpathSync(join(target, "tool"))).toBe(forkedDir);
 
+    const skillFile = join(forkedDir, "SKILL.md");
+    const before = readFileSync(skillFile, "utf8");
+    const save = vi.fn();
+    await expect(
+      mergeSkill(places, current, "tool", {
+        editForks: () => ({
+          file: planFile,
+          push: false,
+          save,
+          check() {
+            throw new Error("rejected edit");
+          },
+        }),
+      }),
+    ).rejects.toThrow("rejected edit");
+    expect(readFileSync(skillFile, "utf8")).toBe(before);
+    expect(save).not.toHaveBeenCalled();
+
     const merged = await mergeSkill(places, current, "tool", { editForks });
 
     expect(merged.conflicts).toEqual([]);
@@ -317,6 +339,190 @@ describe("the sync engine under another program's name", () => {
       skillMd("tool", "one", "TWO (mine)", "three", "four", "FIVE (theirs)"),
     );
     expect(changes[1]).toEqual({ key: "tool", base: vendor.head() });
-    expect(calls).toEqual(["check", "save", "save"]);
+    expect(calls).toEqual(["check", "save", "check", "save"]);
   });
+});
+
+it("keeps the schema version when the program is called version", async () => {
+  const report = await sync(
+    { ...places, program: "version" },
+    host(() => plan([])),
+  );
+  expect(report.version).toBe(1);
+  expect(report.program).toEqual({ name: "version", version: "9.9.9" });
+  expect(JSON.parse(readFileSync(join(places.state, "last-run.json"), "utf8")).version).toBe(1);
+});
+
+it("only reuses the lock of an enclosing command for the same state directory", async () => {
+  const other = { ...places, state: join(root, "other") };
+  const engine = host(() => plan([]));
+  const entered = Promise.withResolvers<void>();
+  const leave = Promise.withResolvers<void>();
+  const command = withSyncLock(places, "fork", async () => {
+    await sync(places, engine);
+    entered.resolve();
+    await leave.promise;
+  });
+  try {
+    await Promise.race([entered.promise, command]);
+    await expect(sync(places, engine)).rejects.toThrow(/lock|running/i);
+    await sync(other, {
+      ...engine,
+      async load(ctx) {
+        expect(existsSync(join(other.state, "sync.lock"))).toBe(true);
+        return engine.load(ctx);
+      },
+    });
+  } finally {
+    leave.resolve();
+    await command;
+  }
+});
+
+it("aborts a slow host and keeps its lock until the host settles", async () => {
+  vi.stubEnv("TOOLKIT_SYNC_TIMEOUT_MS", "50");
+  const engine = host(() => plan([]));
+  const lock = join(places.state, "sync.lock");
+  const aborted = Promise.withResolvers<void>();
+  const leave = Promise.withResolvers<void>();
+  const result = sync(places, {
+    ...engine,
+    async load(ctx) {
+      ctx.signal.addEventListener("abort", () => aborted.resolve(), { once: true });
+      await leave.promise;
+      return engine.load(ctx);
+    },
+  });
+  try {
+    await aborted.promise;
+    expect(existsSync(lock)).toBe(true);
+    await expect(sync(places, engine)).rejects.toThrow(/lock|running/i);
+  } finally {
+    leave.resolve();
+    await expect(result).rejects.toThrow("while loading the manifest");
+  }
+  expect(existsSync(lock)).toBe(false);
+  expect(existsSync(join(places.state, "last-run.json"))).toBe(false);
+});
+
+it("leaves global fetch alone during overlapping index syncs", async () => {
+  const entered = Promise.withResolvers<void>();
+  const leave = Promise.withResolvers<void>();
+  const fetcher: typeof fetch = async (input) => {
+    const url = input instanceof Request ? input.url : input.toString();
+    if (url.startsWith("https://second.example/")) {
+      entered.resolve();
+      await leave.promise;
+    }
+    return new Response(null, { status: 404 });
+  };
+  vi.stubGlobal("fetch", fetcher);
+  const run = (id: string) =>
+    sync(
+      { ...places, state: join(root, id) },
+      host(() =>
+        plan([
+          {
+            kind: "index",
+            id,
+            index: `https://${id}.example/`,
+            update: "auto",
+            origin: planFile,
+          },
+        ]),
+      ),
+    );
+  const second = run("second");
+  try {
+    await Promise.race([entered.promise, second]);
+    expect(globalThis.fetch).toBe(fetcher);
+    expect((await run("first")).ok).toBe(false);
+    expect(globalThis.fetch).toBe(fetcher);
+  } finally {
+    leave.resolve();
+    await second;
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps the previous index skill and state when staging times out", async () => {
+  const routes: Routes = new Map();
+  vi.stubGlobal("fetch", ((input) => {
+    const url = new URL(input instanceof Request ? input.url : input.toString());
+    const route = routes.get(url.pathname);
+    return Promise.resolve(
+      route
+        ? new Response(typeof route.body === "string" ? route.body : Uint8Array.from(route.body), {
+            headers: { "content-type": route.type },
+          })
+        : new Response(null, { status: 404 }),
+    );
+  }) satisfies typeof fetch);
+  const publish = (version: string) =>
+    serveIndexV2(routes, [{ name: "tool", files: { "SKILL.md": skillMd("tool", version) } }]);
+  const current = plan(
+    [
+      {
+        kind: "index",
+        id: "site",
+        index: "https://site.example/",
+        update: "auto",
+        origin: planFile,
+      },
+    ],
+    { hooks: [{ name: "changed", run: "echo changed", on: ["site:**"] }] },
+  );
+  const engine = host(() => current);
+  const linked = join(target, "tool", "SKILL.md");
+  const state = join(places.state, "state.json");
+  try {
+    publish("first");
+    expect((await sync(places, engine)).ok).toBe(true);
+    const oldState = readFileSync(state, "utf8");
+    expect(readFileSync(linked, "utf8")).toBe(skillMd("tool", "first"));
+    publish("second");
+    vi.stubEnv("TOOLKIT_SYNC_TIMEOUT_MS", "1000");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const writeFile = fsPromises.writeFile;
+    let expired = false;
+    vi.spyOn(fsPromises, "writeFile").mockImplementation(async (path, data, options) => {
+      await writeFile(path, data, options);
+      if (!expired && String(path).includes(`.stage-${process.pid}`)) {
+        expired = true;
+        await vi.advanceTimersByTimeAsync(1000);
+      }
+    });
+    syncBuiltinESMExports();
+    await expect(sync(places, engine)).rejects.toThrow("while fetching site");
+    expect(expired).toBe(true);
+    expect(readFileSync(linked, "utf8")).toBe(skillMd("tool", "first"));
+    expect(readFileSync(state, "utf8")).toBe(oldState);
+  } finally {
+    vi.restoreAllMocks();
+    syncBuiltinESMExports();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("does not write a Claude plugin unless the host enables it", async () => {
+  const folder = join(root, "definitions");
+  const claudeHome = join(home, ".claude");
+  write(
+    join(folder, "claude.json"),
+    JSON.stringify({
+      hooks: {
+        PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "echo hello" }] }],
+      },
+    }),
+  );
+  const current = plan([
+    { ...local("defs", folder), files: { agentHooks: { "claude-code": "claude.json" } } },
+  ]);
+  current.root.agents = ["claude-code"];
+  const engine = { ...host(() => current), kinds: { "claude-code": { home: () => claudeHome } } };
+  const report = await sync(places, engine);
+  expect(report.ok).toBe(true);
+  expect(report.entries?.added).toEqual([]);
+  expect(existsSync(join(claudeHome, "skills", PROGRAM))).toBe(false);
 });

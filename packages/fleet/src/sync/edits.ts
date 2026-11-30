@@ -1334,10 +1334,10 @@ export async function mergeSkill(
     if (source.kind === "clone") confine(places, source.path, live, "merge into it");
     // Where the new base is recorded, checked before the merge touches a file.
     const edit = editForks({ key: fork.key, base: head.commit });
+    edit.check();
     const base = await forkBase(places, fork.fork, fork.key);
     const result = await mergeTrees(places, live, base, head.dir, dryRun);
-    if (dryRun) edit.check();
-    else edit.save();
+    if (!dryRun) edit.save();
     return { ...record(result, live), manifest: { file: edit.file, push: edit.push } };
   }
   if (!isVendored(source))

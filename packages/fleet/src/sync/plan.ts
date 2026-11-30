@@ -185,18 +185,20 @@ export interface Plan {
 export interface SyncHost {
   /**
    * Reads the plan, inside the lock and the watchdog. Throws to stop the sync. `name` is what the
-   * report's `manifest` says.
+   * report's `manifest` says. On abort, stop work and settle; the lock stays held until the
+   * callback settles.
    */
   load(ctx: {
     offline: boolean;
     dryRun: boolean;
+    signal: AbortSignal;
     /** Where a dry run fetches remote files, so the real cache never moves. */
     cacheRoot?: string;
     only?: string;
     warnings: string[];
   }): Promise<{ plan: Plan; name: string }>;
   /** The global skills folders the plan's agents read. */
-  targets(agents: PlanRoot["agents"]): Promise<AgentTarget[]>;
+  targets(agents: PlanRoot["agents"], signal: AbortSignal): Promise<AgentTarget[]>;
   /** Global skills folders that are not targets now, where links made earlier may remain. */
   formerTargets(targets: readonly AgentTarget[]): string[];
   /** Where each agent reads each kind of file, by agent id. */
@@ -205,6 +207,10 @@ export interface SyncHost {
   notes?(plan: Plan, state: State): string[];
   /** Variables a plan hook's command gets besides `<PROGRAM>_HOOK` and `<PROGRAM>_CHANGED`. */
   hookEnv?(hook: Hook, changed: string): Record<string, string>;
+  /** Publishes host-specific state under the lock before report.run and hub posting. Not run in previews. */
+  beforeReport?(plan: Plan, signal: AbortSignal): Promise<void>;
+  /** An optional compatibility alias for the program version; cannot replace a report field. */
+  legacyVersionKey?: string;
   /** The command messages tell the user to run, such as the program's name. */
   command: string;
   version: string;

@@ -1,12 +1,10 @@
 import { createHash } from "node:crypto";
 import {
-  closeSync,
   copyFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
-  openSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -17,6 +15,7 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, posix, relative, sep } from "node:path";
 import { installSkills, isDiagnostic, resolveSource, type SkillSource } from "skills";
+import { skillsFetch, withSkillsFetch } from "./skills-fetch.ts";
 import {
   assertSegment,
   type CachedClone,
@@ -41,6 +40,7 @@ import {
   globFilter,
   guardedFetch,
   hashDir,
+  hasControllingTerminal,
   type Hashes,
   inside,
   isCommitRef,
@@ -150,6 +150,7 @@ export interface SourceResult {
 
 export interface SourceContext {
   places: Places;
+  signal?: AbortSignal;
   /** Where each agent reads each kind of file. */
   kinds: Readonly<Record<string, AgentKinds>>;
   offline: boolean;
@@ -1397,16 +1398,6 @@ const fetchGitSource = (
 
 const gitSourceKey = (source: GitSource | CloneSource) => cloneKey(gitUrl(source.git), source.ref);
 
-function hasControllingTerminal(): boolean {
-  if (process.platform === "win32") return false;
-  try {
-    closeSync(openSync("/dev/tty", "r"));
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 /**
  * Starts up to four fetches at a time. Sources sharing a cache and fetch policy share a promise.
  * Mixed policies and clone previews use the cache only in source order, so none can replace a
@@ -1552,6 +1543,7 @@ async function openVendored(
         join(ctx.cacheDir, "npm"),
         {
           sendToken: source.sendToken,
+          signal: ctx.signal,
           // A registry a team manifest names, and where it sends the tarball, are on another machine.
           ...(source.via !== undefined && source.registry !== undefined
             ? { fetch: guardedFetch(teamUrlProblem) }
@@ -1577,7 +1569,7 @@ async function openVendored(
     }
     case "index":
       return {
-        handle: await resolveSource(source.index, { config: SKILLS_OPTIONS }),
+        handle: await resolveSource(source.index, { config: SKILLS_OPTIONS, signal: ctx.signal }),
         version: state.commit,
         glob: undefined,
         root: undefined,
@@ -1779,7 +1771,7 @@ async function indexEntries(url: string): Promise<{ name: string; at: string }[]
   for (const path of [".well-known/agent-skills/index.json", ".well-known/skills/index.json"]) {
     try {
       const file = `${base}/${path}`;
-      const response = await fetch(file, { signal: AbortSignal.timeout(15_000) });
+      const response = await skillsFetch(file, { signal: AbortSignal.timeout(15_000) });
       if (!response.ok) continue;
       const index: unknown = await response.json();
       if (!isRecord(index) || !Array.isArray(index.skills)) continue;
@@ -1869,22 +1861,6 @@ function nothingNew(
   );
 }
 
-// The skills CLI's index reader uses global fetch. Only the sequential sync needs this adapter.
-async function withCappedFetch<T>(
-  places: Places,
-  work: () => Promise<T>,
-  refused: string[],
-  budget: FetchBudget,
-): Promise<T> {
-  const original = globalThis.fetch;
-  globalThis.fetch = createCappedFetch(places, refused, budget, original);
-  try {
-    return await work();
-  } finally {
-    globalThis.fetch = original;
-  }
-}
-
 export async function syncVendored(
   source: VendoredSource,
   state: SourceState,
@@ -1895,36 +1871,25 @@ export async function syncVendored(
   const refused: string[] = [];
   const mismatched = new Map<string, string>();
   const budget = indexBudget(ctx.places);
-  const out = await withTeamHosts(source, () =>
-    withCappedFetch(
-      ctx.places,
-      () =>
-        withDigestCheck(
-          () => fetchVendored(source, state, ctx, mismatched, refused, budget.skipped),
-          mismatched,
-        ),
-      refused,
-      budget,
-    ),
+  const network = source.via === undefined ? globalThis.fetch : guardedFetch(teamUrlProblem);
+  const capped = createCappedFetch(ctx.places, refused, budget, network);
+  const checked = digestFetch(capped, mismatched);
+  const signal = ctx.signal;
+  const out = await withSkillsFetch(
+    (input, init) => {
+      const requestSignal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+      return checked(input, {
+        ...init,
+        signal:
+          signal && requestSignal
+            ? AbortSignal.any([signal, requestSignal])
+            : (signal ?? requestSignal),
+      });
+    },
+    () => fetchVendored(source, state, ctx, mismatched, refused, budget.skipped),
   );
   out.warnings.push(...refused.map((why) => `${source.id}: refused ${why}`));
   return out;
-}
-
-/**
- * Runs `work` with every fetch held to `teamUrlProblem` when a team manifest declared `source`:
- * the index, each download it lists, and every redirect. It is the fetch closest to the network,
- * so a refused URL is never requested and its download fails like any other.
- */
-async function withTeamHosts<T>(source: VendoredSource, work: () => Promise<T>): Promise<T> {
-  if (source.via === undefined) return work();
-  const original = globalThis.fetch;
-  globalThis.fetch = guardedFetch(teamUrlProblem, original);
-  try {
-    return await work();
-  } finally {
-    globalThis.fetch = original;
-  }
 }
 
 /** An index file of a well-known source, at either path `skills` reads. */
@@ -2128,15 +2093,14 @@ function lookForEdits(
 }
 
 /**
- * Runs `work` with every archive an index lists checked against the digest the index gives,
+ * Checks every archive an index lists against the digest the index gives,
  * before `skills` sees it. `skills` gives up on the whole index at the first mismatch; here a
  * mismatched archive reads as a failed download instead, which drops only its skill, and its name
  * goes into `mismatched` with the digest received.
  */
-async function withDigestCheck<T>(work: () => Promise<T>, mismatched: Map<string, string>) {
-  const original = globalThis.fetch;
+function digestFetch(original: typeof fetch, mismatched: Map<string, string>): typeof fetch {
   const expected = new Map<string, { name: string; digest: string }>();
-  globalThis.fetch = async (input, init) => {
+  return async (input, init) => {
     const response = await original(input, init);
     const url = input instanceof Request ? input.url : String(input);
     const path = (() => {
@@ -2179,11 +2143,6 @@ async function withDigestCheck<T>(work: () => Promise<T>, mismatched: Map<string
     Object.defineProperty(copy, "url", { value: response.url });
     return copy;
   };
-  try {
-    return await work();
-  } finally {
-    globalThis.fetch = original;
-  }
 }
 
 const mismatchText = (name: string, digest: string) =>
@@ -2249,6 +2208,7 @@ async function fetchVendored(
   try {
     opened = await openVendored(source, state, ctx, out.warnings);
   } catch (error) {
+    ctx.signal?.throwIfAborted();
     out.status = "error";
     // Every archive was refused, for its digest or the copy limits, which leaves `skills` with
     // nothing to read, and it says only that a download failed.
@@ -2273,6 +2233,7 @@ async function fetchVendored(
     else delete state.gitEmpty;
   };
   try {
+    ctx.signal?.throwIfAborted();
     const escaping = opened.root
       ? escapingSkills(
           source,
@@ -2294,6 +2255,7 @@ async function fetchVendored(
       unfetchedSubmodules(ctx.places, source, opened.root, found, opened.submodules, out.warnings);
     const chosen = select(source, plainNames(source, found, out.warnings), out.warnings);
     const listed = source.kind === "index" ? await indexEntries(source.index) : undefined;
+    ctx.signal?.throwIfAborted();
     // A mismatched archive (a deploy in flight serving an old one) holds back only its skill.
     const heldBack = new Set<string>();
     for (const [name, digest] of mismatched) {
@@ -2335,6 +2297,7 @@ async function fetchVendored(
         mode: "copy",
         lockfile: false,
         telemetry: false,
+        signal: ctx.signal,
         skills: names,
       });
       for (const failure of installed.failed) {
@@ -2433,19 +2396,26 @@ async function fetchVendored(
       [...staged.values()].reduce((sum, dir) => sum + listFiles(ctx.places, dir).length, 0),
     );
     if (opened.root) linkedSkillMds(source, opened.root, chosen, staged, out.warnings);
-    carryRenames(state, ctx, out, chosen, staged);
     // A copy with no install record and no base (state.json and store/base lost) that differs
     // from upstream is an earlier upstream version when it matches one, and no edit.
     const earlier = new Map<string, Hashes>();
+    const recorded = new Set(Object.keys(state.skills).map(nameKey));
     for (const skill of chosen) {
       const from = staged.get(skill.name);
       const live = storePaths(ctx.storeDir, skill.name).live;
-      if (!from || state.skills[skill.name] || skill.path === undefined || !existsSync(live))
+      if (
+        !from ||
+        recorded.has(nameKey(skill.name)) ||
+        skill.path === undefined ||
+        !existsSync(live)
+      )
         continue;
       const seen = hashDir(ctx.places, live);
       if (sameTree(hashDir(ctx.places, from), seen)) continue;
       if (await opened.earlier(skill.path, live)) earlier.set(skill.name, seen);
     }
+    ctx.signal?.throwIfAborted();
+    carryRenames(state, ctx, out, chosen, staged);
     applyVendored(source, state, ctx, out, chosen, staged, {
       rebuilt,
       firstRun,
@@ -2462,6 +2432,7 @@ async function fetchVendored(
     rememberGitDiscovery();
     out.to = opened.version;
   } catch (error) {
+    ctx.signal?.throwIfAborted();
     out.status = "error";
     out.error = message(error);
     out.skills = keptSkills(state, ctx.storeDir);

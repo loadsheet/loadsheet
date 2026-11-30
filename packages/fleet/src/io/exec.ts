@@ -1,4 +1,35 @@
-import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { spawn, spawnSync, type ChildProcess, type SpawnOptions } from "node:child_process";
+import { closeSync, openSync } from "node:fs";
+
+const execScope = new AsyncLocalStorage<{ signal: AbortSignal; pending: Set<Promise<void>> }>();
+
+export function execSignal(signal?: AbortSignal): AbortSignal | undefined {
+  const scoped = execScope.getStore()?.signal;
+  return scoped && signal ? AbortSignal.any([scoped, signal]) : (signal ?? scoped);
+}
+
+export function hasControllingTerminal(): boolean {
+  if (process.platform === "win32") return false;
+  try {
+    closeSync(openSync("/dev/tty", "r"));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function withExecSignal<T>(
+  signal: AbortSignal,
+  work: (settled: () => Promise<void>) => T,
+): T {
+  const pending = new Set<Promise<void>>();
+  return execScope.run({ signal, pending }, () =>
+    work(async () => {
+      while (pending.size) await Promise.all(pending);
+    }),
+  );
+}
 
 export interface ExecResult {
   code: number | null;
@@ -20,6 +51,7 @@ export interface ExecOptions {
   timeoutMs?: number;
   shell?: boolean;
   signal?: AbortSignal;
+  keepTerminal?: boolean;
   /** Characters of stdout and of stderr to keep, from the end. Defaults to 1 MiB each. */
   maxOutput?: number;
   /** Characters of stderr to keep from the start as well, so the lines a command writes first survive. */
@@ -86,6 +118,7 @@ function killGroup(pid: number, signal: NodeJS.Signals) {
 
 /** Every command running now, so a sync stopped for taking too long stops them too. */
 const running = new Set<ChildProcess>();
+const foreground = new Set<ChildProcess>();
 
 /** Kills every command `exec` started that is still running, and what they started. */
 export function stopAll() {
@@ -95,6 +128,7 @@ export function stopAll() {
 function killTree(child: ChildProcess) {
   if (child.pid === undefined) return;
   if (groups.has(child.pid)) killGroup(child.pid, "SIGKILL");
+  else if (foreground.has(child)) killForegroundTree(child.pid);
   else if (process.platform === "win32") {
     spawn("taskkill", ["/pid", String(child.pid), "/t", "/f"], {
       windowsHide: true,
@@ -104,16 +138,56 @@ function killTree(child: ChildProcess) {
   } else child.kill("SIGKILL");
 }
 
+/** Freeze the foreground Git tree before killing it, without signaling the caller's group. */
+function killForegroundTree(root: number) {
+  const signal = (pid: number, name: NodeJS.Signals) => {
+    try {
+      process.kill(pid, name);
+    } catch {}
+  };
+  const stopped = new Set([root]);
+  signal(root, "SIGSTOP");
+  try {
+    for (let previous = 0; previous < stopped.size;) {
+      previous = stopped.size;
+      const { stdout } = spawnSync("/bin/ps", ["-A", "-o", "pid=", "-o", "ppid="], {
+        encoding: "utf8",
+      });
+      const children = new Map<number, number[]>();
+      for (const line of (stdout ?? "").trim().split("\n")) {
+        const [pid, parent] = line.trim().split(/\s+/).map(Number);
+        if (!pid || parent === undefined) continue;
+        const siblings = children.get(parent);
+        if (siblings) siblings.push(pid);
+        else children.set(parent, [pid]);
+      }
+      for (const parent of stopped) {
+        for (const pid of children.get(parent) ?? []) {
+          if (stopped.has(pid)) continue;
+          signal(pid, "SIGSTOP");
+          stopped.add(pid);
+        }
+      }
+    }
+  } finally {
+    for (const pid of [...stopped].reverse()) signal(pid, "SIGKILL");
+  }
+}
+
 /**
  * Runs a command to completion and collects the end of its output. Never throws for a non-zero
  * exit. On timeout the command and every process it started are killed, and the result comes
  * back once the command exits, even if something it started still holds its output open.
  */
 export function exec(command: string, args: readonly string[], options: ExecOptions = {}) {
-  return new Promise<ExecResult>((resolve, reject) => {
-    const { signal } = options;
+  const scope = execScope.getStore();
+  const result = new Promise<ExecResult>((resolve, reject) => {
+    const signal = execSignal(options.signal);
     signal?.throwIfAborted();
-    const group = process.platform !== "win32" && (options.shell === true || signal !== undefined);
+    const group =
+      process.platform !== "win32" &&
+      !options.keepTerminal &&
+      (options.shell === true || signal !== undefined);
     const spawnOptions: SpawnOptions = {
       cwd: options.cwd,
       env: options.env ?? process.env,
@@ -123,6 +197,7 @@ export function exec(command: string, args: readonly string[], options: ExecOpti
     };
     const child = spawn(command, args, spawnOptions);
     running.add(child);
+    if (options.keepTerminal && process.platform !== "win32") foreground.add(child);
     const max = options.maxOutput ?? DEFAULT_MAX_OUTPUT;
     const stdout = new Tail(max);
     const stderr = new Tail(max, options.stderrHead);
@@ -138,6 +213,7 @@ export function exec(command: string, args: readonly string[], options: ExecOpti
       if (done) return;
       done = true;
       running.delete(child);
+      foreground.delete(child);
       clearTimeout(timer);
       signal?.removeEventListener("abort", abort);
       if (child.pid !== undefined && groups.delete(child.pid) && groups.size === 0)
@@ -211,6 +287,15 @@ export function exec(command: string, args: readonly string[], options: ExecOpti
     if (options.holdStdin) child.stdin?.write(options.input ?? "");
     else child.stdin?.end(options.input ?? "");
   });
+  if (scope) {
+    const settled = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    scope.pending.add(settled);
+    void settled.then(() => scope.pending.delete(settled));
+  }
+  return result;
 }
 
 const GIT_SLOW = ["-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=60"];
@@ -244,6 +329,7 @@ export async function git(
     indexFile?: string;
     noFetch?: boolean;
     signal?: AbortSignal;
+    keepTerminal?: boolean;
   } = {},
 ): Promise<ExecResult> {
   const env: NodeJS.ProcessEnv = { ...process.env, ...GIT_ENV };
@@ -269,6 +355,11 @@ export async function git(
     input: options.input,
     timeoutMs: options.timeoutMs ?? 120_000,
     signal: options.signal,
+    keepTerminal:
+      options.keepTerminal === true &&
+      options.signal === undefined &&
+      execSignal() !== undefined &&
+      hasControllingTerminal(),
     env,
     // File lists are parsed whole; a cut one would be wrong, not just short.
     maxOutput: Number.POSITIVE_INFINITY,
