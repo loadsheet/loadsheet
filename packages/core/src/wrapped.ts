@@ -658,9 +658,8 @@ const turnLengthsOf = (cells: UsageTurnCell[]): WrappedTurnLengths | undefined =
 const TONE_HARNESSES = ["claude-code", "codex"];
 /** Prompts below which the tone slide has no rate to show. */
 const TONE_PROMPTS = 50;
-/** Prompts and sessions a harness needs for a row of its own. */
-const TONE_HARNESS_PROMPTS = 20;
-const TONE_HARNESS_SESSIONS = 5;
+/** Sessions a harness needs for a row of its own; below 30 one yell moves its rate more than 3 points. */
+const TONE_HARNESS_SESSIONS = 30;
 
 const toneOf = (turns: UsageTurnCell[], sessions: UsageSessionCell[]): WrappedTone | undefined => {
   const counts = new Map<string, WrappedToneCount>();
@@ -691,7 +690,7 @@ const toneOf = (turns: UsageTurnCell[], sessions: UsageSessionCell[]): WrappedTo
   const perHarness: Record<string, WrappedToneCount> = {};
   for (const [harness, count] of [...counts].sort(([a], [b]) => (a < b ? -1 : 1))) {
     for (const key of Object.keys(total) as (keyof WrappedToneCount)[]) total[key] += count[key];
-    if (count.prompts >= TONE_HARNESS_PROMPTS && count.sessions >= TONE_HARNESS_SESSIONS) {
+    if (count.sessions >= TONE_HARNESS_SESSIONS) {
       perHarness[harness] = count;
     }
   }

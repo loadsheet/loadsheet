@@ -435,8 +435,8 @@ describe("wrappedData", () => {
           ...report.usage!,
           sessions: [
             ...report.usage!.sessions,
-            // 4 of these 14 sessions only ever had a brief an agent wrote, so they have no tone
-            sessions({ sessions: 14, spoke: 10, yelled: 1 }),
+            // 4 of these 44 sessions only ever had a brief an agent wrote, so they have no tone
+            sessions({ sessions: 44, spoke: 40, yelled: 1 }),
             sessions({ harness: "codex", sessions: 8, spoke: 8, yelled: 4 }),
             sessions({ harness: "codex", thread: "subagent", sessions: 40, yelled: 0 }),
             sessions({ harness: "grok", sessions: 50 }),
@@ -511,11 +511,11 @@ describe("wrappedData", () => {
         shouted: 1,
         swore: 3,
         thanked: 5,
-        sessions: 10 + 8,
+        sessions: 40 + 8,
         sessionsYelled: 5,
+        // codex's 8 sessions count in the total but are too few for a row of their own
         perHarness: {
-          "claude-code": { prompts: 60, yelled: 2, sessions: 10, sessionsYelled: 1 },
-          codex: { prompts: 40, yelled: 6, sessions: 8, sessionsYelled: 4 },
+          "claude-code": { prompts: 60, yelled: 2, sessions: 40, sessionsYelled: 1 },
         },
       });
     });

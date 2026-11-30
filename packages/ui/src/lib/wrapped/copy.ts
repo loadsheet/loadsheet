@@ -33,9 +33,11 @@ export const COPY = {
     },
     tokens: {
       head: "tokens",
-      body: "About {novels} {novels|novel|novels} at 100k tokens each. You started {sessions} {sessions|session|sessions}, and your agents started {subagents} more on their own.",
-      bodySmall:
-        "Less than a novel at 100k tokens. You started {sessions} {sessions|session|sessions}, and your agents started {subagents} more on their own.",
+      body: "About {novels} {novels|novel|novels} at 100k tokens each.",
+      bodySmall: "Less than a novel at 100k tokens.",
+      started: "You started {sessions} {sessions|session|sessions}.",
+      startedAgents:
+        "You started {sessions} {sessions|session|sessions}, and your agents started {subagents} more on their own.",
     },
     dollars: {
       head: "at public\nAPI prices",
@@ -117,8 +119,8 @@ export const COPY = {
       bodySwore:
         "You yelled in {yelled} of {prompts} prompts, including {swore} with a swear word or insult.",
       bodyPlain: "You yelled in {yelled} of {prompts} prompts.",
-      harness: "{harness} heard it most often, in {yelled} of its {sessions} sessions.",
-      harnessOnly: "All of it in {harness}, {yelled} of its {sessions} sessions.",
+      harness: "You were hardest on {harness}: {yelled} of its {sessions} sessions.",
+      harnessOnly: "{harness} heard it in {yelled} of its {sessions} sessions.",
       calm: "{harness} got off easiest, {yelled} of {sessions}.",
       calmNever: "You never yelled at {harness}, not once in {sessions} sessions.",
       thanks: "You also said please or thanks in {thanks} {thanks|prompt|prompts}.",

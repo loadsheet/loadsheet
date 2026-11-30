@@ -724,13 +724,19 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
               below: "h",
               gap: 44,
               w: 4.6,
-              // under 100k tokens there is no whole novel to count
-              t: fill(novels < 1 ? C.bodySmall : C.body, {
-                days: N,
-                novels: novels >= 1e6 ? (novels / 1e6).toFixed(1) + " million" : comma(novels),
-                sessions: comma(D.totals.sessions.main),
-                subagents: comma(D.totals.sessions.subagent),
-              }),
+              // under 100k tokens there is no whole novel to count; three figures, like the headline
+              t: [
+                fill(novels < 1 ? C.bodySmall : C.body, {
+                  novels:
+                    novels >= 1e6
+                      ? (novels / 1e6).toFixed(1) + " million"
+                      : comma(Number(novels.toPrecision(3))),
+                }),
+                fill(D.totals.sessions.subagent ? C.startedAgents : C.started, {
+                  sessions: comma(D.totals.sessions.main),
+                  subagents: comma(D.totals.sessions.subagent),
+                }),
+              ].join(" "),
             },
           ],
         };
@@ -1679,7 +1685,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
                 ),
               ),
               // counts next to the rate, so a harness you barely use reads as a few sessions, not a habit
-              fill(esc(hs.length > 1 ? C.harness : C.harnessOnly), {
+              fill(esc(hs.length > 1 ? C.harness : best.rate ? C.harnessOnly : C.calmNever), {
                 harness: nm(HARNESS[best.h] || best.h),
                 yelled: comma(T.perHarness[best.h]!.sessionsYelled),
                 sessions: comma(T.perHarness[best.h]!.sessions),
