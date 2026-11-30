@@ -1114,7 +1114,7 @@ describe("init", () => {
       ],
     });
     if (switchAgents) {
-      const preview = await m.json("sync", "--manifest", manifest, "--dry-run");
+      const preview = await m.json<Report>("sync", "--manifest", manifest, "--dry-run");
       expect(preview.files.links).toContainEqual(
         expect.objectContaining({ path: command, source: "team" }),
       );
