@@ -205,7 +205,12 @@ const ask = computed(
             </div>
             <details v-if="r.ci" class="mc-fold">
               <summary>Run in CI</summary>
+              <p v-if="r.copilotStudioStandardBreaks">Default check</p>
               <Cmd :fix="{ type: 'cmd', text: r.ci }" />
+              <template v-if="r.copilotStudioStandardBreaks">
+                <p>Copilot Studio standard harness</p>
+                <Cmd :fix="{ type: 'cmd', text: `${r.ci} --copilot-studio-standard` }" />
+              </template>
             </details>
           </aside>
           <div class="mc-main">
