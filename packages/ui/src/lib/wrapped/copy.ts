@@ -9,7 +9,12 @@ export const COPY = {
   more: "{n} more",
   slides: {
     // head and hint can use {days}, {harnesses}, {from} and {to}
-    welcome: { head: "How your last\n{days} days went", hint: "Arrow keys, scroll, or click" },
+    welcome: {
+      head: "How your last\n{days} days went",
+      hint: "Arrow keys, scroll, or click",
+      // the story's one privacy line
+      local: "Counted on this machine. Nothing was uploaded.",
+    },
     days: {
       head: "days still\non disk",
       body: "{from} to {to}. Claude Code deletes chats after 30 days by default.",
@@ -90,7 +95,6 @@ export const COPY = {
       body: "You yelled in {yelled} of {prompts} prompts, including {shouted} in all caps and {swore} with a swear word or insult.",
       harness: "{harness} heard it most often, in {share} of its sessions.",
       thanks: "You also said please or thanks in {thanks} prompts.",
-      note: "Counted on this machine. Your prompts never left it.",
     },
     compactions: {
       head: "times a chat\ncompacted",

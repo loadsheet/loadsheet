@@ -79,6 +79,7 @@ const CSS = `
 #story .t.p.long{text-wrap:pretty}
 #story .t.p.list>span{display:block}
 #story .t.p.list>span+span{margin-top:.28em}
+#story .t.p.list>span.tot{margin-top:calc(var(--u)*22);text-wrap:pretty}
 #story .t.m{font-family:var(--mono);font-weight:500;font-size:calc(var(--u)*14);line-height:1.3;font-variant-numeric:tabular-nums}
 #story .t.m b{font-weight:500;opacity:.66;margin-left:.6em}
 #story .t.m.stack b{display:block;margin-left:0}
@@ -150,6 +151,35 @@ const MON = [
 const WD = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const dt = (s: string) => new Date(s + "T12:00:00Z");
 const dayN = (s: string) => Math.round(dt(s).getTime() / 864e5);
+// a day chart's axis: first and last day dimmed, the marked day bright under its bar. An end label the
+// marked one would overlap gives way, and a marked day near the right edge ends at its bar's right edge.
+const dayAxis = (
+  x0: number,
+  span: number,
+  slot: number,
+  y: number,
+  days: { day: string }[],
+  mark: number,
+  markDay: string,
+) => {
+  const LABEL = 0.6,
+    at = x0 + mark * slot,
+    right = at + LABEL > x0 + span;
+  return [
+    at - x0 >= LABEL && { k: "m", x: x0 + 0.02, y, t: shortDate(days[0]!.day), o: 0.6 },
+    right
+      ? { k: "m", x: at + slot, y, a: "r", t: shortDate(markDay) }
+      : { k: "m", x: at + 0.02, y, t: shortDate(markDay) },
+    x0 + span - (right ? at + slot : at + LABEL) >= LABEL && {
+      k: "m",
+      x: x0 + span,
+      y,
+      a: "r",
+      t: shortDate(days[days.length - 1]!.day),
+      o: 0.6,
+    },
+  ].filter(Boolean);
+};
 const longDate = (s: string) => {
   const d = dt(s);
   return `${d.getUTCDate()} ${MON[d.getUTCMonth()]}`;
@@ -455,7 +485,8 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
      text items: {k, x, y, w, s, ...} in grid units. Layout helpers, resolved in order once the text is on the page:
      fit: max width, shrinks the font; below: id + gap (U px) stacks under it, y as the floor;
      side: id, sits right of a number with its last baseline on the number's baseline, up to `right`;
-     after: id, starts right of it at the same top; top: id, shares its top. */
+     after: id, starts right of it at the same top; top: id, shares its top;
+     baseOn: id, its last baseline on that one's last baseline. */
   const ALL: [string, () => any][] = [
     // 1 — welcome: one calm dot per harness, on a gentle diagonal; each dot stretches into its strip on the next slide
     [
@@ -501,6 +532,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
           blocks,
           text: [
             { id: "h", k: "h", x: 0.8, y: 1.6, s: 104, t: fill(C.head, v), fit: 5.0 },
+            { k: "p", x: 0.8, below: "h", gap: 36, w: 4.7, o: 0.7, t: C.local },
             { id: "hint", k: "m", x: 0.8, y: 6.5, t: fill(C.hint, v), o: 0.6 },
             ...(!has.doctor
               ? [
@@ -902,16 +934,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
             s: 30,
             t: fill(C.side, { weekday: weekday(best.day), date: longDate(best.day) }),
           },
-          { k: "m", x: x0 + 0.02, y: base + 0.12, t: shortDate(days[0]!.day), o: 0.6 },
-          { k: "m", x: x0 + bi * slot + 0.02, y: base + 0.12, t: shortDate(best.day) },
-          {
-            k: "m",
-            x: x0 + span,
-            y: base + 0.12,
-            a: "r",
-            t: shortDate(days[days.length - 1]!.day),
-            o: 0.6,
-          },
+          ...dayAxis(x0, span, slot, base + 0.12, days, bi, best.day),
         );
         // the dark ground opens sideways from behind the narrowing column
         return {
@@ -987,16 +1010,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
               time: T.peakAt.slice(11, 16),
             }),
           },
-          { k: "m", x: x0 + 0.02, y: base + 0.12, t: shortDate(days[0]!.day), o: 0.6 },
-          { k: "m", x: x0 + ri * slot + 0.02, y: base + 0.12, t: shortDate(recDay) },
-          {
-            k: "m",
-            x: x0 + span,
-            y: base + 0.12,
-            a: "r",
-            t: shortDate(days[days.length - 1]!.day),
-            o: 0.6,
-          },
+          ...dayAxis(x0, span, slot, base + 0.12, days, ri, recDay),
         );
         return {
           name: "together",
@@ -1089,29 +1103,26 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
           weekend: fPct((byDay[5]! + byDay[6]!) / total),
           night: fPct(byHour.slice(0, 6).reduce((a, b) => a + b, 0) / total),
         };
-        text.push({
-          id: "l",
-          k: "p",
-          cls: "list",
-          x: 6.4,
-          top: "n",
-          w: 5.05,
-          s: 25,
-          html: C.lines.map((l) => `<span>${esc(fill(l, v))}</span>`).join(""),
-        });
+        // the facts and the agent-time total are one block: it starts on the grid's 12:00 column and its last
+        // line sits on the headline's last baseline, so it reads as the headline's caption
+        const lx = gx + 12 * cw,
+          lines = C.lines.map((l) => `<span>${esc(fill(l, v))}</span>`);
         // all sessions' working time, main and subagents, added up; shown only when the build found it
         if (D.agentTime)
-          text.push({
-            k: "p",
-            cls: "long",
-            x: 6.4,
-            below: "l",
-            gap: 22,
-            w: 5.05,
-            s: 25,
-            c: "instr2",
-            t: fill(C.total, { agentTime: fmtSpan(D.agentTime.hours, C.span), days: N }),
-          });
+          lines.push(
+            `<span class="tot" style="color:${col("instr2")}">${esc(
+              fill(C.total, { agentTime: fmtSpan(D.agentTime.hours, C.span), days: N }),
+            )}</span>`,
+          );
+        text.push({
+          k: "p",
+          cls: "list",
+          x: lx,
+          baseOn: "h",
+          w: 11.45 - lx,
+          s: 25,
+          html: lines.join(""),
+        });
         return {
           name: "rhythm",
           bg: "ink",
@@ -1170,6 +1181,14 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
           });
         });
         const min = T.medianSeconds / 60;
+        // the median label is wider than its bar: it floats above the tallest bar it runs over
+        const MED_W = 1.05,
+          medTop = Math.min(
+            ...bs
+              .map((b, i) => ({ i, top: base - Math.max(b.n / max, 0.012) * maxH }))
+              .filter(({ i }) => i >= mi && i * slot < mi * slot + 0.06 + MED_W)
+              .map(({ top }) => top),
+          );
         text.push(
           {
             id: "n",
@@ -1195,7 +1214,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
           {
             k: "m",
             x: x0 + mi * slot + 0.06,
-            y: blocks.e.r[1] - 0.36,
+            y: medTop - 0.36,
             c: "mcp2",
             t: fill(C.median, {
               v: min < 1 ? `${T.medianSeconds} s` : `${min.toFixed(min >= 10 ? 0 : 1)} min`,
@@ -1539,7 +1558,6 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
               .map((l) => `<span>${l}</span>`)
               .join(""),
           },
-          { k: "m", x: 0.8, below: "b", gap: 28, o: 0.7, t: C.note },
         );
         return {
           name: "tone",
@@ -1672,9 +1690,11 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
             : [px(s), BAND[0] + (BAND[1] - BAND[0]) * hash(key(s))];
         const blocks: Record<string, any> = {
           a: {
-            r: [XH, 6.12, 11.55 - XH, 1.33],
+            // flush with the two axis rules it hangs from and with the end of the horizontal one
+            r: [XH, 6.02, 11.55 - XH, 1.36],
             c: "deadbg",
-            rad: 4,
+            rad: 0,
+            gap: 0,
             z: 0,
             acc: { t: "hatch", c: "dead2", o: 0.55 },
           },
@@ -2481,6 +2501,13 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
       }
       if (it.top) el.style.top = ref(it.top).top + (it.dy ?? 0) * U + "px";
       if (it.alignX) el.style.left = ref(it.alignX).left + "px";
+      if (it.baseOn)
+        // a list's lines are block spans: the marker goes in the last one, not on a new line after it
+        el.style.top =
+          el.offsetTop +
+          baselineOf(byId[it.baseOn]!) -
+          baselineOf((el.lastElementChild as HTMLElement) || el) +
+          "px";
       if (it.after) {
         const r = ref(it.after);
         el.style.left = r.right + (it.gap ?? 0) * U + "px";
