@@ -125,6 +125,8 @@ export interface WrappedWindow {
   activeDays: number;
   /** The window the Report was asked for, in days. */
   requestedDays: number;
+  /** Days of usage kept when `--days` cut usage history to them; absent when it keeps every day, so firstDay is the oldest chat. */
+  usageDays?: number;
 }
 
 export interface WrappedModel {
@@ -264,6 +266,8 @@ export interface WrappedDerivedHarness {
     top: { name: string; tokens: number }[];
   };
   topUsedSkills: { name: string; uses: number; tokens: number }[];
+  /** Whether the harness records skill calls; without it, zero uses means unmeasured, not unused. */
+  usesMeasured: boolean;
   contextBack: WrappedContextBack;
 }
 
@@ -300,6 +304,8 @@ export interface WrappedTogether {
   peak: number;
   /** When `peak` began, as a local ISO time to the minute. */
   peakAt: string;
+  /** The UTC day `peak` fell on, the `perDay` bar it belongs to; `perDay` rounds, so its maximum can tie. */
+  peakDay: Day;
   /** Each UTC day's busiest hour, for days with any work. */
   perDay: Record<Day, number>;
 }
@@ -602,6 +608,7 @@ const togetherOf = (report: Report, timeZone?: string): WrappedTogether | undefi
     avgPeak: round(days.reduce((a, n) => a + n, 0) / days.length, 1),
     peak: round(peak.seconds / 3600, 1),
     peakAt: `${localHourOf(format, peak.day, peak.hour)}:00`,
+    peakDay: peak.day,
     perDay,
   };
 };
@@ -656,28 +663,27 @@ const turnLengthsOf = (cells: UsageTurnCell[]): WrappedTurnLengths | undefined =
 const TONE_HARNESSES = ["claude-code", "codex"];
 /** Prompts below which the tone slide has no rate to show. */
 const TONE_PROMPTS = 50;
-/** Prompts and sessions a harness needs for a row of its own. */
-const TONE_HARNESS_PROMPTS = 20;
-const TONE_HARNESS_SESSIONS = 5;
+/** Sessions a harness needs for a row of its own; below 30 one yell moves its rate more than 3 points. */
+const TONE_HARNESS_SESSIONS = 30;
 
 const toneOf = (turns: UsageTurnCell[], sessions: UsageSessionCell[]): WrappedTone | undefined => {
   const counts = new Map<string, WrappedToneCount>();
+  const kinds = new Map<string, { shouted: number; swore: number; thanked: number }>();
   const countOf = (harness: string) => {
     const count = counts.get(harness) ?? { prompts: 0, yelled: 0, sessions: 0, sessionsYelled: 0 };
     counts.set(harness, count);
     return count;
   };
-  let shouted = 0;
-  let swore = 0;
-  let thanked = 0;
   for (const cell of turns) {
     if (cell.thread !== "main" || !TONE_HARNESSES.includes(cell.harness)) continue;
     const count = countOf(cell.harness);
     count.prompts += cell.spoke ?? 0;
     count.yelled += cell.yelled ?? 0;
-    shouted += cell.shouted ?? 0;
-    swore += cell.swore ?? 0;
-    thanked += cell.thanked ?? 0;
+    const kind = kinds.get(cell.harness) ?? { shouted: 0, swore: 0, thanked: 0 };
+    kind.shouted += cell.shouted ?? 0;
+    kind.swore += cell.swore ?? 0;
+    kind.thanked += cell.thanked ?? 0;
+    kinds.set(cell.harness, kind);
   }
   for (const cell of sessions) {
     if (cell.thread !== "main" || !TONE_HARNESSES.includes(cell.harness)) continue;
@@ -685,17 +691,22 @@ const toneOf = (turns: UsageTurnCell[], sessions: UsageSessionCell[]): WrappedTo
     count.sessions += cell.spoke ?? 0;
     count.sessionsYelled += cell.yelled ?? 0;
   }
+  // the headline counts every chat; only harnesses with enough chats get a row to compare
   const total: WrappedToneCount = { prompts: 0, yelled: 0, sessions: 0, sessionsYelled: 0 };
   const perHarness: Record<string, WrappedToneCount> = {};
+  let shouted = 0;
+  let swore = 0;
+  let thanked = 0;
   for (const [harness, count] of [...counts].sort(([a], [b]) => (a < b ? -1 : 1))) {
     for (const key of Object.keys(total) as (keyof WrappedToneCount)[]) total[key] += count[key];
-    if (count.prompts >= TONE_HARNESS_PROMPTS && count.sessions >= TONE_HARNESS_SESSIONS) {
-      perHarness[harness] = count;
-    }
+    const kind = kinds.get(harness);
+    shouted += kind?.shouted ?? 0;
+    swore += kind?.swore ?? 0;
+    thanked += kind?.thanked ?? 0;
+    if (count.sessions >= TONE_HARNESS_SESSIONS) perHarness[harness] = count;
   }
-  if (total.prompts < TONE_PROMPTS || !total.yelled || !Object.keys(perHarness).length) {
+  if (total.prompts < TONE_PROMPTS || !total.yelled || !Object.keys(perHarness).length)
     return undefined;
-  }
   return { ...total, shouted, swore, thanked, perHarness };
 };
 
@@ -870,10 +881,13 @@ export const wrappedData = (
     days: dayCount(allDays[0]!, allDays.at(-1)!),
     activeDays: new Set(allDays).size,
     requestedDays: report.config.window,
+    ...(report.config.usageWindow === undefined ? {} : { usageDays: report.config.usageWindow }),
   };
 
   // Totals
   const sum = sumTokens(tokenCells);
+  // rows that add up to no tokens have nothing to tell; the page shows its empty state
+  if (!sum.tokens) return undefined;
   const sessionsOf = (cells: UsageSessionCell[], thread: "main" | "subagent") =>
     cells.filter((c) => c.thread === thread).reduce((a, c) => a + c.sessions, 0);
   const main = sessionsOf(sessionCells, "main");
@@ -1158,6 +1172,10 @@ export const wrappedData = (
     const dead = doc.breakdown.find((row) => row.rule === "dead-skill") ?? { items: 0, tokens: 0 };
     const trim = doc.breakdown.find((row) => row.rule === "expensive-description");
     const tokensOf = (list: WrappedSkill[]) => list.reduce((a, skill) => a + skill.tokens, 0);
+    // the hosts that run the harness, as the rules read them; an idle host has nothing to measure
+    const rows = report.coverage.filter((row) => row.harness === doc.harness);
+    const active = rows.filter((row) => row.installed || row.sessions > 0);
+    const hosts = active.length ? active : rows;
     derivedHarness[doc.harness] = {
       installed: own.length,
       neverUsed: { count: never.length, tokensPerChat: tokensOf(never) },
@@ -1171,6 +1189,10 @@ export const wrappedData = (
         .sort((a, b) => b.uses - a.uses || a.name.localeCompare(b.name))
         .slice(0, TOP)
         .map(({ name, uses, tokens }) => ({ name, uses, tokens })),
+      // every one of them has to record both kinds of call, as the dead-skill rule asks
+      usesMeasured:
+        hosts.length > 0 &&
+        hosts.every((row) => row.signals.modelUse !== "none" && row.signals.userUse !== "none"),
       contextBack: {
         tokensPerChat: doc.applyFixes.tokensPerChat,
         pct200k: doc.applyFixes.pct200k,

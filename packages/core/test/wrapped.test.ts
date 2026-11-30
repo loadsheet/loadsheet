@@ -185,6 +185,14 @@ describe("wrappedData", () => {
     expect(data.agentTime).toEqual({ hours: 2, mainHours: 1, subHours: 1, days: 0.1 });
   });
 
+  it("has no Wrapped when the token rows add up to nothing", () => {
+    const usage = {
+      ...report.usage!,
+      tokens: report.usage!.tokens.map((cell) => tokens({ day: cell.day })),
+    };
+    expect(wrappedData({ ...report, usage })).toBeUndefined();
+  });
+
   it("omits rhythm for subagent requests and turns without main requests", () => {
     const usage = {
       ...report.usage!,
@@ -230,6 +238,43 @@ describe("wrappedData", () => {
     })!;
     expect(wrappedFixes(withEdit, "claude-code")).toContainEqual({ kind: "fit-list", count: 1 });
     expect(wrappedFixes(withEdit, "codex")).toEqual([]);
+  });
+
+  it("marks skill use as unmeasured when the harness records no skill calls", () => {
+    expect(data.derived.perHarness["claude-code"]!.usesMeasured).toBe(true);
+    const blind = wrappedData({
+      ...report,
+      coverage: report.coverage.map((row) => ({
+        ...row,
+        signals: { ...row.signals, modelUse: "none" as const },
+      })),
+    })!;
+    expect(blind.derived.perHarness["claude-code"]!.usesMeasured).toBe(false);
+    // one fleet host that records skill calls can't vouch for another that doesn't
+    const own = report.coverage.find((row) => row.harness === "claude-code")!;
+    const mixed = wrappedData({
+      ...report,
+      coverage: [
+        ...report.coverage,
+        { ...own, signals: { ...own.signals, userUse: "none" as const } },
+      ],
+    })!;
+    expect(mixed.derived.perHarness["claude-code"]!.usesMeasured).toBe(false);
+    // a host without the harness installed and without its chats doesn't count
+    const idle = wrappedData({
+      ...report,
+      coverage: [
+        ...report.coverage,
+        {
+          ...own,
+          machine: "idle",
+          installed: false,
+          sessions: 0,
+          signals: { ...own.signals, userUse: "none" as const },
+        },
+      ],
+    })!;
+    expect(idle.derived.perHarness["claude-code"]!.usesMeasured).toBe(true);
   });
 
   it("reads the skills and fixes of the harnesses with sessions, the one with most tokens first", () => {
@@ -435,8 +480,8 @@ describe("wrappedData", () => {
           ...report.usage!,
           sessions: [
             ...report.usage!.sessions,
-            // 4 of these 14 sessions only ever had a brief an agent wrote, so they have no tone
-            sessions({ sessions: 14, spoke: 10, yelled: 1 }),
+            // 4 of these 44 sessions only ever had a brief an agent wrote, so they have no tone
+            sessions({ sessions: 44, spoke: 40, yelled: 1 }),
             sessions({ harness: "codex", sessions: 8, spoke: 8, yelled: 4 }),
             sessions({ harness: "codex", thread: "subagent", sessions: 40, yelled: 0 }),
             sessions({ harness: "grok", sessions: 50 }),
@@ -486,6 +531,7 @@ describe("wrappedData", () => {
         peak: 4,
         // 22:00 UTC is 23:00 in Madrid
         peakAt: "2026-11-21T23:00",
+        peakDay: "2026-11-21",
         perDay: { "2026-11-20": 2.5, "2026-11-21": 4, "2026-11-22": 0.3 },
       });
     });
@@ -511,11 +557,11 @@ describe("wrappedData", () => {
         shouted: 1,
         swore: 3,
         thanked: 5,
-        sessions: 10 + 8,
+        sessions: 40 + 8,
         sessionsYelled: 5,
+        // codex's 8 sessions count in the total but are too few for a row of their own
         perHarness: {
-          "claude-code": { prompts: 60, yelled: 2, sessions: 10, sessionsYelled: 1 },
-          codex: { prompts: 40, yelled: 6, sessions: 8, sessionsYelled: 4 },
+          "claude-code": { prompts: 60, yelled: 2, sessions: 40, sessionsYelled: 1 },
         },
       });
     });

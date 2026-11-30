@@ -6,6 +6,9 @@ import {
   type McpTool,
   type McpToolList,
 } from "../src/index.ts";
+import { mcpFixtures } from "../src/fixtures.ts";
+
+const scope = (rule: string) => mcpClientRules.find((candidate) => candidate.rule === rule)?.scope;
 
 const object = (properties: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) => ({
   type: "object",
@@ -20,137 +23,15 @@ const tool = (fields: Partial<McpTool> = {}): McpTool => ({
 });
 const named = (length: number) => tool({ name: "t".repeat(length) });
 const schema = (inputSchema: Record<string, unknown>) => tool({ inputSchema });
-const tools = (count: number) =>
-  Array.from({ length: count }, (_, index) => tool({ name: `tool_${index}` }));
 
-interface Case {
-  fail: McpTool | McpToolList;
-  pass: McpTool | McpToolList;
-  options?: CheckMcpToolListOptions;
-}
-
-const cases: Record<string, Case> = {
-  "claude-code/tool-name-length": { fail: named(121), pass: named(120) },
-  "claude-code/property-name": {
-    fail: schema(object({ "page size": { type: "integer" } })),
-    pass: schema(object({ "page_size.v-1": { type: "integer" } })),
-  },
-  "claude-code/schema-draft-2020-12": {
-    fail: schema(object({ pair: { type: "array", items: [{ type: "string" }] } })),
-    pass: schema(object({ pair: { type: "array", prefixItems: [{ type: "string" }] } })),
-  },
-  "claude-code/root-combinator-without-type": {
-    fail: schema({ oneOf: [object({ a: { type: "string" } }), object({ b: { type: "number" } })] }),
-    pass: schema(object({}, { anyOf: [{ required: ["a"] }, { required: ["b"] }] })),
-  },
-  "claude-code/root-combinator": {
-    fail: schema(object({}, { anyOf: [{ required: ["a"] }, { required: ["b"] }] })),
-    pass: schema(object({ a: { anyOf: [{ type: "string" }, { type: "number" }] } })),
-  },
-  "claude-code/description-length": {
-    fail: tool({ description: "d".repeat(4_097) }),
-    pass: tool({ description: "d".repeat(4_096) }),
-  },
-  "claude-code/instructions-length": {
-    fail: { initialize: { instructions: "i".repeat(4_097) }, tools: [tool()] },
-    pass: { initialize: { instructions: "i".repeat(4_096) }, tools: [tool()] },
-  },
-  "claude-code/missing-instructions": {
-    fail: { initialize: { serverInfo: { name: "docs" } }, tools: [tool()] },
-    pass: { initialize: { instructions: "Search the docs." }, tools: [tool()] },
-  },
-  "claude-directory/tool-name-length": { fail: named(65), pass: named(64) },
-  "claude-directory/missing-title": {
-    fail: tool(),
-    pass: tool({ annotations: { title: "Search docs" } }),
-  },
-  "claude-directory/missing-hint": {
-    fail: tool({ annotations: { readOnlyHint: false, destructiveHint: false } }),
-    pass: tool({ annotations: { destructiveHint: true } }),
-  },
-  "chatgpt/missing-read-only-hint": {
-    fail: tool({ annotations: { destructiveHint: false } }),
-    pass: tool({ annotations: { readOnlyHint: true } }),
-  },
-  "codex/schema-size": {
-    fail: schema(
-      object(
-        Object.fromEntries(
-          Array.from({ length: 50 }, (_, index) => [
-            `field_${index}`,
-            { type: "string", description: "x".repeat(100) },
-          ]),
-        ),
-      ),
-    ),
-    pass: schema(object({ query: { type: "string", description: "x".repeat(100) } })),
-  },
-  "codex/dropped-constraints": {
-    fail: schema(object({ limit: { type: "integer", maximum: 100 } })),
-    pass: schema(object({ limit: { type: "integer", maximum: 100, description: "At most 100." } })),
-  },
-  "codex/name-characters": {
-    fail: tool({ name: "search.docs" }),
-    pass: tool({ name: "search_docs" }),
-  },
-  "codex/name-length": { fail: named(121), pass: named(120) },
-  "cursor/name-length": { fail: named(60), pass: named(59) },
-  "vscode/schema-draft-07": {
-    fail: schema(object({}, { required: "query" })),
-    pass: schema(object({ query: { type: "string" } }, { required: ["query"] })),
-  },
-  "vscode/root-combinator": {
-    fail: schema(object({}, { not: { required: ["a"] } })),
-    pass: schema(object({ a: { not: { type: "null" } } })),
-  },
-  "vscode/missing-description": {
-    fail: tool({ description: undefined }),
-    pass: tool(),
-  },
-  "vscode/tool-count": { fail: { tools: tools(129) }, pass: { tools: tools(128) } },
-  "vscode/array-without-items": {
-    fail: schema(object({ tags: { type: "array" } })),
-    pass: schema(object({ tags: { type: "array", items: { type: "string" } } })),
-  },
-  "vscode/gpt-4-description-length": {
-    fail: schema(object({ query: { type: "string", description: "d".repeat(1_025) } })),
-    pass: schema(object({ query: { type: "string", description: "d".repeat(1_024) } })),
-  },
-  "vscode/gpt-4-dropped-constraints": {
-    fail: schema(object({ query: { type: "string", maxLength: 200 } })),
-    pass: schema(
-      object({ query: { type: "string", maxLength: 200, description: "Up to 200 characters." } }),
-    ),
-  },
-  "vscode/name-characters": {
-    fail: tool({ name: "search.docs" }),
-    pass: tool({ name: "search-docs" }),
-  },
-  "vscode/name-length": { fail: named(59), pass: named(58) },
-  "gemini-cli/name-characters": {
-    fail: tool({ name: "search/docs" }),
-    pass: tool({ name: "search.docs:v1" }),
-  },
-  "gemini-cli/name-length": { fail: named(58), pass: named(57) },
-  "copilot-studio/numeric-exclusive-minimum": {
-    fail: schema(object({ count: { type: "integer", exclusiveMinimum: 0 } })),
-    pass: schema(object({ count: { type: "number", exclusiveMinimum: 0.5 } })),
-  },
-  "copilot-studio/reference": {
-    fail: schema(
-      object({ filter: { $ref: "#/$defs/filter" } }, { $defs: { filter: { type: "string" } } }),
-    ),
-    pass: schema(object({ filter: { type: "string" } })),
-  },
-  "copilot-studio/type-array": {
-    fail: schema(object({ cursor: { type: ["string", "null"] } })),
-    pass: schema(object({ cursor: { type: "string" } })),
-  },
-  "copilot-studio/enum-as-string": {
-    fail: schema(object({ sort: { type: "string", enum: ["asc", "desc"] } })),
-    pass: schema(object({ sort: { type: "string" } })),
-  },
-};
+const cases = Object.fromEntries(
+  Object.values(mcpFixtures)
+    .filter((fixture) => scope(fixture.rule) !== "result")
+    .map(({ rule, fail, pass, options }) => [
+      rule,
+      { fail: fail as McpTool | McpToolList, pass: pass as McpTool | McpToolList, options },
+    ]),
+);
 
 function hits(rule: string, input: McpTool | McpToolList, options: CheckMcpToolListOptions = {}) {
   const client = mcpClientRules.find((candidate) => candidate.rule === rule)!.client;

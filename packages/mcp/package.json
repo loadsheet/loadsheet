@@ -1,6 +1,6 @@
 {
   "name": "@loadsheet/mcp",
-  "version": "0.1.5",
+  "version": "0.1.7",
   "description": "Checks an MCP server's tools/list against what each MCP client does with it; runs in Node, the browser and a Cloudflare Worker.",
   "homepage": "https://loadsheet.dev",
   "license": "MIT",
@@ -16,6 +16,7 @@
   "type": "module",
   "exports": {
     ".": "./dist/index.mjs",
+    "./fixtures": "./dist/fixtures.mjs",
     "./package.json": "./package.json"
   },
   "publishConfig": {
