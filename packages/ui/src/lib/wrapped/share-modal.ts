@@ -687,8 +687,8 @@ export function mountShareModal(root: HTMLElement, input: ShareInput, copy: any)
     toastTimer = window.setTimeout(() => toastEl.classList.remove("on"), 3200);
   }
   const openTab = (url: string) => window.open(url, "_blank", "noopener");
-  // Copies the image, or downloads it when the clipboard refuses or stalls. False when the dialog closed or
-  // a redraw replaced `pending` meanwhile: that image is stale, so nothing was handed off.
+  // Copies the image, or downloads it when the clipboard refuses or stalls. False when the dialog was closed or
+  // destroyed, or a redraw replaced `pending`, meanwhile: that image is stale, so nothing was handed off.
   async function copyStep() {
     const card = snapshot();
     const current = () => !destroyed && card.blob === pending;
@@ -776,6 +776,7 @@ export function mountShareModal(root: HTMLElement, input: ShareInput, copy: any)
   }
   function close() {
     setPopover(false);
+    pending = null; // a copy still in flight is now stale: it won't download or open a composer
     root.hidden = true;
     root.dispatchEvent(new CustomEvent("share:close", { bubbles: true }));
     if (lastFocus && lastFocus.focus) lastFocus.focus();
