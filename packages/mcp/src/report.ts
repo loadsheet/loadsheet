@@ -1,5 +1,24 @@
+import { answerChars } from "./answers/answer.ts";
+import { answerCauses } from "./answers/causes.ts";
+import { answerErrorAdvice } from "./answers/errors.ts";
+import { answerMismatchAdvice } from "./answers/mismatch.ts";
+import { mcpBudget } from "./budget.ts";
+import { listAdvice } from "./list-rules.ts";
+import { checkMcpToolResult } from "./result.ts";
+import { claudeTokens, MCP_CHARS_PER_TOKEN } from "./tokens.ts";
 import { checkMcpToolList, MCP_CLIENT_LABELS } from "./tool-list.ts";
-import type { McpClient, McpCode, McpDiagnostic, McpFinding, McpToolList } from "./types.ts";
+import type {
+  McpAdvice,
+  McpAnswer,
+  McpAnswerContext,
+  McpBudget,
+  McpCall,
+  McpClient,
+  McpCode,
+  McpDiagnostic,
+  McpFinding,
+  McpSession,
+} from "./types.ts";
 
 export type McpCellStatus = "ok" | "info" | "warn" | "error";
 
@@ -9,7 +28,10 @@ export interface McpMatrixCell {
   codes: McpCode[];
 }
 
-/** `checkMcpToolList`'s diagnostics for one server, with the server, its size and a client-by-tool matrix. */
+/**
+ * `checkMcpToolList`'s diagnostics for one server, with the server, its size and a client-by-tool
+ * matrix, then loadsheet's own advice: the token budget, the `list/*` rules and each call's answer.
+ */
 export interface McpReport {
   /** The server's `initialize` result, when the list had one. */
   server?: { name?: string; version?: string; protocolVersion?: string };
@@ -25,6 +47,12 @@ export interface McpReport {
     server: Record<string, McpMatrixCell>;
     tools: { tool: string; clients: Record<string, McpMatrixCell> }[];
   };
+  /** What `initialize` and `tools/list` cost in Claude tokens. */
+  budget: McpBudget;
+  /** The `list/*` rules' advice on the tools list. */
+  advice: McpAdvice[];
+  /** One per entry of the session's `calls`, in order; empty without calls. */
+  answers: McpAnswer[];
 }
 
 export interface McpReportOptions {
@@ -39,8 +67,11 @@ export interface McpReportOptions {
 const CLIENTS = Object.keys(MCP_CLIENT_LABELS) as McpClient[];
 const RANK: Record<McpCellStatus, number> = { ok: 0, info: 1, warn: 2, error: 3 };
 
-/** Checks a server's `tools/list` and lays the result out per client: what loadsheet.dev and `loadsheet mcp` print. */
-export function mcpReport(list: McpToolList, options: McpReportOptions = {}): McpReport {
+/**
+ * Checks a server's `tools/list`, and each recorded call's answer when the session has calls, and
+ * lays the result out per client: what loadsheet.dev and `loadsheet mcp` print.
+ */
+export function mcpReport(list: McpSession, options: McpReportOptions = {}): McpReport {
   const diagnostics = checkMcpToolList(list, {
     ...(options.clients ? { clients: options.clients } : {}),
     ...(options.copilotStudioStandard ? { copilotStudioStandard: true } : {}),
@@ -60,6 +91,7 @@ export function mcpReport(list: McpToolList, options: McpReportOptions = {}): Mc
     >;
   const server = row();
   const tools = new Map(list.tools.map((tool) => [tool.name, row()]));
+  const byName = new Map(list.tools.map((tool) => [tool.name, tool]));
   for (const diagnostic of diagnostics) {
     const cells = diagnostic.tool === undefined ? server : tools.get(diagnostic.tool);
     if (!cells) continue;
@@ -80,6 +112,42 @@ export function mcpReport(list: McpToolList, options: McpReportOptions = {}): Mc
     ...(standard ? { copilotStudioHarness: "standard" } : {}),
     ...(standardBreaks ? { copilotStudioStandardBreaks: true } : {}),
     matrix: { server, tools: [...tools].map(([tool, cells]) => ({ tool, clients: cells })) },
+    budget: mcpBudget(list),
+    advice: listAdvice(list),
+    answers: (list.calls ?? []).map((call, index) => {
+      const tool = byName.get(call.name);
+      return checkAnswer(
+        call,
+        index,
+        { ...(tool ? { tool } : {}), tools: list.tools },
+        options.clients,
+      );
+    }),
+  };
+}
+
+function checkAnswer(
+  call: McpCall,
+  index: number,
+  context: McpAnswerContext,
+  clients: readonly McpClient[] | undefined,
+): McpAnswer {
+  const chars = answerChars(call.result);
+  const tokens = claudeTokens(chars, MCP_CHARS_PER_TOKEN.answer);
+  const { causes, removable } = answerCauses(call, context);
+  return {
+    tool: call.name,
+    call: index,
+    isError: call.result.isError === true,
+    chars,
+    tokens,
+    causes,
+    removable: { ...removable, share: tokens ? removable.tokens / tokens : 0 },
+    advice: [...answerErrorAdvice(call, context), ...answerMismatchAdvice(call, context)],
+    clientFindings: checkMcpToolResult(call.result, {
+      ...(clients ? { clients } : {}),
+      ...(context.tool ? { tool: context.tool } : {}),
+    }),
   };
 }
 

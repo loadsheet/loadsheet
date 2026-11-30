@@ -1,5 +1,12 @@
 import { isSchema } from "./schema.ts";
-import type { McpInitializeResult, McpTool, McpToolList, McpToolResult } from "./types.ts";
+import type {
+  McpCall,
+  McpInitializeResult,
+  McpSession,
+  McpTool,
+  McpToolList,
+  McpToolResult,
+} from "./types.ts";
 
 /**
  * Accepts a bare tools array, `{ tools }`, `{ initialize, tools }`, or a raw JSON-RPC
@@ -20,6 +27,35 @@ export function normalizeToolList(input: unknown): McpToolList {
   throw new TypeError(
     "Expected a tools array, `{ tools }`, `{ initialize, tools }`, or a JSON-RPC tools/list response.",
   );
+}
+
+/**
+ * Accepts what `normalizeToolList` accepts, plus `calls: [{ name, arguments?, result }]` on an
+ * object, where each `result` may be a `tools/call` result or the JSON-RPC response carrying it.
+ */
+export function normalizeSession(input: unknown): McpSession {
+  const list = normalizeToolList(input);
+  if (!isSchema(input) || input.calls === undefined) return list;
+  if (!Array.isArray(input.calls)) throw new TypeError("`calls` must be an array.");
+  return { ...list, calls: input.calls.map(validateCall) };
+}
+
+function validateCall(call: unknown, index: number): McpCall {
+  if (!isSchema(call) || typeof call.name !== "string")
+    throw new TypeError(`calls[${index}] is not a tools/call with a string \`name\`.`);
+  if (call.arguments !== undefined && !isSchema(call.arguments))
+    throw new TypeError(`calls[${index}].arguments must be an object.`);
+  let result: McpToolResult;
+  try {
+    result = normalizeToolResult(call.result);
+  } catch (error) {
+    throw new TypeError(`calls[${index}].result: ${(error as Error).message}`);
+  }
+  return {
+    name: call.name,
+    ...(call.arguments === undefined ? {} : { arguments: call.arguments }),
+    result,
+  };
 }
 
 export function validateInitialize(value: unknown): McpInitializeResult {
