@@ -18,6 +18,7 @@ import {
   kchars,
   md,
   ofBudget,
+  packSource,
   packTotals,
   skillCompareRoute,
 } from "../lib/skills";
@@ -33,6 +34,9 @@ const slug = computed(() => [route.params.slug ?? []].flat().filter(Boolean).joi
 const p = computed(() => props.catalog.packs.find((x) => x.slug === slug.value));
 const c = computed(() => props.catalog.copy.packs[slug.value]);
 const t = computed(() => (p.value ? packTotals(p.value) : undefined));
+const source = computed(() =>
+  p.value && props.files ? packSource(p.value, props.files) : undefined,
+);
 const compares = computed(() => p.value?.jobs.filter((j) => props.catalog.copy.compare[j]) ?? []);
 </script>
 
@@ -87,9 +91,9 @@ const compares = computed(() => p.value?.jobs.filter((j) => props.catalog.copy.c
         </aside>
       </div>
 
-      <template v-if="files">
+      <template v-if="source">
         <h2 class="sk-h2">Skills <span class="num muted">{{ t.skills }}</span></h2>
-        <SkillFiles :pack="p" :files="files" />
+        <SkillFiles :source="source" />
       </template>
     </main>
     <main v-else class="w pg-body">

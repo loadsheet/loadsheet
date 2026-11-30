@@ -6,6 +6,7 @@ import {
   type Backfill,
   type Day,
   type Grade,
+  type Item,
   type Scan,
   type Signal,
 } from "@loadsheet/schema";
@@ -474,6 +475,40 @@ const readPlans = async (
   else await eachLimited(reads, options.concurrency, readOne);
 };
 
+const herePlace = (): Place => ({ home: homedir(), env: process.env, cwd: process.cwd() });
+
+/**
+ * Whether a harness is installed here, and the files of its sources. An inventory-only harness that
+ * is not installed has none: it claims nothing, though it would find skills in a folder it shares
+ * with others, such as `~/.agents/skills`.
+ */
+const harnessFiles = async (machine: MachineReader<unknown>, place: Place) => {
+  const installed = await exists(machine.home(place));
+  const files =
+    installed || machine.transcripts
+      ? await sourceFiles(machine.sources(place), place.home)
+      : undefined;
+  return { installed, files };
+};
+
+/**
+ * What is installed on this machine for each harness with a `machine` reader, read as scanMachine
+ * reads it, without any session: the Items of this machine's own disk, and no other machine's.
+ */
+export const machineItems = async (
+  harnesses: readonly Harness[],
+  place: Place = herePlace(),
+): Promise<Item[]> => {
+  const lists = await Promise.all(
+    harnesses.map(async ({ machine }) => {
+      if (!machine) return [];
+      const { files } = await harnessFiles(machine, place);
+      return files ? machine.inventory(files, place) : [];
+    }),
+  );
+  return lists.flat();
+};
+
 /**
  * Scans this machine: for each harness with a `machine` reader, whether it is installed, what is
  * installed for it, the counters of its sessions that started in the last `days` days, and its
@@ -482,11 +517,7 @@ const readPlans = async (
  */
 export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> => {
   const now = options.now ?? new Date();
-  const place: Place = options.place ?? {
-    home: homedir(),
-    env: process.env,
-    cwd: process.cwd(),
-  };
+  const place = options.place ?? herePlace();
   const cacheDir = options.cacheDir ?? defaultCacheDir(place);
   const maxWorkers = options.workers ?? availableParallelism() - 1;
   const { window, sinceMs } = scanWindow(now, options.days);
@@ -523,13 +554,7 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
     // waits on the disk, and once the stores are being read this thread is seldom free.
     const inventoried = Promise.all(
       machines.map(async ({ harness, machine }) => {
-        const installed = await exists(machine.home(place));
-        // An inventory-only harness that is not installed claims nothing, though it would find
-        // skills in a folder it shares with others, such as `~/.agents/skills`.
-        const files =
-          installed || machine.transcripts
-            ? await sourceFiles(machine.sources(place), place.home)
-            : undefined;
+        const { installed, files } = await harnessFiles(machine, place);
         const [items, contextWindow, settings, projects] = files
           ? await Promise.all([
               machine.inventory(files, place),
