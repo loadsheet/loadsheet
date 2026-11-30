@@ -152,8 +152,9 @@ const WD = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "S
 const dt = (s: string) => new Date(s + "T12:00:00Z");
 const dayN = (s: string) => Math.round(dt(s).getTime() / 864e5);
 // a day chart's axis: first and last day dimmed, the marked day bright under its bar. An end label the
-// marked one would overlap, or that names the same date, gives way, and a marked day near the right edge
-// ends at its bar's right edge.
+// marked one would overlap, or that isn't strictly before or after its date, gives way (Together marks a
+// local date on UTC bars, so it can match or pass an end), and a marked day near the right edge ends at its
+// bar's right edge.
 const dayAxis = (
   x0: number,
   span: number,
@@ -167,12 +168,12 @@ const dayAxis = (
     at = x0 + mark * slot,
     right = at + LABEL > x0 + span;
   return [
-    days[0]!.day !== markDay &&
+    days[0]!.day < markDay &&
       at - x0 >= LABEL && { k: "m", x: x0 + 0.02, y, t: shortDate(days[0]!.day), o: 0.6 },
     right
       ? { k: "m", x: at + slot, y, a: "r", t: shortDate(markDay) }
       : { k: "m", x: at + 0.02, y, t: shortDate(markDay) },
-    days[days.length - 1]!.day !== markDay &&
+    days[days.length - 1]!.day > markDay &&
       x0 + span - (right ? at + slot : at + LABEL) >= LABEL && {
         k: "m",
         x: x0 + span,
