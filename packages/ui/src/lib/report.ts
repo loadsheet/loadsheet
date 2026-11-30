@@ -1,4 +1,11 @@
-import { parseReport, type Finding, type Line, type Report, type Sheet } from "@loadsheet/schema";
+import {
+  parseReport,
+  type Finding,
+  type Fix,
+  type Line,
+  type Report,
+  type Sheet,
+} from "@loadsheet/schema";
 import example from "../../../../examples/report.example.json";
 import packExample from "../../../../examples/report.pack.example.json";
 import { shareCode } from "./share";
@@ -108,7 +115,8 @@ export const uses = (l: Line) => l.use.byModel + l.use.byUser;
 export const isUsed = (l: Line) => uses(l) > 0;
 /** What a line adds to the average session: its tokens times the share of sessions it was in. */
 export const perSession = (l: Line) => l.tokens.value * l.exposure.share;
-export const itemName = (id: string) => id.replace(/^(skill|mcp|subagent|instructions):/, "");
+export const itemName = (id: string) =>
+  id.replace(/^(skill|mcp|subagent|instructions|memory):/, "");
 export const findingName = (f: Finding) =>
   f.item ? itemName(f.item) : (f.pack ?? (f.where[0] ? harnessName(f.where[0].harness) : f.rule));
 /** A plugin skill is named `pack:skill`; inside its pack the prefix is noise. */
@@ -127,7 +135,14 @@ export const KINDS: { id: Kind; one: string; many: string }[] = [
   { id: "skill", one: "Skill", many: "Skills" },
   { id: "agent", one: "Subagent", many: "Subagents" },
 ];
-const KIND_OF = { mcp: "mcp", instructions: "instr", skill: "skill", subagent: "agent" } as const;
+// A memory index is never a line; were one to reach the page, it reads as the instructions it is.
+const KIND_OF = {
+  mcp: "mcp",
+  instructions: "instr",
+  skill: "skill",
+  subagent: "agent",
+  memory: "instr",
+} as const;
 export const kindOf = (l: Line): Kind => KIND_OF[l.ref.kind];
 export const kindName = (k: Kind) => KINDS.find((x) => x.id === k)!.one;
 /**
@@ -177,6 +192,8 @@ export const RULE: Record<string, string> = {
   "dead-pack": "Unused pack",
   duplicate: "Installed twice",
   "heavy-instructions": "Long instructions",
+  "heavy-memory": "Long memory index",
+  "stale-memory": "Stale memories",
   "idle-mcp": "MCP never called",
   "harness-mismatch": "Unused harness",
   drift: "Differs between machines",
@@ -204,6 +221,10 @@ export function evidence(f: Finding, r: Report): string {
       return `Listed in ${n("sessions")} sessions. Never used, by the model or by you.`;
     case "heavy-instructions":
       return `${n("chars")} characters, read in ${n("sessions")} sessions.`;
+    case "heavy-memory":
+      return `${n("lines")} lines and ${n("chars")} characters on disk. Session loads are not verified.`;
+    case "stale-memory":
+      return `${n("stale")} of its ${n("files")} files name a pull request, branch or date and haven't changed in ${n("days")} days.`;
     case "expensive-description":
       return `Its description is ${n("listedChars")} characters and every session reads it. Aim for ${limit(r, "expensive-description")}.`;
     case "manual-only":
@@ -239,10 +260,20 @@ export type FixView =
   | { type: "cmd"; text: string }
   | { type: "set"; text: string; file: string }
   | { type: "ask"; text: string };
-export function fixView(f: Finding, r: Report): FixView | undefined {
-  const x = f.fixes[0];
+export function fixView(
+  f: Finding,
+  r: Report,
+  x: Fix | undefined = f.fixes[0],
+): FixView | undefined {
   if (!x) return undefined;
-  if (x.run) return { type: "cmd", text: x.run };
+  if (f.rule === "stale-memory" && x.action === "shorten")
+    return {
+      type: "ask",
+      text: x.run
+        ? `Shorten the memory index by removing references to the archived notes. To locate it, run: ${x.run}`
+        : `Shorten ${x.path} by removing references to the archived notes`,
+    };
+  if (x.run && f.rule !== "heavy-memory") return { type: "cmd", text: x.run };
   const name = findingName(f);
   if (f.rule === "drift")
     return { type: "ask", text: `Compare the ${name} skill on ${machinesOf(f)} and keep one copy` };
@@ -255,6 +286,23 @@ export function fixView(f: Finding, r: Report): FixView | undefined {
       type: "ask",
       text: `Shorten ${x.path} to under ${limit(r, "heavy-instructions")} characters`,
     };
+  if (f.rule === "heavy-memory") {
+    const e = f.evidence as Record<string, number>;
+    const { maxLines, maxChars } = r.config.rules["heavy-memory"];
+    const over = [
+      (e.lines ?? 0) > (e.maxLines ?? maxLines) && `${fmt(e.maxLines ?? maxLines)} lines`,
+      (e.chars ?? 0) > (e.maxChars ?? maxChars) && `${fmt(e.maxChars ?? maxChars)} characters`,
+    ].filter(Boolean);
+    const limits = over.length
+      ? over.join(" and ")
+      : `${fmt(maxLines)} lines and ${fmt(maxChars)} characters`;
+    return {
+      type: "ask",
+      text: x.run
+        ? `Shorten the memory index to under ${limits}. To locate it, run: ${x.run}`
+        : `Shorten ${x.path} to under ${limits}`,
+    };
+  }
   if (f.rule === "expensive-description")
     return {
       type: "ask",
@@ -264,10 +312,10 @@ export function fixView(f: Finding, r: Report): FixView | undefined {
   return { type: "ask", text: `${verb[x.action as keyof typeof verb] ?? "Change"} ${x.path}` };
 }
 /** The fix as one line for a person or an agent. */
-export function fixLine(f: Finding, r: Report) {
-  const v = fixView(f, r);
-  if (!v) return "";
-  return v.type === "set" ? `Set ${v.text} in ${f.fixes[0]!.path}` : v.text;
+export function fixLine(f: Finding, r: Report, fix: Fix | undefined = f.fixes[0]) {
+  const view = fixView(f, r, fix);
+  if (!view || !fix) return "";
+  return view.type === "set" ? `Set ${view.text} in ${fix.path}` : view.text;
 }
 /** The short verb a row links with. */
 export function actionName(f: Finding) {
@@ -286,15 +334,23 @@ export function actionName(f: Finding) {
 }
 
 export function agentPrompt(fs: Finding[], r: Report): string {
-  const acts = fs.filter((f) => f.fixes.length);
+  const acts = fs
+    .filter((finding) => finding.fixes.length)
+    .flatMap((finding) => {
+      const name = findingName(finding);
+      if (finding.rule === "heavy-memory" || finding.rule === "stale-memory")
+        return finding.fixes.map(
+          (fix) =>
+            `${name}${fix.machine ? ` (on ${fix.machine})` : ""}: ${fixLine(finding, r, fix)}`,
+        );
+      const machines = list(finding.fixes.flatMap((fix) => (fix.machine ? [fix.machine] : [])));
+      return [
+        `${name}: ${fixLine(finding, r)}${finding.fixes.length > 1 ? ` (on ${machines})` : ""}`,
+      ];
+    });
   return (
     `loadsheet found ${plural(acts.length, "fix", "fixes")} in my agent setup. Show me the list, apply the ones I approve one at a time, and tell me what changed:\n` +
-    acts
-      .map(
-        (f, i) =>
-          `${i + 1}. ${findingName(f)}: ${fixLine(f, r)}${f.fixes.length > 1 ? ` (on ${list(f.fixes.flatMap((x) => (x.machine ? [x.machine] : [])))})` : ""}`,
-      )
-      .join("\n")
+    acts.map((act, index) => `${index + 1}. ${act}`).join("\n")
   );
 }
 

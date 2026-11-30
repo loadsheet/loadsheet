@@ -302,6 +302,17 @@ describe("parsing", () => {
     expect(validators.get("report.v1.json")!(shared)).toBe(true);
   });
 
+  it("shares a Report without auto memory, its findings or the config's ignores of it", () => {
+    const report = fleet();
+    report.config.ignore = ["memory:~-work-monorepo", "skill:legacy"];
+    expect(JSON.stringify(report)).toContain("work-monorepo");
+    const shared = shareableReport(report);
+    expect(JSON.stringify(shared)).not.toContain("work-monorepo");
+    expect(shared.config.ignore).toEqual(["skill:legacy"]);
+    expect(report.config.ignore).toEqual(["memory:~-work-monorepo", "skill:legacy"]);
+    expect(validators.get("report.v1.json")!(shared)).toBe(true);
+  });
+
   it("shares a Report without any description and leaves the original as it was", () => {
     const report = fleet();
     const shared = shareableReport(report);
@@ -513,7 +524,9 @@ describe("examples/report.example.json is coherent", () => {
     expect(new Set(report.findings.map((finding) => finding.rule))).toEqual(new Set(RULES));
     for (const finding of report.findings) {
       expect(RULES).toContain(finding.rule);
-      if (finding.item) expect(lines.map((line) => line.item)).toContain(finding.item);
+      // A project's memory is no line: it loads only in that project's sessions.
+      if (finding.item && !finding.item.startsWith("memory:"))
+        expect(lines.map((line) => line.item)).toContain(finding.item);
       if (finding.pack) expect(lines.map((line) => line.pack)).toContain(finding.pack);
       expect(finding.id).toBe(
         `${finding.rule}:${finding.item ?? finding.pack ?? finding.where[0]!.harness}${finding.via ? `:${finding.via}` : ""}`,

@@ -92,6 +92,6 @@ A Claude Code, Codex or OpenCode session that [Paseo](https://paseo.sh) started 
 
 Settings shows what loadsheet read from each harness's settings that changes these numbers: how long the prompt cache lives, how long transcripts are kept, and when the harness compacts on its own. When a 1-hour cache followed 5-minute days, it says when the 5-minute writes stopped. Fixes for the [prompt cache rules](/docs/reference/rules#prompt-cache) and for transcripts kept too short follow it.
 
-`npx loadsheet usage query` answers narrower questions from the same counters, such as which models and subagents the tokens would cost the most at list prices, which skills' loads take the most context, how many turns pull request updates and other notifications started, or how many tokens a thread spends per merged pull request. See [usage query](/docs/reference#usage-query).
+`npx loadsheet usage query` answers narrower questions from the same counters, such as which models and subagents the tokens would cost the most at list prices, which skills' loads take the most context, how many turns pull request updates and other notifications started, or how many tokens a thread spends per merged pull request. See [usage query](/docs/reference#usage-query). `npx loadsheet usage audit` runs them all at once.
 
 These counters stay on your machines. See [Privacy](/docs/guide/privacy).

@@ -124,7 +124,7 @@
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "^(skill|instructions|mcp|subagent):(?!\\s*(?:(?:\\/(?:\\.{1,2}(?=\\/))?)+(?:home|Users|var(?:\\/(?:\\.{1,2}(?=\\/))?)+home)(?:\\/(?:\\.{1,2}(?=\\/))?)+|(?:\\/(?:\\.{1,2}(?=\\/))?)+root(?:\\/|$)|[A-Za-z]:[\\\\/])).+$",
+            "pattern": "^(skill|instructions|mcp|subagent|memory):(?!\\s*(?:(?:\\/(?:\\.{1,2}(?=\\/))?)+(?:home|Users|var(?:\\/(?:\\.{1,2}(?=\\/))?)+home)(?:\\/(?:\\.{1,2}(?=\\/))?)+|(?:\\/(?:\\.{1,2}(?=\\/))?)+root(?:\\/|$)|[A-Za-z]:[\\\\/])).+$",
             "description": "A piece of context's id, `${kind}:${name}`."
           },
           "description": "Item ids never reported."
@@ -335,6 +335,52 @@
               "description": "No request read the prompt cache.",
               "default": {
                 "enabled": true
+              }
+            },
+            "heavy-memory": {
+              "type": "object",
+              "properties": {
+                "enabled": {
+                  "type": "boolean",
+                  "description": "Whether the rule runs."
+                },
+                "maxLines": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Most lines, default 30."
+                },
+                "maxChars": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Most characters, default 4000."
+                }
+              },
+              "required": ["enabled", "maxLines", "maxChars"],
+              "description": "An auto memory index longer than it should be.",
+              "default": {
+                "enabled": true,
+                "maxLines": 30,
+                "maxChars": 4000
+              }
+            },
+            "stale-memory": {
+              "type": "object",
+              "properties": {
+                "enabled": {
+                  "type": "boolean",
+                  "description": "Whether the rule runs."
+                },
+                "minFiles": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Least stale memories in one folder, default 1."
+                }
+              },
+              "required": ["enabled", "minFiles"],
+              "description": "Memories that look like dated state and have not changed in 30 days.",
+              "default": {
+                "enabled": true,
+                "minFiles": 1
               }
             }
           },
@@ -621,14 +667,14 @@
               "properties": {
                 "item": {
                   "type": "string",
-                  "pattern": "^(skill|instructions|mcp|subagent):(?!\\s*(?:(?:\\/(?:\\.{1,2}(?=\\/))?)+(?:home|Users|var(?:\\/(?:\\.{1,2}(?=\\/))?)+home)(?:\\/(?:\\.{1,2}(?=\\/))?)+|(?:\\/(?:\\.{1,2}(?=\\/))?)+root(?:\\/|$)|[A-Za-z]:[\\\\/])).+$",
+                  "pattern": "^(skill|instructions|mcp|subagent|memory):(?!\\s*(?:(?:\\/(?:\\.{1,2}(?=\\/))?)+(?:home|Users|var(?:\\/(?:\\.{1,2}(?=\\/))?)+home)(?:\\/(?:\\.{1,2}(?=\\/))?)+|(?:\\/(?:\\.{1,2}(?=\\/))?)+root(?:\\/|$)|[A-Za-z]:[\\\\/])).+$",
                   "description": "Its id."
                 },
                 "ref": {
                   "type": "object",
                   "properties": {
                     "kind": {
-                      "enum": ["skill", "instructions", "mcp", "subagent"],
+                      "enum": ["skill", "instructions", "mcp", "subagent", "memory"],
                       "type": "string",
                       "description": "What the piece of context is."
                     },
@@ -773,7 +819,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "pattern": "^[a-z][a-z0-9-]*:(?!(?:(?:skill|instructions|mcp|subagent):)?(?:(?:\\/(?:\\.{1,2}(?=\\/))?)+(?:home|Users|var(?:\\/(?:\\.{1,2}(?=\\/))?)+home)(?:\\/(?:\\.{1,2}(?=\\/))?)+|(?:\\/(?:\\.{1,2}(?=\\/))?)+root(?:\\/|$)|[A-Za-z]:[\\\\/]))[\\s\\S]+",
+            "pattern": "^[a-z][a-z0-9-]*:(?!(?:(?:skill|instructions|mcp|subagent|memory):)?(?:(?:\\/(?:\\.{1,2}(?=\\/))?)+(?:home|Users|var(?:\\/(?:\\.{1,2}(?=\\/))?)+home)(?:\\/(?:\\.{1,2}(?=\\/))?)+|(?:\\/(?:\\.{1,2}(?=\\/))?)+root(?:\\/|$)|[A-Za-z]:[\\\\/]))[\\s\\S]+",
             "description": "A stable id, `${rule}:${item ?? pack ?? harness}`, then `:${via}` for a finding about one entrypoint."
           },
           "rule": {
@@ -788,7 +834,7 @@
           },
           "item": {
             "type": "string",
-            "pattern": "^(skill|instructions|mcp|subagent):(?!\\s*(?:(?:\\/(?:\\.{1,2}(?=\\/))?)+(?:home|Users|var(?:\\/(?:\\.{1,2}(?=\\/))?)+home)(?:\\/(?:\\.{1,2}(?=\\/))?)+|(?:\\/(?:\\.{1,2}(?=\\/))?)+root(?:\\/|$)|[A-Za-z]:[\\\\/])).+$",
+            "pattern": "^(skill|instructions|mcp|subagent|memory):(?!\\s*(?:(?:\\/(?:\\.{1,2}(?=\\/))?)+(?:home|Users|var(?:\\/(?:\\.{1,2}(?=\\/))?)+home)(?:\\/(?:\\.{1,2}(?=\\/))?)+|(?:\\/(?:\\.{1,2}(?=\\/))?)+root(?:\\/|$)|[A-Za-z]:[\\\\/])).+$",
             "description": "The item it is about; absent for pack-level and harness-level findings such as dead-pack and short-history."
           },
           "pack": {

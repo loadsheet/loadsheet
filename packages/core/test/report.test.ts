@@ -12,6 +12,11 @@ import {
   type SessionCell,
   type Signal,
 } from "@loadsheet/schema";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import {
   buildReport,
@@ -1137,6 +1142,189 @@ describe("heavy-instructions", () => {
     expect(findings.map((f) => [f.where, f.evidence])).toEqual([
       [[{ machine: "laptop", harness: "claude-code" }], { chars: 20000, maxChars: 12000 }],
     ]);
+  });
+});
+
+/** A project's MEMORY.md index of `lines` lines and `chars` characters, `stale` of its memories dated state. */
+const memoryIndex = (name: string, lines: number, chars: number, stale = 0): Item => ({
+  ...skill(name, { path: `~/.claude/projects/${name}/memory/MEMORY.md` }),
+  id: `memory:${name}`,
+  ref: { kind: "memory", name },
+  scope: "project",
+  chars: { listed: chars, body: 0 },
+  memory: {
+    lines,
+    bytes: chars,
+    files: stale + 1,
+    stale,
+    modified: LAST,
+    folderDigest: createHash("sha256").update(name).digest("hex"),
+  },
+});
+
+describe("heavy-memory", () => {
+  it.each([
+    ["fires past maxLines", 31, 900, ["memory:~-app"]],
+    ["fires past maxChars", 12, 4001, ["memory:~-app"]],
+    ["holds at both limits", 30, 4000, []],
+  ])("%s", (_, lines, chars, expected) => {
+    const result = findingsOf(
+      [scan("laptop", { items: [memoryIndex("~-app", lines, chars)] })],
+      "heavy-memory",
+    );
+    expect(result.items).toEqual(expected);
+    expect(result.skipped).toEqual([]);
+  });
+
+  it("names the index's size and limits, asks to shorten it, and is no line of the sheet", () => {
+    const built = report(
+      [scan("laptop", { items: [memoryIndex("~-app", 45, 5000)] })],
+      only("heavy-memory"),
+    );
+    expect(built.findings).toEqual([
+      {
+        id: "heavy-memory:memory:~-app",
+        rule: "heavy-memory",
+        level: "fix",
+        item: "memory:~-app",
+        where: [{ machine: "laptop", harness: "claude-code" }],
+        evidence: { lines: 45, chars: 5000, files: 1, maxLines: 30, maxChars: 4000 },
+        fixes: [
+          {
+            machine: "laptop",
+            harnesses: ["claude-code"],
+            action: "shorten",
+            path: "~/.claude/projects/~-app/memory/MEMORY.md",
+            run: expect.stringContaining("node -e"),
+          },
+        ],
+      },
+    ]);
+    expect(built.sheet.flatMap((sheet) => sheet.lines.map((line) => line.item))).toEqual([]);
+    expect(shareableReport(built).findings).toEqual([]);
+  });
+
+  it("follows maxLines from the config", () => {
+    const result = findingsOf(
+      [scan("laptop", { items: [memoryIndex("~-app", 12, 900)] })],
+      "heavy-memory",
+      { rules: { "heavy-memory": { maxLines: 10 } } },
+    );
+    expect(result.items).toEqual(["memory:~-app"]);
+  });
+});
+
+describe("stale-memory", () => {
+  it.each([
+    ["fires on a stale memory", 1, ["memory:~-app"]],
+    ["holds with none", 0, []],
+  ])("%s", (_, stale, expected) => {
+    const result = findingsOf(
+      [scan("laptop", { items: [memoryIndex("~-app", 3, 90, stale)] })],
+      "stale-memory",
+    );
+    expect(result.items).toEqual(expected);
+  });
+
+  it("archives the stale memories with a command that deletes nothing and holds no home path", () => {
+    const { findings } = findingsOf(
+      [scan("laptop", { items: [memoryIndex("~-app", 3, 90, 2)] })],
+      "stale-memory",
+    );
+    expect(findings.map((f) => [f.level, f.evidence])).toEqual([
+      ["cut", { stale: 2, files: 3, days: 30 }],
+    ]);
+    const [archive, shorten] = findings[0]!.fixes;
+    expect(archive).toMatchObject({ action: "remove", path: "~/.claude/projects/~-app/memory" });
+    expect(archive!.run).toContain(
+      `cd "$memory_dir" && mkdir -p archive && ` +
+        "find . -maxdepth 1 -type f -name '*.md' ! -name MEMORY.md -mmin +43200 -exec awk -v " +
+        "re='PR ?#?[0-9]+|pull/[0-9]+|#[0-9][0-9]+|(feat|fix|chore|refactor|docs|test|perf|ci|build|release)/[A-Za-z0-9._-]+|20[0-9][0-9]-[01][0-9]-[0-3][0-9]' " +
+        "'FNR==1{f=0} FNR==1&&/^---[[:space:]]*$/{f=1;next} f&&/^---[[:space:]]*$/{f=0;next} !f&&$0~re{print FILENAME;nextfile}' {} + | " +
+        'while IFS= read -r f; do mv -n "$f" archive/; done',
+    );
+    expect(archive!.run).not.toMatch(/\brm\b/u);
+    expect(shorten).toMatchObject({
+      action: "shorten",
+      path: "~/.claude/projects/~-app/memory/MEMORY.md",
+    });
+  });
+
+  it("leaves heavy-memory standing beside it on the same index", () => {
+    const built = report([scan("laptop", { items: [memoryIndex("~-app", 45, 5000, 2)] })], {
+      rules: Object.fromEntries(
+        RULES.map((id) => [id, id === "heavy-memory" || id === "stale-memory"]),
+      ),
+    });
+    expect(built.findings.map((f) => [f.rule, f.level])).toEqual([
+      ["heavy-memory", "fix"],
+      ["stale-memory", "cut"],
+    ]);
+  });
+
+  it("finds the folder and index on disk from $HOME, and archives only old dated state", () => {
+    const home = mkdtempSync(join(tmpdir(), "loadsheet-memory-"));
+    try {
+      const folder = join(
+        home,
+        ".claude",
+        "projects",
+        `${home.replace(/[^A-Za-z0-9]/gu, "-")}-app`,
+        "memory",
+      );
+      mkdirSync(folder, { recursive: true });
+      const old = (Date.now() - 40 * 86_400_000) / 1000;
+      const write = (name: string, text: string, aged: boolean) => {
+        writeFileSync(join(folder, name), text);
+        if (aged) utimesSync(join(folder, name), old, old);
+      };
+      write("MEMORY.md", "- [a](a.md)\n", true);
+      write("waiting.md", "---\nmodified: 2026-01-02\n---\nWaiting on PR #41\n", true);
+      write("standing.md", "---\nmodified: 2026-01-02\n---\nAlways create a branch first\n", true);
+      write("open.md", "---\nmodified: 2026-01-02\n---\nfix/login is open\n", false);
+      write("unclosed.md", "---\nmodified: 2026-01-02\nPR #9\n", true);
+      const item = memoryIndex("~-app", 3, 90, 1);
+      item.memory!.folderDigest = createHash("sha256")
+        .update(basename(join(folder, "..")))
+        .digest("hex");
+      const { findings } = findingsOf([scan("laptop", { items: [item] })], "stale-memory");
+      const [archive, shorten] = findings[0]!.fixes;
+      const env = { ...process.env, HOME: home };
+      execFileSync("sh", ["-c", archive!.run!], { env });
+      expect(readdirSync(folder).sort()).toEqual([
+        "MEMORY.md",
+        "archive",
+        "open.md",
+        "standing.md",
+        "unclosed.md",
+      ]);
+      expect(readdirSync(join(folder, "archive"))).toEqual(["waiting.md"]);
+      const index = execFileSync("sh", ["-c", shorten!.run!], {
+        env,
+        encoding: "utf8",
+      });
+      expect(index.trimEnd()).toBe(join(folder, "MEMORY.md"));
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("leaves out a memory the config ignores", () => {
+    const result = findingsOf(
+      [scan("laptop", { items: [memoryIndex("~-app", 3, 90, 2)] })],
+      "stale-memory",
+      { ignore: ["memory:~-app"] },
+    );
+    expect(result.items).toEqual([]);
+  });
+
+  it("follows minFiles from the config", () => {
+    const result = findingsOf(
+      [scan("laptop", { items: [memoryIndex("~-app", 3, 90, 2)] })],
+      "stale-memory",
+      { rules: { "stale-memory": { minFiles: 3 } } },
+    );
+    expect(result.items).toEqual([]);
   });
 });
 

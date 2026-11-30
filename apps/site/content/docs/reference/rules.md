@@ -1,6 +1,6 @@
 ---
 title: Rules
-description: The thirteen rules loadsheet runs, what each one checks, and the thresholds you can change.
+description: The fifteen rules loadsheet runs, what each one checks, and the thresholds you can change.
 navigation.order: 1
 ---
 
@@ -19,6 +19,8 @@ Change a threshold with `--rule <id>.<option>=<n>` or in the [config file](/docs
 | `harness-mismatch`      | fix   | A skill installed only for harnesses you do not use.                                                                                      | `minSessions` 1                  |
 | `drift`                 | fix   | The same skill with different contents on two machines. Fleet reports only.                                                               | none                             |
 | `heavy-instructions`    | info  | An instruction file longer than it should be. Every session that loads it pays for all of it.                                             | `maxChars` 12000                 |
+| `heavy-memory`          | fix   | A project's on-disk `MEMORY.md` index over its line or character limit. The rule does not verify session loads.                           | `maxLines` 30, `maxChars` 4000   |
+| `stale-memory`          | cut   | Memories that name a pull request, a branch or a date and have not changed in 30 days. The fix archives them; it never deletes one.       | `minFiles` 1                     |
 | `idle-mcp`              | info  | An MCP server listed and never called.                                                                                                    | `minSessions` 20                 |
 | `short-history`         | info  | Too little history to judge use. It becomes a fix when Claude Code's `cleanupPeriodDays` deletes what the window needs: the fix sets 365. | `minDays` 30                     |
 | `cache-ttl`             | fix   | Claude Code kept its prompt cache 5 minutes on the last 3 days with 1M cache writes, per entrypoint.                                      | none                             |
@@ -31,6 +33,12 @@ Change a threshold with `--rule <id>.<option>=<n>` or in the [config file](/docs
 Claude Code writes prompts to a cache that lives 5 minutes or 1 hour. `cache-ttl` reads main conversations' cache writes per UTC day and judges the last 3 days with at least 1M of them. When 5-minute writes make up at least half on all three days, the finding estimates potential reuse from 5-minute writes following a 5-to-60-minute pause between requests to the same model. This does not prove a cache hit or cost savings. When there is a reuse opportunity, the rule can suggest setting `promptCacheTtl` to `"1h"` in the active Claude Code `settings.json`, provided the scanner can safely name it. When `FORCE_PROMPT_CACHING_5M` set the lifetime, the fix also turns it off in the file's `env`. If the settings already ask for 1 hour, there is nothing to set. See Claude Code's [cache lifetime](https://code.claude.com/docs/en/prompt-caching#cache-lifetime) docs.
 
 `cache-off` fires when a machine has at least 10 main sessions and 1M input and cache-write tokens, and no request read the cache. When a `DISABLE_PROMPT_CACHING` variable turned caching off, the fix sets it to `"0"` in the settings' `env`. Otherwise a gateway or proxy may drop the cache, and there is no setting to change.
+
+## Project memory
+
+Claude Code keeps an auto memory per project in `~/.claude/projects/<project>/memory/`: a `MEMORY.md` index it can load at session start, up to its first 200 lines or 25KB, and topic files it reads on demand. Worktrees and subdirectories of a repository share an index by default. loadsheet counts files (`archive/` left out), index lines and bytes, and stale notes, without keeping their text or file names. It applies the user settings and environment and checks project settings for the current project, including when a project directory name is explicitly configured. `autoMemoryEnabled: false` or `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` disables memory; `CLAUDE_CODE_DISABLE_AUTO_MEMORY=0` overrides the toggle. Custom `autoMemoryDirectory` locations are not scanned. Other projects' indexes are on-disk inventory, not confirmed session loads. Local fixes resolve the exact scanned directory without revealing its home prefix; copied or unknown-home folders are inventory only.
+
+`heavy-memory` asks you to shorten an index that holds memories instead of pointing to them. `stale-memory` judges each memory where it reads it: its text after the frontmatter names a pull request (`PR #12`, `pull/12`, `#123`), a branch by its prefix (`feat/…` and the like; the bare word is as often a standing instruction) or a date, and the file is unchanged for 30 days. Its fix is a command that moves those files into `archive/` beside them, where Claude Code no longer reads them, and a second fix to drop their lines from `MEMORY.md`. Codex's memories are an opt-in feature in a SQLite database, and no other harness keeps a memory folder, so these rules read Claude Code alone.
 
 ## When a rule does not run
 

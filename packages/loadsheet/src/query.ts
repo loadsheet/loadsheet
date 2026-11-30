@@ -1,5 +1,6 @@
 // `loadsheet usage query`: a named query, or one SELECT with --sql, over typed tables built from the
-// scan cache's Tally and the installed Items of this machine. Nothing here leaves the machine.
+// scan cache's Tally and the installed Items of this machine; `loadsheet usage audit`: every named
+// query, one after another. Nothing here leaves the machine.
 import { styleText, parseArgs } from "node:util";
 import {
   findQuery,
@@ -29,6 +30,7 @@ Answers a question about this machine's usage history from loadsheet's scan cach
 Usage: loadsheet usage query                     List the named queries
        loadsheet usage query <id> [options]      Run one
        loadsheet usage query --sql "<select>"    Run one SELECT over the tables (experimental)
+       loadsheet usage audit [options]           Run every named query, each with its join coverage
 
 Named queries: ${queries.map((query) => query.id).join(", ")}.
 
@@ -82,7 +84,8 @@ const sqlAnswer = (columns: string[], rows: (string | number | null)[][]): Query
   return { sections: [section], coverage: [], notes: [`${rows.length} rows`] };
 };
 
-export async function run(argv: string[]): Promise<void> {
+/** `audit` runs every named query in turn, from one scan, and takes no id or --sql. */
+export async function run(argv: string[], { audit = false } = {}): Promise<void> {
   let args;
   try {
     args = parseArgs({
@@ -117,12 +120,15 @@ export async function run(argv: string[]): Promise<void> {
     ? (format, text) => styleText(format, text, { validateStream: false })
     : undefined;
 
+  if (audit && positionals.length) fail("usage audit runs every named query; it takes no id");
+  if (audit && values.sql !== undefined)
+    fail("usage audit runs the named queries; --sql is for usage query");
   if (positionals.length > 1) fail(`Expected at most one query id, got ${positionals.length}`);
   const id = positionals[0];
   if (id !== undefined && values.sql !== undefined) fail("Give a query id or --sql, not both");
   if (values.sql !== undefined && values["split-at"] !== undefined)
     fail("--split-at is for a named query; with --sql, compare days in the SELECT");
-  if (id === undefined && values.sql === undefined) {
+  if (!audit && id === undefined && values.sql === undefined) {
     if (values.json) {
       process.stdout.write(
         `${JSON.stringify(
@@ -217,6 +223,40 @@ export async function run(argv: string[]): Promise<void> {
         { tool: `loadsheet ${pkg.version}`, range: `${since} to ${until}`, layout: "full" },
         style,
       ),
+    );
+    return;
+  }
+
+  if (audit) {
+    const answers = queries.map((each) => ({
+      query: each,
+      answer: each.run(tables, splitAt ? { splitAt } : {}),
+    }));
+    if (values.json) {
+      process.stdout.write(
+        `${JSON.stringify(
+          {
+            range,
+            ...(splitAt ? { splitAt } : {}),
+            queries: answers.map(({ query, answer }) => ({ query: query.id, ...answer })),
+          },
+          null,
+          2,
+        )}\n`,
+      );
+      return;
+    }
+    process.stdout.write(
+      answers
+        .map(({ query, answer }) =>
+          renderQuery(
+            query,
+            answer,
+            { tool: `loadsheet ${pkg.version}`, range: `${since} to ${until}` },
+            style,
+          ),
+        )
+        .join("\n"),
     );
     return;
   }

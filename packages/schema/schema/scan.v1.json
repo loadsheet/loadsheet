@@ -268,14 +268,14 @@
         "properties": {
           "id": {
             "type": "string",
-            "pattern": "^(skill|instructions|mcp|subagent):(?!\\s*(?:(?:\\/(?:\\.{1,2}(?=\\/))?)+(?:home|Users|var(?:\\/(?:\\.{1,2}(?=\\/))?)+home)(?:\\/(?:\\.{1,2}(?=\\/))?)+|(?:\\/(?:\\.{1,2}(?=\\/))?)+root(?:\\/|$)|[A-Za-z]:[\\\\/])).+$",
+            "pattern": "^(skill|instructions|mcp|subagent|memory):(?!\\s*(?:(?:\\/(?:\\.{1,2}(?=\\/))?)+(?:home|Users|var(?:\\/(?:\\.{1,2}(?=\\/))?)+home)(?:\\/(?:\\.{1,2}(?=\\/))?)+|(?:\\/(?:\\.{1,2}(?=\\/))?)+root(?:\\/|$)|[A-Za-z]:[\\\\/])).+$",
             "description": "Its id, `${kind}:${name}`."
           },
           "ref": {
             "type": "object",
             "properties": {
               "kind": {
-                "enum": ["skill", "instructions", "mcp", "subagent"],
+                "enum": ["skill", "instructions", "mcp", "subagent", "memory"],
                 "type": "string",
                 "description": "What the piece of context is."
               },
@@ -357,6 +357,42 @@
           "description": {
             "type": "string",
             "description": "A skill's or subagent's description, the text the harness lists for it; absent for other kinds."
+          },
+          "memory": {
+            "type": "object",
+            "properties": {
+              "folderDigest": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "lines": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Lines in the index."
+              },
+              "bytes": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "The index's size in bytes."
+              },
+              "files": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Files in the memory folder, the index among them and `archive/` left out."
+              },
+              "modified": {
+                "type": "string",
+                "format": "date",
+                "description": "The UTC day the index or a file beside it last changed; absent when the files carry no times."
+              },
+              "stale": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Of those files, the memories (not the index) whose text after the frontmatter names a pull request, a branch or a date, unchanged for over 30 days."
+              }
+            },
+            "required": ["lines", "bytes", "files", "stale"],
+            "description": "A memory index's size and its folder's, as counts; absent for other kinds."
           }
         },
         "required": [
@@ -437,7 +473,7 @@
           },
           "item": {
             "type": "string",
-            "pattern": "^(skill|instructions|mcp|subagent):(?!\\s*(?:(?:\\/(?:\\.{1,2}(?=\\/))?)+(?:home|Users|var(?:\\/(?:\\.{1,2}(?=\\/))?)+home)(?:\\/(?:\\.{1,2}(?=\\/))?)+|(?:\\/(?:\\.{1,2}(?=\\/))?)+root(?:\\/|$)|[A-Za-z]:[\\\\/])).+$",
+            "pattern": "^(skill|instructions|mcp|subagent|memory):(?!\\s*(?:(?:\\/(?:\\.{1,2}(?=\\/))?)+(?:home|Users|var(?:\\/(?:\\.{1,2}(?=\\/))?)+home)(?:\\/(?:\\.{1,2}(?=\\/))?)+|(?:\\/(?:\\.{1,2}(?=\\/))?)+root(?:\\/|$)|[A-Za-z]:[\\\\/])).+$",
             "description": "The item's id."
           },
           "sessions": {
