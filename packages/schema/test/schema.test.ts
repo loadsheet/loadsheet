@@ -551,6 +551,24 @@ describe("examples/report.example.json is coherent", () => {
 describe("examples/report.pack.example.json reads no machine", () => {
   const report = parseReport(example("report.pack.example.json"));
 
+  it.each(["D:/Profiles/Synthetic/private-pack", "D:\\Profiles\\Synthetic\\private-pack"])(
+    "rejects an absolute drive path as the pack source: %s",
+    (source) => {
+      const pack = { ...report, source };
+      expect(issuesOf(() => parseReport(pack)).map((issue) => issue.path)).toEqual(["$.source"]);
+      expect(validators.get("report.v1.json")!(pack)).toBe(false);
+    },
+  );
+
+  it.each(["public-pack", "https://github.com/example/public-pack"])(
+    "accepts a public pack source: %s",
+    (source) => {
+      const pack = { ...report, source };
+      expect(shareableReport(parseReport(pack)).source).toBe(source);
+      expect(validators.get("report.v1.json")!(pack)).toBe(true);
+    },
+  );
+
   it("names no machine in machines, coverage, where or fixes", () => {
     expect(report.mode).toBe("pack");
     expect(report.machines).toEqual([]);

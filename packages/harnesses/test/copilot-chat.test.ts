@@ -1,6 +1,7 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import { pathToFileURL } from "node:url";
 import { findCanary } from "@loadsheet/fixtures";
 import { memoryFiles, threadHash, type Fact, type Place } from "@loadsheet/kit";
 import { readTranscript, scanMachine, type ReadPosition } from "@loadsheet/kit/node";
@@ -338,7 +339,7 @@ describe("VS Code chat sessions", () => {
       expect(resumed.usage?.tokens).toMatchObject([
         { model: "gpt-5-mini-2026-08-07", output: 100, requests: 1 },
       ]);
-      expect(resumed.usage?.hours.filter((cell) => cell.requests > 0)).toMatchObject([
+      expect(resumed.usage?.hours?.filter((cell) => cell.requests > 0)).toMatchObject([
         { hour: 12, requests: 1 },
       ]);
     });
@@ -374,6 +375,7 @@ describe("VS Code chat sessions", () => {
       await NodeFSP.writeFile(
         path,
         `${opening({
+          workingDirectory: pathToFileURL(NodePath.join(home, "original")).href,
           requests: [
             request("r1", T0, {
               completionTokens: 100,
@@ -408,7 +410,19 @@ describe("VS Code chat sessions", () => {
       );
       const resumed = await scanMachine(options);
       expect(output(resumed)).toEqual({ "claude-sonnet-5": 80, "gpt-5-mini": 20 });
-      expect(resumed.usage).toEqual((await scanMachine({ ...options, cacheDir: false })).usage);
+      expect(resumed.usage?.tokens).toMatchObject([
+        { model: "claude-sonnet-5", project: "~/original", requests: 1, output: 80 },
+        { model: "gpt-5-mini", project: "~/original", requests: 0, output: 20 },
+      ]);
+      await NodeFSP.appendFile(
+        path,
+        `${entry({ kind: 1, k: ["workingDirectory"], v: pathToFileURL(NodePath.join(home, "other")).href })}\n`,
+      );
+      for (const cacheDir of [options.cacheDir, false] as const) {
+        expect((await scanMachine({ ...options, cacheDir })).usage?.tokens).toEqual(
+          resumed.usage?.tokens,
+        );
+      }
     });
 
     it("scans workspace and empty-window sessions from VS Code's user data", async () => {

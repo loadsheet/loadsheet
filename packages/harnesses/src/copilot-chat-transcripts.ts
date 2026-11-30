@@ -24,6 +24,7 @@ import {
   type Fact,
   type Place,
   type TranscriptFormat,
+  type UsageTokensFact,
 } from "@loadsheet/kit";
 import type { Day, Thread } from "@loadsheet/schema";
 import { mcpToolName } from "./claude-code-machine.ts";
@@ -42,7 +43,7 @@ export interface ChatRequest {
   active: number;
   /** Fallback output from `completionTokens`, superseded by per-model totals. */
   out: number;
-  outputProject?: string;
+  usageProject?: string;
   /** Input, cached and output counted per model from `modelTotals`. */
   totals: Record<string, [number, number, number]>;
   /** Model calls counted. */
@@ -118,14 +119,14 @@ const reader = (state: CopilotChatState) => {
     model: string,
     counts: { input: number; cacheRead: number; output: number },
     requests: number,
-  ): Fact => {
+  ): UsageTokensFact => {
     const active = request.active;
     request.active = 0;
     return {
       type: "usage-tokens",
       day: request.day,
       via: VIA,
-      project: project(),
+      project: request.usageProject ?? project(),
       thread: "main",
       model,
       requests,
@@ -138,6 +139,7 @@ const reader = (state: CopilotChatState) => {
   /** Model calls up to `calls`, each in the hour it started when `starts` gives it. */
   const callsUpTo = (request: ChatRequest, calls: number, starts: unknown[] = []): Fact[] => {
     if (calls <= request.calls) return [];
+    request.usageProject ??= project();
     const facts: Fact[] = [
       tokens(request, request.model, { input: 0, cacheRead: 0, output: 0 }, calls - request.calls),
     ];
@@ -169,7 +171,7 @@ const reader = (state: CopilotChatState) => {
       const output = count(value);
       if (Object.keys(request.totals).length > 0 || output <= request.out) return [];
       request.out = output;
-      request.outputProject = project();
+      request.usageProject ??= project();
       return [];
     }
     if (name === "modelTotals") {
@@ -179,6 +181,7 @@ const reader = (state: CopilotChatState) => {
         if (!isRecord(entry)) continue;
         const model = modelOf(entry.model) ?? "unknown";
         if (Object.hasOwn(Object.prototype, model)) continue;
+        request.usageProject ??= project();
         const [input, cached, output] = request.totals[model] ?? [0, 0, 0];
         const next: [number, number, number] = [
           Math.max(input, count(entry.inputTokens)),
@@ -196,7 +199,6 @@ const reader = (state: CopilotChatState) => {
       }
       if (Object.keys(request.totals).length === 0) return [];
       request.out = 0;
-      delete request.outputProject;
       return facts;
     }
     if (name === "modelState") {
@@ -339,15 +341,12 @@ const reader = (state: CopilotChatState) => {
         request.calls === 0 && (request.out > 0 || Object.keys(request.totals).length > 0);
       if (!inferred && request.out === 0) return [];
       const facts: Fact[] = [
-        {
-          ...tokens(
-            { ...request, active: inferred ? request.active : 0 },
-            request.model,
-            { input: 0, cacheRead: 0, output: request.out },
-            inferred ? 1 : 0,
-          ),
-          project: request.outputProject ?? project(),
-        },
+        tokens(
+          { ...request, active: inferred ? request.active : 0 },
+          request.model,
+          { input: 0, cacheRead: 0, output: request.out },
+          inferred ? 1 : 0,
+        ),
       ];
       if (inferred) {
         facts.push({
