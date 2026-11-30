@@ -28,15 +28,18 @@ npx loadsheet mcp tools.json
 
 Use the final endpoint URL: loadsheet does not follow redirects. The output names only the endpoint's origin, since a path or query can hold a token.
 
-| Option                   | What it does                                                                                                                          |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `--header "Name: value"` | Send this header with every request, such as `--header "Authorization: Bearer $TOKEN"`. Repeatable. loadsheet never prints its value. |
-| `--client <id>`          | Check only this client. Repeatable.                                                                                                   |
-| `--max-warnings <n>`     | Also exit `1` when there are more than `<n>` warnings.                                                                                |
-| `--json`                 | Print the result as JSON, the same shape `POST /api/mcp` on loadsheet.dev answers.                                                    |
-| `-h`, `--help`           | Print the help.                                                                                                                       |
+| Option                      | What it does                                                                                                                          |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `--header "Name: value"`    | Send this header with every request, such as `--header "Authorization: Bearer $TOKEN"`. Repeatable. loadsheet never prints its value. |
+| `--client <id>`             | Check only this client. Repeatable.                                                                                                   |
+| `--copilot-studio-standard` | Treat findings documented for Copilot Studio's standard harness as applicable to that target.                                         |
+| `--max-warnings <n>`        | Also exit `1` when there are more than `<n>` warnings.                                                                                |
+| `--json`                    | Print the result as JSON, the same shape `POST /api/mcp` on loadsheet.dev answers.                                                    |
+| `-h`, `--help`              | Print the help.                                                                                                                       |
 
 The client ids are `claude-code`, `claude`, `claude-directory`, `chatgpt`, `codex`, `cursor`, `vscode`, `gemini-cli` and `copilot-studio`.
+
+Without a harness target, an integer `exclusiveMinimum` or `$ref` in Copilot Studio is a standard-harness warning, not a failure across Copilot Studio. To fail CI on either finding for the standard harness, use `--client copilot-studio --copilot-studio-standard`.
 
 The text output prints each error and warning with its message, its fix and a link to its code below. Info findings, such as client rewrites or confirmation prompts, get one line each. `--json` has every finding in full, with the client findings behind it, the client's source, and a client-by-tool matrix.
 

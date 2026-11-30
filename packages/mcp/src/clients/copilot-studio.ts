@@ -22,7 +22,8 @@ export const numericExclusiveMinimum: McpClientRule = {
   rule: "copilot-studio/numeric-exclusive-minimum",
   scope: "tool",
   effect: "excluded",
-  severity: "warn",
+  severity: "error",
+  standardHarnessOnly: true,
   confidence: "medium",
   source: docs(
     DOCS,
@@ -46,6 +47,7 @@ export const reference: McpClientRule = {
   scope: "tool",
   effect: "excluded",
   severity: "error",
+  standardHarnessOnly: true,
   confidence: "medium",
   source: docs(
     DOCS,
@@ -69,6 +71,7 @@ export const typeArray: McpClientRule = {
   scope: "tool",
   effect: "truncated",
   severity: "warn",
+  standardHarnessOnly: true,
   confidence: "medium",
   source: docs(
     DOCS,
@@ -96,6 +99,7 @@ export const enumAsString: McpClientRule = {
   scope: "tool",
   effect: "rewritten",
   severity: "info",
+  standardHarnessOnly: true,
   confidence: "medium",
   source: docs(
     DOCS,

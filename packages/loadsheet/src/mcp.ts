@@ -33,6 +33,8 @@ Options:
                           --header "Authorization: Bearer $TOKEN". Never printed
   --client <id>           Check only this client, repeatable:
                           ${CLIENTS.join(", ")}
+  --copilot-studio-standard
+                          Fail on Copilot Studio's standard-harness errors when checking that client
   --max-warnings <n>      Also exit 1 when there are more than <n> warnings
   --json                  Print the result as JSON: the shape loadsheet.dev's POST /api/mcp answers
   -h, --help              Print this help
@@ -57,6 +59,7 @@ export async function run(argv: string[]): Promise<void> {
       options: {
         header: { type: "string", multiple: true },
         client: { type: "string", multiple: true },
+        "copilot-studio-standard": { type: "boolean" },
         "max-warnings": { type: "string" },
         json: { type: "boolean" },
         help: { type: "boolean", short: "h" },
@@ -79,6 +82,9 @@ export async function run(argv: string[]): Promise<void> {
       fail(`Unknown client ${client}; expected one of ${CLIENTS.join(", ")}`);
     return client as McpClient;
   });
+  const standard = values["copilot-studio-standard"];
+  if (standard && clients && !clients.includes("copilot-studio"))
+    fail("--copilot-studio-standard requires Copilot Studio to be among the checked clients");
   const maxWarnings = values["max-warnings"];
   if (maxWarnings !== undefined && !/^\d+$/u.test(maxWarnings))
     fail(`--max-warnings takes a whole number, got ${maxWarnings}`);
@@ -134,7 +140,11 @@ export async function run(argv: string[]): Promise<void> {
   const report = {
     source: isUrl ? ("url" as const) : ("json" as const),
     ...(endpoint ? { endpoint } : {}),
-    ...mcpReport(list, { ...(clients ? { clients } : {}), ...(endpoint ? { url: endpoint } : {}) }),
+    ...mcpReport(list, {
+      ...(clients ? { clients } : {}),
+      ...(standard ? { copilotStudioStandard: true } : {}),
+      ...(endpoint ? { url: endpoint } : {}),
+    }),
   };
   const errors = report.diagnostics.filter((d) => d.severity === "error").length;
   const warnings = report.diagnostics.filter((d) => d.severity === "warn").length;
@@ -158,6 +168,11 @@ function renderMcpText(report: ReturnType<typeof mcpReport>, where: string): str
     `loadsheet@${pkg.version}: MCP server ${name ? `${name} at ` : ""}${where}, ${plural(report.toolCount, "tool")}, ${plural(report.clients.length, "client")} checked`,
     `${plural(count("error"), "error")}, ${plural(count("warn"), "warning")}, ${count("info")} info`,
   ];
+  if (report.copilotStudioHarness) lines.push("Copilot Studio target: standard harness.");
+  if (report.copilotStudioStandardBreaks)
+    lines.push(
+      "Copilot Studio's standard harness can break; use --copilot-studio-standard to fail CI on these findings.",
+    );
   const sorted = [...report.diagnostics].sort(
     (a, b) => ORDER[a.severity] - ORDER[b.severity] || a.code.localeCompare(b.code),
   );
