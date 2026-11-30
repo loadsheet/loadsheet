@@ -330,6 +330,7 @@ describe("loadsheet mcp --login", () => {
     args: string[],
     env: Record<string, string | undefined> = {},
     beforeBrowse?: (authorizeUrl: string) => Promise<void>,
+    visits = 1,
   ) {
     const childEnv: Record<string, string | undefined> = {
       ...process.env,
@@ -353,8 +354,14 @@ describe("loadsheet mcp --login", () => {
         page = (async () => {
           await beforeBrowse?.(signIn[1]!);
           const authorize = await fetch(signIn[1]!, { redirect: "manual" });
-          const callback = await fetch(authorize.headers.get("location")!);
-          return `${callback.status} ${await callback.text()}`;
+          const location = authorize.headers.get("location")!;
+          const pages = await Promise.all(
+            Array.from({ length: visits }, async () => {
+              const callback = await fetch(location);
+              return `${callback.status} ${await callback.text()}`;
+            }),
+          );
+          return pages.join("\n");
         })();
     });
     return new Promise<{ status: number | null; stdout: string; stderr: string; page?: string }>(
@@ -488,6 +495,17 @@ describe("loadsheet mcp --login", () => {
     });
     expect(statuses).toEqual([404, 404]);
     expect(result.status).toBe(0);
+  });
+
+  it("answers a callback the browser loads twice with the same page", async () => {
+    // Quiver's consent page fetches the callback, then navigates to it.
+    reset();
+    const result = await login([`${origin}/oauth/both/mcp`], {}, undefined, 2);
+    expect(result.status).toBe(0);
+    const pages = result.page!.split("\n").filter((line) => /^\d{3} /u.test(line));
+    expect(pages).toHaveLength(2);
+    for (const page of pages) expect(page).toMatch(/^200 .*Signed in\. You can close this tab/u);
+    expect(as.token).toHaveLength(1);
   });
 
   it("answers 400 to a callback with another state and keeps waiting for its own", async () => {

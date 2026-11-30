@@ -105,7 +105,7 @@ async function signIn(
 
 interface Callback {
   params: URLSearchParams;
-  /** Answers the browser with a plain page and closes the server. */
+  /** Answers every browser request for this sign-in with a plain page. */
   respond: (text: string) => void;
 }
 
@@ -114,9 +114,32 @@ async function listenForCallback() {
   const arrived = new Promise<Callback>((resolve) => (resolveNext = resolve));
   let taken = false;
   let expectedState: string | undefined;
+  let respond!: (text: string) => void;
+  const outcome = new Promise<string>((resolve) => (respond = resolve));
+  // Some consent pages load the callback twice (a fetch, then a navigation): every request for this
+  // sign-in gets the same page, and the server closes once the last one is answered.
+  let answering = 0;
+  const answer = (res: ServerResponse) => {
+    answering++;
+    // "close" fires whether the page went out or the browser dropped the request (a fetch the
+    // navigation cancelled), so a dropped request never keeps the server open.
+    res.once("close", () => {
+      if (--answering === 0 && closing) shut();
+    });
+    void outcome.then((text) => {
+      if (res.destroyed) return;
+      res
+        .writeHead(200, {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-store",
+          connection: "close",
+        })
+        .end(page(text));
+    });
+  };
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
-    if (taken || req.method !== "GET" || url.pathname !== "/callback") {
+    if (req.method !== "GET" || url.pathname !== "/callback") {
       res.writeHead(404, { "content-type": "text/plain; charset=utf-8" }).end("Not found\n");
       return;
     }
@@ -127,23 +150,20 @@ async function listenForCallback() {
         .end("This callback doesn't belong to the sign-in in progress.\n");
       return;
     }
+    answer(res);
+    if (taken) return;
     taken = true;
-    resolveNext({
-      params: url.searchParams,
-      respond: (text) => {
-        res
-          .writeHead(200, {
-            "content-type": "text/html; charset=utf-8",
-            "cache-control": "no-store",
-            connection: "close",
-          })
-          .end(page(text), () => close());
-      },
-    });
+    resolveNext({ params: url.searchParams, respond });
   });
-  const close = () => {
+  let closing = false;
+  const shut = () => {
     server.close();
     server.closeAllConnections();
+  };
+  // Pages still being answered finish first, so the browser never sees a cut connection.
+  const close = () => {
+    closing = true;
+    if (answering === 0) shut();
   };
   const listen = (port: number) =>
     new Promise<void>((resolve, reject) => {

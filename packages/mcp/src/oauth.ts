@@ -412,10 +412,15 @@ export async function finishMcpAuthorization(
 }
 
 async function register(endpoint: string, options: BeginMcpAuthorizationOptions): Promise<string> {
+  const redirect = new URL(options.redirectUri);
+  // OIDC registration treats a client as "web" unless told otherwise, and servers such as better-auth
+  // then refuse an http redirect even on loopback. A loopback redirect is a native app (RFC 8252).
+  const native = redirect.protocol === "http:" && isLoopback(redirect);
   const { response, signal } = await send(endpoint, options, {
     method: "POST",
     headers: { "content-type": "application/json", accept: "application/json" },
     body: JSON.stringify({
+      ...(native ? { application_type: "native" } : {}),
       client_name: options.clientName,
       redirect_uris: [options.redirectUri],
       grant_types: ["authorization_code"],

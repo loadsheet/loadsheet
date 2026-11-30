@@ -274,6 +274,20 @@ test("registers dynamically otherwise", async () => {
   }
 });
 
+test("registers a loopback redirect as a native app", async () => {
+  // better-auth refuses an http redirect from a "web" client, even on 127.0.0.1.
+  const { fetch, seen } = world();
+  await beginMcpAuthorization(await discover(), {
+    redirectUri: "http://127.0.0.1:33418/callback",
+    clientName: "loadsheet CLI",
+    fetch,
+  });
+  expect(JSON.parse(seen[0]!.body!)).toMatchObject({
+    application_type: "native",
+    redirect_uris: ["http://127.0.0.1:33418/callback"],
+  });
+});
+
 test("says no-registration without CIMD or a registration endpoint", async () => {
   const discovery = await discover({ registration_endpoint: undefined });
   expect(
