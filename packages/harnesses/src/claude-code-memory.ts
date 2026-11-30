@@ -79,6 +79,7 @@ export const claudeMemoryItems = async (
   files: Files,
   config: string | undefined,
   place: Place | undefined,
+  enabled: (folder: string) => boolean = () => true,
   now = Date.now(),
 ): Promise<Item[]> => {
   const folders = new Map<string, { root: string; files: string[] }>();
@@ -86,6 +87,7 @@ export const claudeMemoryItems = async (
     const match = MEMORY.exec(path);
     if (!match || (config !== undefined && match[1] !== config)) continue;
     const [, root, folder, rest] = match as unknown as [string, string, string, string];
+    if (!enabled(folder)) continue;
     if (rest === "archive" || rest.startsWith("archive/")) continue;
     const key = `${root}/projects/${folder}`;
     const entry = folders.get(key) ?? { root, files: [] };

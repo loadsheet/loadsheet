@@ -752,7 +752,7 @@ export interface MachineReader<State> {
    * The model's context window in tokens as the harness's settings in those files give it, for
    * when no session in the window reported one; undefined when they do not say.
    */
-  contextWindow?(files: Files): Promise<number | undefined>;
+  contextWindow?(files: Files, place?: Place): Promise<number | undefined>;
   /**
    * What the harness's settings in those files and `place.env` set, as derived values: never a
    * setting's text or a variable's value. Undefined when it reads none.

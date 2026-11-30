@@ -574,6 +574,24 @@ describe("Claude Code auto memory", () => {
     ]);
   });
 
+  it.each([
+    ["settings.json", '{"autoMemoryEnabled":false}'],
+    ["settings.local.json", '{"autoMemoryDirectory":"~/custom"}'],
+  ])(
+    "skips only the memory of the project it runs in when its %s turns it off",
+    async (file, json) => {
+      const here = { ...place(), cwd: "/home/jo/work/app" };
+      expect(machine.sources(here)).toContain(`${here.cwd}/.claude/${file}`);
+      const items = await machine.inventory(
+        withTimes({ ...home, [`~/work/app/.claude/${file}`]: json }, ages),
+        here,
+      );
+      expect(items.filter((item) => item.memory).map((item) => item.id)).toEqual([
+        "memory:-srv-repo",
+      ]);
+    },
+  );
+
   it("writes a Windows home as ~ in names and paths, in any letter case", async () => {
     const record = {
       "~/.claude/settings.json": "{}",

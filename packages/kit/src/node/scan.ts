@@ -629,7 +629,7 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
         const [items, contextWindow, settings, projects] = files
           ? await Promise.all([
               machine.inventory(files, place),
-              machine.contextWindow?.(files),
+              machine.contextWindow?.(files, place),
               machine.settings?.(files, place),
               machine.projects?.(files, place),
             ])

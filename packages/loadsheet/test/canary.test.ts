@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -504,6 +505,51 @@ describe("no canary leaves the machine", () => {
     expect(finding!.fixes[0]!.run).toContain('"$(printf %s "$HOME"');
     expect(JSON.stringify(finding)).not.toContain(C.home);
   });
+
+  it.skipIf(process.platform === "win32")(
+    "opens both shorten targets from $HOME as the agent prompt says, and archives only dated notes",
+    () => {
+      const folder = `${home.replace(/[^A-Za-z0-9]/gu, "-")}-site`;
+      const memory = join(home, ".claude", "projects", folder, "memory");
+      const index = join(memory, "MEMORY.md");
+      const original = readFileSync(index, "utf8");
+      const dated = join(memory, `${C.memoryFile}.md`);
+      const archived = join(memory, "archive", `${C.memoryFile}.md`);
+      const retained = join(memory, "standing-guidance.md");
+      const old = new Date(Date.now() - 40 * 86_400_000);
+      write(index, `${original}${"one line of memory\n".repeat(40)}`);
+      write(retained, "---\ntype: feedback\n---\nAlways create a branch before editing.\n");
+      utimesSync(retained, old, old);
+      try {
+        const report = parseReport(JSON.parse(run("--json").stdout));
+        const shorten = report.findings
+          .filter((finding) => finding.item === "memory:~-site")
+          .flatMap((finding) => finding.fixes.filter((fix) => fix.action === "shorten"));
+        expect(shorten.map((fix) => fix.path)).toEqual([
+          "~/.claude/projects/~-site/memory/MEMORY.md",
+          "~/.claude/projects/~-site/memory/MEMORY.md",
+        ]);
+        const opened = shorten[0]!.path.replace(
+          "/projects/~",
+          `/projects/"$(printf %s "$HOME" | tr -c 'A-Za-z0-9' -)"`,
+        );
+        const target = spawnSync("sh", ["-c", `printf %s ${opened}`], { env, encoding: "utf8" });
+        expect(target.stdout).toBe(index);
+        const stale = report.findings.find((finding) => finding.rule === "stale-memory")!;
+        expect(spawnSync("sh", ["-c", stale.fixes[0]!.run!], { env }).status).toBe(0);
+        expect(readFileSync(archived, "utf8")).toContain(C.memoryBody);
+        expect(readFileSync(retained, "utf8")).toContain("Always create a branch");
+      } finally {
+        write(index, original);
+        rmSync(retained, { force: true });
+        if (existsSync(archived)) {
+          write(dated, readFileSync(archived, "utf8"));
+          utimesSync(dated, old, old);
+        }
+        rmSync(join(memory, "archive"), { recursive: true, force: true });
+      }
+    },
+  );
 
   it("usage query skill-weight counts the skills the sessions loaded", () => {
     const answer = JSON.parse(run("usage", "query", "skill-weight", ...since, "--json").stdout);
