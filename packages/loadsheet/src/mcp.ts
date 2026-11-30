@@ -3,6 +3,7 @@ import { parseArgs } from "node:util";
 import {
   fetchMcpToolList,
   isMcpHeaderName,
+  McpAuthError,
   MCP_CLIENT_LABELS,
   McpFetchError,
   mcpDocsUrl,
@@ -15,6 +16,7 @@ import {
   type McpToolList,
 } from "@loadsheet/mcp";
 import pkg from "../package.json" with { type: "json" };
+import { McpLoginError, readWithLogin } from "./mcp-login.ts";
 
 const CLIENTS = Object.keys(MCP_CLIENT_LABELS) as McpClient[];
 
@@ -29,6 +31,8 @@ Usage: loadsheet mcp <url> [options]    Read a running server over Streamable HT
                                         { tools }, { initialize, tools } or a JSON-RPC response
 
 Options:
+  --login                 Sign in with OAuth in your browser when the server answers 401. The
+                          token stays in this process for the one read: never printed or saved
   --header "Name: value"  Send this header with every request, repeatable, such as
                           --header "Authorization: Bearer $TOKEN". Never printed
   --client <id>           Check only this client, repeatable:
@@ -58,6 +62,7 @@ export async function run(argv: string[]): Promise<void> {
       allowPositionals: true,
       options: {
         header: { type: "string", multiple: true },
+        login: { type: "boolean" },
         client: { type: "string", multiple: true },
         "copilot-studio-standard": { type: "boolean" },
         "max-warnings": { type: "string" },
@@ -91,6 +96,7 @@ export async function run(argv: string[]): Promise<void> {
 
   const isUrl = /^[a-z][a-z\d+.-]*:\/\//iu.test(target);
   if (!isUrl && values.header) fail("--header is sent to a server; a file has none");
+  if (!isUrl && values.login) fail("--login signs in to a server; a file has none");
   const headers: Record<string, string> = {};
   for (const header of values.header ?? []) {
     const colon = header.indexOf(":");
@@ -98,24 +104,43 @@ export async function run(argv: string[]): Promise<void> {
     if (!isMcpHeaderName(name)) fail('--header takes "Name: value" with a valid header name');
     headers[name] = header.slice(colon + 1).trim();
   }
+  if (values.login && Object.keys(headers).some((name) => name.toLowerCase() === "authorization"))
+    fail("--login gets its own token; drop the Authorization --header or --login");
 
   // Messages and output name the origin only: a path or query can hold a token.
   const endpoint = isUrl ? mcpEndpointLabel(target) : undefined;
   let list: McpToolList;
   if (isUrl) {
     if (!parseMcpEndpoint(target)) fail(`${endpoint} is not an http or https URL`);
-    try {
-      list = await fetchMcpToolList(target, {
-        headers,
+    const read = (extra: Record<string, string> = {}) =>
+      fetchMcpToolList(target, {
+        headers: { ...headers, ...extra },
         clientInfo: { name: "loadsheet", version: pkg.version },
         // No Worker's subrequest budget here, so read more pages than loadsheet.dev does.
         maxPages: 100,
       });
+    try {
+      list = values.login ? await readWithLogin(target, read) : await read();
     } catch (error) {
+      if (error instanceof McpLoginError) {
+        process.stderr.write(`${error.message}\n`);
+        process.exitCode = 3;
+        return;
+      }
+      if (error instanceof McpAuthError) {
+        const instead = ["no-oauth", "no-s256", "no-registration", "issuer-mismatch"].includes(
+          error.code,
+        )
+          ? `\nPass a token instead with --header "Authorization: Bearer $TOKEN".`
+          : "";
+        process.stderr.write(`Cannot sign in to ${endpoint}: ${error.message}${instead}\n`);
+        process.exitCode = 3;
+        return;
+      }
       if (!(error instanceof McpFetchError)) throw error;
       const hint =
-        error.status === 401 || error.status === 403
-          ? `\nThe server wants a token: pass it with --header "Authorization: Bearer $TOKEN".`
+        (error.status === 401 || error.status === 403) && !values.login
+          ? `\nThe server wants a token: sign in with --login, or pass one with --header "Authorization: Bearer $TOKEN".`
           : "";
       process.stderr.write(`Cannot read the MCP server at ${endpoint}: ${error.message}${hint}\n`);
       process.exit(3);

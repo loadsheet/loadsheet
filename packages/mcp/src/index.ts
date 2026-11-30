@@ -10,6 +10,23 @@ export {
 export { normalizeToolList } from "./input.ts";
 export { MCP_CLIENT_VARIANTS, mcpObservations } from "./observations.ts";
 export {
+  beginMcpAuthorization,
+  discoverMcpAuthorization,
+  finishMcpAuthorization,
+  McpAuthError,
+  parseWwwAuthenticate,
+  type BeginMcpAuthorizationOptions,
+  type DiscoverMcpAuthorizationOptions,
+  type FinishMcpAuthorizationOptions,
+  type McpAuthChallenge,
+  type McpAuthDiscovery,
+  type McpAuthErrorCode,
+  type McpAuthorizationServerMetadata,
+  type McpAuthToken,
+  type McpPendingAuthorization,
+  type McpProtectedResourceMetadata,
+} from "./oauth.ts";
+export {
   mcpDocsUrl,
   mcpReport,
   type McpCellStatus,

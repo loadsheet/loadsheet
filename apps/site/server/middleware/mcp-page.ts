@@ -14,5 +14,8 @@ export default defineMiddleware((event) => {
     (event.req.method === "GET" || event.req.method === "HEAD") &&
     accept.includes("text/html") &&
     !accept.includes("text/event-stream");
-  if (browser) return fetchService("ssr", event.req);
+  if (browser) {
+    event.res.headers.set("referrer-policy", "no-referrer");
+    return fetchService("ssr", event.req);
+  }
 });

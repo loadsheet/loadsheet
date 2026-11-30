@@ -46,11 +46,19 @@ export type McpFetchErrorReason =
 export class McpFetchError extends Error {
   readonly reason: McpFetchErrorReason;
   readonly status: number | undefined;
-  constructor(message: string, reason: McpFetchErrorReason, status?: number) {
+  /** The `WWW-Authenticate` header of a 401 or 403, for `discoverMcpAuthorization`. */
+  readonly wwwAuthenticate: string | undefined;
+  constructor(
+    message: string,
+    reason: McpFetchErrorReason,
+    status?: number,
+    wwwAuthenticate?: string,
+  ) {
     super(message);
     this.name = "McpFetchError";
     this.reason = reason;
     this.status = status;
+    this.wwwAuthenticate = wwwAuthenticate;
   }
 }
 
@@ -153,16 +161,18 @@ function createRequester(url: URL, options: FetchMcpToolListOptions) {
       const response = await send("POST", body);
       if (!response.ok) {
         cancelBody(response);
+        const auth = response.status === 401 || response.status === 403;
         const hint =
           response.status >= 300 && response.status < 400
             ? " MCP redirects are not followed; configure the final endpoint URL."
-            : response.status === 401 || response.status === 403
+            : auth
               ? " The endpoint needs authorization; pass a token in `headers`."
               : "";
         throw new McpFetchError(
           `${method} answered HTTP ${response.status}.${hint}`,
           "http",
           response.status,
+          (auth && response.headers.get("www-authenticate")) || undefined,
         );
       }
       if (method === "initialize") sessionId = response.headers.get("mcp-session-id") ?? undefined;

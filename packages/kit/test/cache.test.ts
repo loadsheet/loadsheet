@@ -77,6 +77,8 @@ const usageTokens = (
 });
 
 /** A cached file with cells in several groups and a state that uses every JSON type. */
+const at = (iso: string) => Date.parse(iso) / 1000;
+
 const cachedFile = (seed: number): CachedFile => ({
   size: 1000 + seed,
   mtimeMs: 1763980000000.5 + seed,
@@ -233,6 +235,28 @@ const cachedFile = (seed: number): CachedFile => ({
       titles: [
         { harness: "fake", id: "0123456789abcdef", title: `Fix the build, take ${seed}` },
         { harness: "fake", id: `thread-${seed}`, title: "Notes" },
+      ],
+      activity: [
+        {
+          harness: "fake",
+          id: "0123456789abcdef",
+          via: "cli",
+          project: "acme/web",
+          model: "model-a",
+          runs: [at("2026-11-22T10:00:00Z"), at("2026-11-22T10:04:00Z"), 2 + seed],
+        },
+        {
+          harness: "fake",
+          id: "0123456789abcdef",
+          via: "cli",
+          agent: `agent-${seed}`,
+          project: "acme/web",
+          model: "model-b",
+          runs: [at("2026-11-22T23:58:00Z") + seed, at("2026-11-23T00:01:00Z"), 1],
+        },
+      ],
+      agents: [
+        { harness: "fake", id: "0123456789abcdef", agent: `agent-${seed}`, type: "Explore" },
       ],
       limits: [
         { day: "2026-11-22", harness: "fake", windowMinutes: 0, reached: seed },
@@ -410,7 +434,7 @@ describe("the scan cache file", () => {
   it("opens empty a file saved in another layout", async () => {
     await (await open()).save(new Map([["one", cachedFile(1)]]));
     const file = await readFile();
-    expect(file.layout).toBe(13);
+    expect(file.layout).toBe(15);
     // Layout 2 kept the document's fields beside its sum.
     await NodeFSP.writeFile(cacheFile(), JSON.stringify({ layout: 2, ...file.doc, sum: file.sum }));
     expect((await open()).get("one")).toBeUndefined();
@@ -418,7 +442,7 @@ describe("the scan cache file", () => {
     await NodeFSP.writeFile(cacheFile(), JSON.stringify(file));
     expect((await open()).get("one")).toEqual(cachedFile(1));
     const text = await NodeFSP.readFile(cacheFile(), "utf8");
-    await NodeFSP.writeFile(cacheFile(), text.replace('"layout":13', '"layout":12'));
+    await NodeFSP.writeFile(cacheFile(), text.replace('"layout":15', '"layout":14'));
     expect((await open()).get("one")).toBeUndefined();
   });
 

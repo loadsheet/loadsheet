@@ -584,6 +584,7 @@ describe("codex usage", () => {
         cacheWrite: 0,
         ...zero,
         threadId: threadHash("session-id-1234"),
+        at: Date.parse(at("10:00:05")) / 1000,
         activeSeconds: 0,
       },
       {
@@ -598,6 +599,7 @@ describe("codex usage", () => {
         cacheWrite: 0,
         ...zero,
         threadId: threadHash("session-id-1234"),
+        at: Date.parse(at("10:00:09")) / 1000,
         // Four seconds after the request before.
         activeSeconds: 4,
       },
@@ -613,6 +615,7 @@ describe("codex usage", () => {
         cacheWrite: 100,
         ...zero,
         threadId: threadHash("session-id-1234"),
+        at: Date.parse(at("00:00:05", "2026-11-11")) / 1000,
         // Hours after the request before: a pause, not work.
         activeSeconds: 0,
       },
@@ -708,6 +711,8 @@ describe("codex usage", () => {
           cacheWrite: 0,
           ...zero,
           threadId: threadHash("parent-id"),
+          agent: threadHash("session-id-1234"),
+          at: Date.parse(at("10:00:05")) / 1000,
           // The copied requests add no time before the subagent's first one.
           activeSeconds: 0,
         },
@@ -726,6 +731,34 @@ describe("codex usage", () => {
       expect(facts.filter((fact) => fact.type === "compaction")).toMatchObject([
         { thread: "subagent", first: true },
       ]);
+    });
+
+    it("puts a fork-shaped subagent under the thread it was forked from", () => {
+      const { facts } = parseAll([
+        meta({ forked_from_id: "parent-id", thread_source: "subagent" }),
+        started(at("10:00:00")),
+        tokens(at("10:00:05"), usage(400, 300, 10), usage(400, 300, 10)),
+      ]);
+      expect(usageOf(facts)).toMatchObject([
+        {
+          thread: "subagent",
+          threadId: threadHash("parent-id"),
+          agent: threadHash("session-id-1234"),
+          at: Date.parse(at("10:00:05")) / 1000,
+        },
+      ]);
+    });
+
+    it("keeps a subagent with no parent off the timeline, never as a main chat", () => {
+      const { facts } = parseAll([
+        meta({ thread_source: "subagent" }),
+        started(at("10:00:00")),
+        tokens(at("10:00:05"), usage(400, 300, 10), usage(400, 300, 10)),
+      ]);
+      const [cell] = usageOf(facts);
+      expect(cell).toMatchObject({ thread: "subagent" });
+      expect(cell).not.toHaveProperty("at");
+      expect(cell).not.toHaveProperty("agent");
     });
 
     it("is a subagent's conversation when only its thread source says so", () => {

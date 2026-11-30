@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { Mcp, type McpCheck, type McpCheckError, mcpUrl, shortUrl } from "@loadsheet/ui";
+import { Mcp, type McpCheck, mcpUrl, shortUrl } from "@loadsheet/ui";
+import { useMcpCheck } from "~/utils/mcpCheck";
 
 definePageMeta({ name: "mcp" });
 
@@ -7,6 +8,11 @@ definePageMeta({ name: "mcp" });
   `/mcp?url=<server URL>` is the shareable link to a report: opening it checks that server again, live, and checking
   one from the input puts its URL in the query. A `#MCP0001-get-blog-post` fragment points at one diagnostic (the
   view handles it). Stored snapshots will live at `/mcp/r/<id>`.
+
+  A server that answers 401 with an OAuth challenge can be signed in to from this tab (`utils/mcpSignIn.ts`, loaded
+  only then; the steps are in `utils/mcpCheck.ts`): the authorization server sends the browser back to
+  `/mcp?code=…&state=…`, the page swaps that for `?url=` before it exchanges the code, and it reads and checks the
+  server here. Nothing about that read, neither the URL nor the tool list nor the token, goes to `/api/mcp`.
 */
 const route = useRoute();
 const router = useRouter();
@@ -15,11 +21,16 @@ const queried = () => {
   return mcpUrl((Array.isArray(q) ? q[0] : q) ?? "");
 };
 
-const url = ref(queried());
-const pending = ref(!!url.value);
-const result = ref<McpCheck>();
-const error = ref<McpCheckError>();
-let run = 0;
+const { url, pending, result, error, signIn, scan, startSignIn, returned, pageShown } = useMcpCheck(
+  {
+    scan: (next) => $fetch<McpCheck>("/api/mcp", { method: "POST", body: { url: next } }),
+    load: () => import("~/utils/mcpSignIn"),
+    env: () => ({ origin: location.origin, storage: sessionStorage }),
+    replaceQuery: (query) => void router.replace({ query }),
+    assign: (next) => location.assign(next),
+  },
+  queried(),
+);
 
 const description =
   "Paste an MCP server's URL and see what Claude, ChatGPT, Cursor and 6 other clients do with its tools, worst problem first.";
@@ -38,45 +49,45 @@ useSeoMeta({
 });
 
 onMounted(() => {
-  if (url.value) void scan(url.value);
+  window.addEventListener("pageshow", pageShown);
+  const params = new URLSearchParams(location.search);
+  if (params.has("state") && (params.has("code") || params.has("error"))) returned(params);
+  else if (url.value) void scan(url.value);
 });
+onUnmounted(() => window.removeEventListener("pageshow", pageShown));
 // Back and forward between checks, or a link to another server's report.
 watch(queried, (next) => {
   if (next && next !== url.value) void scan(next);
 });
 
+/** What an authorization server's redirect adds to the query, which a check never carries on. */
+const CALLBACK_PARAMS = new Set([
+  "code",
+  "state",
+  "iss",
+  "error",
+  "error_description",
+  "error_uri",
+]);
+
 /** A check from the input: its URL goes into the address bar, which drops the old fragment, then it runs. */
 function check(next: string) {
-  if (next !== queried()) void router.replace({ query: { ...route.query, url: next } });
-  void scan(next);
-}
-
-async function scan(next: string) {
-  const id = ++run;
-  url.value = next;
-  pending.value = true;
-  result.value = error.value = undefined;
-  try {
-    const r = await $fetch<McpCheck>("/api/mcp", { method: "POST", body: { url: next } });
-    if (id === run) result.value = r;
-  } catch (e) {
-    if (id !== run) return;
-    const res = e as {
-      status?: number;
-      data?: { error?: string; message?: string; command?: string };
-    };
-    const body = res.data ?? {};
-    error.value = {
-      code: res.status === 429 ? "rate-limited" : (body.error ?? "unknown"),
-      ...(body.message ? { message: body.message } : {}),
-      ...(body.command ? { command: body.command } : {}),
-    };
-  } finally {
-    if (id === run) pending.value = false;
+  if (next !== queried()) {
+    const kept = Object.entries(route.query).filter(([name]) => !CALLBACK_PARAMS.has(name));
+    void router.replace({ query: { ...Object.fromEntries(kept), url: next } });
   }
+  void scan(next);
 }
 </script>
 
 <template>
-  <Mcp :url="url" :pending="pending" :result="result" :error="error" @check="check" />
+  <Mcp
+    :url="url"
+    :pending="pending"
+    :result="result"
+    :error="error"
+    :sign-in="signIn"
+    @check="check"
+    @sign-in="startSignIn"
+  />
 </template>

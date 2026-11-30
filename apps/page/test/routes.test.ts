@@ -19,7 +19,7 @@ describe("the page's routes", () => {
     const old = router();
     await old.push("/report/overview?h=codex");
     expect(old.currentRoute.value.fullPath).toBe("/report?h=codex");
-    await old.push("/report/skills?h=codex");
+    await old.push("/report/list?h=codex");
     expect(old.currentRoute.value.name).toBe("report");
     expect(old.currentRoute.value.query).toEqual({ h: "codex", view: "table" });
   });
@@ -31,7 +31,9 @@ describe("the page's routes", () => {
   });
 
   it("name every route the views link to", () => {
-    for (const name of ["home", "report", "fixes", "usage", "wrapped", "pack"])
+    for (const name of ["home", "report", "fixes", "usage", "my-skills", "wrapped", "pack"])
       expect(r.hasRoute(name)).toBe(true);
+    expect(r.resolve("/report/activity").name).toBe("activity");
+    expect(r.resolve("/report/skills").name).toBe("my-skills");
   });
 });

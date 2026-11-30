@@ -1747,7 +1747,7 @@ const makeCodexState = async (file = "state_5.sqlite") => {
   return { db, row };
 };
 
-const codexRollout = async (id: string, iso: string) => {
+const codexRollout = async (id: string, iso: string, parent?: string) => {
   const stamp = iso.slice(0, 19).replaceAll(":", "-");
   const lines = [
     {
@@ -1758,7 +1758,7 @@ const codexRollout = async (id: string, iso: string) => {
         timestamp: iso,
         cwd: `${home}/code/app`,
         originator: "codex_cli_rs",
-        source: "cli",
+        source: parent ? { subagent: { thread_spawn: { parent_thread_id: parent } } } : "cli",
       },
     },
     {
@@ -2234,6 +2234,40 @@ describe("Paseo's agent records", () => {
       "opencode paseo",
     ]);
     expect(findCanary(result, [tmp, SECRET, "id-canary", "ses_canary", thread])).toEqual([]);
+  });
+
+  it("credits Codex subagent Activity to the driven parent on cold, warm and uncached scans", async () => {
+    const parent = "019a0000-0000-7000-8000-0000000c0de1";
+    const child = "019a0000-0000-7000-8000-0000000c0de2";
+    await codexRollout(parent, IN.toISOString());
+    await codexRollout(child, IN.toISOString(), parent);
+    await agent("codex", parent);
+    const cache = `${tmp}/cache`;
+    const activity = async (cacheDir: string | false) => {
+      const result = await scanMachine({
+        harnesses: [codex],
+        drivers: sessionDrivers,
+        days: 7,
+        tool: "loadsheet@0.0.0-test",
+        now: NOW,
+        place: { home, env: {} },
+        cacheDir,
+      });
+      return result.usage?.activity?.map(({ id, agent, via }) => [id, agent, via]);
+    };
+    const expected = [
+      [threadHash(parent), undefined, "paseo"],
+      [threadHash(parent), threadHash(child), "paseo"],
+    ];
+    expect(await activity(cache)).toEqual(expected);
+    expect(await activity(cache)).toEqual(expected);
+    expect(await activity(false)).toEqual(expected);
+
+    await NodeFSP.rm(`${home}/.paseo`, { recursive: true });
+    expect(await activity(cache)).toEqual([
+      [threadHash(parent), undefined, "codex_cli_rs"],
+      [threadHash(parent), threadHash(child), "codex_cli_rs"],
+    ]);
   });
 
   it("credits state-only Codex sessions and their backfilled tokens without duplicating rollouts", async () => {

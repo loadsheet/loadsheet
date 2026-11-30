@@ -4,10 +4,14 @@ import {
   McpFetchError,
   mcpReport,
   normalizeToolList,
+  parseWwwAuthenticate,
   type McpClient,
   type McpReport,
   type McpToolList,
 } from "@loadsheet/mcp";
+import { sql } from "drizzle-orm";
+import { getRequestIP, type H3Event } from "h3";
+import { useDatabase } from "vite-hub/database";
 
 export type McpScanErrorCode =
   | "invalid-input"
@@ -30,17 +34,28 @@ const STATUS: Record<McpScanErrorCode, number> = {
   "auth-required": 401,
 };
 
+/** What an `auth-required` error adds: how to read the server locally, and what it answered. */
+export interface McpAuthRequired {
+  /** The loadsheet command that reads the server with the user's own sign-in or token. */
+  command: string;
+  /** The server's own HTTP status, 401 or 403. */
+  status: number;
+  /** The browser can try OAuth discovery without the Worker fetching metadata. */
+  oauth: boolean;
+  tokenCommand?: string;
+}
+
 export class McpScanError extends Error {
   readonly code: McpScanErrorCode;
+  /** The status loadsheet.dev answers with. */
   readonly status: number;
-  /** For `auth-required`: the loadsheet command that reads the server with the user's own token. */
-  readonly command: string | undefined;
-  constructor(code: McpScanErrorCode, message: string, command?: string) {
+  readonly auth: McpAuthRequired | undefined;
+  constructor(code: McpScanErrorCode, message: string, auth?: McpAuthRequired) {
     super(message);
     this.name = "McpScanError";
     this.code = code;
     this.status = STATUS[code];
-    this.command = command;
+    this.auth = auth;
   }
 }
 
@@ -114,10 +129,15 @@ export function shellWord(value: string): string {
   return /^[\w@%+=:,./~-]+$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`;
 }
 
-/** The same check on the user's machine, which reads private servers and fits CI. */
-export function localCommand(url: string, auth = false): string {
+/**
+  The same check on the user's machine, which reads private servers and fits CI. `auth` says how it gets past a 401:
+  `login` signs in through the browser, `token` sends the user's token from `TOKEN`.
+*/
+export function localCommand(url: string, auth?: "login" | "token"): string {
   const command = `npx loadsheet mcp ${shellWord(url)}`;
-  return auth ? `${command} --header "Authorization: Bearer $TOKEN"` : command;
+  if (auth === "login") return `${command} --login`;
+  if (auth === "token") return `${command} --header "Authorization: Bearer $TOKEN"`;
+  return command;
 }
 
 export type McpScanInput =
@@ -214,12 +234,22 @@ async function readServer(url: URL, given: string, options: ScanMcpOptions): Pro
     });
   } catch (error) {
     if (!(error instanceof McpFetchError)) throw error;
-    if (error.status === 401 || error.status === 403)
+    if (error.status === 401 || error.status === 403) {
+      // Only the header is read: the Worker fetches no OAuth metadata, the visitor's browser does.
+      const headerless = error.status === 401 && !error.wwwAuthenticate;
+      const oauth =
+        headerless || (!!error.wwwAuthenticate && !!parseWwwAuthenticate(error.wwwAuthenticate));
       throw new McpScanError(
         "auth-required",
         `The server answered HTTP ${error.status}: it needs a token. Run loadsheet on your machine with yours.`,
-        localCommand(given, true),
+        {
+          command: localCommand(given, oauth ? "login" : "token"),
+          status: error.status,
+          oauth,
+          ...(oauth ? { tokenCommand: localCommand(given, "token") } : {}),
+        },
       );
+    }
     switch (error.reason) {
       case "timeout":
         throw new McpScanError("timeout", error.message);
@@ -238,4 +268,54 @@ export function scanEvent(input: McpScanInput | undefined, error?: unknown): str
     return error.code === "auth-required" ? "auth-required" : `error:${error.code}`;
   if (error) return "error:internal";
   return input?.kind === "json" ? "scan-json" : "scan-url";
+}
+
+/** What the MCP page reports about a sign-in, from the visitor's browser. The whole body is one of these names. */
+export const MCP_SIGN_IN_EVENTS = [
+  "oauth-ready",
+  "oauth-blocked",
+  "oauth-done",
+  "oauth-failed",
+] as const;
+export type McpSignInEvent = (typeof MCP_SIGN_IN_EVENTS)[number];
+
+/** Reads `{ event }` and nothing else, so no URL, host or tool name can ride along into a counter. */
+export function parseMcpEvent(body: unknown): McpSignInEvent {
+  if (!body || typeof body !== "object" || Array.isArray(body))
+    throw new McpScanError("invalid-input", "Send a JSON object: { event }.");
+  const keys = Object.keys(body);
+  const { event } = body as { event?: unknown };
+  if (keys.length !== 1 || !MCP_SIGN_IN_EVENTS.includes(event as McpSignInEvent))
+    throw new McpScanError(
+      "invalid-input",
+      `Send only \`event\`, one of ${MCP_SIGN_IN_EVENTS.join(", ")}.`,
+    );
+  return event as McpSignInEvent;
+}
+
+/** Adds one to today's count for `name`. A failed write never fails the request. */
+export function countMcpEvent(event: H3Event, name: string): void {
+  const write = (async () => {
+    const { db, schema } = useDatabase("default");
+    const day = new Date().toISOString().slice(0, 10);
+    await db
+      .insert(schema.mcpCounters)
+      .values({ day, event: name, n: 1 })
+      .onConflictDoUpdate({
+        target: [schema.mcpCounters.day, schema.mcpCounters.event],
+        set: { n: sql`${schema.mcpCounters.n} + 1` },
+      });
+  })().catch((error: unknown) => {
+    console.error("mcp counter write failed", error instanceof Error ? error.name : "unknown");
+  });
+  event.waitUntil(write);
+}
+
+/** Whom a rate limit counts: the visitor's address. */
+export function clientKey(event: H3Event): string {
+  return (
+    event.req.headers.get("cf-connecting-ip") ??
+    getRequestIP(event, { xForwardedFor: true }) ??
+    "unknown"
+  );
 }

@@ -60,3 +60,33 @@ for (const fixture of fixtures) {
 test("workerd reads a tools/list with the global fetch", async () => {
   expect(await inWorkerd({ url: "https://nuxt.example.com/mcp" })).toEqual(read("nuxt"));
 });
+
+test("workerd builds a PKCE S256 sign-in with Web Crypto", async () => {
+  const discovery = {
+    resource: "https://mcp.example.com/mcp",
+    resourceMetadata: {
+      resource: "https://mcp.example.com/mcp",
+      authorization_servers: ["https://auth.example.com"],
+    },
+    authorizationServer: {
+      issuer: "https://auth.example.com",
+      authorization_endpoint: "https://auth.example.com/authorize",
+      token_endpoint: "https://auth.example.com/token",
+      code_challenge_methods_supported: ["S256"],
+      client_id_metadata_document_supported: true,
+    },
+  };
+  const begin = {
+    redirectUri: "https://loadsheet.dev/mcp",
+    clientName: "loadsheet",
+    clientMetadataUrl: "https://loadsheet.dev/oauth/web-client.json",
+  };
+  const { url, pending } = (await inWorkerd({ discovery, begin })) as {
+    url: string;
+    pending: { verifier: string };
+  };
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(pending.verifier));
+  expect(new URL(url).searchParams.get("code_challenge")).toBe(
+    Buffer.from(digest).toString("base64url"),
+  );
+});

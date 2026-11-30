@@ -1,0 +1,9 @@
+{
+  "client_id": "https://loadsheet.dev/oauth/web-client.json",
+  "client_name": "loadsheet.dev",
+  "client_uri": "https://loadsheet.dev",
+  "redirect_uris": ["https://loadsheet.dev/mcp"],
+  "grant_types": ["authorization_code"],
+  "response_types": ["code"],
+  "token_endpoint_auth_method": "none"
+}

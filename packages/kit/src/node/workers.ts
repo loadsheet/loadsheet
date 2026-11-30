@@ -21,9 +21,9 @@ export interface TranscriptJob {
 export interface TranscriptRead {
   /** The counters of the complete lines read, from `position` when `resumed`, else from the start. */
   readonly fresh: Tally;
-  /** The counters of an unterminated last line, which is read again next time. */
+  /** Uncommitted counters, recomputed on the next read. */
   readonly tail: Tally;
-  /** Whether the last line was unterminated and gave any Facts. */
+  /** Whether the reader returned any uncommitted Facts. */
   readonly tailFacts: boolean;
   readonly position: ReadPosition;
   readonly resumed: boolean;

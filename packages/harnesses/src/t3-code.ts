@@ -1,6 +1,6 @@
 // T3 Code (`~/.t3/userdata/statev2.sqlite`): the threads of the agents it drives, for the agents
 // loadsheet has no reader of its own for, such as Antigravity, and for Claude Code sessions whose
-// transcripts are gone. Codex, Grok and OpenCode keep their own sessions, which their adapters
+// transcripts are gone. Codex, Grok, Copilot CLI and OpenCode keep their own sessions, which their adapters
 // read, so T3's copies of theirs are left out rather than counted twice.
 //
 // Claude Code deletes old transcripts, and T3 keeps two copies of what they held. Its usage cache
@@ -75,6 +75,7 @@ const HARNESS_OF: Readonly<Record<string, string>> = {
   claudeAgent: "claude-code",
   codex: "codex",
   grok: "grok",
+  copilot: "copilot",
   opencode: "opencode",
   cursor: "cursor",
   gemini: "gemini",
@@ -83,7 +84,7 @@ const HARNESS_OF: Readonly<Record<string, string>> = {
 };
 
 /** The providers whose sessions loadsheet reads from the harness's own files. */
-const NATIVE = ["claudeAgent", "codex", "grok", "opencode"];
+const NATIVE = ["claudeAgent", "codex", "grok", "copilot", "opencode"];
 /** T3's provider for Claude Code, whose sessions it keeps after their transcripts are gone. */
 const CLAUDE = "claudeAgent";
 const NATIVE_LIST = NATIVE.map((provider) => `'${provider}'`).join(", ");

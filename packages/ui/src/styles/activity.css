@@ -1,0 +1,302 @@
+/* The Activity page (views/Activity.vue) and the running pill in the header. Every class is act- so nothing in app.css changes meaning. */
+:where(.loadsheet) .act-page {
+  --act-lw: 300px;
+  width: 100%;
+  max-width: 1280px;
+  margin: 0 auto;
+}
+:where(.loadsheet) .act-page .ph {
+  margin-bottom: 20px;
+}
+:where(.loadsheet) .act-on {
+  color: var(--acc);
+}
+:where(.loadsheet) .act-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+:where(.loadsheet) .act-sp {
+  flex: 1;
+}
+:where(.loadsheet) .act-seg [data-slot="segmented-control-item"] {
+  gap: 7px;
+  padding: 0 10px;
+  font-size: 13px;
+}
+:where(.loadsheet) .act-seg b {
+  color: var(--ui-text-dimmed);
+  font-weight: 500;
+  font-size: 12px;
+}
+:where(.loadsheet) .act-zoom {
+  min-width: 32px;
+}
+:where(.loadsheet) .act-pulse {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--acc);
+  animation: act-pulse 1.6s infinite;
+}
+@keyframes act-pulse {
+  0% {
+    box-shadow: 0 0 0 0 var(--acc-tint);
+  }
+  100% {
+    box-shadow: 0 0 0 6px transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :where(.loadsheet) .act-pulse {
+    animation: none;
+  }
+}
+
+:where(.loadsheet) .act-card {
+  overflow: hidden;
+  height: max(440px, calc(100dvh - 300px));
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--card);
+}
+:where(.loadsheet) .act-scroll {
+  position: relative;
+  height: 100%;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+:where(.loadsheet) .act-top {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: grid;
+  grid-template-columns: var(--act-lw) 1fr;
+  border-bottom: 1px solid var(--border);
+  background: var(--card);
+}
+:where(.loadsheet) .act-peak {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 10px 14px 8px;
+  border-right: 1px solid var(--border);
+}
+:where(.loadsheet) .act-k {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+:where(.loadsheet) .act-n {
+  margin-top: 2px;
+  font: 500 22px/1.1 var(--font-mono);
+}
+:where(.loadsheet) .act-n small {
+  color: var(--muted-foreground);
+  font: 12px var(--font-sans);
+}
+:where(.loadsheet) .act-at {
+  color: var(--ui-text-dimmed);
+  font-size: 11.5px;
+}
+:where(.loadsheet) .act-axis {
+  display: block;
+  width: 100%;
+  height: 92px;
+  cursor: grab;
+  touch-action: none;
+}
+:where(.loadsheet) .act-body {
+  display: grid;
+  grid-template-columns: var(--act-lw) 1fr;
+}
+:where(.loadsheet) .act-list {
+  min-width: 0;
+  border-right: 1px solid var(--border);
+}
+:where(.loadsheet) .act-col {
+  position: relative;
+  min-width: 0;
+}
+:where(.loadsheet) .act-tl {
+  position: sticky;
+  display: block;
+  width: 100%;
+  cursor: grab;
+  touch-action: pan-y;
+}
+:where(.loadsheet) .act-drag {
+  cursor: grabbing;
+}
+
+:where(.loadsheet) .act-g {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 12px 0 10px;
+  border-top: 1px solid var(--border);
+  background: var(--background);
+  cursor: pointer;
+  user-select: none;
+}
+:where(.loadsheet) .act-g:first-child {
+  border-top: 0;
+}
+:where(.loadsheet) .act-chev {
+  flex: none;
+  color: var(--ui-text-dimmed);
+  transition: transform 0.15s var(--ease);
+}
+:where(.loadsheet) .act-g[aria-expanded="true"] .act-chev,
+:where(.loadsheet) .act-chev[data-open] {
+  transform: rotate(90deg);
+}
+:where(.loadsheet) .act-name {
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+:where(.loadsheet) .act-meta {
+  color: var(--ui-text-dimmed);
+  font-size: 12px;
+  white-space: nowrap;
+}
+:where(.loadsheet) .act-r {
+  position: relative;
+  height: 44px;
+  padding: 5px 12px 0 34px;
+  cursor: pointer;
+}
+:where(.loadsheet) .act-r > .act-chev {
+  position: absolute;
+  top: 9px;
+  left: 14px;
+}
+:where(.loadsheet) .act-t1 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+:where(.loadsheet) .act-ti {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+:where(.loadsheet) .act-untitled {
+  color: var(--muted-foreground);
+}
+:where(.loadsheet) .act-state {
+  color: var(--muted-foreground);
+  font: 11.5px var(--font-mono);
+}
+:where(.loadsheet) .act-state.act-on {
+  color: var(--acc);
+  font-weight: 600;
+}
+:where(.loadsheet) .act-t2 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 1px;
+  padding-left: 23px;
+  overflow: hidden;
+  color: var(--ui-text-dimmed);
+  font: 11.5px var(--font-mono);
+  white-space: nowrap;
+}
+:where(.loadsheet) .act-subs {
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--secondary);
+  color: var(--muted-foreground);
+  font-size: 11px;
+}
+:where(.loadsheet) .act-s {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 26px;
+  padding: 0 12px 0 57px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  white-space: nowrap;
+}
+:where(.loadsheet) .act-sd {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 2px;
+  background: var(--k-agent);
+}
+:where(.loadsheet) .act-ty {
+  color: var(--ui-text-dimmed);
+  font: 10.5px var(--font-mono);
+}
+:where(.loadsheet) .act-hl {
+  background: color-mix(in srgb, var(--acc) 7%, transparent);
+}
+:where(.loadsheet) .act-empty {
+  padding: 40px 16px;
+  color: var(--muted-foreground);
+}
+:where(.loadsheet) .act-probe {
+  display: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  :where(.loadsheet) .act-g:hover,
+  :where(.loadsheet) .act-r:hover {
+    background: color-mix(in srgb, var(--foreground) 3%, transparent);
+  }
+}
+
+/* The header's Activity entry: how many agents are running, with a pulse. */
+:where(.loadsheet) .bar .pages a:has(.act-run) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+:where(.loadsheet) .act-run {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--acc);
+  font: 600 12.5px var(--font-mono);
+}
+
+@media (max-width: 720px) {
+  :where(.loadsheet) .act-page {
+    --act-lw: 140px;
+  }
+  :where(.loadsheet) .act-peak {
+    padding: 8px 10px;
+  }
+  :where(.loadsheet) .act-at,
+  :where(.loadsheet) .act-meta,
+  :where(.loadsheet) .act-state,
+  :where(.loadsheet) .act-t2,
+  :where(.loadsheet) .act-seg b,
+  :where(.loadsheet) .act-ty,
+  :where(.loadsheet) .act-zoom,
+  :where(.loadsheet) .act-sp {
+    display: none;
+  }
+  :where(.loadsheet) .act-r {
+    padding: 13px 8px 0 28px;
+  }
+  :where(.loadsheet) .act-r > .act-chev {
+    top: 16px;
+    left: 9px;
+  }
+  :where(.loadsheet) .act-s {
+    padding-left: 30px;
+  }
+}
