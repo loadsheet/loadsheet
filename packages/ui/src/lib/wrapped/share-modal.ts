@@ -687,7 +687,7 @@ export function mountShareModal(root: HTMLElement, input: ShareInput, copy: any)
     toastTimer = window.setTimeout(() => toastEl.classList.remove("on"), 3200);
   }
   const openTab = (url: string) => window.open(url, "_blank", "noopener");
-  // Copies the image, or downloads it when the clipboard refuses or stalls; true when it was copied.
+  // Copies the image, or downloads it when the clipboard refuses or stalls.
   async function copyStep() {
     const card = snapshot();
     const ok = await Promise.race([
@@ -697,11 +697,12 @@ export function mountShareModal(root: HTMLElement, input: ShareInput, copy: any)
       ),
       new Promise<boolean>((r) => setTimeout(() => r(false), 1500)),
     ]);
+    // a redraw while copying replaced `pending`: this image is stale, so leave the steps to the current one
+    if (card.blob !== pending) return;
     if (!ok) await download(card);
-    state.copied = true;
+    if (ok) state.copied = true; // a redraw resets it
     renderSteps();
     toast(ok ? T.copied : T.copyFailed);
-    return ok;
   }
   // Intents can't carry an image, so step 2 puts it on the clipboard. A post that skips step 2 copies first:
   // a new tab steals focus and Chrome rejects clipboard writes from an unfocused page.
