@@ -398,7 +398,7 @@ function syncHookProfile(
 ) {
   const cell = kinds[agent]?.agentHooks;
   const prefix = `agentHooks/${agent}/`;
-  const claude = agent === "claude-code" ? kinds["claude-code"] : undefined;
+  const claude = agent === "claude-code" && cell?.style === "plugin" ? kinds[agent] : undefined;
   const dir = claude
     ? join(claude.home(), "skills", claudePluginName(places))
     : cell?.style === "files"
@@ -704,7 +704,7 @@ function claudePlugin(
 ) {
   // A host that names no Claude Code has no plugin folder to keep.
   const claude = kinds["claude-code"];
-  if (!claude) return;
+  if (claude?.agentHooks?.style !== "plugin") return;
   const dir = join(claude.home(), "skills", claudePluginName(places));
   const prefix = "agentHooks/claude-code/";
   const recorded = ledger.ids(prefix);

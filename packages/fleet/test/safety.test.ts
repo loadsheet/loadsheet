@@ -6,6 +6,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   readdirSync,
   rmSync,
   symlinkSync,
@@ -216,7 +217,19 @@ describe("R7-5. a sync that never ends", () => {
           );
           const hook = Number(read(pidFile));
           await new Promise((done) => setTimeout(done, 300));
-          expect(() => process.kill(hook, 0)).toThrow();
+          const stillRunning = () => {
+            try {
+              process.kill(hook, 0);
+              if (process.platform !== "linux") return true;
+              const status = readFileSync(`/proc/${hook}/stat`, "utf8");
+              return status.slice(status.lastIndexOf(")") + 2, status.lastIndexOf(")") + 3) !== "Z";
+            } catch (error) {
+              if (["ENOENT", "ESRCH"].includes((error as NodeJS.ErrnoException).code ?? ""))
+                return false;
+              throw error;
+            }
+          };
+          expect(stillRunning()).toBe(false);
           return;
         }
         throw new Error("no sync reached its hooks within 45 s");

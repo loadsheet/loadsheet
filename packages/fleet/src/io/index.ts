@@ -15,7 +15,7 @@ export {
   sameValue,
 } from "./entries.ts";
 export { UserError } from "./errors.ts";
-export { exec, type ExecResult, git, GitError, gitOut, stopAll } from "./exec.ts";
+export { exec, type ExecResult, git, GitError, gitOut, stopAll, withExecSignal } from "./exec.ts";
 export {
   changedFiles,
   changedModes,

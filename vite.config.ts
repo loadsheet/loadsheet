@@ -110,7 +110,7 @@ export default defineConfig({
             "packages/schema/schema/**",
             "packages/*/package.json",
             "packages/*/tsdown.config.ts",
-            "packages/fleet/scripts/agent-table.ts",
+            "packages/fleet/scripts/*.ts",
             "packages/loadsheet/scripts/copy-web.ts",
             "apps/page/src/**",
             "apps/page/index.html",

@@ -1,4 +1,19 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
+
+const execScope = new AsyncLocalStorage<{ signal: AbortSignal; pending: Set<Promise<void>> }>();
+
+export function withExecSignal<T>(
+  signal: AbortSignal,
+  work: (settled: () => Promise<void>) => T,
+): T {
+  const pending = new Set<Promise<void>>();
+  return execScope.run({ signal, pending }, () =>
+    work(async () => {
+      while (pending.size) await Promise.all(pending);
+    }),
+  );
+}
 
 export interface ExecResult {
   code: number | null;
@@ -110,8 +125,12 @@ function killTree(child: ChildProcess) {
  * back once the command exits, even if something it started still holds its output open.
  */
 export function exec(command: string, args: readonly string[], options: ExecOptions = {}) {
-  return new Promise<ExecResult>((resolve, reject) => {
-    const { signal } = options;
+  const scope = execScope.getStore();
+  const result = new Promise<ExecResult>((resolve, reject) => {
+    const scoped = scope?.signal;
+    const signal = scoped
+      ? AbortSignal.any(options.signal ? [scoped, options.signal] : [scoped])
+      : options.signal;
     signal?.throwIfAborted();
     const group = process.platform !== "win32" && (options.shell === true || signal !== undefined);
     const spawnOptions: SpawnOptions = {
@@ -211,6 +230,15 @@ export function exec(command: string, args: readonly string[], options: ExecOpti
     if (options.holdStdin) child.stdin?.write(options.input ?? "");
     else child.stdin?.end(options.input ?? "");
   });
+  if (scope) {
+    const settled = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    scope.pending.add(settled);
+    void settled.then(() => scope.pending.delete(settled));
+  }
+  return result;
 }
 
 const GIT_SLOW = ["-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=60"];

@@ -11,6 +11,7 @@ export interface HookRun {
 export interface Report {
   version: 1;
   host: string;
+  program: { name: string; version: string };
   manifest: string;
   startedAt: string;
   finishedAt: string;

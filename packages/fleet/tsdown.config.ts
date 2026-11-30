@@ -2,6 +2,7 @@ import { definePackage } from "../../tsdown.shared.ts";
 import { fileURLToPath } from "node:url";
 import { skillsAgentTable } from "./scripts/agent-table.ts";
 import { barrelImports } from "./scripts/barrel-imports.ts";
+import { skillsFetchBinding } from "./scripts/skills-fetch.ts";
 
 // Every dependency is bundled, so dist/cli.mjs runs on its own: self-install copies dist/ into the
 // state folder, away from node_modules, for the timer and the hooks to run.
@@ -16,6 +17,7 @@ export default definePackage({
   },
   platform: "node",
   plugins: [
+    skillsFetchBinding(),
     barrelImports(
       ["io", "definitions", "hosts", "sync"].map((core) =>
         fileURLToPath(new URL(`src/${core}/index.ts`, import.meta.url)),

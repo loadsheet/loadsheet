@@ -512,7 +512,12 @@ export function readConfig(): Config | undefined {
 }
 
 /** Record only the configured fleet, not the fleet of a one-off manifest override. */
-export async function recordConfiguredFleet(spec: string, file: string, fleet: readonly string[]) {
+export async function recordConfiguredFleet(
+  spec: string,
+  file: string,
+  fleet: readonly string[],
+  signal?: AbortSignal,
+) {
   let configured: string | undefined;
   try {
     configured = readConfig()?.manifest;
@@ -527,8 +532,10 @@ export async function recordConfiguredFleet(spec: string, file: string, fleet: r
       (await locateManifest(configured, { offline: true, readOnly: true })
         .then((configuredFile) => realpathSync(file) === realpathSync(configuredFile))
         .catch(() => false)))
-  )
+  ) {
+    signal?.throwIfAborted();
     recordHosts(places(), fleet);
+  }
 }
 
 /** Changes config.json, keeping the settings `change` does not name. */

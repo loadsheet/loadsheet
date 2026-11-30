@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import {
   copyFileSync,
   existsSync,
@@ -38,7 +39,7 @@ import {
   resolvedHashes,
   sameTree,
   splitHookPattern,
-  stopAll,
+  withExecSignal,
   takeLock,
   type TargetReport,
   tempOwner,
@@ -84,21 +85,49 @@ export interface SyncOptions {
 const SKIP_LINKED_SKILL_MD: Record<string, string> = { codex: "Codex", cursor: "Cursor" };
 
 /** Whether this process holds the sync lock for a command, which the sync it runs then shares. */
-let heldByCommand = false;
+const commandLocks = new AsyncLocalStorage<Map<string, { active: boolean; syncing: boolean }>>();
+const activeLocks = new Map<string, string>();
+
+function lockPath(places: Places): string {
+  const dir = dirname(placePaths(places).lock());
+  mkdirSync(dir, { recursive: true });
+  return placePaths({ ...places, state: realpathSync.native(dir) }).lock();
+}
+
+function acquireSyncLock(places: Places): ReturnType<typeof acquireLock> {
+  const file = lockPath(places);
+  const owner = commandLocks.getStore()?.get(file);
+  if (!owner?.active || owner.syncing) return acquireLock(places, file);
+  owner.syncing = true;
+  return {
+    release: () => {
+      owner.syncing = false;
+    },
+  };
+}
 
 /**
  * Takes the sync lock atomically; a stale lock is moved aside first. Returns the release and a
  * note. A sync that a command holding the lock runs (`merge`, `fork`, `remove`) runs under it.
  */
-function acquireLock(places: Places, command = "sync"): { release: () => void; note?: string } {
-  if (heldByCommand) return { release: () => {} };
-  const file = placePaths(places).lock();
-  mkdirSync(dirname(file), { recursive: true });
+function acquireLock(
+  places: Places,
+  file: string,
+  command = "sync",
+): { release: () => void; note?: string } {
+  const running = activeLocks.get(file);
+  if (running) throw new LockHeldError(places, process.pid, undefined, running);
   const mine = lockText(command);
+  const note = takeLock(places, file, mine);
+  activeLocks.set(file, command);
   const release = () => {
-    if (readLock(file)?.text === mine) rmSync(file, { force: true });
+    try {
+      if (readLock(file)?.text === mine) rmSync(file, { force: true });
+    } finally {
+      activeLocks.delete(file);
+    }
   };
-  return { release, note: takeLock(places, file, mine) };
+  return { release, note };
 }
 
 /** How long a command waits for a running sync to let go of the lock; `<PROGRAM>_LOCK_WAIT_MS`
@@ -120,11 +149,14 @@ export async function withSyncLock<T>(
   command: string,
   work: () => Promise<T>,
 ): Promise<T> {
+  const path = lockPath(places);
+  const inherited = commandLocks.getStore();
+  if (inherited?.get(path)?.active) return work();
   const deadline = Date.now() + lockWaitMs(places);
   let lock: ReturnType<typeof acquireLock>;
   for (;;) {
     try {
-      lock = acquireLock(places, command);
+      lock = acquireLock(places, path, command);
       break;
     } catch (error) {
       if (!(error instanceof LockHeldError) || Date.now() >= deadline) {
@@ -135,11 +167,13 @@ export async function withSyncLock<T>(
       await new Promise((done) => setTimeout(done, 250));
     }
   }
-  heldByCommand = true;
+  const owner = { active: true, syncing: false };
+  const locks = new Map(inherited);
+  locks.set(path, owner);
   try {
-    return await work();
+    return await commandLocks.run(locks, work);
   } finally {
-    heldByCommand = false;
+    owner.active = false;
     lock.release();
   }
 }
@@ -395,13 +429,17 @@ function recordSkills(
   if (changed !== undefined) state.lastChange = latestTime(state.lastChange, changed);
 }
 
-async function postToHub(hub: string, report: Report): Promise<string | undefined> {
+async function postToHub(
+  hub: string,
+  report: Report,
+  signal: AbortSignal,
+): Promise<string | undefined> {
   try {
     const response = await fetch(hub, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(report),
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
     });
     return response.ok ? undefined : `hub ${hub} answered ${response.status}`;
   } catch (error) {
@@ -418,6 +456,19 @@ export async function sync(
   host: SyncHost,
   options: SyncOptions = {},
 ): Promise<Report> {
+  const controller = new AbortController();
+  return withExecSignal(controller.signal, (settled) =>
+    runSync(places, host, options, controller, settled),
+  );
+}
+
+async function runSync(
+  places: Places,
+  host: SyncHost,
+  options: SyncOptions,
+  controller: AbortController,
+  settled: () => Promise<void>,
+): Promise<Report> {
   const command = host.command;
   const startedAt = new Date().toISOString();
   const dryRun = options.dryRun ?? false;
@@ -426,44 +477,41 @@ export async function sync(
   // Offline it fetches nothing, so it reads the real cache: a scratch one would be empty.
   const scratch =
     dryRun && !offline ? mkdtempSync(join(tmpdir(), `${places.program}-dry-`)) : undefined;
-  const lock = dryRun ? { release: () => {} } : acquireLock(places);
-  if (!dryRun) sweepJsonTemps(places.state);
+  const lock = dryRun ? { release: () => {} } : acquireSyncLock(places);
   const warnings: string[] = lock.note ? [lock.note] : [];
   // Every download and command has its own timeout; this bounds the whole run, so a sync stuck
   // anyway lets go of the lock and says so, and the next timer run starts over.
   let doing = "loading the manifest";
   const limit = syncTimeoutMs(places);
   let prefetch: ReturnType<typeof prefetchGitSources> | undefined;
-  let onTimeout: Promise<never> | undefined;
+  const { signal } = controller;
   const cleanUp = () => {
     lock.release();
     if (scratch) rmSync(scratch, { recursive: true, force: true });
   };
-  const stopSync = async () => {
-    await prefetch?.finish();
-    stopAll();
-    cleanUp();
-    process.stderr.write(
-      `${places.program}: the sync was stopped after ${limit >= 60_000 ? `${Math.round(limit / 60_000)} minutes` : `${limit / 1000} s`} while ${doing}; its lock is released, and the next sync starts over\n`,
-    );
-    process.exit(1);
-  };
   const watchdog = setTimeout(() => {
-    onTimeout = stopSync();
+    controller.abort(
+      new UserError(
+        `the sync was stopped after ${limit >= 60_000 ? `${Math.round(limit / 60_000)} minutes` : `${limit / 1000} s`} while ${doing}`,
+      ),
+    );
   }, limit);
-  watchdog.unref();
   try {
+    if (!dryRun) sweepJsonTemps(places.state);
     const { plan: loaded, name } = await host.load({
       offline,
       dryRun,
+      signal,
       ...(scratch ? { cacheRoot: join(scratch, "manifests") } : {}),
       ...(options.only === undefined ? {} : { only: options.only }),
       warnings,
     });
+    signal.throwIfAborted();
     const stateFile = new StateFile(places, loadState(places, dryRun ? undefined : warnings));
     const state = stateFile.state;
     if (!dryRun) warnings.push(...(host.notes?.(loaded, state) ?? []));
-    const targets = await host.targets(loaded.root.agents);
+    const targets = await host.targets(loaded.root.agents, signal);
+    signal.throwIfAborted();
     const adoptionErrors: string[] = [];
     // Before the sources look for local edits, so they find the ones made in a copy.
     const previewLimitations: string[] = [];
@@ -491,6 +539,7 @@ export async function sync(
     prefetch = prefetchGitSources(places, loaded.sources.filter(fetchedNow), cacheDir, dryRun);
     for (const source of loaded.sources) {
       await yieldToWatchdog();
+      signal.throwIfAborted();
       try {
         checkStoreRecovery(places, source.id, command);
       } catch (error) {
@@ -511,6 +560,7 @@ export async function sync(
       }
       const ctx = {
         places,
+        signal,
         kinds: host.kinds,
         offline: !fetchedNow(source),
         offlineRequested: offline,
@@ -526,8 +576,10 @@ export async function sync(
       try {
         results.push(await syncSource(source, sourceState(state, source), ctx));
       } catch (error) {
+        signal.throwIfAborted();
         results.push({ ...failedResult(source, errorText(error)), skills: lastLinked(source.id) });
       }
+      signal.throwIfAborted();
       // Saved as each source is done: a sync stopped later (its time limit, a kill) leaves no copy
       // in the store at a version state.json does not record. Its changes stay due to the hooks
       // until they run, so a sync stopped first leaves them to the next.
@@ -593,7 +645,10 @@ export async function sync(
       for (const skill of result.skills) {
         if (preview?.omit(skill.dir)) continue;
         // ~/.claude/skills/<program> is the plugin that carries Claude Code's hooks (entrysync.ts).
-        if (nameKey(skill.name) === nameKey(claudePluginName(places))) {
+        if (
+          host.kinds["claude-code"]?.agentHooks?.style === "plugin" &&
+          nameKey(skill.name) === nameKey(claudePluginName(places))
+        ) {
           warnings.push(
             `${result.id}: the skill ${skill.name} is not linked: ${places.program} keeps that name for the plugin that carries Claude Code's hooks`,
           );
@@ -742,6 +797,7 @@ export async function sync(
             placePaths(places).cache(),
             options.only === undefined,
           );
+    signal.throwIfAborted();
     const forked = new Set(Object.keys(loaded.root.forks).map(nameKey));
     const sourceWon = (result: SourceResult, skill: string) =>
       winners.get(skill)?.source === result.id;
@@ -770,7 +826,7 @@ export async function sync(
     const report: Report = {
       version: 1,
       host: hostname(),
-      [places.program]: host.version,
+      program: { name: places.program, version: host.version },
       manifest: name,
       startedAt,
       finishedAt: startedAt,
@@ -863,6 +919,13 @@ export async function sync(
         ...entries.errors,
       ],
     };
+    signal.throwIfAborted();
+    if (host.legacyVersionKey && !Object.hasOwn(report, host.legacyVersionKey)) {
+      Object.defineProperty(report, host.legacyVersionKey, {
+        value: host.version,
+        enumerable: true,
+      });
+    }
     if (options.only) carryOver(places, report, options.only);
     // A merge's conflict markers are in the copy agents use, as git leaves them in a working tree;
     // until they are resolved and `merge` runs again, the skill is reported as held.
@@ -886,6 +949,7 @@ export async function sync(
         [...new Set([...(state.hooksDue ?? []), ...results.flatMap(changesOf)])],
         report,
       );
+      signal.throwIfAborted();
       delete state.hooksDue;
       for (const hook of report.hooks)
         if (hook.code !== 0) report.errors.push(`hook ${hook.name} exited with ${hook.code}`);
@@ -894,8 +958,11 @@ export async function sync(
     report.ok = report.errors.length === 0;
     report.finishedAt = new Date().toISOString();
     if (!dryRun) {
+      await host.beforeReport?.(loaded, signal);
+      signal.throwIfAborted();
       writeJson(placePaths(places).lastRun(), report);
       if (loaded.root.report) {
+        doing = "running report.run";
         const run = await exec(loaded.root.report.run, [], {
           shell: true,
           input: JSON.stringify(report),
@@ -907,17 +974,26 @@ export async function sync(
           );
       }
       if (loaded.root.hub) {
-        const failed = await postToHub(loaded.root.hub, report);
+        doing = "posting the report";
+        const failed = await postToHub(loaded.root.hub, report, signal);
+        signal.throwIfAborted();
         if (failed) report.warnings.push(failed);
       }
       if (report.warnings.length) writeJson(placePaths(places).lastRun(), report);
     }
     return report;
+  } catch (error) {
+    signal.throwIfAborted();
+    controller.abort(error);
+    throw error;
   } finally {
     clearTimeout(watchdog);
-    if (onTimeout) await onTimeout;
-    await prefetch?.finish();
-    cleanUp();
+    try {
+      await prefetch?.finish();
+    } finally {
+      await settled();
+      cleanUp();
+    }
   }
 }
 
