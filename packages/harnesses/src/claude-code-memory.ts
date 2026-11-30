@@ -101,7 +101,8 @@ export const claudeMemoryItems = async (
     const folderDigest = await sha256(folder);
     const name = alias ?? (unknownHome ? `~unknown-${folderDigest}` : folder);
     if (!MEMORY_NAME.test(name) || name === "") continue;
-    const index = await files.text(`${key}/memory/MEMORY.md`);
+    const indexPath = `${key}/memory/MEMORY.md`;
+    const index = await files.text(indexPath);
     if (index === undefined) continue;
     let latest: number | undefined;
     let stale = 0;
@@ -121,7 +122,9 @@ export const claudeMemoryItems = async (
       bytes: bytesOf(index),
       files: names.length,
       stale,
-      ...(place && !unknownHome ? { folderDigest } : {}),
+      ...(place && !unknownHome && (await files.isDirect?.(indexPath)) !== false
+        ? { folderDigest }
+        : {}),
     };
     if (latest !== undefined) memory.modified = new Date(latest).toISOString().slice(0, 10);
     items.push({

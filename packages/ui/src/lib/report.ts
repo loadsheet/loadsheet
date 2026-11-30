@@ -1,4 +1,11 @@
-import { parseReport, type Finding, type Line, type Report, type Sheet } from "@loadsheet/schema";
+import {
+  parseReport,
+  type Finding,
+  type Fix,
+  type Line,
+  type Report,
+  type Sheet,
+} from "@loadsheet/schema";
 import example from "../../../../examples/report.example.json";
 import packExample from "../../../../examples/report.pack.example.json";
 import { shareCode } from "./share";
@@ -262,9 +269,19 @@ export type FixView =
   | { type: "cmd"; text: string }
   | { type: "set"; text: string; file: string }
   | { type: "ask"; text: string };
-export function fixView(f: Finding, r: Report): FixView | undefined {
-  const x = f.fixes[0];
+export function fixView(
+  f: Finding,
+  r: Report,
+  x: Fix | undefined = f.fixes[0],
+): FixView | undefined {
   if (!x) return undefined;
+  if (f.rule === "stale-memory" && x.action === "shorten")
+    return {
+      type: "ask",
+      text: x.run
+        ? `Shorten the memory index by removing references to the archived notes. To locate it, run: ${x.run}`
+        : `Shorten ${x.path} by removing references to the archived notes`,
+    };
   if (x.run && f.rule !== "heavy-memory") return { type: "cmd", text: x.run };
   const name = findingName(f);
   if (f.rule === "drift")
@@ -304,10 +321,10 @@ export function fixView(f: Finding, r: Report): FixView | undefined {
   return { type: "ask", text: `${verb[x.action as keyof typeof verb] ?? "Change"} ${x.path}` };
 }
 /** The fix as one line for a person or an agent. */
-export function fixLine(f: Finding, r: Report) {
-  const v = fixView(f, r);
-  if (!v) return "";
-  return v.type === "set" ? `Set ${v.text} in ${f.fixes[0]!.path}` : v.text;
+export function fixLine(f: Finding, r: Report, fix: Fix | undefined = f.fixes[0]) {
+  const view = fixView(f, r, fix);
+  if (!view || !fix) return "";
+  return view.type === "set" ? `Set ${view.text} in ${fix.path}` : view.text;
 }
 /** The short verb a row links with. */
 export function actionName(f: Finding) {
@@ -326,15 +343,23 @@ export function actionName(f: Finding) {
 }
 
 export function agentPrompt(fs: Finding[], r: Report): string {
-  const acts = fs.filter((f) => f.fixes.length);
+  const acts = fs
+    .filter((finding) => finding.fixes.length)
+    .flatMap((finding) => {
+      const name = findingName(finding);
+      if (finding.rule === "heavy-memory" || finding.rule === "stale-memory")
+        return finding.fixes.map(
+          (fix) =>
+            `${name}${fix.machine ? ` (on ${fix.machine})` : ""}: ${fixLine(finding, r, fix)}`,
+        );
+      const machines = list(finding.fixes.flatMap((fix) => (fix.machine ? [fix.machine] : [])));
+      return [
+        `${name}: ${fixLine(finding, r)}${finding.fixes.length > 1 ? ` (on ${machines})` : ""}`,
+      ];
+    });
   return (
     `loadsheet found ${plural(acts.length, "fix", "fixes")} in my agent setup. Show me the list, apply the ones I approve one at a time, and tell me what changed:\n` +
-    acts
-      .map(
-        (f, i) =>
-          `${i + 1}. ${findingName(f)}: ${fixLine(f, r)}${f.fixes.length > 1 ? ` (on ${list(f.fixes.flatMap((x) => (x.machine ? [x.machine] : [])))})` : ""}`,
-      )
-      .join("\n")
+    acts.map((act, index) => `${index + 1}. ${act}`).join("\n")
   );
 }
 

@@ -17,6 +17,8 @@ export interface Files {
    * time is unknown. Absent for files with no times, such as a downloaded pack.
    */
   modified?(path: string): Promise<number | undefined>;
+  /** Whether a globbed source path can be reached without links below the glob's fixed root. */
+  isDirect?(path: string): Promise<boolean | undefined>;
 }
 
 /** Files held in memory, for tests and for files already downloaded. */

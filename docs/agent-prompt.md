@@ -22,9 +22,8 @@ Change nothing until I accept a fix.
      the machines read; a local Report holds one, this machine. In a fleet Report, yours is the
      one named like `hostname`; if none is, ask me. List fixes for other machines for me to run
      there. A fix with no `machine` (a pack's Report) goes to the pack's own files.
-   - `path`: `~/` is my home directory. A memory fix's path is a display label; never guess
-     its directory. For `shorten`, `run` prints the exact path on the named machine without
-     editing it. For `remove`, the command resolves the directory before moving anything.
+   - `path`: A memory path is a display label, not a target. On the named machine, `shorten`'s
+     `run` prints the real path without editing it; `remove` resolves it before moving anything.
      Other paths are absolute, home-relative, or relative to the pack's folder in a pack Report.
    - `harnesses` lists which harnesses this edit applies to. If omitted (as in older or pack
      Reports), identify the applicable harness from the target and installation when needed.

@@ -38,11 +38,11 @@ const mcpConfigPath = (place: Place) =>
 
 /** The settings of the project loadsheet runs in, which can turn its auto memory off. */
 const projectSettingsPaths = ({ cwd, gitWorktree, gitMainWorktree }: Place) => {
-  const primary = gitWorktree ?? cwd;
+  const primary = cwd ?? gitWorktree;
   if (!primary) return [];
   return [
     `${trimSlash(primary)}/.claude/settings.json`,
-    `${trimSlash(gitMainWorktree ?? primary)}/.claude/settings.local.json`,
+    `${trimSlash(gitMainWorktree ?? gitWorktree ?? primary)}/.claude/settings.local.json`,
   ];
 };
 

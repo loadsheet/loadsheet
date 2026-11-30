@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { readdir, readFile, stat } from "node:fs/promises";
+import { lstat, readdir, readFile, stat } from "node:fs/promises";
 import { availableParallelism, homedir, hostname } from "node:os";
 import { posix } from "node:path";
 import { promisify } from "node:util";
@@ -160,22 +160,31 @@ const MAX_SOURCE_FILE_BYTES = 64 * 1024 * 1024;
 interface SourceFile {
   text: () => Promise<string | undefined>;
   modified: () => Promise<number | undefined>;
+  isDirect?: () => Promise<boolean>;
 }
 
 /**
  * The paths a source names: itself, or with a `*` segment, such as Claude Code's
  * `projects/*` + `/memory`, every folder at that level that holds the rest of the path.
  */
-const expandSource = async (source: string): Promise<string[]> => {
+const expandSource = async (source: string): Promise<{ source: string; globRoot?: string }[]> => {
   const star = source.indexOf("/*/");
-  if (star === -1) return [source];
+  if (star === -1) return [{ source }];
   const parent = source.slice(0, star);
   const rest = source.slice(star + 2);
   const names = await readdir(parent).catch(() => [] as string[]);
-  const nested = await Promise.all(
-    names.sort().map((name) => expandSource(`${parent}/${name}${rest}`)),
-  );
-  return nested.flat();
+  return names.sort().map((name) => ({ source: `${parent}/${name}${rest}`, globRoot: parent }));
+};
+
+const directFrom = async (root: string, file: string): Promise<boolean> => {
+  const segments = file.slice(root.length + 1).split("/");
+  let at = root;
+  for (const [index, segment] of segments.entries()) {
+    at += `/${segment}`;
+    const info = await lstat(at).catch(() => undefined);
+    if (!(index === segments.length - 1 ? info?.isFile() : info?.isDirectory())) return false;
+  }
+  return true;
 };
 
 /**
@@ -186,7 +195,7 @@ const sourceFiles = async (sources: readonly string[], home: string): Promise<Fi
   // Every source is looked at once, and their files are keyed in the sources' order.
   const expanded = (await Promise.all(sources.map(expandSource))).flat();
   const found = await Promise.all(
-    expanded.map(async (source): Promise<[string, SourceFile][]> => {
+    expanded.map(async ({ source, globRoot }): Promise<[string, SourceFile][]> => {
       const info = await stat(source).catch(() => undefined);
       const key = homeKey(source, home);
       if (info?.isDirectory()) {
@@ -196,6 +205,9 @@ const sourceFiles = async (sources: readonly string[], home: string): Promise<Fi
           {
             text: () => files!.text(path).catch(() => undefined),
             modified: () => files!.modified!(path).catch(() => undefined),
+            ...(globRoot === undefined
+              ? {}
+              : { isDirect: () => directFrom(globRoot, `${source}/${path}`) }),
           },
         ]);
       }
@@ -209,6 +221,7 @@ const sourceFiles = async (sources: readonly string[], home: string): Promise<Fi
                   ? undefined
                   : readFile(source, "utf8").catch(() => undefined),
               modified: async () => info.mtimeMs,
+              ...(globRoot === undefined ? {} : { isDirect: () => directFrom(globRoot, source) }),
             },
           ],
         ];
@@ -221,6 +234,7 @@ const sourceFiles = async (sources: readonly string[], home: string): Promise<Fi
     paths: [...readers.keys()].sort(),
     text: async (path) => readers.get(path)?.text(),
     modified: async (path) => readers.get(path)?.modified(),
+    isDirect: async (path) => readers.get(path)?.isDirect?.(),
   };
 };
 

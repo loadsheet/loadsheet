@@ -1,7 +1,7 @@
 import { parseReport } from "@loadsheet/schema";
 import { describe, expect, it } from "vite-plus/test";
 import example from "../../../examples/report.example.json";
-import { fixView } from "../src/lib/report";
+import { agentPrompt, fixView } from "../src/lib/report";
 
 describe("the fix for a heavy memory index", () => {
   const report = parseReport(example);
@@ -36,4 +36,44 @@ describe("the fix for a heavy memory index", () => {
       text: `Shorten the memory index to under 30 lines and 4,000 characters. To locate it, run: ${fix.run}`,
     });
   });
+});
+
+it("copies each memory command with its own machine, including the stale index edit", () => {
+  const report = parseReport(example);
+  const heavy = report.findings.find((finding) => finding.rule === "heavy-memory")!;
+  const stale = report.findings.find((finding) => finding.rule === "stale-memory")!;
+  const [archive, shorten] = stale.fixes;
+  const machines = ["laptop", "server"];
+  const prompt = agentPrompt(
+    [
+      {
+        ...heavy,
+        fixes: machines.map((machine) => ({
+          ...heavy.fixes[0]!,
+          machine,
+          run: `heavy-${machine}`,
+        })),
+      },
+      {
+        ...stale,
+        item: heavy.item,
+        fixes: machines.flatMap((machine) => [
+          { ...archive!, machine, run: `archive-${machine}` },
+          { ...shorten!, machine, run: `index-${machine}` },
+        ]),
+      },
+    ],
+    report,
+  );
+  const lines = prompt.split("\n");
+  expect(lines).toHaveLength(7);
+  for (const machine of machines) {
+    const labeled = lines.filter((line) => line.includes(`(on ${machine})`));
+    expect(labeled).toEqual([
+      expect.stringContaining(`run: heavy-${machine}`),
+      expect.stringContaining(`archive-${machine}`),
+      expect.stringContaining(`run: index-${machine}`),
+    ]);
+    expect(labeled[2]).toContain("Shorten");
+  }
 });
