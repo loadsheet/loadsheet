@@ -1,12 +1,10 @@
 import { createHash } from "node:crypto";
 import {
-  closeSync,
   copyFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
-  openSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -42,6 +40,7 @@ import {
   globFilter,
   guardedFetch,
   hashDir,
+  hasControllingTerminal,
   type Hashes,
   inside,
   isCommitRef,
@@ -1399,16 +1398,6 @@ const fetchGitSource = (
 
 const gitSourceKey = (source: GitSource | CloneSource) => cloneKey(gitUrl(source.git), source.ref);
 
-function hasControllingTerminal(): boolean {
-  if (process.platform === "win32") return false;
-  try {
-    closeSync(openSync("/dev/tty", "r"));
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 /**
  * Starts up to four fetches at a time. Sources sharing a cache and fetch policy share a promise.
  * Mixed policies and clone previews use the cache only in source order, so none can replace a
@@ -2407,19 +2396,26 @@ async function fetchVendored(
       [...staged.values()].reduce((sum, dir) => sum + listFiles(ctx.places, dir).length, 0),
     );
     if (opened.root) linkedSkillMds(source, opened.root, chosen, staged, out.warnings);
-    carryRenames(state, ctx, out, chosen, staged);
     // A copy with no install record and no base (state.json and store/base lost) that differs
     // from upstream is an earlier upstream version when it matches one, and no edit.
     const earlier = new Map<string, Hashes>();
+    const recorded = new Set(Object.keys(state.skills).map(nameKey));
     for (const skill of chosen) {
       const from = staged.get(skill.name);
       const live = storePaths(ctx.storeDir, skill.name).live;
-      if (!from || state.skills[skill.name] || skill.path === undefined || !existsSync(live))
+      if (
+        !from ||
+        recorded.has(nameKey(skill.name)) ||
+        skill.path === undefined ||
+        !existsSync(live)
+      )
         continue;
       const seen = hashDir(ctx.places, live);
       if (sameTree(hashDir(ctx.places, from), seen)) continue;
       if (await opened.earlier(skill.path, live)) earlier.set(skill.name, seen);
     }
+    ctx.signal?.throwIfAborted();
+    carryRenames(state, ctx, out, chosen, staged);
     applyVendored(source, state, ctx, out, chosen, staged, {
       rebuilt,
       firstRun,
@@ -2436,6 +2432,7 @@ async function fetchVendored(
     rememberGitDiscovery();
     out.to = opened.version;
   } catch (error) {
+    ctx.signal?.throwIfAborted();
     out.status = "error";
     out.error = message(error);
     out.skills = keptSkills(state, ctx.storeDir);

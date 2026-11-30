@@ -12,6 +12,8 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import fsPromises from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import type { Places } from "@loadsheet/fleet/io";
@@ -30,6 +32,7 @@ import {
   type SyncHost,
   withSyncLock,
 } from "@loadsheet/fleet/sync";
+import { serveIndexV2, type Http } from "./fixture.ts";
 
 const PROGRAM = "toolkit";
 
@@ -438,6 +441,66 @@ it("leaves global fetch alone during overlapping index syncs", async () => {
   } finally {
     leave.resolve();
     await second;
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps the previous index skill and state when staging times out", async () => {
+  const routes: Http["routes"] = new Map();
+  vi.stubGlobal("fetch", ((input) => {
+    const url = new URL(input instanceof Request ? input.url : input.toString());
+    const route = routes.get(url.pathname);
+    return Promise.resolve(
+      route
+        ? new Response(typeof route.body === "string" ? route.body : Uint8Array.from(route.body), {
+            headers: { "content-type": route.type },
+          })
+        : new Response(null, { status: 404 }),
+    );
+  }) satisfies typeof fetch);
+  const publish = (version: string) =>
+    serveIndexV2({ routes }, [{ name: "tool", files: { "SKILL.md": skillMd("tool", version) } }]);
+  const current = plan(
+    [
+      {
+        kind: "index",
+        id: "site",
+        index: "https://site.example/",
+        update: "auto",
+        origin: planFile,
+      },
+    ],
+    { hooks: [{ name: "changed", run: "echo changed", on: ["site:**"] }] },
+  );
+  const engine = host(() => current);
+  const linked = join(target, "tool", "SKILL.md");
+  const state = join(places.state, "state.json");
+  try {
+    publish("first");
+    expect((await sync(places, engine)).ok).toBe(true);
+    const oldState = readFileSync(state, "utf8");
+    expect(readFileSync(linked, "utf8")).toBe(skillMd("tool", "first"));
+    publish("second");
+    vi.stubEnv("TOOLKIT_SYNC_TIMEOUT_MS", "1000");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const writeFile = fsPromises.writeFile;
+    let expired = false;
+    vi.spyOn(fsPromises, "writeFile").mockImplementation(async (path, data, options) => {
+      await writeFile(path, data, options);
+      if (!expired && String(path).includes(`.stage-${process.pid}`)) {
+        expired = true;
+        await vi.advanceTimersByTimeAsync(1000);
+      }
+    });
+    syncBuiltinESMExports();
+    await expect(sync(places, engine)).rejects.toThrow("while fetching site");
+    expect(expired).toBe(true);
+    expect(readFileSync(linked, "utf8")).toBe(skillMd("tool", "first"));
+    expect(readFileSync(state, "utf8")).toBe(oldState);
+  } finally {
+    vi.restoreAllMocks();
+    syncBuiltinESMExports();
+    vi.useRealTimers();
     vi.unstubAllGlobals();
   }
 });

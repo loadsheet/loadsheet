@@ -9,7 +9,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { UserError } from "./errors.ts";
-import { git, GitError } from "./exec.ts";
+import { execSignal, git, GitError } from "./exec.ts";
 import { isRecord, isRunning, readJsonOrNothing, sha256, writeJson } from "./fs.ts";
 import { checkoutProblem, GIT_FOLDER, nameKey } from "./names.ts";
 import type { Places } from "./places.ts";
@@ -148,7 +148,7 @@ export async function fetchClone(
     readOnly = false,
     check,
     cacheUrl = url,
-    signal,
+    signal: backgroundSignal,
   }: {
     offline?: boolean;
     readOnly?: boolean;
@@ -158,6 +158,7 @@ export async function fetchClone(
     check?: (url: string, cwd: string) => Promise<string | undefined>;
   } = {},
 ): Promise<CachedClone> {
+  const signal = execSignal(backgroundSignal);
   signal?.throwIfAborted();
   const key = cloneKey(cacheUrl, ref);
   const cache = {
@@ -172,7 +173,7 @@ export async function fetchClone(
       throw new UserError(`${url} has no cached checkout; run sync without --dry-run to repair it`);
     return { dir: cache.tree, ...marked };
   }
-  const runGit: typeof git = (args, options) => git(args, { ...options, signal });
+  const runGit: typeof git = (args, options) => git(args, { ...options, signal: backgroundSignal });
   await recoverTree(cache, root, key, runGit, signal);
   let written = readMarker(cache.marker, cache.tree);
   if (written && written.skipsRefused !== SKIPS_REFUSED && written.refused.length > 0)

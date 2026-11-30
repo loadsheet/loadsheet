@@ -1,7 +1,23 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
+import { closeSync, openSync } from "node:fs";
 
 const execScope = new AsyncLocalStorage<{ signal: AbortSignal; pending: Set<Promise<void>> }>();
+
+export function execSignal(signal?: AbortSignal): AbortSignal | undefined {
+  const scoped = execScope.getStore()?.signal;
+  return scoped && signal ? AbortSignal.any([scoped, signal]) : (signal ?? scoped);
+}
+
+export function hasControllingTerminal(): boolean {
+  if (process.platform === "win32") return false;
+  try {
+    closeSync(openSync("/dev/tty", "r"));
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export function withExecSignal<T>(
   signal: AbortSignal,
@@ -35,6 +51,7 @@ export interface ExecOptions {
   timeoutMs?: number;
   shell?: boolean;
   signal?: AbortSignal;
+  keepTerminal?: boolean;
   /** Characters of stdout and of stderr to keep, from the end. Defaults to 1 MiB each. */
   maxOutput?: number;
   /** Characters of stderr to keep from the start as well, so the lines a command writes first survive. */
@@ -127,12 +144,12 @@ function killTree(child: ChildProcess) {
 export function exec(command: string, args: readonly string[], options: ExecOptions = {}) {
   const scope = execScope.getStore();
   const result = new Promise<ExecResult>((resolve, reject) => {
-    const scoped = scope?.signal;
-    const signal = scoped
-      ? AbortSignal.any(options.signal ? [scoped, options.signal] : [scoped])
-      : options.signal;
+    const signal = execSignal(options.signal);
     signal?.throwIfAborted();
-    const group = process.platform !== "win32" && (options.shell === true || signal !== undefined);
+    const group =
+      process.platform !== "win32" &&
+      !options.keepTerminal &&
+      (options.shell === true || signal !== undefined);
     const spawnOptions: SpawnOptions = {
       cwd: options.cwd,
       env: options.env ?? process.env,
@@ -297,6 +314,8 @@ export async function git(
     input: options.input,
     timeoutMs: options.timeoutMs ?? 120_000,
     signal: options.signal,
+    keepTerminal:
+      options.signal === undefined && execSignal() !== undefined && hasControllingTerminal(),
     env,
     // File lists are parsed whole; a cut one would be wrong, not just short.
     maxOutput: Number.POSITIVE_INFINITY,

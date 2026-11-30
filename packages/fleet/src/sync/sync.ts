@@ -579,7 +579,6 @@ async function runSync(
         signal.throwIfAborted();
         results.push({ ...failedResult(source, errorText(error)), skills: lastLinked(source.id) });
       }
-      signal.throwIfAborted();
       // Saved as each source is done: a sync stopped later (its time limit, a kill) leaves no copy
       // in the store at a version state.json does not record. Its changes stay due to the hooks
       // until they run, so a sync stopped first leaves them to the next.
@@ -590,6 +589,7 @@ async function runSync(
           state.hooksDue = [...new Set([...(state.hooksDue ?? []), ...changes])];
         stateFile.save();
       }
+      signal.throwIfAborted();
     }
 
     // Sources in the state that the manifest no longer declares.

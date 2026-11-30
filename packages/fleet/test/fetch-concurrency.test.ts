@@ -169,6 +169,32 @@ describe.skipIf(isWindows)("fetching git sources", () => {
     },
   );
 
+  it("recovers a warm remote manifest cache after the watchdog stops Git", async () => {
+    const m = machine();
+    const team = remote(m, "team", {
+      ".fleetrc/manifest.json": JSON.stringify({ agents: ["claude-code"], sources: [] }),
+    });
+    const spec = `${team.url}//.fleetrc/manifest.json`;
+    const seeded = await m.run("sync", "--manifest", spec);
+    expect(seeded.code, seeded.stderr).toBe(0);
+    const repo = join(m.stateDir, "cache", "manifests", `${cloneKey(team.url)}.git`);
+    expect(existsSync(repo)).toBe(true);
+    const slow = slowFetches(m.root, m.env, 0, { before: "touch shallow.lock; exec sleep 20" });
+    const stopped = await m.runWith(
+      { env: { PATH: slow.PATH, FLEETRC_SYNC_TIMEOUT_MS: "2000" } },
+      "sync",
+      "--manifest",
+      spec,
+    );
+    expect(stopped.code).toBe(1);
+    expect(stopped.stderr).toContain("while loading the manifest");
+    expect(slow.fetches()).toEqual(["start"]);
+    expect(existsSync(join(m.stateDir, "sync.lock"))).toBe(false);
+    expect(existsSync(join(repo, "shallow.lock"))).toBe(false);
+    const recovered = await m.run("sync", "--manifest", spec);
+    expect(recovered.code, recovered.stderr).toBe(0);
+  });
+
   it.each([true, false])("honors maintenance.auto=%s after successful prefetches", async (auto) => {
     const m = machine();
     const vendor = remote(m, "vendor", skills("skills/", "tool"));
