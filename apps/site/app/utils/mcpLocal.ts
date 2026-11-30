@@ -142,9 +142,8 @@ function groupCandidate(
   tools: McpTool[],
   remaining: number,
 ): { call: McpSamplePreview; bytes: number } | "no-arguments" | "arguments-too-large" {
-  const limit = Math.min(MAX_CANDIDATE_BYTES, remaining);
   try {
-    const budget = { left: MAX_LENGTH, bytes: limit };
+    const budget = { left: MAX_LENGTH, bytes: MAX_CANDIDATE_BYTES };
     charge(budget, '{"name":,"arguments":},'.length);
     chargeScalar(budget, name);
     const start = budget.bytes;
@@ -159,8 +158,9 @@ function groupCandidate(
       if (args && json !== encoded) return "no-arguments";
       args = next;
       encoded = json;
-      bytes = limit - budget.bytes;
+      bytes = MAX_CANDIDATE_BYTES - budget.bytes;
     }
+    if (bytes > remaining) return "arguments-too-large";
     return args ? { call: { name, arguments: args }, bytes } : "no-arguments";
   } catch (error) {
     if (error instanceof SampleTooLarge) return "arguments-too-large";
@@ -292,10 +292,20 @@ function generateValue(
     return node.enum[0];
   }
   if (Array.isArray(node.anyOf) && only(node, root, "anyOf")) {
+    const before = budget.bytes;
+    let oversized = false;
     for (const option of node.anyOf) {
-      const value = sampleValue(option, root, depth + 1, budget);
-      if (value !== MISSING) return value;
+      if (budget.left <= 0) break;
+      try {
+        const value = sampleValue(option, root, depth + 1, budget);
+        if (value !== MISSING) return value;
+      } catch (error) {
+        if (!(error instanceof SampleTooLarge)) throw error;
+        oversized = true;
+        budget.bytes = before;
+      }
     }
+    if (oversized) throw new SampleTooLarge();
     return MISSING;
   }
   if (Array.isArray(node.allOf) && node.allOf.length === 1 && only(node, root, "allOf"))

@@ -196,6 +196,25 @@ describe("sample calls from the tab", () => {
     expect(net.called).toEqual([]);
   });
 
+  test("tries later anyOf branches after an oversized branch", async () => {
+    const oversized = { type: "array", items: { const: "a".repeat(8192) }, minItems: 128 };
+    const net = listed([
+      tool(withRequired({ anyOf: [oversized, { type: "null" }] })),
+      tool(withRequired({ anyOf: [oversized, { type: "string", pattern: "^yes$" }] }), "no_fit"),
+    ]);
+    const refusal = [{ name: "no_fit", reason: "arguments-too-large" }];
+    const approved = [{ name: "search_orders", arguments: { query: null } }];
+    expect(await previewMcp(FIXTURE, net)).toEqual({
+      state: "ready",
+      calls: approved,
+      refused: refusal,
+    });
+    expect(
+      await sampleMcp(FIXTURE, [...approved, { name: "no_fit", arguments: { query: null } }], net),
+    ).toMatchObject({ state: "done", refused: refusal });
+    expect(net.called).toEqual(approved);
+  });
+
   test("bounds the combined encoded preview and dispatch arguments", async () => {
     const query = "é".repeat(4000);
     const names = Array.from({ length: 10 }, (_, index) => `tool_${index}`);
