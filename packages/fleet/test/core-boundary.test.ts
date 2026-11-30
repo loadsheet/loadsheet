@@ -1,5 +1,6 @@
 // @loadsheet/fleet is the core another program, such as fleetrc, builds on, and knows nothing of
-// it. Each entry names a built file and the source folder it comes from.
+// it. Each entry names a built file and the source folder it comes from. The build keeps one file
+// per module (dist/io.mjs re-exports dist/io/*.mjs), so a check of an entry walks what it imports.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -35,7 +36,7 @@ function reachable(entry: string): string[] {
     seen.add(file);
     for (const specifier of relativeImports(readFileSync(file, "utf8"))) {
       const target = resolve(dirname(file), specifier);
-      // A declaration file names a shared chunk by its .mjs; the types are in its .d.mts.
+      // A declaration file names a module by its .mjs; the types are in its .d.mts.
       visit(file.endsWith(".d.mts") ? target.replace(/\.mjs$/, ".d.mts") : target);
     }
   };
