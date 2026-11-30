@@ -117,7 +117,10 @@ export const COPY = {
       bodySwore:
         "You yelled in {yelled} of {prompts} prompts, including {swore} with a swear word or insult.",
       bodyPlain: "You yelled in {yelled} of {prompts} prompts.",
-      harness: "{harness} heard it most often, in {share} of its sessions.",
+      harness: "{harness} heard it most often, in {yelled} of its {sessions} sessions.",
+      harnessOnly: "All of it in {harness}, {yelled} of its {sessions} sessions.",
+      calm: "{harness} got off easiest, {yelled} of {sessions}.",
+      calmNever: "You never yelled at {harness}, not once in {sessions} sessions.",
       thanks: "You also said please or thanks in {thanks} {thanks|prompt|prompts}.",
     },
     compactions: {

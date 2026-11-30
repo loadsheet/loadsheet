@@ -1612,8 +1612,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
           pct = rate * 100;
         const blocks: Record<string, any> = {},
           text: any[] = [];
-        // one harness would only repeat the big number, so the rows show only when there are two to compare
-        (hs.length > 1 ? hs : []).forEach(({ h, rate }, i) => {
+        hs.forEach(({ h, rate }, i) => {
           const w = Math.max(0.15, (rate / top) * maxW),
             y = y0 + i * rh;
           blocks[ids[i]!] = {
@@ -1635,7 +1634,8 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
             html: `${logo(h)}${nm(HARNESS[h] || h)}<b>${fRate(rate)}</b>`,
           });
         });
-        const best = hs[0]!;
+        const best = hs[0]!,
+          calm = hs.at(-1)!;
         text.push(
           {
             id: "n",
@@ -1677,11 +1677,17 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
                   },
                 ),
               ),
-              // "heard it most often" needs a second harness to compare with
+              // counts next to the rate, so a harness you barely use reads as a few sessions, not a habit
+              fill(esc(hs.length > 1 ? C.harness : C.harnessOnly), {
+                harness: nm(HARNESS[best.h] || best.h),
+                yelled: comma(T.perHarness[best.h]!.sessionsYelled),
+                sessions: comma(T.perHarness[best.h]!.sessions),
+              }),
               hs.length > 1 &&
-                fill(esc(C.harness), {
-                  harness: nm(HARNESS[best.h] || best.h),
-                  share: fRate(best.rate),
+                fill(esc(calm.rate ? C.calm : C.calmNever), {
+                  harness: nm(HARNESS[calm.h] || calm.h),
+                  yelled: comma(T.perHarness[calm.h]!.sessionsYelled),
+                  sessions: comma(T.perHarness[calm.h]!.sessions),
                 }),
               T.thanked > 0 && esc(fill(C.thanks, { thanks: comma(T.thanked) })),
             ]
