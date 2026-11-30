@@ -12,7 +12,7 @@ import { isWindows, machine, type Machine } from "./fixture.ts";
  * machine, which has no folder of this run, so the folder the command asks about is renamed for it;
  * `me` is this machine reached over ssh, and gets the command as it is; so does `twin`, a machine
  * of another name that shares this one's temp folder. `mac` is a `box` without `setsid`: its PATH
- * holds a shell, `sleep`, `touch` and `perl` only. For `drops` the connection
+ * holds a shell, `sleep`, `touch`, `perl` and `base64` only. For `drops` the connection
  * drops a second in: the remote command and what it started are killed, and ssh exits 255. Any
  * other host never answers, like a machine that dropped off the network.
  */
@@ -23,7 +23,7 @@ function fakeSsh(m: Machine): NodeJS.ProcessEnv {
   writeFileSync(join(elsewhere, "uname"), "#!/bin/sh\necho elsewhere\n", { mode: 0o755 });
   const bare = join(m.root, "bare");
   mkdirSync(bare);
-  for (const tool of ["sh", "sleep", "touch", "perl"]) {
+  for (const tool of ["sh", "sleep", "touch", "perl", "base64"]) {
     const found = spawnSync("sh", ["-c", `command -v ${tool}`], { encoding: "utf8" }).stdout.trim();
     if (found) symlinkSync(found, join(bare, tool));
   }
@@ -35,7 +35,14 @@ while (args[0] === "-o") args.splice(0, 2);
 if (args[0] === "--") args.shift();
 const [host, asked] = args;
 const twin = host === "twin";
-const command = host === "me" || twin ? asked : asked.replaceAll(/fleetrc-run-\\w+/g, "fleetrc-run-elsewhere");
+// The remote script goes as base64 (shCommand), so the folder is renamed inside it.
+const elsewhere = (script) => script.replaceAll(/fleetrc-run-\\w+/g, "fleetrc-run-elsewhere");
+const command =
+  host === "me" || twin
+    ? asked
+    : asked.replace(/e=([A-Za-z0-9+/=]*);/, (_, e) =>
+        \`e=\${Buffer.from(elsewhere(Buffer.from(e, "base64").toString())).toString("base64")};\`,
+      );
 if (host === "drops") {
   const run = spawn("sh", ["-c", command], { stdio: "inherit", detached: true });
   setTimeout(() => {
@@ -44,7 +51,8 @@ if (host === "drops") {
   }, 1000);
 } else if (!["box", "mac", "me", "twin"].includes(host)) setTimeout(() => {}, 1e9);
 else {
-  const run = spawnSync("sh", ["-c", command], {
+  // sshd runs the command with the user's login shell.
+  const run = spawnSync(process.env.FAKE_LOGIN_SHELL || "sh", ["-c", command], {
     stdio: "inherit",
     env: {
       ...process.env,
@@ -59,6 +67,16 @@ else {
   );
   return { FLEETRC_SSH: script, FLEET_SIDE: "local" };
 }
+
+const which = (name: string) =>
+  spawnSync("sh", ["-c", `command -v ${name}`], { encoding: "utf8" }).stdout.trim();
+/** The login shells on this machine that sshd could run the command with. */
+const loginShells = isWindows
+  ? [["sh", "sh"] as const]
+  : ["sh", "bash", "zsh", "fish", "tcsh"].flatMap((name) => {
+      const path = which(name);
+      return path ? [[name, path] as const] : [];
+    });
 
 // The command's words go through sh on each host, quoted, so `$`, quotes and spaces arrive whole.
 const command = ["sh", "-c", `echo "on $FLEET_SIDE, 'quoted' words"; echo warned >&2; exit 3`];
@@ -392,6 +410,31 @@ describe.skipIf(isWindows)("fleet run", () => {
     expect(JSON.parse(run.stdout)).toEqual([
       { host: hostname(), reachable: true, exitCode: 0, stdout: "here\n" },
     ]);
+  });
+
+  it.each(loginShells)("runs the command whole from a %s login shell", async (_, shell) => {
+    const m = machine();
+    vi.stubEnv("FLEETRC_SSH", fakeSsh(m).FLEETRC_SSH);
+    vi.stubEnv("FAKE_LOGIN_SHELL", shell);
+    try {
+      const results = await fleetRun(
+        [{ host: "box" }],
+        ["printf", "%s|", "it's", "a\\b", "$HOME", "two\nlines"],
+        10_000,
+        { here: false },
+      );
+      expect(results).toEqual([
+        {
+          host: "box",
+          reachable: true,
+          exitCode: 0,
+          stdout: "it's|a\\b|$HOME|two\nlines|",
+          stderr: "",
+        },
+      ]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("needs a command after --", async () => {

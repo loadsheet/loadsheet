@@ -210,7 +210,7 @@ interface ScheduleError {
 /** A scheduler failure, said in fleetrc's terms: the manifest's `timer` fields and its commands. */
 function explain(error: ScheduleError): string {
   const scheduler = SCHEDULERS[process.platform] ?? "the scheduler";
-  const bug = `fleetrc asked ${scheduler} for a timer it refused, which is a bug in fleetrc; please report it at https://github.com/onmax/fleetrc/issues`;
+  const bug = `fleetrc asked ${scheduler} for a timer it refused, which is a bug in fleetrc; please report it at https://github.com/words-with-agents/fleetrc/issues`;
   if (osScheduleErrors.SCHEDULE_OS_COMMAND_FAILED.is(error)) {
     const { command, exitCode, output } = error.data;
     if (meansNoSystemd(command, exitCode, output)) return noSystemdMessage();

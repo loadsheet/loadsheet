@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// fleetrc's entry in this package: what the installed copy, `<state>/app/cli.mjs`, loads (the fleetrc
-// package's bin does the same for npx). It checks the Node version before the bundle loads, since an
-// older Node fails to parse the bundle with a SyntaxError that names no version. Keep this file to
-// syntax old versions read: no top-level await. MAJOR.MINOR matches `engines` in package.json.
+// The bin. It checks the Node version before the bundle loads, since an older Node fails to parse
+// the bundle with a SyntaxError that names no version. Keep this file to syntax old versions read:
+// no top-level await. MAJOR.MINOR matches `engines` in package.json. What it runs, and how a session
+// hook loads only hook.ts, is `run` in index.ts, which programs that import fleetrc call too.
 import module from "node:module";
 import { basename, dirname, join } from "node:path";
 

@@ -66,6 +66,7 @@ import {
   isCommitRef,
   type Refusal,
   refusals,
+  withGitTree,
 } from "./gitcache.ts";
 import { globBase, globFilter } from "./glob.ts";
 import { isFileKind, ITEM_KINDS, type ItemKind } from "./kinds.ts";
@@ -92,6 +93,8 @@ export interface SkillEntry {
   path?: string;
   /** A working clone's folder, which links in the skill may lead into when it is copied. */
   root?: string;
+  /** A local copy kept even though it is no longer supplied by the source. */
+  retainedRemoval?: true;
 }
 
 export type SourceStatus =
@@ -631,21 +634,26 @@ export async function syncClone(
     }
     if (ctx.dryRun) {
       out.status = "installed";
-      out.warnings.push(`${source.id}: ${dir} is not cloned yet; sync clones it`);
-      if (existsSync(dir)) out.skills = await discoverInPlace(source, dir, out.warnings);
-      else
+      if (lstatSync(dir, { throwIfNoEntry: false })) {
+        out.previewLimitation = `${source.id}: ${dir} exists and is not a git repository`;
+        out.skills = await discoverInPlace(source, dir, out.warnings);
+      } else {
+        out.warnings.push(`${source.id}: ${dir} is not cloned yet; sync clones it`);
         // What the clone will hold, read from the repository through the (dry run's) git cache,
         // so a plan counts the skills the clone brings.
         try {
           const upstream = await (ctx.fetchGit?.(source) ?? fetchGitSource(source, ctx.cacheDir));
           out.skills = await discoverInPlace(source, upstream.dir, out.warnings);
+          out.to = upstream.commit;
         } catch (error) {
           out.warnings.push(`${source.id}: cannot read ${gitUrl(source.git)}: ${message(error)}`);
         }
+      }
       return out;
     }
     try {
-      if (existsSync(dir)) throw new Error(`${dir} exists and is not a git repository`);
+      if (lstatSync(dir, { throwIfNoEntry: false }))
+        throw new Error(`${dir} exists and is not a git repository`);
       await cloneAt(source, dir);
       await nameClashes(source, dir, out.warnings, true);
       out.status = "installed";
@@ -682,10 +690,10 @@ export async function syncClone(
 }
 
 /** Clones a working clone at its `ref`: a branch or tag, or else a commit, checked out detached. */
-export async function cloneAt(source: Pick<CloneSource, "git" | "ref">, dir: string) {
+export async function cloneAt(source: Pick<CloneSource, "git" | "ref">, dir: string, runGit = git) {
   const url = gitUrl(source.git);
   const clone = (ref?: string) =>
-    git(["clone", "--quiet", ...(ref ? ["--branch", ref] : []), "--", url, dir], {
+    runGit(["clone", "--quiet", ...(ref ? ["--branch", ref] : []), "--", url, dir], {
       timeoutMs: 600_000,
       allowFail: true,
     });
@@ -699,9 +707,9 @@ export async function cloneAt(source: Pick<CloneSource, "git" | "ref">, dir: str
   cloned = await clone();
   if (cloned.code !== 0) throw new GitError(["clone", "--", url, dir], cloned);
   try {
-    const commit = await findCommit(dir, ref);
+    const commit = await findCommit(dir, ref, runGit);
     if (!commit) throw new Error(`${url} has no branch, tag or commit ${ref}`);
-    await git(["checkout", "--quiet", "--detach", commit], { cwd: dir });
+    await runGit(["checkout", "--quiet", "--detach", commit], { cwd: dir });
   } catch (error) {
     // Nobody worked in a clone made a moment ago, and left on the default branch it would follow it.
     rmSync(dir, { recursive: true, force: true });
@@ -709,10 +717,55 @@ export async function cloneAt(source: Pick<CloneSource, "git" | "ref">, dir: str
   }
 }
 
+/** Checks what live sync can actually link before init removes a personal copy. */
+export async function confirmCloneSkills(
+  source: CloneSource,
+  scratch: string,
+  previewCommit: string | undefined,
+): Promise<Set<string>> {
+  if (!previewCommit) return new Set();
+  const existing = existsSync(join(source.path, ".git"));
+  const probe = join(scratch, "checkout");
+  if (!existing || source.ref) {
+    const hooks = join(scratch, "empty-hooks");
+    mkdirSync(hooks);
+    await cloneAt(source, probe, (args, options) =>
+      git(["-c", `core.hooksPath=${hooks}`, ...args], options),
+    );
+    if ((await gitOut(["rev-parse", "HEAD"], probe)) !== previewCommit) return new Set();
+  }
+  if (existing && source.ref) {
+    const checkout = async (dir: string) => {
+      const commit = await gitOut(["rev-parse", "HEAD"], dir);
+      const head = await git(["symbolic-ref", "--quiet", "HEAD"], { cwd: dir, allowFail: true });
+      if (head.code === 1) return [commit];
+      if (head.code !== 0) throw new Error(`cannot read the checked-out branch in ${dir}`);
+      const [remote, ref] = (
+        await gitOut(
+          [
+            "for-each-ref",
+            "--format=%(upstream:remotename)%00%(upstream:remoteref)",
+            head.stdout.trim(),
+          ],
+          dir,
+        )
+      ).split("\0");
+      if (!remote || !ref) throw new Error(`the checked-out branch in ${dir} has no upstream`);
+      return [commit, ref, await gitOut(["remote", "get-url", "--", remote], dir)];
+    };
+    const expected = await checkout(probe);
+    const actual = await checkout(source.path);
+    if (expected.length !== actual.length || expected.some((part, index) => part !== actual[index]))
+      return new Set();
+  }
+  const skills = await discoverInPlace(source, existing ? source.path : probe, []);
+  return new Set(skills.map((skill) => skill.name));
+}
+
 /** The commit a ref names in a clone, fetching it from origin when the clone does not have it. */
-async function findCommit(dir: string, ref: string): Promise<string | undefined> {
+async function findCommit(dir: string, ref: string, runGit = git): Promise<string | undefined> {
   const resolve = async () => {
-    const found = await git(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], {
+    const found = await runGit(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], {
       cwd: dir,
       allowFail: true,
     });
@@ -722,7 +775,7 @@ async function findCommit(dir: string, ref: string): Promise<string | undefined>
   if (known) return known;
   // A commit on no branch is fetched by its full id; a shorter one can only be looked up locally.
   if (ref.length !== 40) return undefined;
-  const fetched = await git(["fetch", "--quiet", "--", "origin", ref], {
+  const fetched = await runGit(["fetch", "--quiet", "--", "origin", ref], {
     cwd: dir,
     allowFail: true,
     timeoutMs: 300_000,
@@ -1181,6 +1234,123 @@ const filesOnly = (source: VendoredSource, state: SourceState) =>
       (kind) => !!kind && Object.keys(kind.items).length + Object.keys(kind.pending).length > 0,
     ));
 
+const gitDiscovery = (source: GitSource) =>
+  sha256(JSON.stringify([gitUrl(source.git), source.ref, source.skills]));
+
+async function gitTreePaths(repo: string, commit: string) {
+  const tree = await git(
+    [`--git-dir=${repo}`, "ls-tree", "-r", "-t", "-z", "--full-tree", commit],
+    { allowFail: true },
+  );
+  if (tree.code !== 0 || tree.truncated) return undefined;
+  return new Map(
+    tree.stdout
+      .split("\0")
+      .filter(Boolean)
+      .map((entry) => [entry.slice(entry.indexOf("\t") + 1), entry.slice(0, entry.indexOf(" "))]),
+  );
+}
+
+function ancestorHasMode(tree: ReadonlyMap<string, string>, file: string, mode: string) {
+  for (let folder = posix.dirname(file); folder !== "."; folder = posix.dirname(folder)) {
+    if (tree.get(folder) === mode) return true;
+    if (folder === "/") break;
+  }
+  return false;
+}
+
+function hasInTreeManifest(root: string, file: string) {
+  try {
+    const real = realpathSync(join(root, file));
+    return inside(realpathSync(root), real) && statSync(real).isFile();
+  } catch (error) {
+    if (isRecord(error) && (error.code === "ENOENT" || error.code === "ENOTDIR")) return false;
+    throw error;
+  }
+}
+
+async function noCommittedSkills(
+  source: GitSource,
+  root: string,
+  matches: (path: string) => boolean,
+) {
+  const handle = await discover(root, source.skills).catch((error: unknown) => {
+    if (isDiagnostic(error, "SKILLS_NO_VALID_SKILLS")) return noSkills(root);
+    if (isDiagnostic(error, "SKILLS_LOCAL_PATH_NOT_FOUND")) return undefined;
+    throw error;
+  });
+  if (!handle) return true;
+  try {
+    const found = handle.skills.map((skill) => ({
+      name: skill.name,
+      path: withBase(source.skills, skill.path),
+    }));
+    return (
+      !found.some(({ path }) => path === undefined || matches(path)) &&
+      linkedFolders(source, root, found, []).length === 0
+    );
+  } finally {
+    await handle.dispose();
+  }
+}
+
+/** Proves empty discovery is an upstream change, not a broken cache or a different source. */
+async function allGone(
+  source: GitSource,
+  state: SourceState,
+  { commit, repo }: CachedClone,
+  missingBase: boolean,
+) {
+  if (state.commit === undefined || repo === undefined) return false;
+  const installed = Object.values(state.skills);
+  if (
+    state.gitDiscovery === undefined
+      ? installed.length === 0
+      : state.gitDiscovery !== gitDiscovery(source)
+  )
+    return false;
+  if (
+    state.gitEmpty &&
+    commit === state.commit &&
+    installed.length === 0 &&
+    Object.keys(state.pending).length === 0
+  )
+    return true;
+  const matches = source.skills
+    ? globFilter(source.skills, `${source.id}: skills glob`)
+    : () => true;
+  const tree = await gitTreePaths(repo, commit);
+  if (!tree || (missingBase && (!source.skills || tree.has(globBase(source.skills))))) return false;
+  const prior = new Map<string, Awaited<ReturnType<typeof gitTreePaths>>>();
+  const manifests: string[] = [];
+  for (const record of installed) {
+    if (record.path === undefined || !matches(record.path)) return false;
+    const manifest = posix.join(record.path, "SKILL.md");
+    if (tree.has(manifest) || ancestorHasMode(tree, manifest, "160000")) return false;
+    manifests.push(manifest);
+    if (state.gitDiscovery === undefined) {
+      const at = record.commit === undefined ? state.commit : record.commit;
+      if (at === null) return false;
+      if (!prior.has(at)) prior.set(at, await gitTreePaths(repo, at));
+      const earlier = prior.get(at);
+      if (!earlier) return false;
+      if (
+        !earlier.has(manifest) &&
+        (!ancestorHasMode(earlier, manifest, "120000") ||
+          !(await withGitTree(repo, at, (root) => hasInTreeManifest(root, manifest))))
+      )
+        return false;
+    }
+  }
+  const hasManifest = [...tree.keys()].some((file) => nameKey(posix.basename(file)) === "skill.md");
+  if (!hasManifest) return true;
+  return withGitTree(repo, commit, (root) =>
+    manifests.some((manifest) => hasInTreeManifest(root, manifest))
+      ? false
+      : noCommittedSkills(source, root, matches),
+  );
+}
+
 /** A source with no skills to discover, for one that gives only files. */
 const noSkills = (dir: string): SkillSource => ({
   source: { input: dir, type: "local", url: dir },
@@ -1306,18 +1476,25 @@ async function openVendored(
             `${source.id}: left out ${path}: macOS and Windows keep it in the same folder as ${kept}`,
           );
       windowsNames(source, clone.refused, warnings);
-      return {
-        handle: await discover(clone.dir, source.skills).catch((error: unknown): SkillSource => {
-          // Only the linked-folder pass, or the files of a source of files, can rescue this
-          // specific empty discovery result.
-          if (
-            !isDiagnostic(error, "SKILLS_NO_VALID_SKILLS") ||
-            (!filesOnly(source, state) &&
-              (!source.skills || linkedFolders(source, clone.dir, [], []).length === 0))
-          )
-            throw error;
+      let gitEmpty = false;
+      const handle = await discover(clone.dir, source.skills).catch(async (error: unknown) => {
+        const empty = isDiagnostic(error, "SKILLS_NO_VALID_SKILLS");
+        const missingBase = isDiagnostic(error, "SKILLS_LOCAL_PATH_NOT_FOUND");
+        if (
+          empty &&
+          (filesOnly(source, state) ||
+            (source.skills && linkedFolders(source, clone.dir, [], []).length > 0))
+        )
           return noSkills(clone.dir);
-        }),
+        if ((empty || missingBase) && (await allGone(source, state, clone, missingBase))) {
+          gitEmpty = true;
+          return noSkills(clone.dir);
+        }
+        throw error;
+      });
+      return {
+        handle,
+        gitEmpty,
         version: clone.commit,
         glob: source.skills,
         root: clone.dir,
@@ -1350,11 +1527,12 @@ async function openVendored(
           return noSkills(pkg.dir);
         }),
         version: pkg.version,
+        npmPackageKey: pkg.packageKey,
         glob: source.skills,
         root: pkg.dir,
         submodules: [],
         earlier: async (path: string, live: string) =>
-          earlierPackages(join(ctx.cacheDir, "npm"), source.npm, pkg.dir).some((dir) =>
+          earlierPackages(dirname(pkg.dir), source.npm, pkg.dir).some((dir) =>
             sameCopy(join(dir, path), live),
           ),
       };
@@ -1628,12 +1806,14 @@ function nothingNew(
   source: VendoredSource,
   state: SourceState,
   ctx: SourceContext,
-  version: string | undefined,
+  { version, npmPackageKey }: { version: string | undefined; npmPackageKey?: string },
   chosen: readonly Found[],
 ): boolean {
   // A well-known index has no version to compare.
   if (source.kind === "index" || version === undefined) return false;
   if (version !== (source.kind === "npm" ? state.version : state.commit)) return false;
+  if (source.kind === "npm" && (!npmPackageKey || npmPackageKey !== state.npmPackageKey))
+    return false;
   if (Object.keys(state.pending).length > 0) return false;
   if (chosen.length !== Object.keys(state.skills).length) return false;
   return chosen.every(
@@ -1990,7 +2170,7 @@ async function fetchVendored(
     out.warnings.push(
       `${source.id}: state.json had no install record of ${rebuilt.join(", ")}, so fleetrc rebuilt it from the copy it kept in the store`,
     );
-  const firstRun = Object.keys(state.skills).length === 0;
+  const firstRun = state.commit === undefined && Object.keys(state.skills).length === 0;
   // Local edits are checked on every run, online or not.
   lookForEdits(source, state, ctx, out);
   if (ctx.offline) {
@@ -2022,6 +2202,12 @@ async function fetchVendored(
     return out;
   }
   let staging: string | undefined;
+  const rememberGitDiscovery = () => {
+    if (source.kind !== "git") return;
+    state.gitDiscovery = gitDiscovery(source);
+    if ("gitEmpty" in opened && opened.gitEmpty) state.gitEmpty = true;
+    else delete state.gitEmpty;
+  };
   try {
     const escaping = opened.root
       ? escapingSkills(
@@ -2056,7 +2242,7 @@ async function fetchVendored(
         `${source.id}: ${mismatchText(name, digest)}, so ${kept ? "it keeps its last good copy" : "it is not installed"}; the index's other skills update as usual`,
       );
     }
-    if (nothingNew(source, state, ctx, opened.version, chosen)) {
+    if (nothingNew(source, state, ctx, opened, chosen)) {
       out.skills = chosen.map((skill) => ({
         name: skill.name,
         dir: storePaths(ctx.storeDir, skill.name).live,
@@ -2064,6 +2250,7 @@ async function fetchVendored(
       }));
       if (opened.root) vendoredFiles(source, state, ctx, out, opened.root, opened.version);
       state.fetchedAt = ctx.now;
+      rememberGitDiscovery();
       out.to = opened.version;
       return out;
     }
@@ -2193,8 +2380,11 @@ async function fetchVendored(
     });
     if (opened.root) vendoredFiles(source, state, ctx, out, opened.root, opened.version);
     state.fetchedAt = ctx.now;
-    if (source.kind === "npm") state.version = opened.version;
-    else state.commit = opened.version;
+    if (source.kind === "npm") {
+      state.version = opened.version;
+      state.npmPackageKey = opened.npmPackageKey;
+    } else state.commit = opened.version;
+    rememberGitDiscovery();
     out.to = opened.version;
   } catch (error) {
     out.status = "error";
@@ -2573,7 +2763,12 @@ function applyVendored(
           `${source.id}: ${name} is gone upstream but has local edits, so it stays`,
         );
       else hold(name, undefined, "review", Object.keys(state.skills[name]?.hashes ?? {}));
-      out.skills.push({ name, dir: paths.live, path: state.skills[name]?.path });
+      out.skills.push({
+        name,
+        dir: paths.live,
+        path: state.skills[name]?.path,
+        retainedRemoval: true,
+      });
       continue;
     }
     if (write) {
@@ -2584,7 +2779,12 @@ function applyVendored(
         out.warnings.push(
           `${source.id}: ${name} is gone upstream but has local edits, so it stays`,
         );
-        out.skills.push({ name, dir: paths.live, path: state.skills[name]?.path });
+        out.skills.push({
+          name,
+          dir: paths.live,
+          path: state.skills[name]?.path,
+          retainedRemoval: true,
+        });
         continue;
       }
       for (const dir of Object.values(paths)) rmSync(dir, { recursive: true, force: true });

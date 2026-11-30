@@ -4,7 +4,6 @@
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,
-  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -20,7 +19,7 @@ import { remoteScript } from "../src/fleet.ts";
 import { parseManifest } from "../src/manifest.ts";
 import { launchers, pathAdvice, stableNode } from "../src/selfinstall.ts";
 import { foreignTimer } from "../src/timer.ts";
-import { cli, isWindows, machine, pathWith, version } from "./fixture.ts";
+import { cli, isWindows, machine, pathWith, pathWithoutFleetrc, version } from "./fixture.ts";
 
 const executable = (file: string, text: string) => {
   mkdirSync(join(file, ".."), { recursive: true });
@@ -129,13 +128,10 @@ describe("mac environments", () => {
     async () => {
       const m = machine();
       const manifest = m.manifest({ agents: ["claude-code"], sources: [] });
-      // A `fleetrc` installed on the machine running the tests is on PATH, and init gives no advice then.
-      const path = (m.env.PATH ?? "")
-        .split(delimiter)
-        .filter((dir) => !existsSync(join(dir, "fleetrc")))
-        .join(delimiter);
+      const shell = join(m.root, "zsh");
+      executable(shell, '#!/bin/sh\nexec /bin/sh -c "$3"\n');
       const init = await m.runWith(
-        { env: { SHELL: "/bin/zsh", PATH: path } },
+        { env: { SHELL: shell, PATH: pathWithoutFleetrc(m.env) } },
         "init",
         manifest,
         "--no-hooks",

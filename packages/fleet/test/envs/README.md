@@ -5,7 +5,7 @@ SSH. They print `PASS`/`FAIL` per step and keep going, so one run shows every br
 cases they found are also in `test/linux-envs.test.ts`, which runs without Docker.
 
 ```sh
-pnpm build && npm pack --pack-destination /tmp/sf     # or download https://pkg.pr.new/onmax/fleetrc@<sha>
+pnpm build && npm pack --pack-destination /tmp/sf     # or download https://pkg.pr.new/words-with-agents/fleetrc@<sha>
 sh test/envs/run.sh /tmp/sf/fleetrc-0.0.0.tgz            # every env
 sh test/envs/run.sh /tmp/sf/fleetrc-0.0.0.tgz alpine22 fleet
 ```

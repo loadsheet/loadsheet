@@ -43,7 +43,7 @@ import {
 } from "./fleet.ts";
 import { isRecord, JsonFileError, readJsonOrNothing, writeJson } from "./fs.ts";
 import { HOOK_AGENTS, type HookAgent, runHook } from "./hook.ts";
-import { applyPlan, cloneBeforeAdopt, formatPlan, planInit } from "./init.ts";
+import { applyPlan, applySkillBackups, cloneBeforeAdopt, formatPlan, planInit } from "./init.ts";
 import { gitUrl } from "./gitcache.ts";
 import { errorText } from "./linker.ts";
 import { skillList } from "./list.ts";
@@ -82,7 +82,7 @@ import {
 import { staleSessions } from "./sessions.ts";
 import { loadState } from "./state.ts";
 import { LockHeldError } from "./lock.ts";
-import { manifestSpec, sync, withSyncLock } from "./sync.ts";
+import { manifestSpec, sync, type SyncOptions, withSyncLock } from "./sync.ts";
 import { cliName } from "./name.ts";
 import {
   foreignTimer,
@@ -399,6 +399,7 @@ async function syncReport({
   apply?: string;
   skipTimerCheck?: boolean;
   manifest?: string;
+  initBackups?: SyncOptions["initBackups"];
 } = {}): Promise<Report> {
   const report = await sync({
     manifest: values.manifest,
@@ -1051,7 +1052,14 @@ async function init() {
     applied.push("the manifest is the one the tailnet policy names; each sync asks again");
   say(...applied.map((line) => `  ${line}`));
   // init installs the timer from the manifest next, so the sync need not say it differs.
-  const report = await syncReport({ manifest: plan.manifestSpec, skipTimerCheck: withTimer, copy });
+  const beforeSync = applied.length;
+  const report = await syncReport({
+    manifest: plan.manifestSpec,
+    skipTimerCheck: withTimer,
+    copy,
+    initBackups: (results) => applySkillBackups(plan, results, applied),
+  });
+  say(...applied.slice(beforeSync).map((line) => `  ${line}`));
   if (!json) console.log(reportText(report));
   // The copy that new shells, the hooks, the timer and `fleet` run.
   const installed = selfInstall();
@@ -1677,7 +1685,7 @@ export async function cli(args: readonly string[]): Promise<void> {
       else if (process.env.FLEETRC_DEBUG) console.error(error);
       else
         console.error(
-          `${at}${cliName()}: unexpected error: ${message}\n  run again with FLEETRC_DEBUG=1 for the stack trace, and report it at https://github.com/onmax/fleetrc/issues`,
+          `${at}${cliName()}: unexpected error: ${message}\n  run again with FLEETRC_DEBUG=1 for the stack trace, and report it at https://github.com/words-with-agents/fleetrc/issues`,
         );
       process.exitCode = 1;
     },

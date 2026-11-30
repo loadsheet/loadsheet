@@ -369,7 +369,15 @@ const sshRemoteCommand = (
   version: string,
   dryRun: boolean,
   setup?: InitSetup,
-) => `sh -c ${quote(remoteScript(action, version, { dryRun, setup }))}`;
+) => shCommand(remoteScript(action, version, { dryRun, setup }));
+
+/**
+ * The command that runs `script` with sh on a host. sshd hands it to the user's login shell, which
+ * may be fish, where `\\` in single quotes is an escape, or tcsh, which refuses a newline in them,
+ * so the script goes as base64. Older macOS decodes with -D.
+ */
+export const shCommand = (script: string) =>
+  `sh -c 'e=${Buffer.from(script).toString("base64")}; if decoded=$(printf %s "$e" | base64 -d 2>/dev/null) || decoded=$(printf %s "$e" | base64 -D); then eval "$decoded"; else echo "fleetrc: could not decode the remote script with base64" >&2; exit 1; fi'`;
 
 /**
  * Runs `remoteCommand` on `host` over ssh, or says why ssh could not try: the name is not one ssh
@@ -784,7 +792,9 @@ export async function fleetRun(
       ? ""
       : `if [ -O ${quote(own)} ] && [ "$(uname -n)" = ${quote(hostname())} ]; then echo "${note} self" >&2; exit 0; fi; `;
   // The command's own exit status goes to stderr too, since ssh exits 255 when the connection drops.
-  const remoteCommand = `sh -c ${quote(`echo "${note} answered" >&2; ${self}(${stoppable(words)}); s=$?; echo "${note} exit $s" >&2; exit $s`)}`;
+  const remoteCommand = shCommand(
+    `echo "${note} answered" >&2; ${self}(${stoppable(words)}); s=$?; echo "${note} exit $s" >&2; exit $s`,
+  );
   const remote = async ({ host, offline, error }: FleetTarget): Promise<RunResult | undefined> => {
     const unreachable = (why: string): RunResult => ({
       host,
