@@ -11,11 +11,10 @@ npx loadsheet <folder | GitHub URL> [options]   # weigh a skill pack
 npx loadsheet --ui [--port <n>] [options]       # serve the report on 127.0.0.1
 npx loadsheet wrapped [--port <n>] [options]    # serve it open at Wrapped
 npx loadsheet build [--out <folder>] [options]  # write the report as a web page
-npx loadsheet fleet [command] [options]         # run fleetrc
 npx loadsheet mcp <url | file> [options]        # check an MCP server's tools
 ```
 
-`npx loadsheet --help` prints the same list. `loadsheet mcp` has its own options and exit codes, on [MCP servers](/docs/reference/mcp).
+`npx loadsheet --help` prints the same list. `loadsheet fleet` moved to [fleetrc](https://github.com/words-with-agents/fleetrc): it prints the `npx fleetrc` command to run with the same arguments and exits 2. `loadsheet mcp` has its own options and exit codes, on [MCP servers](/docs/reference/mcp).
 
 `loadsheet usage` reads the same transcripts and takes the same options, except `--all` and `--full`. `--json` and `--scan` print the same Report and Scan as without it. A folder named `usage` is weighed as a pack with `./usage`.
 
@@ -47,11 +46,11 @@ Flags override the config file. `--ignore` adds to the file's list; every other 
 
 ## Exit codes
 
-| Code | Meaning                                                                                      |
-| ---- | -------------------------------------------------------------------------------------------- |
-| `0`  | It printed a report, whatever it found.                                                      |
-| `1`  | It could not read this machine, or could not serve or write the page.                        |
-| `2`  | A bad flag, a bad config file, or a `build` folder that holds files loadsheet did not write. |
+| Code | Meaning                                                                                                                                 |
+| ---- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `0`  | It printed a report, whatever it found.                                                                                                 |
+| `1`  | It could not read this machine, or could not serve or write the page.                                                                   |
+| `2`  | A bad flag, a bad config file, a `build` folder that holds files loadsheet did not write, or `loadsheet fleet`, which moved to fleetrc. |
 
 ## Environment
 
