@@ -8,6 +8,7 @@ export {
   type McpFetchErrorReason,
 } from "./fetch.ts";
 export { normalizeToolList } from "./input.ts";
+export { MCP_CLIENT_VARIANTS, mcpObservations } from "./observations.ts";
 export {
   beginMcpAuthorization,
   discoverMcpAuthorization,

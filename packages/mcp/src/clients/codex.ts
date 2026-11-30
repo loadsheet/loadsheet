@@ -165,6 +165,7 @@ export const structuredContentOnly: McpClientRule = {
   severity: "warn",
   // Only direct tool calls lose the text; code mode, the default for newer models, keeps both.
   confidence: "medium",
+  variant: "direct-calls",
   source: source(
     `${CODEX_0_172}/protocol/src/models.rs#L2500-L2506`,
     "if let Some(structured_content) = &self.structured_content\n            && !structured_content.is_null()\n        {\n            match serde_json::to_string(structured_content) {\n                Ok(serialized_structured_content) => {\n                    return FunctionCallOutputPayload {\n                        body: FunctionCallOutputBody::Text(serialized_structured_content),",
