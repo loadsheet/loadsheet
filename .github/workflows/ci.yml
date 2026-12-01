@@ -195,14 +195,24 @@ jobs:
       - name: Build fleetrc
         working-directory: fleetrc
         run: pnpm build
+      - name: Stage fleetrc's release inputs
+        working-directory: fleetrc
+        shell: bash
+        run: |
+          release="$RUNNER_TEMP/fleetrc-release"
+          mkdir -p "$release"
+          git archive HEAD | tar -xf - -C "$release"
+          cp -a dist "$release/"
       - name: Test fleetrc
         working-directory: fleetrc
         run: pnpm test
       - name: Verify the fleetrc npm tarball starts and preserves notices
         working-directory: fleetrc
+        env:
+          pnpm_config_ignore_scripts: "true"
         run: |
           standalone=$(mktemp -d)
-          pnpm pack --pack-destination "$standalone"
+          (cd "$RUNNER_TEMP/fleetrc-release" && pnpm pack --pack-destination "$standalone")
           tar -xzf "$standalone"/*.tgz -C "$standalone"
           (cd "$standalone/package" && node dist/cli.mjs --version)
           fleet=$(node -p 'require.resolve("@loadsheet/fleet/package.json")')
