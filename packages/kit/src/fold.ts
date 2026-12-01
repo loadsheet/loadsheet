@@ -40,6 +40,62 @@ export interface SkillListed {
   readonly item: string;
 }
 
+/**
+ * Tokens of one conversation's runs of requests, by project and model. `runs` is flat: first and
+ * last request's time in seconds since the epoch, requests, tokens, context (input and cache
+ * tokens, the request's prompt), and `since`, the time of the user's prompt that started the turn
+ * (0 when unknown), for each run. Runs within one turn at most `RUN_GAP_SECONDS` apart are one.
+ */
+export interface SpendCell {
+  readonly harness: string;
+  /** The thread, as `threadHash` gives it; a subagent's is its parent's. */
+  readonly id: string;
+  readonly via: string;
+  /** The subagent's own conversation; absent for the main one. */
+  readonly agent?: string;
+  readonly project: string;
+  readonly model: string;
+  readonly runs: number[];
+}
+
+/** The input tokens of one thread's first request, and when it was made, in seconds since the epoch. */
+export interface FirstTurn {
+  readonly day: Day;
+  readonly harness: string;
+  readonly via: string;
+  readonly project: string;
+  readonly id: string;
+  readonly at: number;
+  readonly tokens: number;
+}
+
+/** Turns a harness's notification started in one thread on one day, by kind (`WAKE_KINDS`). */
+export interface WakeCell {
+  readonly day: Day;
+  readonly harness: string;
+  readonly via: string;
+  readonly project: string;
+  readonly id: string;
+  readonly kind: string;
+  wakes: number;
+}
+
+/**
+ * One pull request a session store counted, with the thread that linked it, as `threadHash`
+ * gives it, and when, in seconds since the epoch. Never in a Scan or the cache: stores are read
+ * on every scan.
+ */
+export interface PullLink {
+  readonly day: Day;
+  readonly harness: string;
+  readonly via: string;
+  readonly project: string;
+  readonly model: string;
+  readonly state: "open" | "merged" | "closed";
+  readonly id?: string;
+  readonly linkedAt?: number;
+}
+
 export interface Tally {
   readonly sessions: SessionCell[];
   readonly cells: Cell[];
@@ -54,6 +110,12 @@ export interface Tally {
    * does. Never in a Scan.
    */
   readonly listedSkills?: SkillListed[];
+  /** Tokens per run of requests, by conversation; kept by the usage window. Never in a Scan. */
+  readonly spend?: SpendCell[];
+  /** Each thread's first request; kept by the usage window. Never in a Scan. */
+  readonly firsts?: FirstTurn[];
+  /** Turns a notification started; kept by the usage window. Never in a Scan. */
+  readonly wakes?: WakeCell[];
 }
 
 /**
@@ -110,6 +172,9 @@ export const relabelTally = (tally: Tally, via: string): Tally => {
             },
           }
         : {}),
+      ...(tally.spend ? { spend: tally.spend.map((cell) => ({ ...cell, via })) } : {}),
+      ...(tally.firsts ? { firsts: tally.firsts.map((first) => ({ ...first, via })) } : {}),
+      ...(tally.wakes ? { wakes: tally.wakes.map((cell) => ({ ...cell, via })) } : {}),
     },
   ]);
 };

@@ -11,7 +11,23 @@ import {
   type Scan,
   type SessionCell,
   type Signal,
+  type UsagePullSpendCell,
+  type UsageSubagentCell,
+  type UsageWakeCell,
 } from "@loadsheet/schema";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import {
   buildReport,
@@ -22,6 +38,7 @@ import {
   setupTokens,
   wrappedData,
   wrappedFixes,
+  withRuleUsage,
   type BuildReportInput,
   REPORT_THREADS,
 } from "../src/index.ts";
@@ -1137,6 +1154,200 @@ describe("heavy-instructions", () => {
     expect(findings.map((f) => [f.where, f.evidence])).toEqual([
       [[{ machine: "laptop", harness: "claude-code" }], { chars: 20000, maxChars: 12000 }],
     ]);
+  });
+});
+
+/** A project's MEMORY.md index of `lines` lines and `chars` characters, `stale` of its memories dated state. */
+const memoryIndex = (name: string, lines: number, chars: number, stale = 0): Item => ({
+  ...skill(name, { path: `~/.claude/projects/${name}/memory/MEMORY.md` }),
+  id: `memory:${name}`,
+  ref: { kind: "memory", name },
+  scope: "project",
+  chars: { listed: chars, body: 0 },
+  memory: {
+    lines,
+    bytes: chars,
+    files: stale + 1,
+    stale,
+    modified: LAST,
+    folderDigest: createHash("sha256").update(name).digest("hex"),
+  },
+});
+
+describe("heavy-memory", () => {
+  it.each([
+    ["fires past maxLines", 31, 900, ["memory:~-app"]],
+    ["fires past maxChars", 12, 4001, ["memory:~-app"]],
+    ["holds at both limits", 30, 4000, []],
+  ])("%s", (_, lines, chars, expected) => {
+    const result = findingsOf(
+      [scan("laptop", { items: [memoryIndex("~-app", lines, chars)] })],
+      "heavy-memory",
+    );
+    expect(result.items).toEqual(expected);
+    expect(result.skipped).toEqual([]);
+  });
+
+  it("names the index's size and limits, asks to shorten it, and is no line of the sheet", () => {
+    const built = report(
+      [scan("laptop", { items: [memoryIndex("~-app", 45, 5000)] })],
+      only("heavy-memory"),
+    );
+    expect(built.findings).toEqual([
+      {
+        id: "heavy-memory:memory:~-app",
+        rule: "heavy-memory",
+        level: "fix",
+        item: "memory:~-app",
+        where: [{ machine: "laptop", harness: "claude-code" }],
+        evidence: { lines: 45, chars: 5000, files: 1, maxLines: 30, maxChars: 4000 },
+        fixes: [
+          {
+            machine: "laptop",
+            harnesses: ["claude-code"],
+            action: "shorten",
+            path: "~/.claude/projects/~-app/memory/MEMORY.md",
+            run: expect.stringContaining("node -e"),
+          },
+        ],
+      },
+    ]);
+    expect(built.sheet.flatMap((sheet) => sheet.lines.map((line) => line.item))).toEqual([]);
+    expect(shareableReport(built).findings).toEqual([]);
+  });
+
+  it("follows maxLines from the config", () => {
+    const result = findingsOf(
+      [scan("laptop", { items: [memoryIndex("~-app", 12, 900)] })],
+      "heavy-memory",
+      { rules: { "heavy-memory": { maxLines: 10 } } },
+    );
+    expect(result.items).toEqual(["memory:~-app"]);
+  });
+
+  it("uses full index characters rather than the startup slice or byte count", () => {
+    const item = memoryIndex("~-app", 1, 25_393);
+    item.chars.body = 30_001;
+    item.memory!.bytes = 40_000;
+    const result = findingsOf([scan("laptop", { items: [item] })], "heavy-memory", {
+      rules: { "heavy-memory": { maxChars: 28_000 } },
+    });
+    expect(result.findings).toMatchObject([{ evidence: { chars: 30_001 } }]);
+  });
+});
+
+describe("stale-memory", () => {
+  it.each([
+    ["fires on a stale memory", 1, ["memory:~-app"]],
+    ["holds with none", 0, []],
+  ])("%s", (_, stale, expected) => {
+    const result = findingsOf(
+      [scan("laptop", { items: [memoryIndex("~-app", 3, 90, stale)] })],
+      "stale-memory",
+    );
+    expect(result.items).toEqual(expected);
+  });
+
+  it("archives the stale memories with a command that deletes nothing and holds no home path", () => {
+    const { findings } = findingsOf(
+      [scan("laptop", { items: [memoryIndex("~-app", 3, 90, 2)] })],
+      "stale-memory",
+    );
+    expect(findings.map((f) => [f.level, f.evidence])).toEqual([
+      ["cut", { stale: 2, files: 3, days: 30 }],
+    ]);
+    const [archive, shorten] = findings[0]!.fixes;
+    expect(archive).toMatchObject({ action: "remove", path: "~/.claude/projects/~-app/memory" });
+    expect(archive!.run).toContain('cd "$memory_dir" && node -e');
+    expect(archive!.run).not.toMatch(/\brm\b/u);
+    expect(shorten).toMatchObject({
+      action: "shorten",
+      path: "~/.claude/projects/~-app/memory/MEMORY.md",
+    });
+  });
+
+  it("leaves heavy-memory standing beside it on the same index", () => {
+    const built = report([scan("laptop", { items: [memoryIndex("~-app", 45, 5000, 2)] })], {
+      rules: Object.fromEntries(
+        RULES.map((id) => [id, id === "heavy-memory" || id === "stale-memory"]),
+      ),
+    });
+    expect(built.findings.map((f) => [f.rule, f.level])).toEqual([
+      ["heavy-memory", "fix"],
+      ["stale-memory", "cut"],
+    ]);
+  });
+
+  it("finds the folder and index on disk from $HOME, and archives only old dated state", () => {
+    const home = mkdtempSync(join(tmpdir(), "loadsheet-memory-"));
+    try {
+      const folder = join(
+        home,
+        ".claude",
+        "projects",
+        `${home.replace(/[^A-Za-z0-9]/gu, "-")}-app`,
+        "memory",
+      );
+      mkdirSync(folder, { recursive: true });
+      const old = (Date.now() - 40 * 86_400_000) / 1000;
+      const write = (name: string, text: string, aged: boolean) => {
+        writeFileSync(join(folder, name), text);
+        if (aged) utimesSync(join(folder, name), old, old);
+      };
+      write("MEMORY.md", "- [a](a.md)\n", true);
+      write("waiting.md", "---\nmodified: 2026-01-02\n---\nWaiting on PR #41\n", true);
+      write("standing.md", "---\nmodified: 2026-01-02\n---\nAlways create a branch first\n", true);
+      write("guidance.md", "---\ntype:\n  feedback\n---\nStanding policy from PR #41\n", true);
+      const ambiguous =
+        "---\nname: Branch policy\ndescription: Keep a branch for edits\n  type: feedback\n---\nStanding policy from PR #41\n";
+      write("ambiguous.md", ambiguous, true);
+      write("open.md", "---\nmodified: 2026-01-02\n---\nfix/login is open\n", false);
+      write("unclosed.md", "---\nmodified: 2026-01-02\nPR #9\n", true);
+      const item = memoryIndex("~-app", 3, 90, 1);
+      item.memory!.folderDigest = createHash("sha256")
+        .update(basename(join(folder, "..")))
+        .digest("hex");
+      const { findings } = findingsOf([scan("laptop", { items: [item] })], "stale-memory");
+      const [archive, shorten] = findings[0]!.fixes;
+      const env = { ...process.env, HOME: home };
+      execFileSync("sh", ["-c", archive!.run!], { env, stdio: "inherit" });
+      expect(readdirSync(folder).sort()).toEqual([
+        "MEMORY.md",
+        "ambiguous.md",
+        "archive",
+        "guidance.md",
+        "open.md",
+        "standing.md",
+        "unclosed.md",
+      ]);
+      expect(readdirSync(join(folder, "archive"))).toEqual(["waiting.md"]);
+      expect(readFileSync(join(folder, "ambiguous.md"), "utf8")).toBe(ambiguous);
+      const index = execFileSync("sh", ["-c", shorten!.run!], {
+        env,
+        encoding: "utf8",
+      });
+      expect(index.trimEnd()).toBe(join(folder, "MEMORY.md"));
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("leaves out a memory the config ignores", () => {
+    const result = findingsOf(
+      [scan("laptop", { items: [memoryIndex("~-app", 3, 90, 2)] })],
+      "stale-memory",
+      { ignore: ["memory:~-app"] },
+    );
+    expect(result.items).toEqual([]);
+  });
+
+  it("follows minFiles from the config", () => {
+    const result = findingsOf(
+      [scan("laptop", { items: [memoryIndex("~-app", 3, 90, 2)] })],
+      "stale-memory",
+      { rules: { "stale-memory": { minFiles: 3 } } },
+    );
+    expect(result.items).toEqual([]);
   });
 });
 
@@ -2778,5 +2989,398 @@ describe("Report threads", () => {
     expect(built.usage?.threads).toHaveLength(REPORT_THREADS);
     expect(built.usage?.threads?.some((cell) => cell.id === "t0")).toBe(false);
     expect(built.usage?.titles).toEqual(titles);
+  });
+});
+
+describe("rules over the usage queries", () => {
+  type Line =
+    | { skill: { name: string; body: number; loads: number } }
+    | { subagent: UsageSubagentCell }
+    | { wake: UsageWakeCell }
+    | { pullSpend: UsagePullSpendCell };
+
+  /**
+   * One machine's Scan from a fixture of 2026-11-16..30, made from a real machine's numbers with the
+   * fixtures sanitizer: skills that were loaded 20 times or more, the subagent, pull wake and spend
+   * after pull cells. The clean one keeps only what falls under each rule's defaults.
+   */
+  const fixture = (name: "dirty" | "clean"): Scan => {
+    const lines = readFileSync(
+      new URL(`fixtures/usage-rules.${name}.jsonl`, import.meta.url),
+      "utf8",
+    )
+      .split("\n")
+      .filter((line) => line.trim())
+      .map((line) => JSON.parse(line) as Line);
+    const skills = lines.flatMap((line) => ("skill" in line ? [line.skill] : []));
+    return scan("laptop", {
+      window: ["2026-11-16", "2026-11-30"],
+      sessions: sessions(30, { day: "2026-11-20" }),
+      items: skills.map(({ name, body }) => skill(name, { chars: { listed: 120, body } })),
+      cells: skills.map(({ name, loads }) => cell(name, 30, { byModel: loads })),
+      usage: {
+        sessions: [],
+        tokens: [],
+        subagents: lines.flatMap((line) => ("subagent" in line ? [line.subagent] : [])),
+        wakes: lines.flatMap((line) => ("wake" in line ? [line.wake] : [])),
+        pullSpend: lines.flatMap((line) => ("pullSpend" in line ? [line.pullSpend] : [])),
+      },
+    });
+  };
+  const evidenceOf = (scans: Scan[], rule: string, config: Config = {}) =>
+    Object.fromEntries(
+      findingsOf(scans, rule, config).findings.map((finding) => [finding.id, finding.evidence]),
+    );
+
+  it("heavy-skill names each long skill loaded often, longest loaded first, and is quiet on short ones", () => {
+    const heavy = evidenceOf([fixture("dirty")], "heavy-skill");
+    expect(Object.keys(heavy)).toHaveLength(12);
+    expect(Object.values(heavy)[0]).toEqual({
+      chars: 6685,
+      loads: 824,
+      maxChars: 6000,
+      minLoads: 20,
+    });
+    for (const { chars, loads } of Object.values(heavy)) {
+      expect(chars).toBeGreaterThan(6000);
+      expect(loads).toBeGreaterThanOrEqual(20);
+    }
+    const { findings, skipped } = findingsOf([fixture("clean")], "heavy-skill");
+    expect(findings).toEqual([]);
+    expect(skipped).toEqual([]);
+  });
+
+  it("heavy-skill fires on the plan's two shapes and holds below either limit", () => {
+    const at = (body: number, loads: number, config: Config = {}) =>
+      findingsOf(
+        [
+          scan("laptop", {
+            items: [skill("s", { chars: { listed: 120, body } })],
+            cells: [cell("s", 30, { byModel: loads })],
+          }),
+        ],
+        "heavy-skill",
+        config,
+      ).items;
+    expect(at(7292, 1000)).toEqual(["skill:s"]);
+    expect(at(49160, 100)).toEqual(["skill:s"]);
+    expect(at(4425, 1000)).toEqual([]);
+    expect(at(6000, 1000)).toEqual([]);
+    expect(at(49160, 19)).toEqual([]);
+    expect(at(4425, 1000, { rules: { "heavy-skill": { maxChars: 4000 } } })).toEqual(["skill:s"]);
+  });
+
+  it("heavy-skill counts only in-window loads of qualifying fleet copies on selected entrypoints", () => {
+    const short = scan("laptop", {
+      items: [skill("shared", { chars: { listed: 120, body: 1200 } })],
+      cells: [cell("shared", 30, { byModel: 25 })],
+    });
+    const long = scan("server", {
+      items: [skill("shared", { chars: { listed: 120, body: 8000 } })],
+      cells: [
+        cell("shared", 0, { via: "app", byModel: 30 }),
+        cell("shared", 0, { day: "2026-01-01", byModel: 35 }),
+      ],
+    });
+    const idle = scan("idle", {
+      items: [skill("shared", { chars: { listed: 120, body: 50000 } })],
+      cells: [cell("shared", 0, { via: "app", byModel: 30 })],
+    });
+    const config = { via: { include: ["cli"] } };
+    expect(findingsOf([short, long, idle], "heavy-skill", config).findings).toEqual([]);
+    long.cells.push(cell("shared", 30, { byModel: 18, byUser: 2 }));
+    expect(findingsOf([short, long, idle], "heavy-skill", config).findings).toMatchObject([
+      {
+        where: [{ machine: "server", harness: "claude-code" }],
+        evidence: { chars: 8000, loads: 20 },
+      },
+    ]);
+  });
+
+  it("does not credit a shadowed command or an ambiguous copy with skill loads", () => {
+    const active = skill("deploy", {
+      path: "~/.claude/skills/deploy",
+      chars: { listed: 120, body: 1100 },
+    });
+    const shadowed = skill("deploy", {
+      path: "~/.claude/commands/deploy.md",
+      chars: { listed: 120, body: 8250 },
+    });
+    const copies = (items: Item[]) =>
+      findingsOf(
+        [
+          scan("laptop", {
+            items,
+            cells: [cell("deploy", 30, { byModel: 20 })],
+          }),
+        ],
+        "heavy-skill",
+      ).findings;
+    expect(copies([active, shadowed])).toEqual([]);
+    expect(copies([active, { ...shadowed, path: "~/.claude/skills/another-deploy" }])).toEqual([]);
+    expect(copies([shadowed])).toMatchObject([{ evidence: { chars: 8250, loads: 20 } }]);
+    const alias = { ...shadowed, path: "~/.claude/skills/deploy-staging" };
+    expect(copies([{ ...active, path: shadowed.path }, alias])).toEqual([]);
+    expect(copies([{ ...alias, path: active.path }, shadowed])).toMatchObject([
+      { evidence: { chars: 8250, loads: 20 } },
+    ]);
+  });
+
+  it("ranks fleet skills by their per-install invocation-weighted sizes", () => {
+    const sized = (name: string, body: number) => skill(name, { chars: { listed: 120, body } });
+    const input = [
+      scan("laptop", {
+        items: [sized("shared", 50_000), sized("larger-total", 10_000)],
+        cells: [cell("shared", 1, { byModel: 1 }), cell("larger-total", 25, { byModel: 100 })],
+      }),
+      scan("server", {
+        items: [sized("shared", 6_001)],
+        cells: [cell("shared", 25, { byModel: 100 })],
+      }),
+    ];
+    expect(findingsOf(input, "heavy-skill").findings.map(({ item }) => item)).toEqual([
+      "skill:larger-total",
+      "skill:shared",
+    ]);
+    expect(renderText(report(input, only("heavy-skill")))).toContain("101 recorded invocations");
+  });
+
+  it("oversized-subagent names each type and model over 100K of mean context, and is quiet under it", () => {
+    expect(evidenceOf([fixture("dirty")], "oversized-subagent")).toEqual({
+      "oversized-subagent:subagent:general-purpose@claude-opus-5-5": {
+        context: 150507,
+        requests: 165620,
+        maxContext: 100000,
+        minRequests: 500,
+      },
+      "oversized-subagent:subagent:general-purpose@claude-haiku-5-5": {
+        context: 100725,
+        requests: 3283,
+        maxContext: 100000,
+        minRequests: 500,
+      },
+      "oversized-subagent:subagent:agent-1@claude-opus-5-5": {
+        context: 118187,
+        requests: 1280,
+        maxContext: 100000,
+        minRequests: 500,
+      },
+    });
+    expect(findingsOf([fixture("clean")], "oversized-subagent").findings).toEqual([]);
+  });
+
+  const subagentCell = {
+    day: "2026-11-20",
+    harness: "claude-code",
+    via: "cli",
+    type: "agent-1",
+    model: "claude-opus-5-5",
+    requests: 500,
+    context: 60_000_000,
+  } satisfies UsageSubagentCell;
+
+  it.each([
+    { label: "a potentially shadowed personal file", models: ["claude-opus-5-5"] },
+    { label: "Opus and Sonnet history", models: ["claude-opus-5-5", "claude-sonnet-5"] },
+  ])("oversized-subagent is informational with $label", ({ models }) => {
+    const input = scan("laptop", {
+      items: [
+        {
+          ...skill("agent-1"),
+          id: "subagent:agent-1",
+          ref: { kind: "subagent", name: "agent-1" },
+          path: "~/.claude/agents/agent-1.md",
+        },
+      ],
+      usage: {
+        sessions: [],
+        tokens: [],
+        subagents: models.map((model) => ({ ...subagentCell, model })),
+      },
+    });
+    const { findings } = findingsOf([input], "oversized-subagent");
+    expect(findings).toHaveLength(models.length);
+    for (const finding of findings) {
+      expect(finding).toMatchObject({ item: "subagent:agent-1", level: "info", fixes: [] });
+    }
+  });
+
+  it("oversized-subagent respects ignored types", () => {
+    const ignored = findingsOf([fixture("dirty")], "oversized-subagent", {
+      ignore: ["subagent:general-purpose"],
+    });
+    expect(ignored.items).toEqual(["subagent:agent-1"]);
+  });
+
+  it("preserves distinct type/model pairs and full models containing @", () => {
+    const input = scan("laptop", {
+      usage: {
+        sessions: [],
+        tokens: [],
+        subagents: [
+          { ...subagentCell, type: "helper", model: "opus@20261130" },
+          { ...subagentCell, type: "helper@opus", model: "20261130" },
+        ],
+      },
+    });
+    const built = report([input], only("oversized-subagent"));
+    expect(new Set(built.findings.map(({ id }) => id)).size).toBe(2);
+    expect(renderText(built)).toContain("context on opus@20261130");
+  });
+
+  it("keeps transcript-only subagent labels out of the serialized share report", () => {
+    const input = scan("laptop", {
+      usage: {
+        sessions: [],
+        tokens: [],
+        subagents: [{ ...subagentCell, type: "unlisted-canary" }],
+      },
+    });
+    const built = report([input], only("oversized-subagent"));
+    expect(built.findings).toMatchObject([{ item: "subagent:unlisted-canary" }]);
+    const payload = JSON.stringify(shareableReport(built));
+    expect(payload).not.toContain("unlisted-canary");
+    expect(parseReport(JSON.parse(payload)).findings).toEqual([]);
+  });
+
+  it("pull-waiting fires over 8 pull wakes a thread, with the spend after pull as evidence", () => {
+    expect(evidenceOf([fixture("dirty")], "pull-waiting")).toEqual({
+      "pull-waiting:claude-code": {
+        wakes: 2650,
+        threads: 170,
+        maxWakes: 8,
+        minThreads: 10,
+        pulls: 1984,
+        joined: 1138,
+        tokensAfterPull: 15982853335,
+      },
+    });
+    // The clean fixture keeps the 92 threads woken 8 times or fewer: no spend, so no spend evidence.
+    expect(findingsOf([fixture("clean")], "pull-waiting").findings).toEqual([]);
+    expect(
+      evidenceOf([fixture("clean")], "pull-waiting", {
+        rules: { "pull-waiting": { maxWakes: 3 } },
+      }),
+    ).toEqual({
+      "pull-waiting:claude-code": expect.not.objectContaining({ pulls: expect.anything() }),
+    });
+  });
+
+  it("keeps pull wakes but omits inseparable spend from entrypoint-filtered scans", () => {
+    const source = fixture("dirty");
+    const day = source.window[1];
+    const at = Date.parse(`${day}T12:00:00Z`) / 1000;
+    const thread = { harness: "claude-code", via: "t3-code", id: "joined", project: "owner/repo" };
+    const mixed = withRuleUsage(
+      source,
+      [
+        {
+          harness: thread.harness,
+          items: [],
+          tally: {
+            sessions: [],
+            cells: [],
+            wakes: [{ ...thread, day, kind: "pull", wakes: 9 }],
+            spend: [
+              { ...thread, model: "unknown", runs: [at + 1, at + 1, 1, 100, 100, at - 1] },
+              {
+                ...thread,
+                model: "unknown",
+                via: "sdk-ts",
+                agent: "worker",
+                runs: [at + 2, at + 2, 1, 500, 500, -1],
+              },
+            ],
+          },
+        },
+      ],
+      { pulls: [{ ...thread, day, linkedAt: at, model: "unknown", state: "open" }] },
+    );
+    const evidence = (via?: Config["via"]) =>
+      evidenceOf([mixed], "pull-waiting", {
+        ...(via ? { via } : {}),
+        rules: { "pull-waiting": { minThreads: 1 } },
+      })["pull-waiting:claude-code"];
+    expect(evidence()).toMatchObject({ wakes: 9, tokensAfterPull: 600 });
+    for (const via of [{ include: ["t3-code"] }, { exclude: ["sdk-ts"] }]) {
+      expect(evidence(via)).toMatchObject({ wakes: 9 });
+      expect(evidence(via)).not.toHaveProperty("tokensAfterPull");
+    }
+  });
+
+  it("keeps pull wakes but omits spend when the report narrows a scan's window", () => {
+    const day = "2026-11-30";
+    const midnight = Date.parse(`${day}T00:00:00Z`) / 1000;
+    const thread = { harness: "claude-code", via: "t3-code", id: "joined", project: "owner/repo" };
+    const input = withRuleUsage(
+      scan("laptop", { window: ["2026-11-29", day] }),
+      [
+        {
+          harness: thread.harness,
+          items: [],
+          tally: {
+            sessions: [],
+            cells: [],
+            wakes: [{ ...thread, day, kind: "pull", wakes: 9 }],
+            spend: [
+              {
+                ...thread,
+                model: "unknown",
+                runs: [midnight - 1, midnight - 1, 1, 100, 100, midnight - 3],
+              },
+            ],
+          },
+        },
+      ],
+      { pulls: [{ ...thread, day, linkedAt: midnight - 2, model: "unknown", state: "open" }] },
+    );
+    const evidence = (window: number) =>
+      evidenceOf([input], "pull-waiting", {
+        window,
+        rules: { "pull-waiting": { minThreads: 1 } },
+      })["pull-waiting:claude-code"];
+    expect(evidence(2)).toMatchObject({ wakes: 9, tokensAfterPull: 100 });
+    expect(evidence(1)).toMatchObject({ wakes: 9 });
+    expect(evidence(1)).not.toHaveProperty("tokensAfterPull");
+  });
+
+  it("only lets narrowed scans suppress spend for their own harness", () => {
+    const day = "2026-11-30";
+    const yesterday = "2026-11-29";
+    const via = "t3-code";
+    const spend = { day, via, harness: "claude-code", pulls: 1, joined: 1, tokens: 100 };
+    const current = scan("laptop", {
+      window: [day, day],
+      usage: {
+        sessions: [],
+        tokens: [],
+        wakes: [{ day, via, harness: "claude-code", id: "joined", kind: "pull", wakes: 9 }],
+        pullSpend: [spend],
+      },
+    });
+    const evidence = (harness: string) => {
+      const older = scan("server", {
+        window: [yesterday, yesterday],
+        coverage: [coverage("server", harness)],
+        sessions: sessions(30, { day: yesterday }, harness),
+        usage: { sessions: [], tokens: [], pullSpend: [{ ...spend, day: yesterday, harness }] },
+      });
+      return evidenceOf([current, older], "pull-waiting", {
+        window: 1,
+        harnesses: ["claude-code"],
+        rules: { "pull-waiting": { minThreads: 1 } },
+      })["pull-waiting:claude-code"];
+    };
+    expect(evidence("codex")).toMatchObject({ wakes: 9, tokensAfterPull: 100 });
+    expect(evidence("claude-code")).toMatchObject({ wakes: 9 });
+    expect(evidence("claude-code")).not.toHaveProperty("tokensAfterPull");
+  });
+
+  it("keeps the rule parts out of the Report's usage", () => {
+    const built = report([fixture("dirty")]);
+    expect(built.usage).toBeDefined();
+    expect(Object.keys(built.usage!)).not.toEqual(expect.arrayContaining(["subagents"]));
+    for (const key of ["subagents", "wakes", "pullSpend"])
+      expect(built.usage).not.toHaveProperty(key);
   });
 });

@@ -1,6 +1,7 @@
 import { joinRuns, type Scan } from "@loadsheet/schema";
 import { describe, expect, it } from "vite-plus/test";
 import { foldFacts, type Fact } from "../src/index.ts";
+import { joinSpend } from "../src/sum.ts";
 import { recentActivity } from "../src/node/index.ts";
 
 const T = Date.parse("2026-11-22T10:00:00Z") / 1000;
@@ -116,5 +117,29 @@ describe("recentActivity", () => {
         },
       ],
     });
+  });
+});
+
+describe("joinSpend", () => {
+  const midnight = Date.parse("2026-11-23T00:00:00Z") / 1000;
+  it("joins one turn's runs at most 300 seconds apart, never across a prompt or midnight", () => {
+    expect(
+      joinSpend(
+        [T, T + 10, 1, 100, 80, T - 5],
+        [T + 200, T + 210, 1, 50, 40, T - 5],
+        // Same gap, a new prompt: a new run.
+        [T + 400, T + 400, 1, 10, 8, T + 390],
+        [midnight - 60, midnight - 60, 1, 7, 5, T + 390],
+        // Two minutes later, the next UTC day: a new run.
+        [midnight + 60, midnight + 60, 1, 3, 2, T + 390],
+      ),
+    ).toEqual(
+      [
+        [T, T + 210, 2, 150, 120, T - 5],
+        [T + 400, T + 400, 1, 10, 8, T + 390],
+        [midnight - 60, midnight - 60, 1, 7, 5, T + 390],
+        [midnight + 60, midnight + 60, 1, 3, 2, T + 390],
+      ].flat(),
+    );
   });
 });

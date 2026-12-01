@@ -27,6 +27,16 @@ export interface McpToolList {
   tools: McpTool[];
 }
 
+/** One `tools/call` a client made: the tool's name, the arguments it sent, and what came back. */
+export interface McpCall {
+  name: string;
+  arguments?: { [argument: string]: unknown };
+  result: McpToolResult;
+}
+
+/** A recorded session: what a client saw when it connected, and the calls it made. */
+export type McpSession = McpToolList & { calls?: McpCall[] };
+
 /** One item of a `tools/call` result's `content`. */
 export interface McpContentItem {
   type: string;
@@ -226,4 +236,99 @@ export interface McpDiagnostic {
   brief: string;
   /** Empty for MCP0003 and MCP0010 when no client limit backs them. */
   findings: McpFinding[];
+}
+
+/** Characters and the Claude tokens they cost. */
+export interface McpAmount {
+  chars: number;
+  tokens: number;
+}
+
+/**
+ * Advice from a loadsheet rule (`list/*` on the tools list, `answer/*` on a call), at info. It
+ * holds counts, rule ids, schema pointers and identifier-like key names, never a value the server
+ * or the client sent.
+ */
+export interface McpAdvice {
+  /** Stable id, such as `list/description-no-when` or `answer/raw-http-error`. */
+  rule: string;
+  severity: "info";
+  /** Absent for server-level advice, such as missing instructions. */
+  tool?: string;
+  /** JSON Pointer inside the tool or the answer, such as `/outputSchema/properties/page`. */
+  pointer?: string;
+  /** What is wrong, in one sentence. */
+  message: string;
+  fix: string;
+  /** Key names the advice is about; only identifier-like ones, see `reportableKeys`. */
+  keys?: string[];
+  /** How many places it found, when it groups several. */
+  count?: number;
+  /** The HTTP status of a raw HTTP error. */
+  status?: number;
+}
+
+/** What one cause adds to an answer, measured on its own. */
+export interface McpAnswerCause {
+  /** Such as `indent`, `null` or `dotted-prefix`. */
+  cause: string;
+  chars: number;
+  tokens: number;
+  /** `tokens` over the answer's tokens. */
+  share: number;
+  /** How many places the cause appears. */
+  count: number;
+  /** Identifier-like key names it appears under, see `reportableKeys`. */
+  keys?: string[];
+}
+
+/** What every answer rule receives besides the call. */
+export interface McpAnswerContext {
+  /** The called tool's `tools/list` entry, when the session lists it. */
+  tool?: McpTool;
+  /** Every listed tool; absent when only the answer is known, which skips the rules that need the list. */
+  tools?: readonly McpTool[];
+}
+
+/** One call's answer, checked: its size, what it could lose, and what clients do with it. */
+export interface McpAnswer {
+  tool: string;
+  /** The call's index in the session's `calls`. */
+  call: number;
+  isError: boolean;
+  /** The text the model reads, or the structured content when there is no text. */
+  chars: number;
+  /** `chars` in Claude tokens at `MCP_CHARS_PER_TOKEN.answer`. */
+  tokens: number;
+  /** Each cause measured on its own, so they can overlap. */
+  causes: McpAnswerCause[];
+  /** What every cause removes together, applied in sequence; never the sum of `causes`. */
+  removable: McpAmount & { share: number };
+  /** The `answer/*` rules' advice. */
+  advice: McpAdvice[];
+  /** What each client does with this result: `checkMcpToolResult`. */
+  clientFindings: McpFinding[];
+}
+
+/** One tool's share of the `tools/list` budget, in Claude tokens. */
+export interface McpBudgetTool {
+  tool: string;
+  description: number;
+  inputSchema: number;
+  outputSchema: number;
+  /** The whole tool entry without its output schema. */
+  total: number;
+}
+
+/** What a server's `initialize` and `tools/list` cost in Claude tokens before any call. */
+export interface McpBudget {
+  /** Characters per Claude token used for every number here. */
+  ratio: number;
+  /** The `initialize` instructions. */
+  instructions: number;
+  tools: McpBudgetTool[];
+  /** Every tool entry together, without output schemas; instructions are counted apart. */
+  total: number;
+  /** Every output schema together; whether clients forward them is unverified. */
+  outputSchemas: number;
 }

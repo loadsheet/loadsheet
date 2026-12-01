@@ -1,6 +1,17 @@
 // What the user's agent should change, per harness and per installer. loadsheet never runs any of
 // it: a Fix names the machine, the path and, when one exists, the exact command.
-import type { Fix, Item, Line, Settings } from "@loadsheet/schema";
+import {
+  DATED_STATE,
+  MAX_FILE_BYTES,
+  MEMORY_ARCHIVABLE_FRONTMATTER,
+  MEMORY_FRONTMATTER,
+  MEMORY_FRONTMATTER_START,
+  STALE_MEMORY_DAYS,
+  type Fix,
+  type Item,
+  type Line,
+  type Settings,
+} from "@loadsheet/schema";
 import type { Install, RuleSheet, Unfiltered } from "./rules/rule.ts";
 
 /** A word the shell reads as itself, or the text in single quotes. */
@@ -473,5 +484,78 @@ export const retentionFixes = (sheet: RuleSheet, machine: string, window: number
     return [];
   return [
     settingFix(settings.settingsPath, machine, { key: "cleanupPeriodDays", value: RETENTION_DAYS }),
+  ];
+};
+
+/** A path under a project's auto memory folder: `<config>/projects/<name>/<rest>`. */
+const MEMORY_PATH = /^(.*)\/projects\/[^/]+\/memory\/MEMORY\.md$/u;
+
+/** Resolve the exact scanned folder without putting its encoded home in a report or guessing from its label. */
+const resolveMemory = (item: Item, index: boolean) => {
+  const config = MEMORY_PATH.exec(item.path)?.[1];
+  const digest = item.memory?.folderDigest;
+  if (config === undefined || !digest) return undefined;
+  const script =
+    'const fs=require("node:fs"),crypto=require("node:crypto"),path=require("node:path");' +
+    "const [root,digest]=process.argv.slice(1);" +
+    'const folder=fs.readdirSync(root,{withFileTypes:true}).find(entry=>entry.isDirectory()&&crypto.createHash("sha256").update(entry.name).digest("hex")===digest);' +
+    'if(!folder)throw Error("Scanned memory folder not found");' +
+    'const memory=path.resolve(root,folder.name,"memory"),index=path.join(memory,"MEMORY.md");' +
+    'if(!fs.lstatSync(memory).isDirectory()||!fs.lstatSync(index).isFile())throw Error("Scanned memory index not found");' +
+    `console.log(${index ? "index" : "memory"});`;
+  return `node -e ${quote(script)} -- ${shellPath(`${config}/projects`)} ${quote(digest)}`;
+};
+
+/**
+ * The command that moves a project's stale memories into `archive/` beside them, never deleting
+ * one: each Markdown file but the index, unchanged for STALE_MEMORY_DAYS, whose text looks like
+ * dated state. Claude Code stops reading a file once it leaves the folder's top level.
+ */
+const archiveMemoryRun = (item: Item) => {
+  const resolve = resolveMemory(item, false);
+  if (!resolve) return undefined;
+  const script =
+    'const fs=require("node:fs"),{execFileSync}=require("node:child_process");' +
+    `const cutoff=Date.now()-${STALE_MEMORY_DAYS * 86_400_000},dated=new RegExp(${JSON.stringify(DATED_STATE)},"u");` +
+    `const start=new RegExp(${JSON.stringify(MEMORY_FRONTMATTER_START)},"u"),header=new RegExp(${JSON.stringify(MEMORY_FRONTMATTER)},"u"),archivable=new RegExp(${JSON.stringify(MEMORY_ARCHIVABLE_FRONTMATTER)},"iu");` +
+    "const exists=file=>fs.lstatSync(file,{throwIfNoEntry:false})!==undefined;" +
+    'const skipped=name=>{console.error("Not archived (destination exists): "+JSON.stringify(name));process.exitCode=1;};' +
+    'for(const name of fs.readdirSync(".")){' +
+    'if(name==="MEMORY.md"||!name.endsWith(".md"))continue;' +
+    "const info=fs.lstatSync(name);" +
+    `if(!info.isFile()||info.size>${MAX_FILE_BYTES}||info.mtimeMs>=cutoff)continue;` +
+    'const text=fs.readFileSync(name,"utf8"),frontmatter=header.exec(text);' +
+    "if(frontmatter?!archivable.test(frontmatter[1]):start.test(text))continue;" +
+    "if(!dated.test(frontmatter?text.slice(frontmatter[0].length):text))continue;" +
+    'fs.mkdirSync("archive",{recursive:true});' +
+    'if(!fs.lstatSync("archive").isDirectory())throw Error("Archive is not a direct directory");' +
+    'if(exists("archive/"+name)){skipped(name);continue;}' +
+    'execFileSync("mv",["-n","./"+name,"archive/"],{stdio:"inherit"});' +
+    'if(exists(name))skipped(name);else console.log("Archived: "+JSON.stringify(name));}';
+  return `memory_dir="$(${resolve})" && cd "$memory_dir" && node -e ${quote(script)}`;
+};
+
+/** Shortening a project's MEMORY.md index, which every session in that project loads. */
+export const shortenMemoryFix = (machine: string, item: Item): Fix[] => {
+  const run = resolveMemory(item, true);
+  return run
+    ? [{ machine, harnesses: [...item.harnesses], action: "shorten", path: item.path, run }]
+    : [];
+};
+
+/** Archiving a project's stale memories, then shortening its index of the lines that named them. */
+export const staleMemoryFixes = (machine: string, item: Item): Fix[] => {
+  const run = archiveMemoryRun(item);
+  if (!run) return [];
+  const folder = item.path.replace(/\/MEMORY\.md$/u, "");
+  return [
+    {
+      machine,
+      harnesses: [...item.harnesses],
+      action: "remove",
+      path: folder,
+      run,
+    },
+    ...shortenMemoryFix(machine, item),
   ];
 };

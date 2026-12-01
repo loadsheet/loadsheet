@@ -753,7 +753,10 @@ async function runSync(
       warnings,
     });
     signal.throwIfAborted();
-    const stateFile = new StateFile(places, loadState(places, dryRun ? undefined : warnings));
+    const stateFile = new StateFile(
+      places,
+      loadState(places, { warnings, backupInvalid: !dryRun }),
+    );
     const state = stateFile.state;
     if (!dryRun) warnings.push(...(host.notes?.(loaded, state) ?? []));
     const targets = await host.targets(loaded.root.agents, signal);

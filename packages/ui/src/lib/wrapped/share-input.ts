@@ -49,13 +49,13 @@ export const HARNESS_NAMES: Record<string, string> = {
 
 /** The provider whose logo a model gets. */
 export const provider = (id: string): string | null =>
-  /^claude-/.test(id)
+  id.startsWith("claude-")
     ? "anthropic"
     : /^(gpt-|o\d)/.test(id)
       ? "openai"
-      : /^grok-/.test(id)
+      : id.startsWith("grok-")
         ? "xai"
-        : /^gemini-/.test(id)
+        : id.startsWith("gemini-")
           ? "google"
           : null;
 

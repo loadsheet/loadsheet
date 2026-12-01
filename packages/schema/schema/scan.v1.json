@@ -268,14 +268,14 @@
         "properties": {
           "id": {
             "type": "string",
-            "pattern": "^(skill|instructions|mcp|subagent):(?!\\s*(?:(?:\\/(?:\\.{1,2}(?=\\/))?)+(?:home|Users|var(?:\\/(?:\\.{1,2}(?=\\/))?)+home)(?:\\/(?:\\.{1,2}(?=\\/))?)+|(?:\\/(?:\\.{1,2}(?=\\/))?)+root(?:\\/|$)|[A-Za-z]:[\\\\/])).+$",
+            "pattern": "^(skill|instructions|mcp|subagent|memory):(?!\\s*(?:(?:\\/(?:\\.{1,2}(?=\\/))?)+(?:home|Users|var(?:\\/(?:\\.{1,2}(?=\\/))?)+home)(?:\\/(?:\\.{1,2}(?=\\/))?)+|(?:\\/(?:\\.{1,2}(?=\\/))?)+root(?:\\/|$)|[A-Za-z]:[\\\\/])).+$",
             "description": "Its id, `${kind}:${name}`."
           },
           "ref": {
             "type": "object",
             "properties": {
               "kind": {
-                "enum": ["skill", "instructions", "mcp", "subagent"],
+                "enum": ["skill", "instructions", "mcp", "subagent", "memory"],
                 "type": "string",
                 "description": "What the piece of context is."
               },
@@ -331,7 +331,7 @@
           "digest": {
             "type": "string",
             "pattern": "^[0-9a-f]{64}$",
-            "description": "The sha256 of its file content, as lowercase hex."
+            "description": "The sha256 of its file content (or metadata for an oversized memory index), as lowercase hex."
           },
           "chars": {
             "type": "object",
@@ -357,6 +357,49 @@
           "description": {
             "type": "string",
             "description": "A skill's or subagent's description, the text the harness lists for it; absent for other kinds."
+          },
+          "memory": {
+            "type": "object",
+            "properties": {
+              "folderDigest": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "lines": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Lines in the index; null when it exceeds the inventory read cap."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "bytes": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "The index's size in bytes."
+              },
+              "files": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Files in the memory folder, the index among them and `archive/` left out."
+              },
+              "modified": {
+                "type": "string",
+                "format": "date",
+                "description": "The UTC day the index or a file beside it last changed; absent when the files carry no times."
+              },
+              "stale": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Of those files, non-durable notes whose body names a pull request, a branch or a date, unchanged for over 30 days."
+              }
+            },
+            "required": ["lines", "bytes", "files", "stale"],
+            "description": "A memory index's size and its folder's, as counts; absent for other kinds."
           }
         },
         "required": [
@@ -437,7 +480,7 @@
           },
           "item": {
             "type": "string",
-            "pattern": "^(skill|instructions|mcp|subagent):(?!\\s*(?:(?:\\/(?:\\.{1,2}(?=\\/))?)+(?:home|Users|var(?:\\/(?:\\.{1,2}(?=\\/))?)+home)(?:\\/(?:\\.{1,2}(?=\\/))?)+|(?:\\/(?:\\.{1,2}(?=\\/))?)+root(?:\\/|$)|[A-Za-z]:[\\\\/])).+$",
+            "pattern": "^(skill|instructions|mcp|subagent|memory):(?!\\s*(?:(?:\\/(?:\\.{1,2}(?=\\/))?)+(?:home|Users|var(?:\\/(?:\\.{1,2}(?=\\/))?)+home)(?:\\/(?:\\.{1,2}(?=\\/))?)+|(?:\\/(?:\\.{1,2}(?=\\/))?)+root(?:\\/|$)|[A-Za-z]:[\\\\/])).+$",
             "description": "The item's id."
           },
           "sessions": {
@@ -1243,6 +1286,134 @@
             "description": "A subagent's type, as its parent conversation named it."
           },
           "description": "The types of the subagents in `activity` whose parent named one."
+        },
+        "subagents": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "day": {
+                "type": "string",
+                "format": "date",
+                "description": "The UTC day."
+              },
+              "harness": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The harness id."
+              },
+              "via": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The entrypoint, as a session cell's."
+              },
+              "type": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The subagent's type, such as `Explore`, as the call that started it named it."
+              },
+              "model": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The model, as the harness names it."
+              },
+              "requests": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Requests made."
+              },
+              "context": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Input and cache tokens, summed over the requests: the prompts' size."
+              }
+            },
+            "required": ["day", "harness", "via", "type", "model", "requests", "context"],
+            "description": "Subagent requests of one type and model, on the day of each run's first request, with their prompts' size: what the oversized-subagent rule judges."
+          },
+          "description": "Subagent requests by type and model in the scan's window; absent when no subagent's type is known. A Scan's alone, for the rules: a Report leaves it out."
+        },
+        "wakes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "day": {
+                "type": "string",
+                "format": "date",
+                "description": "The UTC day the notification was written."
+              },
+              "harness": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The harness id."
+              },
+              "via": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The entrypoint, as a session cell's."
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The thread, as a thread cell's `id`."
+              },
+              "kind": {
+                "type": "string",
+                "minLength": 1,
+                "description": "What wrote it: pull, schedule, agent, relay, delegate, task or cancelled."
+              },
+              "wakes": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Turns it started."
+              }
+            },
+            "required": ["day", "harness", "via", "id", "kind", "wakes"],
+            "description": "Turns a notification of one kind started in one thread on a day, rather than the user: what the pull-waiting rule judges."
+          },
+          "description": "Turns a notification started, by thread and kind, in the scan's window; absent when no harness read reports them. A Scan's alone, for the rules."
+        },
+        "pullSpend": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "day": {
+                "type": "string",
+                "format": "date",
+                "description": "The UTC day the pull requests were opened."
+              },
+              "harness": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The harness of the thread that linked them."
+              },
+              "via": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The entrypoint, as a session cell's."
+              },
+              "pulls": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Pull requests counted."
+              },
+              "joined": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Of those, the ones whose thread was found with its runs and prompts."
+              },
+              "tokens": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Tokens those threads spent after the link, before the user's next prompt."
+              }
+            },
+            "required": ["day", "harness", "via", "pulls", "joined", "tokens"],
+            "description": "The pull requests agents opened on a day and what their threads spent after linking them: the pull-waiting rule's evidence."
+          },
+          "description": "Pull requests by day with the spend after their link, in the scan's window; absent when no store reports them. A Scan's alone, for the rules."
         }
       },
       "required": ["sessions", "tokens"],

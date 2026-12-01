@@ -17,7 +17,7 @@ It reads settings too, such as Claude Code's `settings.json` and `~/.codex/confi
 These stay out of every Report and Scan:
 
 - transcript text other than thread titles and subagent types, and the input and output of every tool call
-- the bodies of skills and instruction files
+- the bodies of skills and instruction files, and the text and file names of Claude Code's project memories, of which it keeps counts alone
 - session ids: a thread is known by a hash of its id
 - environment variables
 - absolute paths under your home folder, which become `~/...`
@@ -30,12 +30,18 @@ The CLI's linked web page is a private HTML snapshot under `reports/` in the cac
 
 `loadsheet build` writes the web page into the folder you name. See [The report as a web page](/docs/guide/web-page).
 
+## MCP answer checks
+
+To check what an MCP server's answers cost, loadsheet reads the answers themselves: a session file you give `loadsheet mcp`, a result piped to `loadsheet mcp check-result`, or the answers to the calls it makes with `--call`. On loadsheet.dev, a pasted session and the answers to sample calls are read in your browser tab. Either way, the answers stay on your machine or in that tab. loadsheet.dev's server rejects a request that holds calls, and it never calls a tool. loadsheet calls only tools the server marks read-only, and writes no answer to disk or to its cache.
+
+A report on answers keeps counts, rule ids, JSON pointers and key names that look like identifiers. It never keeps a value from an answer, such as an id or a name, the arguments of a call, or the text of an error. A key name that looks like a UUID or a number, or holds other characters, shows only as a count.
+
 ## What leaves your machine
 
 - With `--fleet`, each of your machines sends its Scan to the one that asked, over your own ssh. Only the hosts you list, or those fleetrc recorded, are asked. loadsheet reads fleetrc's files and writes none of them.
 - A Share link from the web page holds the Report after the `#` of the URL, which browsers do not send to loadsheet.dev. The link drops every description, usage with its thread titles, backfill dates and counts, and custom settings paths and their exact edits.
 - `npx loadsheet <GitHub URL>` downloads that repository's archive from GitHub.
 - A pack page on loadsheet.dev downloads a public GitHub repository. It takes no token and stores nothing.
-- [The MCP check](/mcp) on loadsheet.dev reads the `tools/list` of the public MCP server you paste, once. It takes no token and never stores the URL; it keeps only a daily count of checks.
+- [The MCP check](/mcp) on loadsheet.dev reads the `tools/list` of the MCP server you paste, once. It never stores the URL and keeps only a daily count of checks. When a server needs you to sign in, your browser tab reads it with the token, and loadsheet.dev never sees the token.
 
 Nothing else does. loadsheet sends no telemetry.

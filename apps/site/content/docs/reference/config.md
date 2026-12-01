@@ -20,14 +20,14 @@ loadsheet reads `~/.config/loadsheet/config.json`, or `$XDG_CONFIG_HOME/loadshee
 }
 ```
 
-| Field         | What it sets                                                                                             |
-| ------------- | -------------------------------------------------------------------------------------------------------- |
-| `window`      | Days of history to read. Default 30.                                                                     |
-| `harnesses`   | Read only these harness ids.                                                                             |
-| `via.include` | Read only sessions started from these entrypoints.                                                       |
-| `via.exclude` | Skip sessions started from these entrypoints.                                                            |
-| `ignore`      | Item ids never reported, as `kind:name`. The kinds are `skill`, `instructions`, `mcp` and `subagent`.    |
-| `rules`       | Per rule, `false` turns it off and an object changes its thresholds. See [Rules](/docs/reference/rules). |
+| Field         | What it sets                                                                                                    |
+| ------------- | --------------------------------------------------------------------------------------------------------------- |
+| `window`      | Days of history to read. Default 30.                                                                            |
+| `harnesses`   | Read only these harness ids.                                                                                    |
+| `via.include` | Read only sessions started from these entrypoints.                                                              |
+| `via.exclude` | Skip sessions started from these entrypoints.                                                                   |
+| `ignore`      | Item ids never reported, as `kind:name`. The kinds are `skill`, `instructions`, `mcp`, `subagent` and `memory`. |
+| `rules`       | Per rule, `false` turns it off and an object changes its thresholds. See [Rules](/docs/reference/rules).        |
 
 `window` bounds the sheets and the rules, not usage history: `loadsheet usage` counts every day your machines have a record of, unless you pass it `--days`, which the Report records as `config.usageWindow`.
 
