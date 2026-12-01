@@ -1866,7 +1866,33 @@
               "type": {
                 "type": "string",
                 "minLength": 1,
-                "description": "Its type, such as `Explore`; absent when the harness named none."
+                "description": "Its type, such as `Explore`."
+              }
+            },
+            "required": ["harness", "id", "agent", "type"],
+            "description": "A subagent whose type is known."
+          },
+          "description": "Known types of subagents in `activity` and of their openers."
+        },
+        "agentTree": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "harness": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The harness id."
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The thread, as a thread cell's `id`."
+              },
+              "agent": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The subagent, as an activity cell's `agent`."
               },
               "parent": {
                 "type": "string",
@@ -1875,9 +1901,9 @@
               }
             },
             "required": ["harness", "id", "agent"],
-            "description": "A subagent's type and the subagent that opened it, as the conversation that opened it named them. At least one of the two is present."
+            "description": "A node in a thread's known subagent ancestry."
           },
-          "description": "The subagents in `activity` whose type or opener is known, and the subagents that opened them: each one's `parent` names another entry of the same thread, so a thread's tree of subagents can be rebuilt."
+          "description": "Known subagent ancestry. Each parent names another node of the same harness and thread."
         },
         "subagents": {
           "type": "array",

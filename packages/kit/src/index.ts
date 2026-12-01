@@ -533,6 +533,16 @@ export interface TranscriptFormat<State> {
   provisional?(state: State): readonly Fact[];
   /** Verified names a child can inherit from the main transcript of its session. */
   readonly parent?: TranscriptParent;
+  /** Resolve provisional thread attribution against the hashed ids of the listed transcripts. */
+  threadFallback?(
+    state: State,
+    listed: ReadonlySet<string>,
+  ): { from: string; to: string } | undefined;
+  /** Optional metadata read independently of transcript caching. */
+  readonly sidecar?: {
+    path(transcript: string): string | undefined;
+    fact(transcript: string, text: string): UsageAgentFact | undefined;
+  };
 }
 
 /** Where things are on one machine. A harness derives its own paths from it and reads nothing. */

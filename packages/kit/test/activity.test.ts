@@ -85,7 +85,10 @@ describe("activity facts", () => {
     ]).usage!;
     expect(usage.agents).toEqual([
       { harness: "claude-code", id: "a", agent: "x", type: "Explore" },
-      { harness: "claude-code", id: "a", agent: "y", type: "Plan", parent: "x" },
+      { harness: "claude-code", id: "a", agent: "y", type: "Plan" },
+    ]);
+    expect(usage.agentTree).toEqual([
+      { harness: "claude-code", id: "a", agent: "y", parent: "x" },
       { harness: "claude-code", id: "a", agent: "z", parent: "y" },
     ]);
   });
@@ -151,10 +154,14 @@ describe("recentActivity's subagents", () => {
     });
     const agents = [
       { harness: "codex", id: "a", agent: "x", type: "explorer" },
+      { harness: "codex", id: "a", agent: "z", type: "worker" },
+      { harness: "codex", id: "a", agent: "w", type: "worker" },
+    ];
+    const agentTree = [
       { harness: "codex", id: "a", agent: "y", parent: "x" },
-      { harness: "codex", id: "a", agent: "z", type: "worker", parent: "y" },
+      { harness: "codex", id: "a", agent: "z", parent: "y" },
       // Opened nothing that still runs, and ran too long ago itself.
-      { harness: "codex", id: "a", agent: "w", type: "worker", parent: "x" },
+      { harness: "codex", id: "a", agent: "w", parent: "x" },
     ];
     const scan = {
       usage: {
@@ -163,13 +170,15 @@ describe("recentActivity's subagents", () => {
         // Only `z` made a request in the last 3 days; `x` and `y` opened it before them.
         activity: [lane("x", T), lane("y", T + 20), lane("z", T + 400), lane("w", T + 30)],
         agents,
+        agentTree,
       },
     } as unknown as Scan;
     expect(recentActivity(scan, now).usage).toEqual({
       sessions: [],
       tokens: [],
       activity: [lane("z", T + 400)],
-      agents: agents.slice(0, 3),
+      agents: agents.slice(0, 2),
+      agentTree: [...agentTree.slice(0, 2), { harness: "codex", id: "a", agent: "x" }],
     });
   });
 });

@@ -638,9 +638,12 @@ describe("activity", () => {
           activity: [cell([T, T + 100, 2]), cell([T + 200, T + 300, 1], "z")],
           agents: [
             { harness: "claude-code", id: "a", agent: "x", type: "Explore" },
+            { harness: "claude-code", id: "a", agent: "w", type: "Plan" },
+          ],
+          agentTree: [
             { harness: "claude-code", id: "a", agent: "y", parent: "x" },
             { harness: "claude-code", id: "a", agent: "z", parent: "y" },
-            { harness: "claude-code", id: "a", agent: "w", type: "Plan", parent: "x" },
+            { harness: "claude-code", id: "a", agent: "w", parent: "x" },
           ],
         },
         {
@@ -654,8 +657,12 @@ describe("activity", () => {
     );
     expect(usage?.agents).toEqual([
       { harness: "claude-code", id: "a", agent: "x", type: "Explore" },
+      { harness: "claude-code", id: "a", agent: "z", type: "Plan" },
+    ]);
+    expect(usage?.agentTree).toEqual([
       { harness: "claude-code", id: "a", agent: "y", parent: "x" },
-      { harness: "claude-code", id: "a", agent: "z", type: "Plan", parent: "y" },
+      { harness: "claude-code", id: "a", agent: "z", parent: "y" },
+      { harness: "claude-code", id: "a", agent: "x" },
     ]);
   });
 });

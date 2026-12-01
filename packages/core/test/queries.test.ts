@@ -312,10 +312,7 @@ describe("thread queries", () => {
             // No type was read for `b1`, only that `a1` opened it.
             usage: {
               ...usage,
-              agents: [
-                ...usage.agents!,
-                { harness: "claude-code", id: "t1", agent: "b1", parent: "a1" },
-              ],
+              agentTree: [{ harness: "claude-code", id: "t1", agent: "b1", parent: "a1" }],
             },
           },
         },

@@ -457,7 +457,7 @@ describe("claudeTranscripts.skip", () => {
       ),
     ).toBe(false);
     // What a subagent opened is read from the answer to its call, and only while one is open.
-    const opened = answered(true, "done\nagentId: a1b2c3d4e5f6 (x)");
+    const opened = answered(true, "done\nagentId: a1b2c3d4e5f6 (x)\n<usage>x</usage>");
     expect(STATES["pending subagent"]!.agents).toBeDefined();
     expect(skipped(opened, STATES["pending subagent"]!)).toBe(false);
     expect(skipped(answered(true, "done"), STATES["pending subagent"]!)).toBe(true);

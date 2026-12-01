@@ -450,19 +450,25 @@ export const queryTables = (
       const { day, via, project, id, kind, wakes } = cell;
       tables.wakes.push({ day, harness: cell.harness, via, project, id, kind, wakes });
     }
-    const agents = new Map(
+    const types = new Map(
       (tally.usage?.agents ?? []).map((each) => [
         [each.harness, each.id, each.agent].join(" "),
-        each,
+        each.type,
+      ]),
+    );
+    const openers = new Map(
+      (tally.usage?.agentTree ?? []).map((each) => [
+        [each.harness, each.id, each.agent].join(" "),
+        each.parent,
       ]),
     );
     for (const cell of tally.spend ?? []) {
       if (!wanted(cell.harness)) continue;
       const { via, project, id, model } = cell;
       const agent = cell.agent ?? null;
-      const named = agent === null ? undefined : agents.get([cell.harness, id, agent].join(" "));
-      const agentType = named?.type ?? null;
-      const parent = named?.parent ?? null;
+      const key = [cell.harness, id, agent].join(" ");
+      const agentType = types.get(key) ?? null;
+      const parent = openers.get(key) ?? null;
       for (let index = 0; index + 5 < cell.runs.length; index += 6) {
         const [first, last, requests, tokens, context, since] = cell.runs.slice(index, index + 6);
         const day = new Date(first! * 1000).toISOString().slice(0, 10);

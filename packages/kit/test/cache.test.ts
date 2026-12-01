@@ -257,12 +257,13 @@ const cachedFile = (seed: number): CachedFile => ({
       ],
       agents: [
         { harness: "fake", id: "0123456789abcdef", agent: `agent-${seed}`, type: "Explore" },
-        // Opened by the one above: one with a type, one without.
+        { harness: "fake", id: "0123456789abcdef", agent: `nested-${seed}`, type: "Plan" },
+      ],
+      agentTree: [
         {
           harness: "fake",
           id: "0123456789abcdef",
           agent: `nested-${seed}`,
-          type: "Plan",
           parent: `agent-${seed}`,
         },
         {
@@ -490,17 +491,12 @@ describe("the scan cache file", () => {
     // Such an entry's tally ended at its wakes.
     await writeStored({ ...stored, files: { one: entry.with(8, tally.slice(0, 19)) } });
     const file = cachedFile(1);
+    const { agentTree: _agentTree, ...usage } = file.tally.usage!;
     expect((await open()).get("one")).toEqual({
       ...file,
       tally: {
         ...file.tally,
-        usage: {
-          ...file.tally.usage!,
-          agents: [
-            { harness: "fake", id: "0123456789abcdef", agent: "agent-1", type: "Explore" },
-            { harness: "fake", id: "0123456789abcdef", agent: "nested-1", type: "Plan" },
-          ],
-        },
+        usage,
       },
     });
   });

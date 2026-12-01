@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 import {
   ACTIVITY_SECONDS,
   SIGNALS,
-  agentsWithOpeners,
+  retainUsageAgents,
   type Backfill,
   type Day,
   type Grade,
@@ -16,6 +16,7 @@ import {
 } from "@loadsheet/schema";
 import {
   buildScan,
+  foldFacts,
   relabelTally,
   sumTallies,
   threadHash,
@@ -31,6 +32,7 @@ import {
   type StoreFact,
   type Tally,
   type TranscriptFormat,
+  type UsageAgentFact,
 } from "../index.ts";
 import { Accumulator } from "../sum.ts";
 import { defaultCacheDir, openCache, type CachedFile, type HarnessCache } from "./cache.ts";
@@ -328,6 +330,8 @@ const usageOnly = (tally: Tally): Tally => ({
 interface TranscriptPlan {
   readonly harness: string;
   readonly format: TranscriptFormat<unknown>;
+  readonly listed: ReadonlySet<string>;
+  readonly sidecar: Tally | undefined;
   readonly drivenByThread: ReadonlyMap<string, string>;
   readonly cache: HarnessCache | undefined;
   readonly kept: Map<string, CachedFile>;
@@ -372,6 +376,26 @@ const planTranscripts = async (
   ]);
   const kept = new Map<string, CachedFile>();
   const keptParents = new Map<string, ParentContext>();
+  const listed = new Set<string>();
+  const sidecarFacts: UsageAgentFact[] = [];
+  const sidecar = format.sidecar;
+  if (sidecar) {
+    await eachLimited(files, options.concurrency, async ({ path }) => {
+      const source = sidecar.path(path);
+      if (!source) return;
+      const info = await lstat(source).catch(() => undefined);
+      if (!info?.isFile() || info.size > 64 * 1024) return;
+      const text = await readFile(source, "utf8").catch(() => undefined);
+      const fact = text === undefined ? undefined : sidecar.fact(path, text);
+      if (fact) sidecarFacts.push(fact);
+    });
+  }
+  if (format.threadFallback) {
+    for (const file of files) {
+      const id = machine.sessionId?.(file.path);
+      if (id !== undefined) listed.add(threadHash(id));
+    }
+  }
   // Every parent transcript's context, read at once: on a warm run most are a stat that matches
   // the cache's.
   const parents = new Map<string, ParentContext>();
@@ -401,6 +425,7 @@ const planTranscripts = async (
   const fromCacheDriven: DrivenCached[] = [];
   const toRead: ToRead[] = [];
   const ids = new Set<string>();
+  const drivenByThread = new Map([...(driven ?? [])].map(([id, via]) => [threadHash(id), via]));
   let cachedBytes = 0;
   for (const file of files) {
     const id = machine.sessionId?.(file.path);
@@ -419,8 +444,12 @@ const planTranscripts = async (
     if (cached && unchanged && !cached.hasTail) {
       if (id !== undefined) ids.add(id);
       kept.set(key!, cached);
-      if (via !== undefined) fromCacheDriven.push({ file: cached, old, via });
-      else (old ? fromCacheOld : fromCache).push(cached);
+      const fallback = format.threadFallback?.(cached.position.state, listed);
+      const counted = fallback
+        ? { ...cached, tally: fallbackThread(cached.tally, fallback) }
+        : cached;
+      if (via !== undefined) fromCacheDriven.push({ file: counted, old, via });
+      else (old ? fromCacheOld : fromCache).push(counted);
       cachedBytes += file.size;
       continue;
     }
@@ -442,7 +471,8 @@ const planTranscripts = async (
   return {
     harness,
     format,
-    drivenByThread: new Map([...(driven ?? [])].map(([id, via]) => [threadHash(id), via])),
+    listed,
+    drivenByThread,
     cache,
     kept,
     keptParents,
@@ -453,11 +483,35 @@ const planTranscripts = async (
     ids,
     cachedBytes,
     tallies: [],
+    sidecar: sidecarFacts.length ? foldFacts(harness, sidecarFacts) : undefined,
   };
 };
 
 const cachedCount = (plan: TranscriptPlan) =>
   plan.fromCache.length + plan.fromCacheOld.length + plan.fromCacheDriven.length;
+
+const fallbackThread = (tally: Tally, { from, to }: { from: string; to: string }): Tally => {
+  const rekey = <Cell extends { id: string }>(cell: Cell): Cell =>
+    cell.id === from ? { ...cell, id: to } : cell;
+  const { usage } = tally;
+  return {
+    ...tally,
+    ...(tally.spend ? { spend: tally.spend.map(rekey) } : {}),
+    ...(usage
+      ? {
+          usage: {
+            ...usage,
+            ...(usage.threads ? { threads: usage.threads.map(rekey) } : {}),
+            ...(usage.activity ? { activity: usage.activity.map(rekey) } : {}),
+            ...(usage.agents ? { agents: usage.agents.map(rekey) } : {}),
+            ...(usage.agentTree
+              ? { agentTree: usage.agentTree.filter((node) => node.id !== from) }
+              : {}),
+          },
+        }
+      : {}),
+  };
+};
 
 /**
  * The via a driver credits the session of a transcript with this id: the session's own, or, for
@@ -534,9 +588,11 @@ const readPlans = async (
       if (id !== undefined) plan.ids.add(id);
       const committed =
         result.resumed && resume ? sumTallies([resume.tally, result.fresh]) : result.fresh;
+      const fallback = plan.format.threadFallback?.(result.position.state, plan.listed);
       // The cache keeps the transcript's own via; a driver's is the Scan's alone.
       const counted = [committed, result.tail].map((tally) => {
-        const part = old ? usageOnly(tally) : tally;
+        const raw = old ? usageOnly(tally) : tally;
+        const part = fallback ? fallbackThread(raw, fallback) : raw;
         return via === undefined
           ? inheritActivityVia(part, plan.drivenByThread)
           : relabelTally(part, via);
@@ -778,7 +834,11 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
         installed,
         signals: harness.signals,
         items,
-        tally: sumTallies(tallies, window, usage.window),
+        tally: sumTallies(
+          plan?.sidecar ? [...tallies, plan.sidecar] : tallies,
+          window,
+          usage.window,
+        ),
         ...(contextWindow === undefined ? {} : { contextWindow }),
         ...(settings === undefined ? {} : { settings }),
         ...(stored.unread.has(harness.id) ? { unread: stored.unread.get(harness.id) } : {}),
@@ -818,7 +878,7 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
   });
   const summed = stored.usage && sumUsage(built.usage, stored.usage, usage.window);
   const scan = summed ? { ...built, usage: summed } : built;
-  return resolveProjects(recentActivity(scan, now), hints, place);
+  return recentActivity(resolveProjects(scan, hints, place), now);
 };
 
 /**
@@ -827,10 +887,10 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
  * run, the Scan only the last days'.
  */
 export const recentActivity = (scan: Scan, now: Date): Scan => {
-  if (!scan.usage?.activity) return scan;
+  if (!scan.usage) return scan;
   const since = Math.floor(now.getTime() / 1000) - ACTIVITY_SECONDS;
-  const { activity, agents, ...usage } = scan.usage;
-  const kept = activity.flatMap((cell) => {
+  const { activity, agents, agentTree, ...usage } = scan.usage;
+  const kept = (activity ?? []).flatMap((cell) => {
     const runs: number[] = [];
     for (let index = 0; index + 2 < cell.runs.length; index += 3) {
       if (cell.runs[index + 1]! >= since)
@@ -839,7 +899,7 @@ export const recentActivity = (scan: Scan, now: Date): Scan => {
     return runs.length ? [{ ...cell, runs }] : [];
   });
   const lanes = new Set(kept.map((cell) => `${cell.harness} ${cell.id} ${cell.agent ?? ""}`));
-  const types = agentsWithOpeners(agents ?? [], (each) =>
+  const metadata = retainUsageAgents(agents ?? [], agentTree ?? [], (each) =>
     lanes.has(`${each.harness} ${each.id} ${each.agent}`),
   );
   return {
@@ -847,7 +907,7 @@ export const recentActivity = (scan: Scan, now: Date): Scan => {
     usage: {
       ...usage,
       ...(kept.length ? { activity: kept } : {}),
-      ...(types.length ? { agents: types } : {}),
+      ...metadata,
     },
   };
 };

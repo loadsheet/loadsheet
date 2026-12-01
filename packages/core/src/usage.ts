@@ -1,11 +1,12 @@
 // Usage counters summed over machines. core cannot import kit's Accumulator, so this sums the
 // cells a Scan already holds; the cells are additive, so summing them is all a Report needs, but
 // for the limits, a gauge that keeps the latest reading.
-import { agentsWithOpeners, joinRuns, mergeUsageLimit } from "@loadsheet/schema";
+import { joinRuns, mergeUsageLimit, retainUsageAgents } from "@loadsheet/schema";
 import type {
   Usage,
   UsageActivityCell,
   UsageAgent,
+  UsageAgentNode,
   UsageHourCell,
   UsageLimitCell,
   UsagePullCell,
@@ -153,6 +154,7 @@ export const sumUsage = (
   const pulls = new Map<string, UsagePullCell>();
   const activity = new Map<string, UsageActivityCell>();
   const agents = new Map<string, UsageAgent>();
+  const agentTree = new Map<string, UsageAgentNode>();
   const subagents = new Map<string, UsageSubagentCell>();
   const wakes = new Map<string, UsageWakeCell>();
   const pullSpend = new Map<string, UsagePullSpendCell>();
@@ -209,9 +211,11 @@ export const sumUsage = (
       const known = activity.get(id);
       activity.set(id, { ...cell, runs: known ? joinRuns(known.runs, runs) : runs });
     }
-    // The later Scan wins each of a subagent's type and opener, and keeps what it does not name.
-    for (const agent of usage.agents ?? [])
-      agents.set(agentKey(agent), { ...agents.get(agentKey(agent)), ...agent });
+    for (const agent of usage.agents ?? []) agents.set(agentKey(agent), agent);
+    for (const node of usage.agentTree ?? []) {
+      const key = agentKey(node);
+      if (node.parent !== undefined || !agentTree.has(key)) agentTree.set(key, node);
+    }
     sumInto(subagents, usage.subagents, subagentKey, ["requests", "context"], keep);
     sumInto(wakes, usage.wakes, wakeKey, ["wakes"], keep);
     sumInto(pullSpend, usage.pullSpend, pullSpendKey, ["pulls", "joined", "tokens"], keep);
@@ -221,10 +225,9 @@ export const sumUsage = (
   const counted = new Set([...threads.values(), ...activity.values()].map(titleKey));
   for (const key of titles.keys()) if (!counted.has(key)) titles.delete(key);
   const ran = new Set([...activity.values()].map(agentKey));
-  const opened = new Set(
-    agentsWithOpeners([...agents.values()], (agent) => ran.has(agentKey(agent))).map(agentKey),
+  const metadata = retainUsageAgents(sorted(agents), sorted(agentTree), (agent) =>
+    ran.has(agentKey(agent)),
   );
-  for (const key of agents.keys()) if (!opened.has(key)) agents.delete(key);
   const parts = [
     sessions,
     tokens,
@@ -253,7 +256,7 @@ export const sumUsage = (
     ...(threads.size ? { threads: sorted(threads) } : {}),
     ...(titles.size ? { titles: sorted(titles) } : {}),
     ...(activity.size ? { activity: sorted(activity) } : {}),
-    ...(agents.size ? { agents: sorted(agents) } : {}),
+    ...metadata,
     ...(subagents.size ? { subagents: sorted(subagents) } : {}),
     ...(wakes.size ? { wakes: sorted(wakes) } : {}),
     ...(pullSpend.size ? { pullSpend: sorted(pullSpend) } : {}),

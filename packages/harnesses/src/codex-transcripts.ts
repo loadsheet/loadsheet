@@ -54,6 +54,7 @@ export interface CodexState {
    * root of its tree, the one that opened it when the rollout names no root.
    */
   threadId?: string;
+  nestedOpener?: string;
   /** A subagent's own conversation, as `threadHash` gives it; absent for a main one. */
   agent?: string;
   /** The project, as a usage Fact names it: `owner/repo`, `~/...`, an absolute path outside the home, or `unknown`. */
@@ -780,6 +781,12 @@ const promptFacts = (text: string | undefined, state: CodexState, time: number):
  * carries the rate-limit windows' readings.
  */
 export const codexTranscripts: TranscriptFormat<CodexState> = {
+  threadFallback(state, listed) {
+    const { threadId, nestedOpener } = state;
+    if (threadId && nestedOpener && !listed.has(threadId))
+      return { from: threadId, to: nestedOpener };
+    return undefined;
+  },
   markers: [
     '"session_meta"',
     '"world_state"',
@@ -856,12 +863,15 @@ export const codexTranscripts: TranscriptFormat<CodexState> = {
       );
       const own = named(payload.id);
       // A subagent a subagent opened (`depth` over 1) still counts in the thread the user started:
-      // `session_id` is the id of the root thread of its tree. Older rollouts have none, or a
-      // subagent's own id, and then the thread that opened it is all the rollout names.
+      // `session_id` proposes the root; the scan checks it against its rollout listing.
       const session = named(payload.session_id);
       const nested = typeof spawn?.depth === "number" && spawn.depth > 1;
       const root =
-        nested && opener !== undefined && session !== undefined && session !== own
+        nested &&
+        opener !== undefined &&
+        own !== undefined &&
+        session !== undefined &&
+        session !== own
           ? session
           : opener;
       const id = root ?? own;
@@ -869,6 +879,7 @@ export const codexTranscripts: TranscriptFormat<CodexState> = {
       if (id !== own && own) state.agent = threadHash(own);
       const role = typeof spawn?.agent_role === "string" ? spawn.agent_role.trim() : "";
       const parent = opener !== undefined && opener !== root ? threadHash(opener) : undefined;
+      if (parent) state.nestedOpener = parent;
       const version = payload.cli_version;
       return [
         ...(state.agent && state.threadId && (AGENT_ROLE.test(role) || parent !== undefined)

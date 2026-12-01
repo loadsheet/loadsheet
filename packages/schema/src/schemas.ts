@@ -26,6 +26,7 @@ import type {
   UsageSkillCell,
   UsageActivityCell,
   UsageAgent,
+  UsageAgentNode,
   UsagePullSpendCell,
   UsageSubagentCell,
   UsageWakeCell,
@@ -904,21 +905,27 @@ const UsageActivityCellSchema = v.pipe(
   ),
 );
 
+const agentIdentity = {
+  harness: nonEmpty("The harness id."),
+  id: nonEmpty("The thread, as a thread cell's `id`."),
+  agent: nonEmpty("The subagent, as an activity cell's `agent`."),
+};
+
 const UsageAgentSchema = v.pipe(
+  v.looseObject({ ...agentIdentity, type: nonEmpty("Its type, such as `Explore`.") }),
+  v.description("A subagent whose type is known."),
+);
+
+const UsageAgentNodeSchema = v.pipe(
   v.looseObject({
-    harness: nonEmpty("The harness id."),
-    id: nonEmpty("The thread, as a thread cell's `id`."),
-    agent: nonEmpty("The subagent, as an activity cell's `agent`."),
-    type: v.optional(nonEmpty("Its type, such as `Explore`; absent when the harness named none.")),
+    ...agentIdentity,
     parent: v.optional(
       nonEmpty(
         "The subagent that opened it, as that one's `agent`; absent when the thread itself opened it, or when the transcript does not say.",
       ),
     ),
   }),
-  v.description(
-    "A subagent's type and the subagent that opened it, as the conversation that opened it named them. At least one of the two is present.",
-  ),
+  v.description("A node in a thread's known subagent ancestry."),
 );
 
 const UsageSubagentCellSchema = v.pipe(
@@ -1025,7 +1032,13 @@ const UsageSchema = v.pipe(
     agents: v.optional(
       describe(
         v.array(UsageAgentSchema),
-        "The subagents in `activity` whose type or opener is known, and the subagents that opened them: each one's `parent` names another entry of the same thread, so a thread's tree of subagents can be rebuilt.",
+        "Known types of subagents in `activity` and of their openers.",
+      ),
+    ),
+    agentTree: v.optional(
+      describe(
+        v.array(UsageAgentNodeSchema),
+        "Known subagent ancestry. Each parent names another node of the same harness and thread.",
       ),
     ),
     subagents: v.optional(
@@ -1646,6 +1659,7 @@ export type SchemasMatchTypes = [
   Assert<Same<v.InferOutput<typeof UsagePullCellSchema>, UsagePullCell>>,
   Assert<Same<v.InferOutput<typeof UsageActivityCellSchema>, UsageActivityCell>>,
   Assert<Same<v.InferOutput<typeof UsageAgentSchema>, UsageAgent>>,
+  Assert<Same<v.InferOutput<typeof UsageAgentNodeSchema>, UsageAgentNode>>,
   Assert<Same<v.InferOutput<typeof UsageSubagentCellSchema>, UsageSubagentCell>>,
   Assert<Same<v.InferOutput<typeof UsageWakeCellSchema>, UsageWakeCell>>,
   Assert<Same<v.InferOutput<typeof UsagePullSpendCellSchema>, UsagePullSpendCell>>,

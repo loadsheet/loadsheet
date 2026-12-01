@@ -9,6 +9,7 @@ import type {
   Usage,
   UsageActivityCell,
   UsageAgent,
+  UsageAgentNode,
   UsageHourCell,
   UsageLimitCell,
   UsagePullCell,
@@ -160,7 +161,7 @@ export class Accumulator {
   /** Runs by conversation, project and model, unjoined until `usageResult`. */
   readonly #activity = new Map<string, UsageActivityCell>();
   /** Subagent types by harness, thread and subagent: the latest one set wins. */
-  readonly #agents = new Map<string, UsageAgent>();
+  readonly #agents = new Map<string, UsageAgentNode & { type?: string }>();
   /** Spend runs by conversation, project and model, unjoined until `result`. */
   readonly #spend = new Map<string, SpendCell>();
   /** Each thread's first request: the earliest one wins. */
@@ -390,7 +391,7 @@ export class Accumulator {
   }
 
   /** Keeps a subagent's type and opener: a later reading replaces only what it names. */
-  agent(agent: UsageAgent): void {
+  agent(agent: UsageAgentNode & { type?: string }): void {
     const { harness, id } = agent;
     const type = agent.type ?? this.#agents.get(agentKey(agent))?.type;
     const parent = agent.parent ?? this.#agents.get(agentKey(agent))?.parent;
@@ -547,6 +548,7 @@ export class Accumulator {
       if (runs.length) this.activity(from, runs);
     }
     for (const agent of usage.agents ?? []) this.agent(agent);
+    for (const node of usage.agentTree ?? []) this.agent(node);
   }
 
   version(seen: VersionSeen): void {
@@ -865,6 +867,7 @@ export class Accumulator {
       this.#usagePulls.size,
       titles.length,
       this.#activity.size,
+      this.#agents.size,
     ];
     if (sizes.every((size) => size === 0)) return undefined;
     return {
@@ -909,7 +912,20 @@ export class Accumulator {
             })),
           }
         : {}),
-      ...(this.#agents.size ? { agents: sortedBy(this.#agents.values(), agentKey) } : {}),
+      ...this.usageAgents(),
+    };
+  }
+
+  private usageAgents(): { agents?: UsageAgent[]; agentTree?: UsageAgentNode[] } {
+    const agents: UsageAgent[] = [];
+    const agentTree: UsageAgentNode[] = [];
+    for (const { harness, id, agent, type, parent } of sortedBy(this.#agents.values(), agentKey)) {
+      if (type !== undefined) agents.push({ harness, id, agent, type });
+      if (parent !== undefined) agentTree.push({ harness, id, agent, parent });
+    }
+    return {
+      ...(agents.length ? { agents } : {}),
+      ...(agentTree.length ? { agentTree } : {}),
     };
   }
 }

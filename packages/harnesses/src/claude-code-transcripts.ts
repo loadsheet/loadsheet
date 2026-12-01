@@ -651,7 +651,7 @@ const skip = (line: LineBytes, state: ClaudeState): boolean => {
       return (
         line.includes(TOOL_RESULT_TOKEN) &&
         (side
-          ? state.agents === undefined || !line.includes(OPENED_TOKEN)
+          ? state.agents === undefined || !line.includes(RESUME_HINT_TOKEN)
           : !line.includes(AGENT_ID_TOKEN)) &&
         !line.includes(INTERRUPTED_TOKEN) &&
         !line.includes(INTERRUPTED) &&
@@ -770,11 +770,15 @@ const agentType = (
 
 /**
  * How the result of an Agent call a subagent made names the subagent it opened: a line Claude Code
- * writes after the answer, or before its note on a subagent left running. Only the id is read.
+ * writes after a finished answer. Only the id is read.
  */
-const OPENED = /(?:^|\n)agentId: ([A-Za-z0-9_-]{1,64}) \(/gu;
-/** `OPENED`'s start, as a line's bytes have it. */
-const OPENED_TOKEN = "agentId: ";
+const OPENED =
+  /(?:^|\n)agentId: ([A-Za-z0-9_-]{1,64}) \(for resuming to continue this agent's work if needed\)\r?\n\s*<usage>\s*total_tokens: \d+\s+tool_uses: \d+\s+duration_ms: \d+\s*<\/usage>\s*$/u;
+const RESUME_HINT_TOKEN = "<usage>";
+
+const AGENT_SIDECAR =
+  /(?:^|[/\\])([^/\\]+)[/\\]subagents[/\\]agent-([A-Za-z0-9_-]{1,64})\.jsonl(?:\.zst)?$/u;
+const AGENT_ID = /^[A-Za-z0-9_-]{1,64}$/u;
 
 /**
  * The subagents a subagent opened, from the results of its own Agent or Task calls: each with the
@@ -803,8 +807,7 @@ const openedAgents = (
               isRecord(each) && typeof each.text === "string" ? each.text : "",
             )
           : [];
-    // The answer comes first and may quote such a line, so the last one is Claude Code's.
-    const opened = texts.flatMap((text) => [...text.matchAll(OPENED)]).at(-1)?.[1];
+    const opened = OPENED.exec(texts.join("\n"))?.[1];
     if (opened === undefined) continue;
     const { [call]: _answered, ...rest } = state.agents;
     if (Object.keys(rest).length) state.agents = rest;
@@ -841,6 +844,29 @@ export const claudeTranscripts: TranscriptFormat<ClaudeState> = {
   markers: ['"entrypoint"', `"${CUSTOM_TITLE}"`, `"${AI_TITLE}"`],
   initial: () => ({ started: false, tokens: false, listed: {}, builtIn: {}, mcp: {}, project: {} }),
   parent,
+  sidecar: {
+    path: (path) =>
+      AGENT_SIDECAR.test(path) ? path.replace(/\.jsonl(?:\.zst)?$/u, ".meta.json") : undefined,
+    fact(path, text) {
+      const identity = AGENT_SIDECAR.exec(path);
+      if (!identity) return undefined;
+      let meta: unknown;
+      try {
+        meta = JSON.parse(text);
+      } catch {
+        return undefined;
+      }
+      const parent = isRecord(meta) ? meta.parentAgentId : undefined;
+      if (typeof parent !== "string" || !AGENT_ID.test(parent) || parent === identity[2])
+        return undefined;
+      return {
+        type: "usage-agent",
+        threadId: threadHash(identity[1]!),
+        agent: threadHash(identity[2]!),
+        parent: threadHash(parent),
+      };
+    },
+  },
   skip,
   parse(line, state, place, parentNames) {
     let record: unknown;

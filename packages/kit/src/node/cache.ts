@@ -529,11 +529,11 @@ const encodeTally = (tally: Tally, table: StringTable): unknown => {
   }
   const agents: number[] = [];
   const openers: number[] = [];
-  for (const agent of usage?.agents ?? []) {
-    const refs = [agent.harness, agent.id, agent.agent].map((text) => table.ref(text));
-    if (agent.type !== undefined) agents.push(...refs, table.ref(agent.type));
-    if (agent.parent !== undefined) openers.push(...refs, table.ref(agent.parent));
-  }
+  for (const { harness, id, agent, type } of usage?.agents ?? [])
+    agents.push(...[harness, id, agent, type].map((text) => table.ref(text)));
+  for (const { harness, id, agent, parent } of usage?.agentTree ?? [])
+    if (parent !== undefined)
+      openers.push(...[harness, id, agent, parent].map((text) => table.ref(text)));
   const spend: number[] = [];
   for (const cell of tally.spend ?? []) {
     const refs = [cell.harness, cell.id, cell.via, cell.agent ?? "", cell.project, cell.model].map(
