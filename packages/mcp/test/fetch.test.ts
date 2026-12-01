@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import pkg from "../package.json" with { type: "json" };
 import type { AddressInfo } from "node:net";
 import { afterEach, expect, test } from "vite-plus/test";
-import { fetchMcpToolList, McpFetchError } from "../src/index.ts";
+import { fetchMcpSession, fetchMcpToolList, McpFetchError } from "../src/index.ts";
 
 type Handler = (
   message: { method: string; id?: number; params?: any },
@@ -284,4 +284,194 @@ test("rethrows the caller's abort reason", async () => {
   const controller = new AbortController();
   setTimeout(() => controller.abort(new Error("cancelled")), 50);
   await expect(fetchMcpToolList(url, { signal: controller.signal })).rejects.toThrow("cancelled");
+});
+
+const sampleTools = [
+  { name: "search", annotations: { readOnlyHint: true } },
+  { name: "fetch_page", annotations: { readOnlyHint: true } },
+  { name: "broken", annotations: { readOnlyHint: true } },
+  { name: "delete_page", annotations: { readOnlyHint: false, destructiveHint: true } },
+  { name: "unannotated" },
+  { name: "stringly", annotations: { readOnlyHint: "true" } },
+];
+
+test("fetchMcpSession calls only listed read-only tools, in the same session, and names the rest", async () => {
+  const seen: { method: string; session?: string; params?: unknown }[] = [];
+  const url = await serve((message, request, response) => {
+    seen.push({
+      method: request.method === "DELETE" ? "DELETE" : message.method,
+      session: request.headers["mcp-session-id"] as string | undefined,
+      ...(message.method === "tools/call" ? { params: message.params } : {}),
+    });
+    if (request.method === "DELETE") return void response.writeHead(204).end();
+    if (message.method === "initialize")
+      return json(response, message.id, initialize, { "mcp-session-id": "session-1" });
+    if (message.method === "notifications/initialized") return void response.writeHead(202).end();
+    if (message.method === "tools/list") return json(response, message.id, { tools: sampleTools });
+    if (message.params.name === "broken") {
+      response.writeHead(200, { "content-type": "application/json" });
+      return response.end(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: message.id,
+          error: { code: -32603, message: "private backend detail" },
+        }),
+      );
+    }
+    return sse(response, message.id, {
+      content: [{ type: "text", text: `answer for ${message.params.name}` }],
+    });
+  });
+
+  const { session, refused } = await fetchMcpSession(url, {
+    calls: [
+      { name: "search", arguments: { query: "x" } },
+      { name: "delete_page", arguments: { id: "1" } },
+      { name: "fetch_page" },
+      { name: "missing" },
+      { name: "unannotated" },
+      { name: "stringly" },
+      { name: "broken" },
+      { name: "search", arguments: { query: "y" } },
+    ],
+  });
+
+  expect(session.initialize).toEqual(initialize);
+  expect(session.tools).toEqual(sampleTools);
+  expect(session.calls).toEqual([
+    {
+      name: "search",
+      arguments: { query: "x" },
+      result: { content: [{ type: "text", text: "answer for search" }] },
+    },
+    {
+      name: "fetch_page",
+      arguments: {},
+      result: { content: [{ type: "text", text: "answer for fetch_page" }] },
+    },
+    {
+      name: "search",
+      arguments: { query: "y" },
+      result: { content: [{ type: "text", text: "answer for search" }] },
+    },
+  ]);
+  expect(refused).toEqual([
+    { name: "delete_page", reason: "not-read-only" },
+    { name: "missing", reason: "not-listed" },
+    { name: "unannotated", reason: "not-read-only" },
+    { name: "stringly", reason: "not-read-only" },
+    { name: "broken", reason: "failed", error: "invalid-response" },
+  ]);
+  expect(JSON.stringify(refused)).not.toContain("private backend detail");
+  const calls = seen.filter((request) => request.method === "tools/call");
+  expect(calls.map((call) => call.params)).toEqual([
+    { name: "search", arguments: { query: "x" } },
+    { name: "fetch_page", arguments: {} },
+    { name: "broken", arguments: {} },
+    { name: "search", arguments: { query: "y" } },
+  ]);
+  expect(calls.every((call) => call.session === "session-1")).toBe(true);
+  expect(seen.at(-1)).toMatchObject({ method: "DELETE", session: "session-1" });
+});
+
+test("fetchMcpSession refuses a name listed twice unless every entry is read-only", async () => {
+  const called: string[] = [];
+  const tools = [
+    { name: "delete_all", annotations: { readOnlyHint: false } },
+    { name: "delete_all", annotations: { readOnlyHint: true } },
+    { name: "search", annotations: { readOnlyHint: true } },
+    { name: "search", annotations: { readOnlyHint: true } },
+  ];
+  const fetch: typeof globalThis.fetch = async (_url, init) => {
+    const message = JSON.parse(typeof init?.body === "string" ? init.body : "{}");
+    if (message.method === "notifications/initialized") return new Response(null, { status: 202 });
+    if (message.method === "initialize")
+      return Response.json({ jsonrpc: "2.0", id: message.id, result: initialize });
+    if (message.method === "tools/list")
+      return Response.json({ jsonrpc: "2.0", id: message.id, result: { tools } });
+    called.push(message.params.name);
+    return Response.json({ jsonrpc: "2.0", id: message.id, result: { content: [] } });
+  };
+
+  const { refused } = await fetchMcpSession("https://example.test/mcp", {
+    fetch,
+    calls: [{ name: "delete_all" }, { name: "search" }],
+  });
+
+  expect(refused).toEqual([{ name: "delete_all", reason: "not-read-only" }]);
+  expect(called).toEqual(["search"]);
+});
+
+test("fetchMcpSession names an HTTP failure or a malformed result and keeps calling", async () => {
+  const methods: string[] = [];
+  const fetch: typeof globalThis.fetch = async (_url, init) => {
+    const message = JSON.parse(typeof init?.body === "string" ? init.body : "{}");
+    methods.push(message.params?.name ?? message.method);
+    if (message.method === "notifications/initialized") return new Response(null, { status: 202 });
+    if (message.method === "initialize")
+      return Response.json({ jsonrpc: "2.0", id: message.id, result: initialize });
+    if (message.method === "tools/list")
+      return Response.json({ jsonrpc: "2.0", id: message.id, result: { tools: sampleTools } });
+    if (message.params.name === "broken") return new Response("oops", { status: 502 });
+    if (message.params.name === "fetch_page")
+      return Response.json({ jsonrpc: "2.0", id: message.id, result: { content: "not a list" } });
+    return Response.json({ jsonrpc: "2.0", id: message.id, result: { structuredContent: {} } });
+  };
+
+  const { session, refused } = await fetchMcpSession("https://example.test/mcp", {
+    fetch,
+    calls: [{ name: "broken" }, { name: "fetch_page" }, { name: "search" }],
+  });
+
+  expect(refused).toEqual([
+    { name: "broken", reason: "failed", error: "http", status: 502 },
+    { name: "fetch_page", reason: "failed", error: "invalid-response" },
+  ]);
+  expect(session.calls).toEqual([
+    { name: "search", arguments: {}, result: { structuredContent: {} } },
+  ]);
+  expect(methods).toEqual([
+    "initialize",
+    "notifications/initialized",
+    "tools/list",
+    "broken",
+    "fetch_page",
+    "search",
+  ]);
+});
+
+test("fetchMcpSession fails like fetchMcpToolList when the list can't be read", async () => {
+  const url = await serve((_message, _request, response) => void response.writeHead(401).end());
+  await expect(fetchMcpSession(url, { calls: [{ name: "search" }] })).rejects.toMatchObject({
+    reason: "http",
+    status: 401,
+  });
+  await expect(fetchMcpSession("ftp://example.test", { calls: [] })).rejects.toMatchObject({
+    reason: "invalid-url",
+  });
+});
+
+test("fetchMcpSession does not dispatch later calls after exhausting the response budget", async () => {
+  const called: string[] = [];
+  const fetch: typeof globalThis.fetch = async (_url, init) => {
+    const message = JSON.parse(typeof init?.body === "string" ? init.body : "{}");
+    if (message.method === "notifications/initialized") return new Response(null, { status: 202 });
+    const respond = (result: unknown) => Response.json({ jsonrpc: "2.0", id: message.id, result });
+    if (message.method === "initialize") return respond(initialize);
+    if (message.method === "tools/list") return respond({ tools: sampleTools });
+    called.push(message.params.name);
+    return respond({
+      content: [{ type: "text", text: message.params.name === "search" ? "x".repeat(4096) : "ok" }],
+    });
+  };
+  const { refused } = await fetchMcpSession("https://example.test/mcp", {
+    fetch,
+    maxBytes: 2048,
+    calls: [{ name: "search" }, { name: "fetch_page" }],
+  });
+  expect(called).toEqual(["search"]);
+  expect(refused).toEqual([
+    { name: "search", reason: "failed", error: "too-large" },
+    { name: "fetch_page", reason: "budget-exhausted" },
+  ]);
 });

@@ -7,8 +7,10 @@ import { createServer as createTcpServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { checkMcpToolList } from "@loadsheet/mcp";
+import { checkMcpToolList, mcpReport, normalizeSession } from "@loadsheet/mcp";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import { answerCauseTools } from "../../mcp/src/answers/causes.fixtures.ts";
+import { MCP_SESSION_SENTINEL, mcpSessionFixtures } from "../../mcp/src/session-fixtures.ts";
 
 // Runs the built CLI, so `pnpm build` comes first.
 const cli = fileURLToPath(new URL("../dist/cli.mjs", import.meta.url));
@@ -230,6 +232,343 @@ describe("loadsheet mcp", () => {
     expect(result.stdout).toBe("");
     expect(result.stderr).toContain(message);
     expect(result.stderr).toContain("Usage: loadsheet mcp");
+  });
+});
+
+const S = MCP_SESSION_SENTINEL;
+
+/** Runs `loadsheet mcp <args>` with `input` on stdin. */
+const runWithStdin = (args: string[], input: string) =>
+  new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve) => {
+    const child = spawn(process.execPath, [cli, "mcp", ...args]);
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (chunk) => (stdout += chunk));
+    child.stderr.on("data", (chunk) => (stderr += chunk));
+    child.on("close", (status) => resolve({ status, stdout, stderr }));
+    child.stdin.end(input);
+  });
+
+describe("loadsheet mcp with recorded calls", () => {
+  const session = mcpSessionFixtures.orders;
+  const { calls: _calls, ...listOnly } = session;
+  const errors = checkMcpToolList(session as never).filter((d) => d.severity === "error").length;
+
+  it("checks each recorded answer in a session file, and a client warning on one fails the run", async () => {
+    const file = await writeList("session", session);
+    const result = await run(file);
+    expect(result.stderr).toBe("");
+    // search_orders' answer has its paging keys only in structuredContent, which Codex drops.
+    expect(result.status).toBe(1);
+    expect((await run(await writeList("session-list", listOnly))).status).toBe(errors ? 1 : 0);
+    expect((await run(file, "--max-warnings", "100")).status).toBe(1);
+    const out = result.stdout;
+    expect(out).toMatch(
+      /\nbudget: 205 Claude tokens for the tools list at 2\.4 characters a token, plus 22 for the instructions\n/u,
+    );
+    expect(out).toMatch(
+      /\n  tool +description +input +output +total\n  search_orders +30 +62 +47 +130\n  get_order +8 +30 +0 +75\n/u,
+    );
+    expect(out).toContain("output schemas: 47 tokens, outside the total");
+    expect(out).toContain("advice on the tools list, info");
+    expect(out).toContain(
+      "  list/description-no-when get_order\n    The description never says when",
+    );
+    expect(out).toMatch(/\nanswers: 4 calls, \d+ Claude tokens, \d+ removable \(\d+%\)\n/u);
+    expect(out).toMatch(
+      /  search_orders \(call 1\): 281 tokens, 92 removable \(33%\)\n    causes: indent 61 \(22%\); null 16 \(6%\) in note; constant-column 15 \(5%\) in status\n/u,
+    );
+    expect(out).toContain("    answer/text-structured-mismatch: The text leaves out paging keys");
+    expect(out).toMatch(
+      /\n    warn codex\/structured-content-replaces-text search_orders at \/structuredContent\n      When Codex [^\n]+\n      fix: [^\n]+\n      source: https:\/\//u,
+    );
+    expect(out).toContain("  get_order (call 2), an error: 37 tokens");
+    expect(out).toContain("    answer/raw-http-error: ");
+    expect(out).not.toContain(S);
+    expect(out).not.toContain("api.example.com");
+  });
+
+  it("--json carries the budget, the list advice and every answer", async () => {
+    const result = await run(await writeList("session-json", session), "--json");
+    expect(result.status).toBe(1);
+    const report = JSON.parse(result.stdout);
+    const expected = mcpReport(normalizeSession(session));
+    expect(Object.keys(report)).toEqual(["source", ...Object.keys(expected)]);
+    expect(report).toMatchObject({ source: "json" });
+    expect(report.budget).toEqual(expected.budget);
+    expect(report.advice).toEqual(expected.advice);
+    expect(report.answers).toEqual(expected.answers);
+    expect(report.answers).toHaveLength(4);
+    expect(Object.keys(report.answers[0])).toEqual([
+      "tool",
+      "call",
+      "isError",
+      "chars",
+      "tokens",
+      "causes",
+      "removable",
+      "advice",
+      "clientFindings",
+    ]);
+    expect(report).not.toHaveProperty("refused");
+    expect(result.stdout).not.toContain(S);
+  });
+
+  it("rejects a call result that is a JSON-RPC error without quoting the server's text", async () => {
+    const file = await writeList("session-rpc-error", {
+      ...listOnly,
+      calls: [
+        {
+          name: "get_order",
+          arguments: { id: S },
+          result: { jsonrpc: "2.0", id: 1, error: { code: -32603, message: `${S} failed` } },
+        },
+      ],
+    });
+    const result = await run(file);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain(
+      "calls[0].result: Expected a JSON-RPC tools/call result, got an error response -32603.",
+    );
+    expect(result.stderr).not.toContain(S);
+  });
+
+  it("does not quote a session file that isn't JSON", async () => {
+    const path = join(scratch, "broken-session.json");
+    await writeFile(path, `{"tools": [], "calls": [${S}`);
+    const result = await run(path);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("is not a tools/list or session: not valid JSON");
+    expect(result.stderr).not.toContain(S);
+  });
+});
+
+describe("loadsheet mcp --call", () => {
+  const tools = [
+    {
+      name: "search_orders",
+      description: "Use this to find orders by customer name.",
+      annotations: { readOnlyHint: true },
+      inputSchema: { type: "object", properties: { query: { type: "string" } } },
+    },
+    {
+      name: "cancel_order",
+      description: "Use this to cancel an order.",
+      annotations: { readOnlyHint: false, destructiveHint: true },
+      inputSchema: { type: "object", properties: { order: { type: "string" } } },
+    },
+    {
+      name: "count_orders",
+      description: "Use this to count orders.",
+      inputSchema: { type: "object" },
+    },
+  ];
+  const answer = {
+    orders: [1, 2, 3].map((n) => ({ ref: `${S}-${n}`, status: "open", note: null })),
+  };
+  const called: { name: string; arguments: unknown }[] = [];
+  let callServer: Server;
+  let url: string;
+
+  beforeAll(async () => {
+    callServer = createServer((req, res) => {
+      let body = "";
+      req.on("data", (chunk) => (body += chunk));
+      req.on("end", () => {
+        if (req.method !== "POST") return res.writeHead(204).end();
+        const message = JSON.parse(body) as { id?: number; method: string; params?: any };
+        if (message.id === undefined) return res.writeHead(202).end();
+        if (message.method === "tools/call") called.push(message.params);
+        const result =
+          message.method === "initialize"
+            ? { protocolVersion: "2025-06-18", serverInfo: { name: "orders", version: "1" } }
+            : message.method === "tools/list"
+              ? { tools }
+              : { content: [{ type: "text", text: JSON.stringify(answer, null, 2) }] };
+        res
+          .writeHead(200, { "content-type": "application/json" })
+          .end(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
+      });
+    });
+    await new Promise<void>((resolve) => callServer.listen(0, "127.0.0.1", resolve));
+    url = `http://127.0.0.1:${(callServer.address() as AddressInfo).port}/mcp`;
+  });
+
+  afterAll(() => new Promise<void>((resolve) => callServer.close(() => resolve())));
+
+  const samples = [
+    { name: "search_orders", arguments: { query: S } },
+    { name: "cancel_order", arguments: { order: S } },
+    { name: "count_orders" },
+    { name: "not_a_tool", arguments: { anything: S } },
+  ];
+
+  it("calls only the read-only tools and names every other one with its reason", async () => {
+    called.length = 0;
+    const file = await writeList("samples", samples);
+    const result = await run(url, "--call", file);
+    expect(result.stderr).toBe("");
+    expect(called).toEqual([{ name: "search_orders", arguments: { query: S } }]);
+    expect(result.stdout).toMatch(/\nanswers: 1 call, \d+ Claude tokens/u);
+    expect(result.stdout).toMatch(/\n  search_orders \(call 1\): \d+ tokens, \d+ removable/u);
+    expect(result.stdout).toContain(
+      [
+        "not called: 3 sample calls",
+        "  cancel_order: not marked read-only (annotations.readOnlyHint is not true)",
+        "  count_orders: not marked read-only (annotations.readOnlyHint is not true)",
+        "  not_a_tool: not in tools/list",
+      ].join("\n"),
+    );
+    expect(result.stdout + result.stderr).not.toContain(S);
+    // The calls are info: the exit code is the one the list alone gets.
+    expect(result.status).toBe((await run(url)).status);
+  });
+
+  it("--json adds the refused calls next to the answers", async () => {
+    called.length = 0;
+    const result = await run(url, "--call", await writeList("samples-json", samples), "--json");
+    const report = JSON.parse(result.stdout);
+    expect(report.answers).toMatchObject([{ tool: "search_orders", call: 0, isError: false }]);
+    expect(report.answers[0].causes.map((cause: { cause: string }) => cause.cause)).toContain(
+      "indent",
+    );
+    expect(report.refused).toEqual([
+      { name: "cancel_order", reason: "not-read-only" },
+      { name: "count_orders", reason: "not-read-only" },
+      { name: "not_a_tool", reason: "not-listed" },
+    ]);
+    expect(result.stdout).not.toContain(S);
+    expect(called).toHaveLength(1);
+  });
+
+  it.each([
+    [[fixture, "--call", "samples.json"], "--call calls a server's tools"],
+    [["URL", "--call", "missing-samples.json"], "no such file"],
+  ])("%j is a usage error, exit 2", async (args: string[], message: string) => {
+    const result = await run(...args.map((arg) => (arg === "URL" ? url : arg)));
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain(message);
+  });
+
+  it.each([
+    ["not JSON", `[{"name": "search_orders", "arguments": {"query": ${S}}}]`, "not valid JSON"],
+    ["no array", JSON.stringify({ name: "search_orders" }), "expected an array"],
+    ["no name", JSON.stringify([{ arguments: { query: S } }]), "entry 0 needs a string `name`"],
+    ["bad arguments", JSON.stringify([{ name: "x", arguments: [S] }]), "entry 0's `arguments`"],
+  ])("rejects samples with %s, exit 2, quoting none of them", async (_case, text, message) => {
+    called.length = 0;
+    const path = join(scratch, "bad-samples.json");
+    await writeFile(path, text);
+    const result = await run(url, "--call", path);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain(message);
+    expect(result.stderr).not.toContain(S);
+    expect(called).toEqual([]);
+  });
+});
+
+describe("loadsheet mcp check-result", () => {
+  const uuids = ["3f2b9c1e-7a4d-4e8b-9c0f-1a2b3c4d5e6f", "8d7c6b5a-4e3f-4a1b-8c9d-0e1f2a3b4c5d"];
+  const result = {
+    content: [
+      { type: "text", text: JSON.stringify({ name: S, ref: uuids[0], related: uuids }, null, 2) },
+    ],
+  };
+
+  it("checks one result from stdin, skipping the UUID cause without --tools", async () => {
+    const out = await runWithStdin(["check-result", "--tool", "lookup"], JSON.stringify(result));
+    expect(out.stderr).toBe("");
+    expect(out.status).toBe(0);
+    expect(out.stdout).toMatch(
+      /^loadsheet@[^:]+: answer of lookup, checked without the tools list\n/u,
+    );
+    expect(out.stdout).toMatch(/\nlookup: \d+ tokens, \d+ removable \(\d+%\)\n  causes: indent /u);
+    expect(out.stdout).not.toContain("uuid");
+    expect(out.stdout + out.stderr).not.toContain(S);
+    expect(out.stdout).not.toContain(uuids[0]);
+  });
+
+  it("with --tools, counts UUIDs no listed tool takes back", async () => {
+    const tools = await writeList("cause-tools", { tools: answerCauseTools });
+    const args = ["check-result", "--tool", "lookup", "--tools", tools];
+    const text = await runWithStdin(args, JSON.stringify(result));
+    expect(text.status).toBe(0);
+    expect(text.stdout).toMatch(/^loadsheet@[^:]+: answer of lookup\n/u);
+    expect(text.stdout).toMatch(/causes: .*uuid \d+ \(\d+%\) in ref, related/u);
+    expect(text.stdout).not.toContain(S);
+    const json = await runWithStdin(
+      [...args, "--json"],
+      JSON.stringify({ jsonrpc: "2.0", id: 3, result }),
+    );
+    expect(json.status).toBe(0);
+    const answer = JSON.parse(json.stdout);
+    expect(answer).toMatchObject({ tool: "lookup", call: 0, isError: false });
+    expect(answer.causes.map((cause: { cause: string }) => cause.cause)).toEqual(
+      expect.arrayContaining(["uuid", "indent"]),
+    );
+    expect(json.stdout).not.toContain(S);
+  });
+
+  it("does not fail when blank blocks accompany matching JSON text", async () => {
+    const paged = {
+      content: [
+        { type: "text", text: '{"hasMore":true}' },
+        { type: "text", text: " \n\t" },
+      ],
+      structuredContent: { hasMore: true },
+    };
+    const out = await runWithStdin(
+      ["check-result", "--tool", "lookup", "--json"],
+      JSON.stringify(paged),
+    );
+    expect(out.stderr).toBe("");
+    expect(out.status).toBe(0);
+    expect(JSON.parse(out.stdout).clientFindings).toEqual([]);
+  });
+
+  it("exits 1 when a client check warns on the result, and prints it in full", async () => {
+    const paged = { content: [{ type: "text", text: "{}" }], structuredContent: { hasMore: true } };
+    const out = await runWithStdin(["check-result", "--tool", "lookup"], JSON.stringify(paged));
+    expect(out.stderr).toBe("");
+    expect(out.status).toBe(1);
+    expect(out.stdout).toMatch(
+      /\n  warn codex\/structured-content-replaces-text lookup at \/structuredContent\n    When Codex /u,
+    );
+    expect(out.stdout).toContain("    fix: ");
+  });
+
+  it("says when --tools doesn't list the tool", async () => {
+    const tools = await writeList("cause-tools-other", { tools: answerCauseTools });
+    const out = await runWithStdin(
+      ["check-result", "--tool", "elsewhere", "--tools", tools],
+      JSON.stringify(result),
+    );
+    expect(out.status).toBe(0);
+    expect(out.stdout).toContain(`elsewhere is not in ${tools}.`);
+  });
+
+  it.each([
+    [["--tool", "lookup"], "{not json " + S, "stdin is not a tools/call result: not valid JSON"],
+    [
+      ["--tool", "lookup"],
+      JSON.stringify({ jsonrpc: "2.0", id: 1, error: { code: -32000, message: S } }),
+      "got an error response -32000.",
+    ],
+    [[], JSON.stringify(result), "--tool names the tool"],
+    [["--tool", "lookup", "--client", "nope"], JSON.stringify(result), "Unknown client nope"],
+    [["--tool", "lookup", "--tools", "missing.json"], JSON.stringify(result), "no such file"],
+  ])("%j with bad input is a usage error, exit 2", async (args, input, message) => {
+    const out = await runWithStdin(["check-result", ...args], input);
+    expect(out.status).toBe(2);
+    expect(out.stdout).toBe("");
+    expect(out.stderr).toContain(message);
+    expect(out.stderr).toContain("Usage: loadsheet mcp check-result");
+    expect(out.stderr).not.toContain(S);
+  });
+
+  it("is listed in both helps", async () => {
+    expect((await run("--help")).stdout).toContain("loadsheet mcp check-result --tool <name>");
+    expect((await run("check-result", "--help")).stdout).toContain("--tools <file>");
   });
 });
 

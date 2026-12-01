@@ -15,7 +15,7 @@ import type {
 import { parseId, SIGNALS } from "@loadsheet/schema";
 import { NO_SIGNALS, runRules } from "./engine.ts";
 import { estimateTokens, type Install, type RuleSheet, type Unfiltered } from "./rules/rule.ts";
-import { heaviestThreads, sumUsage } from "./usage.ts";
+import { heaviestThreads, sumUsage, withoutPullSpend, withoutRuleParts } from "./usage.ts";
 
 /** Input for buildReport. */
 export interface BuildReportInput {
@@ -133,6 +133,7 @@ const buildSheet = (
   scans: Scan[],
   keep: (cell: { day: Day; via?: string }) => boolean,
   last: Day,
+  omitPullSpend: boolean,
 ): { sheet: Sheet; rules: RuleSheet } => {
   const installs = new Map<Id, Install[]>();
   const itemsOn = new Map<string, Item[]>();
@@ -163,7 +164,10 @@ const buildSheet = (
   let firstDay: Day | undefined;
   let lastDay: Day | undefined;
   const usage = new Map<Id, Usage>();
+  const skillLoads = new Map<string, Map<Id, number>>();
   for (const scan of scans) {
+    const loads = skillLoads.get(scan.machine) ?? new Map<Id, number>();
+    skillLoads.set(scan.machine, loads);
     for (const cell of scan.sessions) {
       if (cell.harness !== harness || !keep(cell)) continue;
       if (cell.sessions > 0) {
@@ -196,6 +200,9 @@ const buildSheet = (
       known.chars += cell.chars;
       known.byModel += cell.byModel;
       known.byUser += cell.byUser;
+      if (cell.item.startsWith("skill:") && cell.byModel + cell.byUser > 0) {
+        loads.set(cell.item, (loads.get(cell.item) ?? 0) + cell.byModel + cell.byUser);
+      }
       if (cell.byModel + cell.byUser > 0 && (!known.lastUsed || cell.day > known.lastUsed)) {
         known.lastUsed = cell.day;
       }
@@ -204,7 +211,11 @@ const buildSheet = (
     }
   }
 
-  const ids = new Set([...installs.keys(), ...usage.keys()]);
+  // A project's auto memory loads only in that project's sessions, which the sheet does not split
+  // by, so it is no line of the setup: the memory rules read it from `itemsOn`.
+  const ids = new Set(
+    [...installs.keys(), ...usage.keys()].filter((id) => !id.startsWith("memory:")),
+  );
   const lines: Line[] = [];
   for (const id of ids) {
     const install = installs.get(id)?.[0]?.item;
@@ -282,9 +293,12 @@ const buildSheet = (
       lines,
       installs: (item) => installs.get(item) ?? [],
       itemsOn: (machine) => itemsOn.get(machine) ?? [],
+      loadsOn: (machine, item) => skillLoads.get(machine)?.get(item) ?? 0,
       usageOn: (machine) =>
         sumUsage(
-          scans.filter((scan) => scan.machine === machine).map((scan) => scan.usage),
+          scans
+            .filter((scan) => scan.machine === machine)
+            .map(({ usage }) => (usage && omitPullSpend ? withoutPullSpend(usage) : usage)),
           (cell) => cell.harness === harness && keep(cell),
         ),
       settingsOn: (machine) => coverage.find((row) => row.machine === machine)?.settings,
@@ -328,6 +342,13 @@ export const buildReport = ({
   const keep = ({ day, via }: { day: Day; via?: string }) =>
     inWindow(day) &&
     (via === undefined || ((include.size === 0 || include.has(via)) && !exclude.has(via)));
+  const filterEntrypoints = include.size > 0 || exclude.size > 0;
+  const narrowedSpendHarnesses = new Set<string>();
+  for (const scan of scans) {
+    if (scan.window[0] < first) {
+      for (const cell of scan.usage?.pullSpend ?? []) narrowedSpendHarnesses.add(cell.harness);
+    }
+  }
 
   // A harness gets a sheet when some machine has it installed, or has its items or sessions.
   const harnesses = new Set<string>();
@@ -356,7 +377,15 @@ export const buildReport = ({
   const built = [...harnesses]
     .filter((harness) => !wanted || wanted.has(harness))
     .sort(compare)
-    .map((harness) => buildSheet(harness, scans, keep, last));
+    .map((harness) =>
+      buildSheet(
+        harness,
+        scans,
+        keep,
+        last,
+        filterEntrypoints || narrowedSpendHarnesses.has(harness),
+      ),
+    );
 
   const reportMode = mode ?? (names.length > 1 ? "fleet" : "local");
   // Every machine the report names has a Scan: one listed without, reachable or not, is unknown.
@@ -412,6 +441,6 @@ export const buildReport = ({
     sheet: built.map(({ sheet }) => sheet),
     findings,
     skipped,
-    ...(usage ? { usage: heaviestThreads(usage) } : {}),
+    ...(usage ? { usage: heaviestThreads(withoutRuleParts(usage)) } : {}),
   };
 };

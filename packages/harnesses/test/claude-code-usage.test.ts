@@ -399,6 +399,8 @@ describe("Claude Code usage", () => {
       cacheRewrite: 0,
       at: Date.parse("2026-03-02T10:00:00Z") / 1000,
       activeSeconds: 0,
+      // No user prompt before it.
+      since: 0,
     });
   });
 

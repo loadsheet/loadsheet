@@ -73,11 +73,13 @@ function page(overrides: Partial<McpCheckDeps> = {}, module: Partial<SignInModul
     beginSignIn: async () => ({ state: "redirect", url: "https://auth.example.com/authorize" }),
     finishSignIn: async () => ({ state: "ready", message: "The sign-in was declined." }),
     countSignIn: (event) => void counts.push(event),
+    signedInHeaders: () => undefined,
     ...module,
   };
   const deps: McpCheckDeps = {
     scan: async () => Promise.reject(needsSignIn),
     load: async () => signIn,
+    local: () => import("../app/utils/mcpLocal.ts"),
     env: () => ({
       origin: "https://loadsheet.dev",
       storage: {

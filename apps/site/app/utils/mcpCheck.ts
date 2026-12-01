@@ -1,13 +1,25 @@
 import type { McpAuthDiscovery } from "@loadsheet/mcp";
-import type { McpCheck, McpCheckError, McpSignIn } from "@loadsheet/ui";
-import { ref } from "vue";
+import type {
+  McpCheck,
+  McpCheckError,
+  McpRefusedCall,
+  McpSamplePreview,
+  McpSignIn,
+} from "@loadsheet/ui";
+import { computed, ref } from "vue";
 import type { SignInEvent, SignInOutcome, SignInProbe } from "./mcpSignIn";
 import { takeSignIn, type SignInStorage, type StoredSignIn } from "./mcpSignInStore";
 
 /** The parts of `mcpSignIn.ts` the page calls, once its chunk has loaded. */
 export type SignInModule = Pick<
   typeof import("./mcpSignIn"),
-  "beginSignIn" | "countSignIn" | "finishSignIn" | "probeSignIn"
+  "beginSignIn" | "countSignIn" | "finishSignIn" | "probeSignIn" | "signedInHeaders"
+>;
+
+/** The parts of `mcpLocal.ts` the page calls: checking a pasted session and sampling calls, both in the tab. */
+export type LocalModule = Pick<
+  typeof import("./mcpLocal"),
+  "checkSession" | "previewMcp" | "sampleMcp"
 >;
 
 export interface McpCheckDeps {
@@ -15,6 +27,8 @@ export interface McpCheckDeps {
   scan: (url: string) => Promise<McpCheck>;
   /** Loads `mcpSignIn.ts`, which stays out of the main bundle. */
   load: () => Promise<SignInModule>;
+  /** Loads `mcpLocal.ts`, which stays out of the main bundle too. */
+  local: () => Promise<LocalModule>;
   /** The page's origin and sessionStorage. Throws where the browser blocks storage. */
   env: () => { origin: string; storage: SignInStorage };
   /** Replaces the address bar's query with this one. */
@@ -28,6 +42,8 @@ const BLOCKED = { state: "blocked" } as const;
 /**
   The MCP check page's state and steps. Every step takes a run id, and a step that finishes after a newer check started
   touches nothing, so a late sign-in result never overwrites the URL, the query or the report of the check after it.
+  A pasted session is checked in the tab and never reaches `scan`. Sample calls go from the tab to the server, with the
+  sign-in's token when the report came from one; that token never leaves `mcpSignIn.ts` except as that header.
 */
 export function useMcpCheck(deps: McpCheckDeps, initialUrl: string) {
   const url = ref(initialUrl);
@@ -35,6 +51,15 @@ export function useMcpCheck(deps: McpCheckDeps, initialUrl: string) {
   const result = ref<McpCheck>();
   const error = ref<McpCheckError>();
   const signIn = ref<McpSignIn>();
+  const refused = ref<McpRefusedCall[]>();
+  const sampling = ref(false);
+  const samplePreview = ref<McpSamplePreview[]>();
+  const previewRefused = ref<McpRefusedCall[]>();
+  let sampleController: AbortController | undefined;
+  const sampleFailed = ref<{ reason: string; status?: number }>();
+  // A report read from a server, by the Worker or by this tab after a sign-in, not one from a paste.
+  const sampleable = ref(false);
+  const canSample = computed(() => sampleable.value && !!url.value && !!result.value);
   let discovery: McpAuthDiscovery | undefined;
   let run = 0;
   // oauth-ready and oauth-blocked count once per server per page load.
@@ -59,14 +84,25 @@ export function useMcpCheck(deps: McpCheckDeps, initialUrl: string) {
 
   const load = () => deps.load().catch(() => undefined);
 
+  /** Clears the report and everything that came with it, for a new check. */
+  function reset() {
+    sampleController?.abort();
+    cancelSample();
+    result.value = error.value = signIn.value = discovery = undefined;
+    refused.value = sampleFailed.value = undefined;
+    sampleable.value = sampling.value = false;
+  }
+
   async function scan(next: string) {
     const id = ++run;
     url.value = next;
     pending.value = true;
-    result.value = error.value = signIn.value = discovery = undefined;
+    reset();
     try {
       const r = await deps.scan(next);
-      if (id === run) result.value = r;
+      if (id !== run) return;
+      // Sampling calls a third party's tools from this tab, so it waits for the visitor to sign in.
+      result.value = r;
     } catch (e) {
       if (id !== run) return;
       const res = e as {
@@ -169,6 +205,7 @@ export function useMcpCheck(deps: McpCheckDeps, initialUrl: string) {
     pending.value = false;
     if (outcome.state === "done") {
       result.value = outcome.report;
+      sampleable.value = true;
       module?.countSignIn("oauth-done");
       return;
     }
@@ -205,10 +242,110 @@ export function useMcpCheck(deps: McpCheckDeps, initialUrl: string) {
     await probe(id, stored.url);
   }
 
+  /**
+    Checks a pasted tools/list or session in the tab: no URL, no request to loadsheet.dev, and nothing to sample, since
+    a paste names no server.
+  */
+  async function paste(text: string) {
+    const id = ++run;
+    url.value = "";
+    reset();
+    pending.value = true;
+    const module = await deps.local().catch(() => undefined);
+    if (id !== run) return;
+    pending.value = false;
+    if (!module) {
+      error.value = { code: "unknown" };
+      return;
+    }
+    try {
+      result.value = module.checkSession(text);
+    } catch (e) {
+      if (!(e instanceof TypeError)) throw e;
+      error.value = { code: "invalid-session", message: e.message };
+    }
+  }
+
+  /** Read a preview without calling tools, or use it once to dispatch only selected calls. */
+  async function sample(selected?: string[]) {
+    if (!canSample.value || sampling.value) return;
+    if (selected && !samplePreview.value) return;
+    const approved = samplePreview.value?.filter((call) => selected?.includes(call.name));
+    if (selected && !approved?.length) return;
+    const declined: McpRefusedCall[] = (samplePreview.value ?? [])
+      .filter((call) => selected && !selected.includes(call.name))
+      .map(({ name }) => ({ name, reason: "not-selected" }));
+    const skipped = previewRefused.value ?? [];
+    cancelSample();
+    const id = run;
+    const server = url.value;
+    const before = result.value!;
+    sampling.value = true;
+    sampleFailed.value = undefined;
+    const controller = new AbortController();
+    sampleController = controller;
+    const module = await deps.local().catch(() => undefined);
+    const headers = before.signedIn ? (await load())?.signedInHeaders(server) : undefined;
+    if (id !== run) return;
+    const options = { headers, signal: controller.signal };
+    const outcome =
+      module && headers
+        ? await (
+            approved?.length
+              ? module.sampleMcp(server, approved, options)
+              : module.previewMcp(server, options)
+          ).catch(() => undefined)
+        : undefined;
+    if (id !== run) return;
+    sampleController = undefined;
+    sampling.value = false;
+    if (!outcome || outcome.state === "failed") {
+      sampleFailed.value = outcome
+        ? { reason: outcome.reason, ...(outcome.status ? { status: outcome.status } : {}) }
+        : { reason: "unknown" };
+      return;
+    }
+    if (outcome.state === "ready") {
+      samplePreview.value = outcome.calls;
+      previewRefused.value = outcome.refused;
+      return;
+    }
+    result.value = {
+      ...outcome.report,
+      ...(before.ci ? { ci: before.ci } : {}),
+      ...(before.signedIn ? { signedIn: true } : {}),
+    };
+    refused.value = [...skipped, ...declined, ...outcome.refused];
+  }
+
+  function cancelSample() {
+    samplePreview.value = undefined;
+    previewRefused.value = undefined;
+  }
+
   /** Back from the authorization server through the browser's Back button, with the page restored as it was left. */
   function pageShown(event: { persisted: boolean }) {
     if (event.persisted && signIn.value === "signing-in") signIn.value = "ready";
   }
 
-  return { url, pending, result, error, signIn, scan, startSignIn, returned, pageShown };
+  return {
+    url,
+    pending,
+    result,
+    error,
+    signIn,
+    refused,
+    sampling,
+    samplePreview,
+    previewRefused,
+    sampleFailed,
+    canSample,
+    scan,
+    paste,
+    sample,
+    cancelSample,
+    startSignIn,
+    returned,
+    pageShown,
+  };
 }

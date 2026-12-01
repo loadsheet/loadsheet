@@ -82,14 +82,12 @@ import { type FileLink, loadState, sourceState, type State, StateFile } from "./
  * cannot be deleted goes back under its name, where its record still finds it.
  */
 class PartialPruneError extends Error {
-  constructor(
-    readonly folder: string,
-    aside: string,
-    cause: unknown,
-  ) {
+  readonly folder: string;
+  constructor(folder: string, aside: string, cause: unknown) {
     super(
       `incomplete cleanup: remove ${tildify(aside)} after checking the remaining files (${errorText(cause)})`,
     );
+    this.folder = folder;
   }
 }
 
@@ -702,7 +700,10 @@ async function runSync(
       warnings,
     });
     signal.throwIfAborted();
-    const stateFile = new StateFile(places, loadState(places, dryRun ? undefined : warnings));
+    const stateFile = new StateFile(
+      places,
+      loadState(places, { warnings, backupInvalid: !dryRun }),
+    );
     const state = stateFile.state;
     if (!dryRun) warnings.push(...(host.notes?.(loaded, state) ?? []));
     const targets = await host.targets(loaded.root.agents, signal);

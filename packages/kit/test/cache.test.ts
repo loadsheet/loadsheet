@@ -317,6 +317,27 @@ const writeStored = async (stored: Stored, sum?: string) => {
 };
 
 describe("the scan cache file", () => {
+  it("round-trips spend with unknown and not-yet-started prompt times", async () => {
+    const file = cachedFile(1);
+    const time = at("2026-11-22T10:00:00Z");
+    const run = {
+      harness: "fake",
+      id: "session",
+      via: "cli",
+      project: "unknown",
+      model: "model",
+    };
+    const tally = {
+      ...file.tally,
+      spend: [
+        { ...run, runs: [time, time, 1, 100, 80, 0] },
+        { ...run, agent: "worker", runs: [time, time, 1, 200, 150, -1] },
+      ],
+    };
+    await (await open()).save(new Map([["one", { ...file, tally }]]));
+    expect((await open()).get("one")?.tally.spend).toEqual(tally.spend);
+  });
+
   it("gives back the CachedFiles it saved, state included", async () => {
     const first = await open();
     const one = cachedFile(1);
@@ -434,7 +455,7 @@ describe("the scan cache file", () => {
   it("opens empty a file saved in another layout", async () => {
     await (await open()).save(new Map([["one", cachedFile(1)]]));
     const file = await readFile();
-    expect(file.layout).toBe(15);
+    expect(file.layout).toBe(17);
     // Layout 2 kept the document's fields beside its sum.
     await NodeFSP.writeFile(cacheFile(), JSON.stringify({ layout: 2, ...file.doc, sum: file.sum }));
     expect((await open()).get("one")).toBeUndefined();
@@ -442,7 +463,7 @@ describe("the scan cache file", () => {
     await NodeFSP.writeFile(cacheFile(), JSON.stringify(file));
     expect((await open()).get("one")).toEqual(cachedFile(1));
     const text = await NodeFSP.readFile(cacheFile(), "utf8");
-    await NodeFSP.writeFile(cacheFile(), text.replace('"layout":15', '"layout":14'));
+    await NodeFSP.writeFile(cacheFile(), text.replace('"layout":17', '"layout":16'));
     expect((await open()).get("one")).toBeUndefined();
   });
 
