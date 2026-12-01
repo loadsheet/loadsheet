@@ -579,8 +579,8 @@ describe("the sync engine under another program's name", () => {
     expect(readdirSync(former)).toEqual([]);
   });
 
-  /** A former copy as a run leaves it when it is stopped right after moving the copy aside. */
-  async function stoppedMidRemoval(moved = true) {
+  /** A former copy, optionally left by a run stopped before or after moving it aside. */
+  async function stoppedMidRemoval(moved: boolean | "fresh" = true) {
     const folder = join(root, "mine");
     write(join(folder, "skills", "note", "SKILL.md"), skillMd("note", "note body"));
     const current = plan([local("mine", folder)]);
@@ -592,16 +592,45 @@ describe("the sync engine under another program's name", () => {
     };
     expect((await sync(places, before, { copy: true })).ok).toBe(true);
     const staged = join(former, ".pruning-Ab12Cd");
-    mkdirSync(staged);
-    if (moved) renameSync(join(former, "note"), join(staged, "copy"));
-    const manifest = JSON.parse(readFileSync(record, "utf8"));
-    manifest.links.note.pruneAside = ".pruning-Ab12Cd";
-    writeFileSync(record, JSON.stringify(manifest));
+    if (moved !== "fresh") {
+      mkdirSync(staged);
+      if (moved) renameSync(join(former, "note"), join(staged, "copy"));
+      const manifest = JSON.parse(readFileSync(record, "utf8"));
+      manifest.links.note.pruneAside = ".pruning-Ab12Cd";
+      writeFileSync(record, JSON.stringify(manifest));
+    }
     const after: SyncHost = { ...host(() => current), formerTargets: () => [former] };
     const removed = (report: Awaited<ReturnType<typeof sync>>) =>
       report.targets.find(({ dir }) => dir === former)?.removed;
     return { former, record, staged, after, removed, current };
   }
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0).each([false, true])(
+    "predicts removal of a former copy with an empty read-only child (staged: %s)",
+    async (staged) => {
+      const {
+        former,
+        record,
+        staged: work,
+        after,
+        removed,
+      } = await stoppedMidRemoval(staged || "fresh");
+      const copy = staged ? join(work, "copy") : join(former, "note");
+      const empty = join(copy, "empty");
+      mkdirSync(empty, 0o555);
+      const recorded = readFileSync(record, "utf8");
+
+      const preview = await sync(places, after, { dryRun: true });
+      expect(existsSync(empty)).toBe(true);
+      expect(readFileSync(record, "utf8")).toBe(recorded);
+      const actual = await sync(places, after);
+      expect(actual.ok, JSON.stringify(actual.errors)).toBe(true);
+      expect(removed(actual)).toEqual(["note"]);
+      expect(preview.ok, JSON.stringify(preview.errors)).toBe(true);
+      expect(removed(preview)).toEqual(removed(actual));
+      expect(readdirSync(former)).toEqual([]);
+    },
+  );
 
   it("puts a moved-aside former copy back while the agent still needs it there", async () => {
     const { former, record, current, removed } = await stoppedMidRemoval();
