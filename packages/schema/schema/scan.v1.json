@@ -1279,13 +1279,18 @@
               "type": {
                 "type": "string",
                 "minLength": 1,
-                "description": "Its type, such as `Explore`."
+                "description": "Its type, such as `Explore`; absent when the harness named none."
+              },
+              "parent": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The subagent that opened it, as that one's `agent`; absent when the thread itself opened it, or when the transcript does not say."
               }
             },
-            "required": ["harness", "id", "agent", "type"],
-            "description": "A subagent's type, as its parent conversation named it."
+            "required": ["harness", "id", "agent"],
+            "description": "A subagent's type and the subagent that opened it, as the conversation that opened it named them. At least one of the two is present."
           },
-          "description": "The types of the subagents in `activity` whose parent named one."
+          "description": "The subagents in `activity` whose type or opener is known, and the subagents that opened them: each one's `parent` names another entry of the same thread, so a thread's tree of subagents can be rebuilt."
         },
         "subagents": {
           "type": "array",

@@ -76,7 +76,10 @@ export interface ClaudeState {
   spoke?: Partial<Record<Thread, true>>;
   /** The threads with a prompt where the user yelled, counted once each. */
   yelled?: Partial<Record<Thread, true>>;
-  /** The type of each subagent started and not yet answered, by a hash of its tool call's id. */
+  /**
+   * The type of each subagent started and not yet answered, by a hash of its tool call's id; an
+   * empty one for a subagent's own call that named a type that is no plain name.
+   */
   agents?: Record<string, string>;
   /** When the user last prompted the main conversation, in whole seconds since the epoch. */
   since?: number;
@@ -643,10 +646,13 @@ const skip = (line: LineBytes, state: ClaudeState): boolean => {
     if (as === "user") {
       // A tool's result does nothing, unless the user stopped the turn there; any other user
       // line may be a prompt.
-      // An Agent call's result names the subagent it started.
+      // An Agent call's result names the subagent it started: in its `toolUseResult` on the main
+      // chain, in its text in a subagent's transcript, where a call is waiting for one.
       return (
         line.includes(TOOL_RESULT_TOKEN) &&
-        (side || !line.includes(AGENT_ID_TOKEN)) &&
+        (side
+          ? state.agents === undefined || !line.includes(OPENED_TOKEN)
+          : !line.includes(AGENT_ID_TOKEN)) &&
         !line.includes(INTERRUPTED_TOKEN) &&
         !line.includes(INTERRUPTED) &&
         !line.includes(COMMAND_MESSAGE)
@@ -760,6 +766,60 @@ const agentType = (
       agentType: named,
     },
   ];
+};
+
+/**
+ * How the result of an Agent call a subagent made names the subagent it opened: a line Claude Code
+ * writes after the answer, or before its note on a subagent left running. Only the id is read.
+ */
+const OPENED = /(?:^|\n)agentId: ([A-Za-z0-9_-]{1,64}) \(/gu;
+/** `OPENED`'s start, as a line's bytes have it. */
+const OPENED_TOKEN = "agentId: ";
+
+/**
+ * The subagents a subagent opened, from the results of its own Agent or Task calls: each with the
+ * type its call asked for and `parent`, the subagent whose transcript this is. Such a result has no
+ * `toolUseResult`, so its text names the one opened; a result of any other call is not read.
+ * Forgets each call whose result names one.
+ */
+const openedAgents = (
+  message: unknown,
+  threadId: string,
+  parent: string,
+  state: ClaudeState,
+): Fact[] => {
+  const facts: Fact[] = [];
+  const content = isRecord(message) && Array.isArray(message.content) ? message.content : [];
+  for (const block of content) {
+    if (!isRecord(block) || typeof block.tool_use_id !== "string" || !state.agents) continue;
+    const call = idHash(block.tool_use_id);
+    const asked = state.agents[call];
+    if (asked === undefined) continue;
+    const texts =
+      typeof block.content === "string"
+        ? [block.content]
+        : Array.isArray(block.content)
+          ? block.content.map((each) =>
+              isRecord(each) && typeof each.text === "string" ? each.text : "",
+            )
+          : [];
+    // The answer comes first and may quote such a line, so the last one is Claude Code's.
+    const opened = texts.flatMap((text) => [...text.matchAll(OPENED)]).at(-1)?.[1];
+    if (opened === undefined) continue;
+    const { [call]: _answered, ...rest } = state.agents;
+    if (Object.keys(rest).length) state.agents = rest;
+    else delete state.agents;
+    const agent = threadHash(opened);
+    if (agent === parent) continue;
+    facts.push({
+      type: "usage-agent",
+      threadId,
+      agent,
+      ...(asked ? { agentType: asked } : {}),
+      parent,
+    });
+  }
+  return facts;
 };
 
 /** The counters of a turn Fact. */
@@ -1005,6 +1065,9 @@ export const claudeTranscripts: TranscriptFormat<ClaudeState> = {
       if (!side && threadId && typeof result?.agentId === "string" && result.agentId) {
         facts.push(...agentType(record.message, result, threadId, state));
       }
+      if (side && threadId && agent !== undefined && state.agents) {
+        facts.push(...openedAgents(record.message, threadId, agent, state));
+      }
       if (open && (text?.trimStart().startsWith(INTERRUPTED) || result?.interrupted === true)) {
         extend(open);
         turnFact(open, { interrupted: 1 });
@@ -1175,8 +1238,10 @@ export const claudeTranscripts: TranscriptFormat<ClaudeState> = {
           if (NAME.test(name) && !state.builtIn[name] && !BUILT_IN_AGENTS.includes(name)) {
             used(`subagent:${name}`, "model");
           }
-          if (!side && NAME.test(name) && typeof block.id === "string") {
-            state.agents = { ...state.agents, [idHash(block.id)]: name };
+          // A subagent's own call is kept with or without a plain type: its result is the only
+          // line that says which subagent it opened.
+          if ((side ? agent !== undefined : NAME.test(name)) && typeof block.id === "string") {
+            state.agents = { ...state.agents, [idHash(block.id)]: NAME.test(name) ? name : "" };
           }
         } else if (server !== undefined) {
           used(`mcp:${server}`, "model");

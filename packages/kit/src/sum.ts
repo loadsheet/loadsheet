@@ -389,9 +389,19 @@ export class Accumulator {
       wakes;
   }
 
+  /** Keeps a subagent's type and opener: a later reading replaces only what it names. */
   agent(agent: UsageAgent): void {
-    const { harness, id, type } = agent;
-    this.#agents.set(agentKey(agent), { harness, id, agent: agent.agent, type });
+    const { harness, id } = agent;
+    const type = agent.type ?? this.#agents.get(agentKey(agent))?.type;
+    const parent = agent.parent ?? this.#agents.get(agentKey(agent))?.parent;
+    if (type === undefined && parent === undefined) return;
+    this.#agents.set(agentKey(agent), {
+      harness,
+      id,
+      agent: agent.agent,
+      ...(type === undefined ? {} : { type }),
+      ...(parent === undefined ? {} : { parent }),
+    });
   }
 
   /**
@@ -741,7 +751,13 @@ export class Accumulator {
         this.title({ harness, id: fact.threadId, title: fact.title });
         return;
       case "usage-agent":
-        this.agent({ harness, id: fact.threadId, agent: fact.agent, type: fact.agentType });
+        this.agent({
+          harness,
+          id: fact.threadId,
+          agent: fact.agent,
+          ...(fact.agentType === undefined ? {} : { type: fact.agentType }),
+          ...(fact.parent === undefined ? {} : { parent: fact.parent }),
+        });
         return;
       case "usage-wake": {
         const { day, via, project, kind } = fact;

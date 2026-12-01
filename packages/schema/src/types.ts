@@ -469,7 +469,7 @@ export interface UsageActivityCell {
   runs: number[];
 }
 
-/** A subagent's type, as its parent conversation named it. */
+/** A subagent's type and the subagent that opened it, as the conversation that opened it named them. At least one of the two is present. */
 export interface UsageAgent {
   /** The harness id. */
   harness: string;
@@ -477,8 +477,10 @@ export interface UsageAgent {
   id: string;
   /** The subagent, as an activity cell's `agent`. */
   agent: string;
-  /** Its type, such as `Explore`. */
-  type: string;
+  /** Its type, such as `Explore`; absent when the harness named none. */
+  type?: string;
+  /** The subagent that opened it, as that one's `agent`; absent when the thread itself opened it, or when the transcript does not say. */
+  parent?: string;
 }
 
 /** Subagent requests of one type and model, on the day of each run's first request, with their prompts' size: what the oversized-subagent rule judges. */
@@ -555,7 +557,7 @@ export interface Usage {
   pulls?: UsagePullCell[];
   /** Each conversation's runs of requests in the scan's last three days; absent when no harness read times its requests. A Scan keeps only those days, and a Report the runs of its Scans. */
   activity?: UsageActivityCell[];
-  /** The types of the subagents in `activity` whose parent named one. */
+  /** The subagents in `activity` whose type or opener is known, and the subagents that opened them: each one's `parent` names another entry of the same thread, so a thread's tree of subagents can be rebuilt. */
   agents?: UsageAgent[];
   /** Subagent requests by type and model in the scan's window; absent when no subagent's type is known. A Scan's alone, for the rules: a Report leaves it out. */
   subagents?: UsageSubagentCell[];

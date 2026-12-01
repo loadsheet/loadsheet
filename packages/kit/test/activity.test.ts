@@ -22,26 +22,27 @@ describe("joinRuns", () => {
 });
 
 describe("activity facts", () => {
+  const tokens = (at: number, agent?: string): Fact => ({
+    type: "usage-tokens",
+    day: "2026-11-22",
+    via: "cli",
+    project: "acme/app",
+    thread: agent ? "subagent" : "main",
+    model: "claude-opus-5-5",
+    input: 1,
+    output: 1,
+    reasoning: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+    cacheWrite5m: 0,
+    cacheWrite1h: 0,
+    cacheRewrite: 0,
+    threadId: "a",
+    ...(agent ? { agent } : {}),
+    at,
+  });
+
   it("makes runs of a thread's requests by lane, and a subagent's type", () => {
-    const tokens = (at: number, agent?: string): Fact => ({
-      type: "usage-tokens",
-      day: "2026-11-22",
-      via: "cli",
-      project: "acme/app",
-      thread: agent ? "subagent" : "main",
-      model: "claude-opus-5-5",
-      input: 1,
-      output: 1,
-      reasoning: 0,
-      cacheRead: 0,
-      cacheWrite: 0,
-      cacheWrite5m: 0,
-      cacheWrite1h: 0,
-      cacheRewrite: 0,
-      threadId: "a",
-      ...(agent ? { agent } : {}),
-      at,
-    });
     const usage = foldFacts("claude-code", [
       tokens(T),
       tokens(T + 200),
@@ -70,6 +71,22 @@ describe("activity facts", () => {
     ]);
     expect(usage.agents).toEqual([
       { harness: "claude-code", id: "a", agent: "x", type: "Explore" },
+    ]);
+  });
+
+  it("keeps a subagent's opener beside its type, each as it was last read", () => {
+    const usage = foldFacts("claude-code", [
+      tokens(T),
+      { type: "usage-agent", threadId: "a", agent: "x", agentType: "Explore" },
+      // What opened `y` and what `y` is come from two lines; an opener alone is kept too.
+      { type: "usage-agent", threadId: "a", agent: "y", parent: "x" },
+      { type: "usage-agent", threadId: "a", agent: "y", agentType: "Plan" },
+      { type: "usage-agent", threadId: "a", agent: "z", parent: "y" },
+    ]).usage!;
+    expect(usage.agents).toEqual([
+      { harness: "claude-code", id: "a", agent: "x", type: "Explore" },
+      { harness: "claude-code", id: "a", agent: "y", type: "Plan", parent: "x" },
+      { harness: "claude-code", id: "a", agent: "z", parent: "y" },
     ]);
   });
 });
@@ -116,6 +133,43 @@ describe("recentActivity", () => {
           runs: [T + 200, T + 400, 2],
         },
       ],
+    });
+  });
+});
+
+describe("recentActivity's subagents", () => {
+  it("keeps the subagents that opened a lane left, up to the thread", () => {
+    const now = new Date((T + 3 * 86_400 + 100) * 1000);
+    const lane = (agent: string, last: number) => ({
+      harness: "codex",
+      id: "a",
+      via: "cli",
+      agent,
+      project: "p",
+      model: "m",
+      runs: [last - 10, last, 1],
+    });
+    const agents = [
+      { harness: "codex", id: "a", agent: "x", type: "explorer" },
+      { harness: "codex", id: "a", agent: "y", parent: "x" },
+      { harness: "codex", id: "a", agent: "z", type: "worker", parent: "y" },
+      // Opened nothing that still runs, and ran too long ago itself.
+      { harness: "codex", id: "a", agent: "w", type: "worker", parent: "x" },
+    ];
+    const scan = {
+      usage: {
+        sessions: [],
+        tokens: [],
+        // Only `z` made a request in the last 3 days; `x` and `y` opened it before them.
+        activity: [lane("x", T), lane("y", T + 20), lane("z", T + 400), lane("w", T + 30)],
+        agents,
+      },
+    } as unknown as Scan;
+    expect(recentActivity(scan, now).usage).toEqual({
+      sessions: [],
+      tokens: [],
+      activity: [lane("z", T + 400)],
+      agents: agents.slice(0, 3),
     });
   });
 });

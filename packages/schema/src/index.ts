@@ -15,6 +15,7 @@ import type {
   Report,
   ResolvedConfig,
   Scan,
+  UsageAgent,
   UsageLimitCell,
 } from "./types.ts";
 
@@ -81,6 +82,31 @@ export { isProjectKey, isRepositoryKey } from "./schemas.ts";
  * the higher one; the reading taken later wins, a tie going to the fuller one, then to the later
  * reset, so the result does not depend on the order cells come in.
  */
+/**
+ * The subagents `ran` keeps, with the subagents that opened them and those that opened these, so a
+ * thread's tree stays whole up to the thread: `agents` in its order, without the rest.
+ */
+export const agentsWithOpeners = (
+  agents: readonly UsageAgent[],
+  ran: (agent: UsageAgent) => boolean,
+): UsageAgent[] => {
+  const key = (harness: string, id: string, agent: string) => [harness, id, agent].join("\0");
+  const known = new Map(agents.map((each) => [key(each.harness, each.id, each.agent), each]));
+  const kept = new Set<UsageAgent>();
+  for (const agent of agents) {
+    if (!ran(agent)) continue;
+    // A subagent already kept ends the climb, so two that name each other cannot loop it.
+    for (
+      let each: UsageAgent | undefined = agent;
+      each && !kept.has(each);
+      each =
+        each.parent === undefined ? undefined : known.get(key(each.harness, each.id, each.parent))
+    )
+      kept.add(each);
+  }
+  return agents.filter((each) => kept.has(each));
+};
+
 export const mergeUsageLimit = (into: UsageLimitCell, from: UsageLimitCell): void => {
   into.reached += from.reached;
   if (from.usedPercent === undefined || from.at === undefined) return;

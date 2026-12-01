@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import {
   ACTIVITY_SECONDS,
   SIGNALS,
+  agentsWithOpeners,
   type Backfill,
   type Day,
   type Grade,
@@ -821,8 +822,9 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
 };
 
 /**
- * `scan` with the activity runs that end in the `ACTIVITY_SECONDS` before `now` and the types of
- * the subagents they keep: the cache holds every run, the Scan only the last days'.
+ * `scan` with the activity runs that end in the `ACTIVITY_SECONDS` before `now`, the types and
+ * openers of the subagents they keep, and the subagents that opened those: the cache holds every
+ * run, the Scan only the last days'.
  */
 export const recentActivity = (scan: Scan, now: Date): Scan => {
   if (!scan.usage?.activity) return scan;
@@ -837,7 +839,7 @@ export const recentActivity = (scan: Scan, now: Date): Scan => {
     return runs.length ? [{ ...cell, runs }] : [];
   });
   const lanes = new Set(kept.map((cell) => `${cell.harness} ${cell.id} ${cell.agent ?? ""}`));
-  const types = (agents ?? []).filter((each) =>
+  const types = agentsWithOpeners(agents ?? [], (each) =>
     lanes.has(`${each.harness} ${each.id} ${each.agent}`),
   );
   return {

@@ -144,6 +144,98 @@ describe("Claude Code activity", () => {
       },
     ]);
   });
+
+  it("names the subagent that opened a subagent, from the line Claude Code ends its answer with", async () => {
+    // Each subagent's lines are a file of their own; only the opener's file names what it opened.
+    const side = (agentId: string) => ({ isSidechain: true, agentId });
+    const answer = (toolUseId: string, content: unknown) =>
+      line({
+        type: "user",
+        timestamp: "2026-03-02T10:10:00Z",
+        message: {
+          role: "user",
+          content: [{ type: "tool_result", tool_use_id: toolUseId, content }],
+        },
+        ...side("agent-a"),
+      });
+    const facts = [
+      ...(await read(
+        [
+          prompt,
+          reply("a", "2026-03-02T10:00:05Z", [call("toolu_1", "Explore")]),
+          result("toolu_1", { agentId: "agent-a", agentType: "Explore" }),
+        ],
+        claudeTranscripts,
+      )),
+      ...(await read(
+        [
+          reply("b", "2026-03-02T10:01:00Z", [call("toolu_2", "Plan")], side("agent-a")),
+          reply(
+            "c",
+            "2026-03-02T10:01:05Z",
+            [{ type: "tool_use", id: "toolu_3", name: "Bash", input: { command: "secret" } }],
+            side("agent-a"),
+          ),
+          // A command's output is no subagent's answer, whatever it prints.
+          answer("toolu_3", "secret output\nagentId: agent-decoy (secret)"),
+          answer("toolu_2", [
+            { type: "text", text: "secret answer\nagentId: agent-quoted (secret)" },
+            { type: "text", text: "agentId: agent-b (secret hint)\n<usage>secret</usage>" },
+          ]),
+          reply("d", "2026-03-02T10:12:00Z", [], side("agent-a")),
+        ],
+        claudeTranscripts,
+      )),
+      ...(await read([reply("e", "2026-03-02T10:02:00Z", [], side("agent-b"))], claudeTranscripts)),
+    ];
+    const usage = foldFacts("claude-code", facts).usage!;
+    const id = threadHash(SESSION_ID);
+    const [a, b] = [threadHash("agent-a"), threadHash("agent-b")];
+    expect(usage.activity?.map((cell) => [cell.id, cell.agent])).toEqual([
+      [id, undefined],
+      [id, a],
+      [id, b],
+    ]);
+    expect(usage.agents).toEqual(
+      [
+        { harness: "claude-code", id, agent: a, type: "Explore" },
+        { harness: "claude-code", id, agent: b, type: "Plan", parent: a },
+      ].sort((x, y) => (x.agent < y.agent ? -1 : 1)),
+    );
+    expect(
+      findCanary(facts, [
+        SESSION_ID,
+        "agent-a",
+        "agent-b",
+        "agent-decoy",
+        "agent-quoted",
+        "secret",
+      ]),
+    ).toEqual([]);
+  });
+
+  it("names no opener for a subagent whose answer ends without that line", async () => {
+    const facts = await read(
+      [
+        reply("b", "2026-03-02T10:01:00Z", [call("toolu_2", "Plan")], {
+          isSidechain: true,
+          agentId: "agent-a",
+        }),
+        line({
+          type: "user",
+          timestamp: "2026-03-02T10:10:00Z",
+          message: {
+            role: "user",
+            content: [{ type: "tool_result", tool_use_id: "toolu_2", content: "secret answer" }],
+          },
+          isSidechain: true,
+          agentId: "agent-a",
+        }),
+      ],
+      claudeTranscripts,
+    );
+    expect(foldFacts("claude-code", facts).usage!.agents).toBeUndefined();
+  });
 });
 
 describe("Codex activity", () => {
@@ -220,5 +312,54 @@ describe("Codex activity", () => {
     expect(usage.activity?.map((cell) => [cell.id, cell.agent])).toEqual([[id, agent]]);
     expect(usage.agents).toEqual([{ harness: "codex", id, agent, type: "explorer" }]);
     expect(findCanary(facts, ["child-id", "parent-id"])).toEqual([]);
+  });
+
+  it("keeps a subagent's subagent on the thread the user started, opened by the one between", async () => {
+    const spawned = (id: string, parent: string, depth: number, more: Record<string, unknown>) =>
+      meta({
+        id,
+        source: { subagent: { thread_spawn: { parent_thread_id: parent, depth } } },
+        thread_source: "subagent",
+        ...more,
+      });
+    const nested = async (more: Record<string, unknown>) => {
+      const facts = [
+        ...(await read(
+          [meta({ id: "root-id", session_id: "root-id" }), ...steps],
+          codexTranscripts,
+        )),
+        ...(await read(
+          [spawned("a-id", "root-id", 1, { session_id: "root-id" }), ...steps],
+          codexTranscripts,
+        )),
+        ...(await read([spawned("b-id", "a-id", 2, more), ...steps], codexTranscripts)),
+      ];
+      expect(findCanary(facts, ["root-id", "a-id", "b-id"])).toEqual([]);
+      const usage = foldFacts("codex", facts).usage!;
+      return {
+        lanes: usage.activity?.map((cell) => [cell.id, cell.agent]),
+        agents: usage.agents,
+      };
+    };
+    const [root, a, b] = ["root-id", "a-id", "b-id"].map(threadHash) as [string, string, string];
+    // `session_id` is the id of the thread at the root, whatever opened this one.
+    expect(await nested({ session_id: "root-id" })).toEqual({
+      lanes: [
+        [root, undefined],
+        [root, a],
+        [root, b],
+      ].sort(([, x], [, y]) => (x === undefined ? -1 : y === undefined ? 1 : x < y ? -1 : 1)),
+      agents: [{ harness: "codex", id: root, agent: b, parent: a }],
+    });
+    // A rollout that names no root, or its own id as an older Codex wrote, stays on its opener.
+    for (const more of [{}, { session_id: "b-id" }])
+      expect(await nested(more)).toEqual({
+        lanes: [
+          [a, b],
+          [root, undefined],
+          [root, a],
+        ].sort(([x], [y]) => (x! < y! ? -1 : x! > y! ? 1 : 0)),
+        agents: undefined,
+      });
   });
 });

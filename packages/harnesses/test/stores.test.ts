@@ -2072,6 +2072,42 @@ describe("Codex's state database", () => {
     expect(findCanary(result, [tmp, SECRET, "id-canary", listed])).toEqual([]);
   });
 
+  it("counts a gone subagent's tokens in the thread the user started, however deep it was opened", async () => {
+    const { db, row } = await makeCodexState();
+    const openedBy = (parent: string, depth: number) => ({
+      ...spawned,
+      source: JSON.stringify({ subagent: { thread_spawn: { parent_thread_id: parent, depth } } }),
+    });
+    row("id-canary-root", IN, plain, 0, null);
+    row("id-canary-a", IN, openedBy("id-canary-root", 1), 0, null);
+    row("id-canary-b", IN, openedBy("id-canary-a", 2), 0, null);
+    // Two threads that name each other end the climb without a root of their own.
+    row("id-canary-x", IN, openedBy("id-canary-y", 2), 0, null);
+    row("id-canary-y", IN, openedBy("id-canary-x", 2), 0, null);
+    db.close();
+    const rollout = (id: string) =>
+      `${home}/.codex/sessions/2026/11/22/rollout-2026-11-22T10-00-00-${id}.jsonl`;
+    const cached = (tokens: number) => ({
+      p: "codex",
+      r: [request("2026-11-22T10:00:00.000Z", [tokens, 0, 0, 0], null, { model: 2 })],
+    });
+    await scanCache({
+      [rollout("id-canary-a")]: cached(10),
+      [rollout("id-canary-b")]: cached(200),
+      [rollout("id-canary-x")]: cached(3000),
+    });
+
+    const result = await scan([codex]);
+
+    expect(parseScan(result)).toEqual(result);
+    const threads = new Map(result.usage?.threads?.map(({ id, tokens }) => [id, tokens]));
+    expect(threads.get(threadHash("id-canary-root"))).toBe(210);
+    expect(threads.has(threadHash("id-canary-a"))).toBe(false);
+    expect(threads.has(threadHash("id-canary-b"))).toBe(false);
+    expect([...threads.values()].reduce((sum, tokens) => sum + tokens, 0)).toBe(3210);
+    expect(findCanary(result, [tmp, SECRET, "id-canary"])).toEqual([]);
+  });
+
   it("reads the newest Codex state database", async () => {
     const old = await makeCodexState("state_4.sqlite");
     old.row("id-canary-stale", new Date("2026-11-21T09:00:00Z"), plain, 4444, null);

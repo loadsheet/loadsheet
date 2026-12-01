@@ -909,9 +909,16 @@ const UsageAgentSchema = v.pipe(
     harness: nonEmpty("The harness id."),
     id: nonEmpty("The thread, as a thread cell's `id`."),
     agent: nonEmpty("The subagent, as an activity cell's `agent`."),
-    type: nonEmpty("Its type, such as `Explore`."),
+    type: v.optional(nonEmpty("Its type, such as `Explore`; absent when the harness named none.")),
+    parent: v.optional(
+      nonEmpty(
+        "The subagent that opened it, as that one's `agent`; absent when the thread itself opened it, or when the transcript does not say.",
+      ),
+    ),
   }),
-  v.description("A subagent's type, as its parent conversation named it."),
+  v.description(
+    "A subagent's type and the subagent that opened it, as the conversation that opened it named them. At least one of the two is present.",
+  ),
 );
 
 const UsageSubagentCellSchema = v.pipe(
@@ -1018,7 +1025,7 @@ const UsageSchema = v.pipe(
     agents: v.optional(
       describe(
         v.array(UsageAgentSchema),
-        "The types of the subagents in `activity` whose parent named one.",
+        "The subagents in `activity` whose type or opener is known, and the subagents that opened them: each one's `parent` names another entry of the same thread, so a thread's tree of subagents can be rebuilt.",
       ),
     ),
     subagents: v.optional(

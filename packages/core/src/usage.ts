@@ -1,7 +1,7 @@
 // Usage counters summed over machines. core cannot import kit's Accumulator, so this sums the
 // cells a Scan already holds; the cells are additive, so summing them is all a Report needs, but
 // for the limits, a gauge that keeps the latest reading.
-import { joinRuns, mergeUsageLimit } from "@loadsheet/schema";
+import { agentsWithOpeners, joinRuns, mergeUsageLimit } from "@loadsheet/schema";
 import type {
   Usage,
   UsageActivityCell,
@@ -209,16 +209,22 @@ export const sumUsage = (
       const known = activity.get(id);
       activity.set(id, { ...cell, runs: known ? joinRuns(known.runs, runs) : runs });
     }
-    for (const agent of usage.agents ?? []) agents.set(agentKey(agent), { ...agent });
+    // The later Scan wins each of a subagent's type and opener, and keeps what it does not name.
+    for (const agent of usage.agents ?? [])
+      agents.set(agentKey(agent), { ...agents.get(agentKey(agent)), ...agent });
     sumInto(subagents, usage.subagents, subagentKey, ["requests", "context"], keep);
     sumInto(wakes, usage.wakes, wakeKey, ["wakes"], keep);
     sumInto(pullSpend, usage.pullSpend, pullSpendKey, ["pulls", "joined", "tokens"], keep);
   }
-  // A title stays with its thread, and a subagent's type with its runs: what `keep` dropped goes.
+  // A title stays with its thread, and a subagent's type and opener with its runs or with the runs
+  // of a subagent it opened: what `keep` dropped goes.
   const counted = new Set([...threads.values(), ...activity.values()].map(titleKey));
   for (const key of titles.keys()) if (!counted.has(key)) titles.delete(key);
   const ran = new Set([...activity.values()].map(agentKey));
-  for (const key of agents.keys()) if (!ran.has(key)) agents.delete(key);
+  const opened = new Set(
+    agentsWithOpeners([...agents.values()], (agent) => ran.has(agentKey(agent))).map(agentKey),
+  );
+  for (const key of agents.keys()) if (!opened.has(key)) agents.delete(key);
   const parts = [
     sessions,
     tokens,

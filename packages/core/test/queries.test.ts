@@ -296,6 +296,40 @@ describe("thread queries", () => {
     ]);
   });
 
+  it("runs name the subagent that opened theirs, and none for one the thread opened", () => {
+    const tally = threadPart.tally;
+    const [spend, usage] = [tally.spend!, tally.usage!];
+    const tables = queryTables(
+      [
+        {
+          ...threadPart,
+          tally: {
+            ...tally,
+            spend: [
+              ...spend,
+              { ...spend[1]!, agent: "b1", runs: [t0 + 350, t0 + 350, 1, 900, 700, 0] },
+            ],
+            // No type was read for `b1`, only that `a1` opened it.
+            usage: {
+              ...usage,
+              agents: [
+                ...usage.agents!,
+                { harness: "claude-code", id: "t1", agent: "b1", parent: "a1" },
+              ],
+            },
+          },
+        },
+      ],
+      { since: "2026-11-09", until: "2026-11-30" },
+    );
+    expect(
+      tables.runs.filter((row) => row.agent).map((row) => [row.agent, row.agentType, row.parent]),
+    ).toEqual([
+      ["a1", "Explore", null],
+      ["b1", null, "a1"],
+    ]);
+  });
+
   it("subagent-cost groups subagent runs by type and model", () => {
     const answer = findQuery("subagent-cost")!.run(threadTables, {});
     expect(answer.sections[0]!.rows).toEqual([
