@@ -226,6 +226,8 @@ export function evidence(f: Finding, r: Report): string {
     case "heavy-instructions":
       return `${n("chars")} characters, read in ${n("sessions")} sessions.`;
     case "heavy-memory":
+      if (e.oversizedBytes !== undefined)
+        return `Up to ${n("oversizedBytes")} bytes on disk. Lines and characters were not measured for indexes over the read cap. Session loads are not verified.`;
       return `${n("lines")} lines and ${n("chars")} characters on disk. Session loads are not verified.`;
     case "heavy-skill":
       return `${f.item ?? "Skill"}: body up to ${n("chars")} characters; ${n("loads")} recorded invocations (loads unverified).`;
@@ -283,8 +285,8 @@ export function fixView(
     return {
       type: "ask",
       text: x.run
-        ? `Shorten the memory index by removing references to the archived notes. To locate it, run: ${x.run}`
-        : `Shorten ${x.path} by removing references to the archived notes`,
+        ? `Shorten the memory index by removing only references to notes the archive command reports as moved. To locate it, run: ${x.run}`
+        : `Shorten ${x.path} by removing only references to notes the archive command reports as moved`,
     };
   if (x.run && f.rule !== "heavy-memory") return { type: "cmd", text: x.run };
   const name = findingName(f);
@@ -301,14 +303,17 @@ export function fixView(
     };
   if (f.rule === "heavy-memory") {
     const e = f.evidence as Record<string, number>;
-    const { maxLines, maxChars } = r.config.rules["heavy-memory"];
+    const config = r.config.rules["heavy-memory"];
+    const maxLines = e.maxLines ?? config.maxLines;
+    const maxChars = e.maxChars ?? config.maxChars;
     const over = [
-      (e.lines ?? 0) > (e.maxLines ?? maxLines) && `${fmt(e.maxLines ?? maxLines)} lines`,
-      (e.chars ?? 0) > (e.maxChars ?? maxChars) && `${fmt(e.maxChars ?? maxChars)} characters`,
+      (e.lines ?? 0) > maxLines && `${fmt(maxLines)} lines`,
+      (e.chars ?? 0) > maxChars && `${fmt(maxChars)} characters`,
     ].filter(Boolean);
-    const limits = over.length
-      ? over.join(" and ")
-      : `${fmt(maxLines)} lines and ${fmt(maxChars)} characters`;
+    const limits =
+      e.oversizedBytes === undefined && over.length
+        ? over.join(" and ")
+        : `${fmt(maxLines)} lines and ${fmt(maxChars)} characters`;
     return {
       type: "ask",
       text: x.run

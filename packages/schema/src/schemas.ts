@@ -266,7 +266,7 @@ const MemoryStatsSchema = v.pipe(
         v.regex(/^[a-f0-9]{64}$/),
       ),
     ),
-    lines: count("Lines in the index."),
+    lines: v.nullable(count("Lines in the index; null when it exceeds the inventory read cap.")),
     bytes: count("The index's size in bytes."),
     files: count("Files in the memory folder, the index among them and `archive/` left out."),
     modified: v.optional(
@@ -275,7 +275,7 @@ const MemoryStatsSchema = v.pipe(
       ),
     ),
     stale: count(
-      "Of those files, the memories (not the index) whose text after the frontmatter names a pull request, a branch or a date, unchanged for over 30 days.",
+      "Of those files, non-durable notes whose body names a pull request, a branch or a date, unchanged for over 30 days.",
     ),
   }),
   v.description(
@@ -309,7 +309,9 @@ const ItemSchema = v.pipe(
     digest: v.pipe(
       v.string(),
       v.regex(/^[0-9a-f]{64}$/, "must be a lowercase hex sha256"),
-      v.description("The sha256 of its file content, as lowercase hex."),
+      v.description(
+        "The sha256 of its file content (or metadata for an oversized memory index), as lowercase hex.",
+      ),
     ),
     chars: describe(
       CharsSchema,

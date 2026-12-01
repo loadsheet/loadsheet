@@ -68,7 +68,7 @@ export interface Item {
   path: string;
   /** The paths of the other Items of this machine that removing this one would take or break, worked out on the machine's disk; absent when that is not known. */
   reaches?: string[];
-  /** The sha256 of its file content, as lowercase hex. */
+  /** The sha256 of its file content (or metadata for an oversized memory index), as lowercase hex. */
   digest: string;
   /** Its size in characters: listed is paid by every session that lists or loads it, body only by a session that invokes it. */
   chars: Chars;
@@ -84,15 +84,15 @@ export interface Item {
 export interface MemoryStats {
   /** Digest of the exact on-disk project folder name for resolving local fixes; absent for inventory-only folders. */
   folderDigest?: string;
-  /** Lines in the index. */
-  lines: number;
+  /** Lines in the index; null when it exceeds the inventory read cap. */
+  lines: number | null;
   /** The index's size in bytes. */
   bytes: number;
   /** Files in the memory folder, the index among them and `archive/` left out. */
   files: number;
   /** The UTC day the index or a file beside it last changed; absent when the files carry no times. */
   modified?: Day;
-  /** Of those files, the memories (not the index) whose text after the frontmatter names a pull request, a branch or a date, unchanged for over 30 days. */
+  /** Of those files, non-durable notes whose body names a pull request, a branch or a date, unchanged for over 30 days. */
   stale: number;
 }
 

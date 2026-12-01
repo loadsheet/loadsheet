@@ -12,7 +12,7 @@ export const memoryWeight = defineQuery({
   related: ["first-turn-context"],
   run: (tables) => {
     const indexes = tables.items
-      .filter((item) => item.kind === "memory" && item.memoryLines !== null)
+      .filter((item) => item.kind === "memory" && item.memoryBytes !== null)
       .sort(
         (a, b) =>
           (b.memoryBytes ?? 0) - (a.memoryBytes ?? 0) ||
@@ -29,8 +29,12 @@ export const memoryWeight = defineQuery({
     const total = (key: "memoryFiles" | "memoryLines" | "memoryBytes" | "memoryStale") =>
       indexes.reduce((sum, item) => sum + (item[key] ?? 0), 0);
     const whole = indexes.filter(
-      (item) => (item.memoryLines ?? 0) <= LOADED_LINES && (item.memoryBytes ?? 0) <= LOADED_BYTES,
+      (item) =>
+        item.memoryLines !== null &&
+        item.memoryLines <= LOADED_LINES &&
+        item.memoryBytes! <= LOADED_BYTES,
     ).length;
+    const unmeasured = indexes.length - indexes.filter((item) => item.memoryLines !== null).length;
     return {
       sections: [
         {
@@ -75,7 +79,12 @@ export const memoryWeight = defineQuery({
       notes: [
         "Worktrees and subdirectories of a repository share one index by default. ~ redacts a home prefix; ~unknown labels copied or unknown homes, which are inventory only.",
         "files: every file in the memory folder, MEMORY.md among them, archive/ left out; a folder with no MEMORY.md loads nothing and has no row.",
-        "stale: memories that name a pull request, branch or date and are unchanged for 30 days, judged where they were read; no memory's text is kept.",
+        ...(unmeasured
+          ? [
+              `Line counts were not measured for ${unmeasured} oversized ${unmeasured === 1 ? "index" : "indexes"}; the line total counts only measured indexes.`,
+            ]
+          : []),
+        "stale: non-durable notes that name a pull request, branch or date and are unchanged for 30 days, judged where they were read; no memory's text is kept.",
         "Rows are indexes on disk, not confirmed session loads. User settings, the environment, and settings for the current project can exclude disabled or relocated default indexes; other projects' settings are not checked.",
         "Memory is as it is now: the window and --split-at do not apply.",
       ],

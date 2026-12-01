@@ -289,6 +289,8 @@ const evidenceOf = (finding: Finding): string => {
       }
       break;
     case "heavy-memory":
+      if (has("oversizedBytes"))
+        return `up to ${num(e.oversizedBytes!)} bytes on disk; lines and characters not measured for indexes over the read cap`;
       if (has("lines", "chars", "maxLines", "maxChars"))
         return `${plural(e.lines!, "line")} and ${num(e.chars!)} characters, over ${num(e.maxLines!)} lines or ${num(e.maxChars!)} characters`;
       break;
@@ -438,7 +440,7 @@ const noFixReason = (report: Report, finding: Finding): string => {
     case "heavy-memory":
       return "this is the index on disk, not a confirmed session load. Keep one line per memory there and move details into each memory's own file.";
     case "stale-memory":
-      return "the command moves those memories into archive/ beside them, deleting nothing; then drop their lines from MEMORY.md.";
+      return "the command moves eligible memories into archive/ without overwriting existing files. Drop only the lines for notes the command reports as archived.";
     case "heavy-skill":
       return "a successful load puts the whole body in context; move what the agent rarely needs into files the skill points to.";
     case "oversized-subagent":

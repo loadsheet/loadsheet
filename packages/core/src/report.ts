@@ -342,10 +342,13 @@ export const buildReport = ({
   const keep = ({ day, via }: { day: Day; via?: string }) =>
     inWindow(day) &&
     (via === undefined || ((include.size === 0 || include.has(via)) && !exclude.has(via)));
-  const omitPullSpend =
-    include.size > 0 ||
-    exclude.size > 0 ||
-    scans.some((scan) => scan.window[0] < first && !!scan.usage?.pullSpend?.length);
+  const filterEntrypoints = include.size > 0 || exclude.size > 0;
+  const narrowedSpendHarnesses = new Set<string>();
+  for (const scan of scans) {
+    if (scan.window[0] < first) {
+      for (const cell of scan.usage?.pullSpend ?? []) narrowedSpendHarnesses.add(cell.harness);
+    }
+  }
 
   // A harness gets a sheet when some machine has it installed, or has its items or sessions.
   const harnesses = new Set<string>();
@@ -374,7 +377,15 @@ export const buildReport = ({
   const built = [...harnesses]
     .filter((harness) => !wanted || wanted.has(harness))
     .sort(compare)
-    .map((harness) => buildSheet(harness, scans, keep, last, omitPullSpend));
+    .map((harness) =>
+      buildSheet(
+        harness,
+        scans,
+        keep,
+        last,
+        filterEntrypoints || narrowedSpendHarnesses.has(harness),
+      ),
+    );
 
   const reportMode = mode ?? (names.length > 1 ? "fleet" : "local");
   // Every machine the report names has a Scan: one listed without, reachable or not, is unknown.

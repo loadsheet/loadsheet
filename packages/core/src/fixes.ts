@@ -3,6 +3,9 @@
 import {
   DATED_STATE,
   MAX_FILE_BYTES,
+  MEMORY_ARCHIVABLE_FRONTMATTER,
+  MEMORY_FRONTMATTER,
+  MEMORY_FRONTMATTER_START,
   STALE_MEMORY_DAYS,
   type Fix,
   type Item,
@@ -514,18 +517,21 @@ const archiveMemoryRun = (item: Item) => {
   const script =
     'const fs=require("node:fs"),{execFileSync}=require("node:child_process");' +
     `const cutoff=Date.now()-${STALE_MEMORY_DAYS * 86_400_000},dated=new RegExp(${JSON.stringify(DATED_STATE)},"u");` +
+    `const start=new RegExp(${JSON.stringify(MEMORY_FRONTMATTER_START)},"u"),header=new RegExp(${JSON.stringify(MEMORY_FRONTMATTER)},"u"),archivable=new RegExp(${JSON.stringify(MEMORY_ARCHIVABLE_FRONTMATTER)},"iu");` +
+    "const exists=file=>fs.lstatSync(file,{throwIfNoEntry:false})!==undefined;" +
+    'const skipped=name=>{console.error("Not archived (destination exists): "+JSON.stringify(name));process.exitCode=1;};' +
     'for(const name of fs.readdirSync(".")){' +
     'if(name==="MEMORY.md"||!name.endsWith(".md"))continue;' +
     "const info=fs.lstatSync(name);" +
     `if(!info.isFile()||info.size>${MAX_FILE_BYTES}||info.mtimeMs>=cutoff)continue;` +
-    'const lines=fs.readFileSync(name,"utf8").split("\\n");' +
-    'if(lines[0].trimEnd()==="---"){' +
-    'const end=lines.findIndex((line,index)=>index>0&&line.trimEnd()==="---");' +
-    "if(end===-1)continue;lines.splice(0,end+1);}" +
-    'if(!dated.test(lines.join("\\n")))continue;' +
+    'const text=fs.readFileSync(name,"utf8"),frontmatter=header.exec(text);' +
+    "if(frontmatter?!archivable.test(frontmatter[1]):start.test(text))continue;" +
+    "if(!dated.test(frontmatter?text.slice(frontmatter[0].length):text))continue;" +
     'fs.mkdirSync("archive",{recursive:true});' +
     'if(!fs.lstatSync("archive").isDirectory())throw Error("Archive is not a direct directory");' +
-    'execFileSync("mv",["-n","./"+name,"archive/"],{stdio:"inherit"});}';
+    'if(exists("archive/"+name)){skipped(name);continue;}' +
+    'execFileSync("mv",["-n","./"+name,"archive/"],{stdio:"inherit"});' +
+    'if(exists(name))skipped(name);else console.log("Archived: "+JSON.stringify(name));}';
   return `memory_dir="$(${resolve})" && cd "$memory_dir" && node -e ${quote(script)}`;
 };
 

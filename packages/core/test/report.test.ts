@@ -1297,6 +1297,10 @@ describe("stale-memory", () => {
       write("MEMORY.md", "- [a](a.md)\n", true);
       write("waiting.md", "---\nmodified: 2026-01-02\n---\nWaiting on PR #41\n", true);
       write("standing.md", "---\nmodified: 2026-01-02\n---\nAlways create a branch first\n", true);
+      write("guidance.md", "---\ntype:\n  feedback\n---\nStanding policy from PR #41\n", true);
+      const ambiguous =
+        "---\nname: Branch policy\ndescription: Keep a branch for edits\n  type: feedback\n---\nStanding policy from PR #41\n";
+      write("ambiguous.md", ambiguous, true);
       write("open.md", "---\nmodified: 2026-01-02\n---\nfix/login is open\n", false);
       write("unclosed.md", "---\nmodified: 2026-01-02\nPR #9\n", true);
       const item = memoryIndex("~-app", 3, 90, 1);
@@ -1309,12 +1313,15 @@ describe("stale-memory", () => {
       execFileSync("sh", ["-c", archive!.run!], { env, stdio: "inherit" });
       expect(readdirSync(folder).sort()).toEqual([
         "MEMORY.md",
+        "ambiguous.md",
         "archive",
+        "guidance.md",
         "open.md",
         "standing.md",
         "unclosed.md",
       ]);
       expect(readdirSync(join(folder, "archive"))).toEqual(["waiting.md"]);
+      expect(readFileSync(join(folder, "ambiguous.md"), "utf8")).toBe(ambiguous);
       const index = execFileSync("sh", ["-c", shorten!.run!], {
         env,
         encoding: "utf8",
@@ -3335,6 +3342,38 @@ describe("rules over the usage queries", () => {
     expect(evidence(2)).toMatchObject({ wakes: 9, tokensAfterPull: 100 });
     expect(evidence(1)).toMatchObject({ wakes: 9 });
     expect(evidence(1)).not.toHaveProperty("tokensAfterPull");
+  });
+
+  it("only lets narrowed scans suppress spend for their own harness", () => {
+    const day = "2026-11-30";
+    const yesterday = "2026-11-29";
+    const via = "t3-code";
+    const spend = { day, via, harness: "claude-code", pulls: 1, joined: 1, tokens: 100 };
+    const current = scan("laptop", {
+      window: [day, day],
+      usage: {
+        sessions: [],
+        tokens: [],
+        wakes: [{ day, via, harness: "claude-code", id: "joined", kind: "pull", wakes: 9 }],
+        pullSpend: [spend],
+      },
+    });
+    const evidence = (harness: string) => {
+      const older = scan("server", {
+        window: [yesterday, yesterday],
+        coverage: [coverage("server", harness)],
+        sessions: sessions(30, { day: yesterday }, harness),
+        usage: { sessions: [], tokens: [], pullSpend: [{ ...spend, day: yesterday, harness }] },
+      });
+      return evidenceOf([current, older], "pull-waiting", {
+        window: 1,
+        harnesses: ["claude-code"],
+        rules: { "pull-waiting": { minThreads: 1 } },
+      })["pull-waiting:claude-code"];
+    };
+    expect(evidence("codex")).toMatchObject({ wakes: 9, tokensAfterPull: 100 });
+    expect(evidence("claude-code")).toMatchObject({ wakes: 9 });
+    expect(evidence("claude-code")).not.toHaveProperty("tokensAfterPull");
   });
 
   it("keeps the rule parts out of the Report's usage", () => {

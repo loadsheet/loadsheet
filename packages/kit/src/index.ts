@@ -12,6 +12,8 @@ export interface Files {
   readonly paths: readonly string[];
   /** A file's text; undefined when it is not in the set or is too large to read. */
   text(path: string): Promise<string | undefined>;
+  /** On-disk size, including for files too large to read. */
+  size?(path: string): Promise<number | undefined>;
   /**
    * When a file last changed, in epoch milliseconds; undefined when it is not in the set or its
    * time is unknown. Absent for files with no times, such as a downloaded pack.

@@ -472,8 +472,7 @@ describe("Claude Code auto memory", () => {
   const DAY = 86_400_000;
   const place = (env: Record<string, string | undefined> = {}) => ({ home: "/home/jo", env });
   const memory = "~/.claude/projects/-home-jo-work-app/memory";
-  const note = (body: string) =>
-    `---\nname: a note\nmetadata:\n  modified: 2026-01-02\n---\n${body}\n`;
+  const note = (body: string) => `---\nname: a note\nmodified: 2026-01-02\n---\n${body}\n`;
   /** Files with modification times, `age` days ago for each path it names and now for the rest. */
   const withTimes = (record: Record<string, string>, age: Record<string, number>): Files => ({
     ...memoryFiles(record),
@@ -538,9 +537,38 @@ describe("Claude Code auto memory", () => {
     expect(looksDated(note(text))).toBe(dated);
   });
 
+  it.each([
+    ["name: Branch policy\ndescription: Branch conventions\n", true],
+    ['"type": "project" # In progress\r\n', true],
+    ['type: "feedback" # Standing guidance\r\n', false],
+    ["type:\n  feedback\n", false],
+    ["type: >-\n  reference\n", false],
+    ["type: user\n", false],
+    ["type: unknown\n", false],
+    ["{ type: feedback }\n", false],
+    ["  type: feedback\n", false],
+    ["description: Branch conventions\n  type: feedback\n", false],
+    ['description: Branch conventions\n  "type": feedback\n', false],
+    ["description: >-\n  Branch conventions\n", false],
+  ])(
+    "uses frontmatter %j to decide whether dated notes can be archived: %s",
+    (header, eligible) => {
+      expect(looksDated(`---\n${header}---\nWaiting on PR #41\n`)).toBe(eligible);
+    },
+  );
+
   it("judges a memory by its text after the frontmatter, whose date every memory has", async () => {
     const record = { ...home, [`${memory}/old-pr.md`]: note("likes tabs") };
     expect((await memories(record))[0]!.memory!.stale).toBe(0);
+  });
+
+  it("does not count a misplaced type key as stale guidance", async () => {
+    const record = {
+      ...home,
+      [`${memory}/old-plain.md`]:
+        "---\nname: Branch policy\ndescription: Keep a branch for edits\n  type: feedback\n---\nStanding policy from PR #41\n",
+    };
+    expect((await memories(record))[0]!.memory!.stale).toBe(1);
   });
 
   it.each([
