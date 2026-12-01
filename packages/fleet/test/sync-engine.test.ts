@@ -353,6 +353,41 @@ describe("the sync engine under another program's name", () => {
     },
   );
 
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "leaves a copy in a former folder it cannot write to, and removes it once it can",
+    async () => {
+      const folder = join(root, "mine");
+      write(join(folder, "skills", "note", "SKILL.md"), skillMd("note", "note body"));
+      const current = plan([local("mine", folder)]);
+      const former = join(root, "former-skills");
+      const record = join(former, ".toolkit-manifest.json");
+      const before: SyncHost = {
+        ...host(() => current),
+        targets: async () => [{ dir: former, agents: ["fake"] }],
+      };
+      expect((await sync(places, before, { copy: true })).ok).toBe(true);
+      const recorded = readFileSync(record, "utf8");
+      const after: SyncHost = { ...host(() => current), formerTargets: () => [former] };
+
+      chmodSync(former, 0o555);
+      try {
+        const blocked = await sync(places, after);
+        expect(blocked.ok).toBe(false);
+        expect(JSON.stringify(blocked.errors)).toContain("former-skills");
+        // The copy's own folder is writable, so removing it would empty it and then fail.
+        expect(readFileSync(join(former, "note", "SKILL.md"), "utf8")).toContain("note body");
+        expect(readFileSync(record, "utf8")).toBe(recorded);
+      } finally {
+        chmodSync(former, 0o755);
+      }
+
+      const retried = await sync(places, after);
+      expect(retried.ok, JSON.stringify(retried.errors)).toBe(true);
+      expect(existsSync(join(former, "note"))).toBe(false);
+      expect(existsSync(record)).toBe(false);
+    },
+  );
+
   it("does nothing on a second run of the same plan", async () => {
     const folder = join(root, "mine");
     write(join(folder, "skills", "note", "SKILL.md"), skillMd("note", "note body"));

@@ -1,5 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import {
+  accessSync,
+  constants,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -94,6 +96,13 @@ function pruneFormerTarget(
     errors: [],
   };
   const file = join(dir, recordFile(places));
+  try {
+    // Removing a copy empties it before the folder refuses to drop the entry, so check first.
+    accessSync(dir, constants.W_OK);
+  } catch (error) {
+    report.errors.push(`${tildify(dir)}: ${errorText(error)}; its former skills were not removed`);
+    return report;
+  }
   try {
     const manifest = readTargetManifest(places, dir, report.warnings);
     if (!dryRun) recoverRenames(dir, new Set(Object.keys(manifest.links)));
