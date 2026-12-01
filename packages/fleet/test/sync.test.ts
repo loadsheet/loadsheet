@@ -77,6 +77,38 @@ describe("sync", () => {
     expect(existsSync(former)).toBe(false);
   });
 
+  it.each(["folder", "link to another agent's folder"])(
+    "keeps Gemini's skill in the shared %s until it can migrate to its own folder",
+    async (kind) => {
+      const m = machine();
+      const source = join(m.root, "mine");
+      mkdirSync(join(source, "skills", "note"), { recursive: true });
+      writeFileSync(join(source, "skills", "note", "SKILL.md"), skillMd("note"));
+      const config = { sources: [{ id: "mine", local: source, skills: "skills/*" }] };
+      if (kind !== "folder") {
+        mkdirSync(m.at(".claude/skills"), { recursive: true });
+        rmSync(m.at(".agents/skills"), { recursive: true, force: true });
+        mkdirSync(m.at(".agents"), { recursive: true });
+        symlinkSync(m.at(".claude/skills"), m.at(".agents/skills"), isWindows ? "junction" : "dir");
+      }
+      const manifest = m.manifest({ ...config, agents: ["gemini-cli", "codex"] });
+      const former = m.at(kind === "folder" ? ".agents/skills/note" : ".claude/skills/note");
+      const next = m.at(".gemini/skills/note");
+      expect((await m.run("init", manifest, "--no-hooks")).code).toBe(0);
+      expect(read(join(former, "SKILL.md"))).toBe(skillMd("note"));
+
+      m.manifest({ ...config, agents: ["gemini-cli"] });
+      mkdirSync(next, { recursive: true });
+      await m.json("sync");
+      expect(read(join(former, "SKILL.md"))).toBe(skillMd("note"));
+
+      rmSync(next, { recursive: true });
+      expect((await m.json("sync")).ok).toBe(true);
+      expect(read(join(next, "SKILL.md"))).toBe(skillMd("note"));
+      expect(existsSync(former)).toBe(false);
+    },
+  );
+
   it("1. links skills from three sources into every agent folder, with the same names everywhere", async () => {
     const { m, work, manifest } = await threeSources();
     const init = await m.run("init", manifest, "--no-hooks");

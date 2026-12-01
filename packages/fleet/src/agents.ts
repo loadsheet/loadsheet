@@ -137,14 +137,20 @@ export function formerTargets(targets: readonly AgentTarget[]): string[] {
 export function replacementTargets(targets: readonly AgentTarget[]): Map<string, Set<string>> {
   const former = new Set(formerTargets(targets));
   const agents = new Map(getSupportedAgents().map((agent) => [agent.id, agent]));
+  const shared = sharedSkillsDir();
+  const folders = agentFolders();
   const replacements = new Map<string, Set<string>>();
   for (const target of targets) {
     for (const id of target.agents) {
       const agent = agents.get(id);
       if (!agent) continue;
-      for (const path of [skillDir(agent), agent.globalSkillsDir]) {
+      // An agent that reads the shared folder had its skills there while a selected agent owned it.
+      const before = [skillDir(agent), agent.globalSkillsDir];
+      if (readsSharedDir(agent, shared)) before.push(shared);
+      for (const path of before) {
         if (!path) continue;
-        const dir = resolve(path);
+        // The skills went into the folder a link leads to, as `agentTargets` writes them.
+        const dir = folders.get(resolve(path)) ?? resolve(path);
         if (!former.has(dir)) continue;
         const next = replacements.get(dir) ?? new Set<string>();
         next.add(target.dir);

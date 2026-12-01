@@ -1,4 +1,5 @@
-import { spawn, spawnSync } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { readdirSync, readFileSync, readlinkSync } from "node:fs";
 import { expect, it, vi } from "vite-plus/test";
 import { exec } from "../src/io/exec.ts";
@@ -75,6 +76,34 @@ it.skipIf(process.platform !== "linux")(
       expect(warn).not.toHaveBeenCalled();
     } finally {
       vi.restoreAllMocks();
+    }
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "stops watching a command that keeps the terminal once it exits, while its output is still open",
+  async () => {
+    vi.mocked(readFileSync).mockReturnValue(`NStgid:\t${process.pid}\n`);
+    try {
+      // The helper outlives the command and holds its output, so `close` comes long after `exit`.
+      const helper = "setTimeout(() => {}, 1500)";
+      const command = `require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(helper)}], { stdio: "inherit" }).unref()`;
+      const before = new Set(process.listeners("SIGTERM"));
+      const running = exec(process.execPath, ["-e", command], { keepTerminal: true });
+      const child = vi.mocked(spawn).mock.results.at(-1)?.value as ChildProcess;
+      const forward = process.listeners("SIGTERM").find((listener) => !before.has(listener));
+      expect(forward).toBeDefined();
+      let closed = false;
+      child.once("close", () => (closed = true));
+
+      await once(child, "exit");
+      // Its PID may name another process now, so a signal to this program must not reach it.
+      expect(closed).toBe(false);
+      expect(process.listeners("SIGTERM")).not.toContain(forward);
+      expect((await running).code).toBe(0);
+      expect(spawnSync).not.toHaveBeenCalled();
+    } finally {
+      vi.resetAllMocks();
     }
   },
 );

@@ -289,16 +289,21 @@ export function exec(command: string, args: readonly string[], options: ExecOpti
       if (group) groups.add(child.pid);
       else foreground.add(child);
     }
+    const unlisten = () => {
+      if (groups.size === 0 && foreground.size === 0)
+        for (const name of FORWARDED) process.removeListener(name, forward);
+    };
+    const unwatchForeground = () => {
+      if (foreground.delete(child)) unlisten();
+    };
     const finish = (code: number | null, error?: Error) => {
       if (done) return;
       done = true;
       running.delete(child);
       clearTimeout(timer);
       signal?.removeEventListener("abort", abort);
-      const watched =
-        foreground.delete(child) || (child.pid !== undefined && groups.delete(child.pid));
-      if (watched && groups.size === 0 && foreground.size === 0)
-        for (const name of FORWARDED) process.removeListener(name, forward);
+      unwatchForeground();
+      if (child.pid !== undefined && groups.delete(child.pid)) unlisten();
       child.stdin?.destroy();
       child.stdout?.destroy();
       child.stderr?.destroy();
@@ -360,6 +365,8 @@ export function exec(command: string, args: readonly string[], options: ExecOpti
     // After a timeout, output pipes held by orphaned grandchildren must not keep us waiting.
     child.on("exit", (code) => {
       exited = true;
+      // Its PID is free to name another process from here on, whatever still holds its output.
+      unwatchForeground();
       if (stopping) finishStopped();
       else if (timedOut) finish(code);
     });
