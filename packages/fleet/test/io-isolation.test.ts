@@ -57,3 +57,22 @@ it("keeps overlapping fetches and their budgets separate without patching global
   expect(await (await pendingSecond).text()).toBe("second");
   expect(globalThis.fetch).toBe(original);
 });
+
+it("inherits Request cancellation unless init overrides it", async () => {
+  const capped = createCappedFetch(standardPlaces("test"), []);
+  const reason = new Error("request canceled");
+  const request = new Request("data:text/plain,ok", { signal: AbortSignal.abort(reason) });
+
+  await expect(capped(request)).rejects.toBe(reason);
+  await expect(capped(request, { signal: undefined })).rejects.toBe(reason);
+  await expect(capped(request, { signal: null }).then((response) => response.text())).resolves.toBe(
+    "ok",
+  );
+  const override = new AbortController();
+  await expect(
+    capped(request, { signal: override.signal }).then((response) => response.text()),
+  ).resolves.toBe("ok");
+  const overrideReason = new Error("override canceled");
+  override.abort(overrideReason);
+  await expect(capped(request, { signal: override.signal })).rejects.toBe(overrideReason);
+});

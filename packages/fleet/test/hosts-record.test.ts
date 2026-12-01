@@ -1,11 +1,22 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { type Places, recordedHosts, recordHosts } from "../src/hosts/index.ts";
+import { locateManifest, recordConfiguredFleet, writeConfig } from "../src/manifest.ts";
+import { places as fleetrcPlaces } from "../src/paths.ts";
 
 const made: string[] = [];
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -59,3 +70,31 @@ describe("recorded hosts", () => {
     expect(recordedHosts(at)).toBeUndefined();
   });
 });
+
+it.skipIf(process.platform === "win32")(
+  "records only the manifest reached by following symlinks before parent segments",
+  async () => {
+    const at = places();
+    vi.stubEnv("XDG_CONFIG_HOME", at.config);
+    vi.stubEnv("XDG_STATE_HOME", at.state);
+    const configured = join(at.config, "manifest.json");
+    const alternate = join(at.config, "nested", "manifest.json");
+    const target = join(at.config, "nested", "sub");
+    const alias = join(at.config, "alias");
+    mkdirSync(target, { recursive: true });
+    symlinkSync(target, alias);
+    writeFileSync(configured, "{}");
+    writeFileSync(alternate, "{}");
+    writeConfig({ manifest: configured });
+    recordHosts(fleetrcPlaces(), ["box"]);
+
+    const throughAlias = `${alias}/../manifest.json`;
+    const file = await locateManifest(throughAlias);
+    await recordConfiguredFleet(throughAlias, file, ["other"]);
+    expect(recordedHosts(fleetrcPlaces())).toEqual(["box"]);
+
+    writeConfig({ manifest: throughAlias });
+    await recordConfiguredFleet(alternate, await locateManifest(alternate), ["other", "extra"]);
+    expect(recordedHosts(fleetrcPlaces())).toEqual(["other", "extra"]);
+  },
+);
