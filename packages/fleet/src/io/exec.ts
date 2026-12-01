@@ -303,7 +303,8 @@ export function exec(command: string, args: readonly string[], options: ExecOpti
       clearTimeout(timer);
       signal?.removeEventListener("abort", abort);
       unwatchForeground();
-      if (child.pid !== undefined && groups.delete(child.pid)) unlisten();
+      // Only its own entry: by now its PID may be the group of a command started since.
+      if (group && child.pid !== undefined && groups.delete(child.pid)) unlisten();
       child.stdin?.destroy();
       child.stdout?.destroy();
       child.stderr?.destroy();
