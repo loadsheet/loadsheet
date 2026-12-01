@@ -495,15 +495,110 @@ describe("the sync engine under another program's name", () => {
       syncBuiltinESMExports();
     }
 
-    if (partial) {
-      const work = readdirSync(former).find((name) => name.startsWith(".pruning-"))!;
-      const incomplete = await sync(places, after);
-      expect(JSON.stringify(incomplete.errors)).toContain("incomplete cleanup");
-      expect(existsSync(record)).toBe(true);
-      rmSync(join(former, work), { recursive: true });
-    }
+    // The next run finishes what is left of it.
     const retried = await sync(places, after);
     expect(retried.ok, JSON.stringify(retried.errors)).toBe(true);
+    expect(retried.targets.find(({ dir }) => dir === former)?.removed).toEqual(["note"]);
+    expect(readdirSync(former)).toEqual([]);
+  });
+
+  /** A former copy as a run leaves it when it is stopped right after moving the copy aside. */
+  async function stoppedMidRemoval(moved = true) {
+    const folder = join(root, "mine");
+    write(join(folder, "skills", "note", "SKILL.md"), skillMd("note", "note body"));
+    const current = plan([local("mine", folder)]);
+    const former = join(root, "former-skills");
+    const record = join(former, ".toolkit-manifest.json");
+    const before: SyncHost = {
+      ...host(() => current),
+      targets: async () => [{ dir: former, agents: ["fake"] }],
+    };
+    expect((await sync(places, before, { copy: true })).ok).toBe(true);
+    const staged = join(former, ".pruning-Ab12Cd");
+    mkdirSync(staged);
+    if (moved) renameSync(join(former, "note"), join(staged, "copy"));
+    const manifest = JSON.parse(readFileSync(record, "utf8"));
+    manifest.links.note.pruneAside = ".pruning-Ab12Cd";
+    writeFileSync(record, JSON.stringify(manifest));
+    const after: SyncHost = { ...host(() => current), formerTargets: () => [former] };
+    const removed = (report: Awaited<ReturnType<typeof sync>>) =>
+      report.targets.find(({ dir }) => dir === former)?.removed;
+    return { former, record, staged, after, removed };
+  }
+
+  it("finishes removing a former copy that a stopped run left moved aside", async () => {
+    const { former, staged, after, removed } = await stoppedMidRemoval();
+
+    const preview = await sync(places, after, { dryRun: true });
+    expect(removed(preview)).toEqual(["note"]);
+    expect(existsSync(join(staged, "copy", "SKILL.md"))).toBe(true);
+
+    const finished = await sync(places, after);
+    expect(finished.ok, JSON.stringify(finished.errors)).toBe(true);
+    expect(removed(finished)).toEqual(["note"]);
+    expect(readdirSync(former)).toEqual([]);
+  });
+
+  it("puts a moved-aside former copy back under its name when it holds something new", async () => {
+    const { former, staged, after, removed } = await stoppedMidRemoval();
+    write(join(staged, "copy", "mine.txt"), "mine");
+
+    const preview = await sync(places, after, { dryRun: true });
+    expect(removed(preview)).toEqual([]);
+    expect(existsSync(join(staged, "copy", "mine.txt"))).toBe(true);
+
+    const restored = await sync(places, after);
+    expect(restored.ok, JSON.stringify(restored.errors)).toBe(true);
+    expect(removed(restored)).toEqual([]);
+    expect(JSON.stringify(restored.targets)).toContain("changed since");
+    expect(readdirSync(former)).toEqual(["note"]);
+    expect(readFileSync(join(former, "note", "mine.txt"), "utf8")).toBe("mine");
+    expect(readFileSync(join(former, "note", "SKILL.md"), "utf8")).toContain("note body");
+  });
+
+  it("keeps a changed moved-aside copy where it is while its name is taken", async () => {
+    const { former, record, staged, after } = await stoppedMidRemoval();
+    write(join(staged, "copy", "mine.txt"), "mine");
+    write(join(former, "note", "other.txt"), "other");
+
+    const blocked = await sync(places, after);
+    expect(JSON.stringify(blocked.errors)).toContain("incomplete cleanup");
+    expect(readFileSync(join(staged, "copy", "mine.txt"), "utf8")).toBe("mine");
+    expect(readFileSync(join(former, "note", "other.txt"), "utf8")).toBe("other");
+    expect(JSON.parse(readFileSync(record, "utf8")).links.note.pruneAside).toBe(".pruning-Ab12Cd");
+  });
+
+  it("removes a former copy that a run stopped before moving it aside", async () => {
+    const { former, after, removed } = await stoppedMidRemoval(false);
+
+    const finished = await sync(places, after);
+    expect(finished.ok, JSON.stringify(finished.errors)).toBe(true);
+    expect(removed(finished)).toEqual(["note"]);
+    expect(readdirSync(former)).toEqual([]);
+  });
+
+  it("writes where a former copy goes into the record before it moves the copy", async () => {
+    const { former, record, after } = await stoppedMidRemoval(false);
+    rmSync(join(former, ".pruning-Ab12Cd"), { recursive: true });
+    const clean = JSON.parse(readFileSync(record, "utf8"));
+    delete clean.links.note.pruneAside;
+    writeFileSync(record, JSON.stringify(clean));
+
+    const rename = fs.renameSync;
+    let seen: string | undefined;
+    vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (typeof to === "string" && to.endsWith(join("", "copy")))
+        seen = JSON.parse(readFileSync(record, "utf8")).links.note.pruneAside;
+      rename(from, to);
+    });
+    syncBuiltinESMExports();
+    try {
+      expect((await sync(places, after)).ok).toBe(true);
+    } finally {
+      vi.restoreAllMocks();
+      syncBuiltinESMExports();
+    }
+    expect(seen).toMatch(/^\.pruning-[a-zA-Z0-9]+$/);
     expect(readdirSync(former)).toEqual([]);
   });
 

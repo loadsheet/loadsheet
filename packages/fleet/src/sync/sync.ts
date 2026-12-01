@@ -76,30 +76,38 @@ import {
 } from "./sources.ts";
 import { type FileLink, loadState, sourceState, type State, StateFile } from "./state.ts";
 
-/**
- * Deletes the copy at `path` while it still hashes to `hashes`, and says whether it did. The copy
- * is renamed aside whole first, so a folder that refuses leaves it as it was, and a copy that
- * cannot be deleted goes back under its name, where its record still finds it.
- */
 class PartialPruneError extends Error {
-  constructor(
-    readonly folder: string,
-    aside: string,
-    cause: unknown,
-  ) {
+  constructor(aside: string, cause: unknown) {
     super(
-      `incomplete cleanup: remove ${tildify(aside)} after checking the remaining files (${errorText(cause)})`,
+      `incomplete cleanup: what is left is in ${tildify(aside)}, and the next sync finishes removing it (${errorText(cause)})`,
     );
   }
 }
 
-function removeFormerCopy(places: Places, path: string, hashes: Hashes): boolean {
+/** Whether every file under `dir` is one the record holds, unchanged. Files may be missing. */
+const nothingButRecorded = (places: Places, dir: string, hashes: Hashes) =>
+  Object.entries(hashDir(places, dir)).every(([file, hash]) => hashes[file] === hash);
+
+/**
+ * Deletes the copy at `path` while it still hashes to `hashes`, and says whether it did. The copy
+ * is renamed aside whole first, so a folder that refuses leaves it as it was, and a copy that
+ * cannot be deleted goes back under its name, where its record still finds it. `staging` gets the
+ * name of the folder the copy moves into before it moves, so a run that is stopped halfway leaves
+ * a record of where the copy went.
+ */
+function removeFormerCopy(
+  places: Places,
+  path: string,
+  hashes: Hashes,
+  staging: (folder: string) => void,
+): boolean {
   // A new folder of its own beside the copy: its name is short, whatever the copy's is, and
   // nothing else can be in it.
   const work = mkdtempSync(join(dirname(path), ".pruning-"));
   const aside = join(work, "copy");
   let intactEntries: string[] | undefined;
   try {
+    staging(basename(work));
     renameSync(path, aside);
     const entries = new Map();
     const same = sameTree(hashDir(places, aside, entries), hashes);
@@ -120,7 +128,7 @@ function removeFormerCopy(places: Places, path: string, hashes: Hashes): boolean
         if (!intact || lstat(path)) throw error;
         renameSync(aside, path);
       } catch {
-        throw new PartialPruneError(basename(work), aside, error);
+        throw new PartialPruneError(aside, error);
       }
     }
     throw error;
@@ -160,21 +168,38 @@ async function pruneFormerTarget(
       `${tildify(path)} changed since ${places.program} made it, so it is not removed`;
     let forgot = false;
     for (const [name, record] of Object.entries(manifest.links)) {
-      if (record.pruneAside) {
-        const aside = join(dir, record.pruneAside, "copy");
-        if (lstat(aside)) {
-          report.errors.push(
-            `${tildify(aside)}: incomplete cleanup; check and remove the remaining files`,
-          );
-          continue;
-        }
-        delete manifest.links[name];
-        forgot = true;
-        continue;
-      }
       if (await keep(name)) continue;
       const path = join(dir, name);
+      let stagedNow = false;
       try {
+        // A removal an earlier run started: the record names the folder the copy moved into.
+        let finished = false;
+        if (record.pruneAside) {
+          const work = join(dir, record.pruneAside);
+          const aside = join(work, "copy");
+          if (lstat(aside)) {
+            if (record.hashes && nothingButRecorded(places, aside, record.hashes)) {
+              // Only files the program made are left, so the removal is finished.
+              if (!dryRun) rmSync(aside, { recursive: true, force: true });
+              finished = true;
+            } else if (lstat(path)) {
+              report.errors.push(
+                `${tildify(aside)}: incomplete cleanup, and ${tildify(path)} is in the way of putting it back; check and remove the remaining files`,
+              );
+              continue;
+            } else if (dryRun) {
+              report.warnings.push(changed(aside));
+              continue;
+            } else renameSync(aside, path);
+          }
+          if (!dryRun) {
+            try {
+              rmdirSync(work);
+            } catch {}
+            delete record.pruneAside;
+            forgot = true;
+          }
+        }
         const current = lstat(path);
         if (current?.isSymbolicLink() && samePath(linkTarget(path), record.target)) {
           if (!dryRun) {
@@ -193,17 +218,25 @@ async function pruneFormerTarget(
           sameTree(hashDir(places, path), record.hashes)
         ) {
           // Renamed aside whole before anything in it goes: a folder that refuses keeps the copy.
-          if (!dryRun && !removeFormerCopy(places, path, record.hashes))
+          // The record says where it goes first, so a run stopped halfway is finished by the next.
+          const staging = (folder: string) => {
+            const links = { ...manifest.links, [name]: { ...record, pruneAside: folder } };
+            writeJson(file, { ...manifest, links });
+            record.pruneAside = folder;
+            stagedNow = true;
+          };
+          if (!dryRun && !removeFormerCopy(places, path, record.hashes, staging))
             report.warnings.push(changed(path));
           else report.removed.push(name);
         } else if (current) {
           report.warnings.push(changed(path));
-        }
+        } else if (finished) report.removed.push(name);
         delete manifest.links[name];
         forgot = true;
       } catch (error) {
-        if (error instanceof PartialPruneError) {
-          record.pruneAside = error.folder;
+        // The copy is back under its name unless the cleanup is incomplete.
+        if (stagedNow && !(error instanceof PartialPruneError)) {
+          delete record.pruneAside;
           forgot = true;
         }
         report.errors.push(`${tildify(path)}: ${errorText(error)}`);
