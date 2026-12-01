@@ -51,7 +51,7 @@ import {
   type StoreRow,
 } from "@loadsheet/kit";
 import { trimSlash } from "./inventory.ts";
-import { piSessionId } from "./pi-transcripts.ts";
+import { piSessionId, piSessionStarted } from "./pi-transcripts.ts";
 import {
   count,
   harnessOf as providerHarness,
@@ -100,8 +100,14 @@ const THREAD = `json_extract(t.payload_json, '$.modelSelection.model') AS model,
   ${SUBAGENT_PARENT_ID} IS NOT NULL AS subagent`;
 const USAGE = (field: string) => `json_extract(pt.payload_json, '$.turnTokenUsage.${field}')`;
 
-const nativeId = (alias: string) =>
+export const nativeId = (alias: string) =>
   `json_extract(${alias}.payload_json, '$.nativeThreadRef.nativeId')`;
+/** T3's provider column is an instance ID. Older records can name only the default Pi instance. */
+export const isPiProvider = (alias: string) =>
+  `(coalesce(json_extract(${alias}.payload_json, '$.nativeThreadRef.driver'),
+    json_extract(${alias}.payload_json, '$.driver'), ${alias}.provider) = 'pi')`;
+const CURRENT_PI = `EXISTS (SELECT 1 FROM orchestration_v2_projection_provider_threads pi
+  WHERE pi.thread_id = t.thread_id AND pi.provider = t.default_provider AND ${isPiProvider("pi")})`;
 const NATIVE_ID = nativeId("pth");
 /** A T3 thread's id as a usage thread: a subagent's is its parent's. */
 const THREAD_ID = `coalesce(${SUBAGENT_PARENT_ID}, t.thread_id)`;
@@ -180,16 +186,19 @@ CROSS JOIN orchestration_v2_projection_provider_turns pt ON pt.thread_id = t.thr
 JOIN orchestration_v2_projection_provider_threads pth ON pth.provider_thread_id = pt.provider_thread_id
 LEFT JOIN projection_projects p ON p.project_id = t.project_id
 WHERE t.default_provider NOT IN (${NATIVE_LIST}) AND pth.provider NOT IN (${NATIVE_LIST})
+  AND NOT ${isPiProvider("pth")}
   AND coalesce(pt.completed_at, pt.started_at) >= $since
 UNION ALL
 SELECT 'thread', t.default_provider, t.created_at, ${THREAD},
   NULL, NULL, NULL, NULL, NULL,
   (SELECT count(*) FROM orchestration_v2_projection_turn_items ti
-    WHERE ti.thread_id = t.thread_id AND ti.type = 'compaction'), NULL, NULL, NULL, 1, NULL, NULL, NULL, NULL, NULL,
+    WHERE ti.thread_id = t.thread_id AND ti.type = 'compaction'
+      AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_provider_threads pi
+        WHERE pi.provider_thread_id = ti.provider_thread_id AND ${isPiProvider("pi")})), NULL, NULL, NULL, 1, NULL, NULL, NULL, NULL, NULL,
   NULL
 FROM orchestration_v2_projection_threads t
 LEFT JOIN projection_projects p ON p.project_id = t.project_id
-WHERE t.default_provider NOT IN (${NATIVE_LIST}) AND t.created_at >= $since
+WHERE t.default_provider NOT IN (${NATIVE_LIST}) AND t.created_at >= $since AND NOT ${CURRENT_PI}
 UNION ALL
 SELECT CASE WHEN g.has_main_cache THEN 'activity' ELSE 'turn' END,
   g.provider, coalesce(pt.completed_at, pt.started_at), g.model, g.cwd, g.subagent,
@@ -381,29 +390,53 @@ export const t3Code: SqliteStore & { readonly harness: string } = {
   facts: (rows, place) => rows.flatMap((row) => rowFacts(row, place)),
 };
 
-const PI_SESSIONS = `WITH refs AS MATERIALIZED (
- SELECT pth.provider_thread_id, t.thread_id, ${NATIVE_ID} AS file, t.created_at,
-   t.default_provider, ${THREAD}
+const piTurnFile = `coalesce(${nativeId("pt")}, pth.file)`;
+const PI_REFS = `pi_threads AS MATERIALIZED (
+ SELECT pth.provider_thread_id AS id, pth.thread_id AS app, pth.provider, ${NATIVE_ID} AS file,
+   json_extract(pth.payload_json, '$.createdAt') AS created
+ FROM orchestration_v2_projection_provider_threads pth WHERE ${isPiProvider("pth")}
+), pi_refs AS MATERIALIZED (
+ SELECT pth.id, pth.app, pth.file FROM pi_threads pth
+ WHERE pth.file IS NOT NULL OR NOT EXISTS (
+   SELECT 1 FROM orchestration_v2_projection_provider_turns pt WHERE pt.provider_thread_id = pth.id)
+ UNION
+ SELECT pth.id, pth.app, ${piTurnFile}
+ FROM pi_threads pth CROSS JOIN orchestration_v2_projection_provider_turns pt
+   ON pt.provider_thread_id = pth.id
+)`;
+
+const PI_TURN_USAGE = (field: string) => `CASE
+  WHEN json_type(pt.payload_json, '$.turnTokenUsage') = 'object' THEN ${USAGE(field)}
+  ELSE json_extract(pt.payload_json, '$.tokenUsage.${field}') END`;
+
+const PI_SESSIONS = `WITH ${PI_REFS}, metadata AS MATERIALIZED (
+ SELECT t.thread_id AS app, t.default_provider, t.created_at, ${THREAD}
  FROM orchestration_v2_projection_threads t
- LEFT JOIN orchestration_v2_projection_provider_threads pth
-   ON pth.thread_id = t.thread_id AND pth.provider = 'pi'
  LEFT JOIN projection_projects p ON p.project_id = t.project_id
- WHERE t.default_provider = 'pi' OR pth.provider_thread_id IS NOT NULL
+ WHERE t.thread_id IN (SELECT app FROM pi_threads) OR t.default_provider = 'pi'
 )
-SELECT 'thread' AS kind, thread_id AS app, file, model, cwd, subagent,
-  CASE WHEN default_provider = 'pi' AND created_at >= $since THEN created_at END AS at,
-  CASE WHEN default_provider = 'pi' AND created_at >= $since THEN
-    (SELECT count(*) FROM orchestration_v2_projection_turn_items ti
-     WHERE ti.thread_id = refs.thread_id AND ti.type = 'compaction') END AS compactions,
+SELECT 'thread' AS kind, m.app AS app, ref.file AS file, m.model, m.cwd, m.subagent,
+  coalesce(pth.created, m.created_at) AS at,
+  (SELECT count(*) FROM orchestration_v2_projection_turn_items ti
+   WHERE ti.thread_id = m.app AND ti.provider_thread_id = ref.id AND ti.type = 'compaction'
+     AND (${nativeId("ti")} IS ref.file OR (${nativeId("ti")} IS NULL
+       AND (SELECT count(*) FROM pi_refs other WHERE other.id = ref.id) = 1))) AS compactions,
   NULL AS startedAt, NULL AS completedAt, NULL AS status, NULL AS input, NULL AS cacheRead,
-  NULL AS cacheWrite, NULL AS output, NULL AS reasoning
-FROM refs
+  NULL AS cacheWrite, NULL AS output, NULL AS reasoning, $since AS since, ref.id AS providerThread
+FROM metadata m LEFT JOIN pi_refs ref ON ref.app = m.app
+LEFT JOIN pi_threads pth ON pth.id = ref.id
+WHERE ref.id IS NOT NULL OR m.default_provider = 'pi'
 UNION ALL
-SELECT 'turn', refs.thread_id, file, model, cwd, subagent, coalesce(pt.completed_at, pt.started_at),
+SELECT 'turn', pth.app, ${piTurnFile},
+  coalesce(json_extract(pt.payload_json, '$.modelSelection.model'),
+    CASE WHEN m.default_provider = pth.provider THEN m.model END),
+  m.cwd, m.subagent, coalesce(pt.completed_at, pt.started_at),
   NULL, pt.started_at, pt.completed_at, pt.status,
-  ${["inputTokens", "cachedInputTokens", "cacheCreationTokens", "outputTokens", "reasoningTokens"].map(USAGE).join(", ")}
-FROM refs CROSS JOIN orchestration_v2_projection_provider_turns pt
-  ON pt.provider_thread_id = refs.provider_thread_id
+  ${["inputTokens", "cachedInputTokens", "cacheCreationTokens", "outputTokens", "reasoningTokens"].map(PI_TURN_USAGE).join(", ")},
+  NULL, pth.id
+FROM pi_threads pth CROSS JOIN orchestration_v2_projection_provider_turns pt
+  ON pt.provider_thread_id = pth.id
+JOIN metadata m ON m.app = pth.app
 WHERE coalesce(pt.completed_at, pt.started_at) >= $since
 ORDER BY at, app, file`;
 
@@ -420,7 +453,11 @@ export const t3Pi: SqliteSessionDriver = {
     for (const row of rows) {
       if (typeof row.app !== "string") continue;
       const id = typeof row.file === "string" ? piSessionId(row.file) : undefined;
-      const key = id ? `native:${id}` : `app:${row.app}`;
+      const key = id
+        ? `native:${id}`
+        : typeof row.providerThread === "string"
+          ? `provider:${row.providerThread}`
+          : `app:${row.app}`;
       let session = sessions.get(key);
       if (!session) {
         session = {
@@ -432,12 +469,19 @@ export const t3Pi: SqliteSessionDriver = {
         };
         sessions.set(key, session);
       }
-      if (row.kind === "thread" && row.at !== null) {
+      const at =
+        row.kind === "thread" && typeof row.file === "string"
+          ? (piSessionStarted(row.file) ?? row.at)
+          : row.at;
+      if (row.kind === "thread") {
+        const start = instantOf(at);
+        const since = instantOf(row.since);
+        if (!start || (since && start.ms < since.ms)) continue;
         if (counted.has(key)) continue;
         counted.add(key);
       }
       session.facts.push(
-        ...rowFacts({ ...row, provider: "pi", t3: 1, threadId: id ?? row.app }, place),
+        ...rowFacts({ ...row, at, provider: "pi", t3: 1, threadId: id ?? row.app }, place),
       );
     }
     return [...sessions.values()];
@@ -448,14 +492,20 @@ export const t3Pi: SqliteSessionDriver = {
 // by the session id its transcript names, a Pi one by the id in the name of the session file T3
 // records, any other by T3's own thread id, as the usage above keys it. A T3 thread holds several provider threads after a provider switch; each gets the
 // title. The latest thread updated wins where two name the same session.
-const TITLES = `SELECT pth.provider AS provider, ${NATIVE_ID} AS id, t.title AS title, t.updated_at AS at
+const TITLES = `WITH ${PI_REFS}
+SELECT pth.provider AS provider, ${NATIVE_ID} AS id, t.title AS title, t.updated_at AS at
 FROM orchestration_v2_projection_provider_threads pth
 JOIN orchestration_v2_projection_threads t ON t.thread_id = pth.thread_id
-WHERE pth.provider IN ('${CLAUDE}', 'codex', 'pi') AND ${NATIVE_ID} IS NOT NULL AND t.title IS NOT NULL
+WHERE pth.provider IN ('${CLAUDE}', 'codex') AND NOT ${isPiProvider("pth")}
+  AND ${NATIVE_ID} IS NOT NULL AND t.title IS NOT NULL
+UNION ALL
+SELECT DISTINCT 'pi', ref.file, t.title, t.updated_at FROM pi_refs ref
+JOIN orchestration_v2_projection_threads t ON t.thread_id = ref.app
+WHERE ref.file IS NOT NULL AND t.title IS NOT NULL
 UNION ALL
 SELECT t.default_provider, t.thread_id, t.title, t.updated_at
 FROM orchestration_v2_projection_threads t
-WHERE t.default_provider NOT IN (${NATIVE_LIST}) AND t.title IS NOT NULL
+WHERE t.default_provider NOT IN (${NATIVE_LIST}) AND t.title IS NOT NULL AND NOT ${CURRENT_PI}
   AND ${SUBAGENT_PARENT_ID} IS NULL
 ORDER BY at, id`;
 

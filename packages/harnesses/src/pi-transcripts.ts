@@ -69,8 +69,14 @@ const TOOLS: ReadonlySet<string> = new Set([
  * A session file's id: the part of its name after the `<timestamp>_` Pi gives it, which the header's
  * `id` repeats. Paseo records it as the session it drove.
  */
-export const piSessionId = (path: string): string | undefined =>
-  /(?:^|[/\\])\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z_([^/\\]+)\.jsonl$/u.exec(path)?.[1];
+const SESSION_FILE = /(?:^|[/\\])(\d{4}-\d\d-\d\dT\d\d)-(\d\d)-(\d\d)-(\d{3}Z)_([^/\\]+)\.jsonl$/u;
+export const piSessionId = (path: string): string | undefined => SESSION_FILE.exec(path)?.[5];
+
+/** Pi's filename embeds the session creation time, even when the file is off-root. */
+export const piSessionStarted = (path: string): string | undefined => {
+  const match = SESSION_FILE.exec(path);
+  return match ? `${match[1]}:${match[2]}:${match[3]}.${match[4]}` : undefined;
+};
 
 const text = (value: unknown) => (typeof value === "string" ? value : undefined);
 

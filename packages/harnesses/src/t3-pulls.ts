@@ -37,7 +37,7 @@ import {
 import { trimSlash } from "./inventory.ts";
 import { piSessionId } from "./pi-transcripts.ts";
 import { count, instantOf, modelName } from "./store-facts.ts";
-import { T3_CODE, harnessOf } from "./t3-code.ts";
+import { T3_CODE, harnessOf, isPiProvider, nativeId } from "./t3-code.ts";
 
 /** A GitHub repository as T3 names it: `owner/repo`. */
 const REPOSITORY = /^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+$/u;
@@ -181,9 +181,18 @@ pulls AS (SELECT f.thread, f.provider, f.model, f.origin, f.repo, coalesce(g.c, 
 FROM first f JOIN latest l ON ${LATEST}
 LEFT JOIN github g ON f.host = 'github.com' AND g.k = f.repo || '#' || f.number
 WHERE ${OWN} AND f.linked >= $since
-  AND (g.c IS NULL OR unixepoch(g.c) >= unixepoch(f.started)))
-SELECT coalesce(r.provider, p.provider) AS provider,
-  CASE WHEN r.run_id IS NOT NULL THEN json_extract(r.payload_json, '$.modelSelection.model')
+  AND (g.c IS NULL OR unixepoch(g.c) >= unixepoch(f.started))),
+linking AS (SELECT p.*, r.run_id, r.payload_json AS run_payload,
+  coalesce(r.provider, p.provider) AS instance,
+  json_extract(r.payload_json, '$.providerThreadId') AS provider_thread
+FROM pulls p LEFT JOIN orchestration_v2_projection_runs r ON r.run_id = p.run),
+classified AS (SELECT l.*, CASE WHEN EXISTS (
+  SELECT 1 FROM orchestration_v2_projection_provider_threads pth
+  WHERE pth.thread_id = l.thread AND pth.provider = l.instance AND ${isPiProvider("pth")}
+    AND (l.provider_thread IS NULL OR pth.provider_thread_id = l.provider_thread)
+) THEN 'pi' ELSE l.instance END AS harness_provider FROM linking l)
+SELECT p.harness_provider AS provider,
+  CASE WHEN p.run_id IS NOT NULL THEN json_extract(p.run_payload, '$.modelSelection.model')
     WHEN p.origin IS NOT NULL THEN (SELECT json_extract(e.payload_json, '$.modelSelection.model')
       FROM orchestration_events e WHERE e.aggregate_kind = 'thread' AND e.stream_id = p.thread
         AND e.event_type = 'thread.created' ORDER BY e.sequence LIMIT 1)
@@ -193,19 +202,18 @@ SELECT coalesce(r.provider, p.provider) AS provider,
   CASE WHEN p.newer THEN p.s ELSE p.t3 END = 'open' AND julianday('now') - p.seen > 7 AS stale,
   CASE WHEN p.newer OR p.s = p.t3 THEN p.commits END AS commits,
   CASE WHEN p.newer OR p.s = p.t3 THEN p.after END AS after,
-  p.linked, CASE WHEN coalesce(r.provider, p.provider) NOT IN ('claudeAgent', 'codex', 'pi') THEN p.thread
-    WHEN json_extract(r.payload_json, '$.providerThreadId') IS NOT NULL
-    THEN (SELECT json_extract(pth.payload_json, '$.nativeThreadRef.nativeId')
+  p.linked, CASE WHEN p.harness_provider NOT IN ('claudeAgent', 'codex', 'pi') THEN p.thread
+    WHEN p.provider_thread IS NOT NULL
+    THEN (SELECT ${nativeId("pth")}
       FROM orchestration_v2_projection_provider_threads pth
       WHERE pth.thread_id = p.thread
-        AND pth.provider = coalesce(r.provider, p.provider)
-        AND pth.provider_thread_id = json_extract(r.payload_json, '$.providerThreadId'))
+        AND pth.provider = p.instance AND pth.provider_thread_id = p.provider_thread)
     ELSE (SELECT CASE WHEN count(DISTINCT n) = 1 THEN max(n) END FROM (
-      SELECT json_extract(pth.payload_json, '$.nativeThreadRef.nativeId') AS n
+      SELECT ${nativeId("pth")} AS n
       FROM orchestration_v2_projection_provider_threads pth
-      WHERE pth.thread_id = p.thread AND pth.provider = coalesce(r.provider, p.provider)
+      WHERE pth.thread_id = p.thread AND pth.provider = p.instance
         AND n IS NOT NULL)) END AS native
-FROM pulls p LEFT JOIN orchestration_v2_projection_runs r ON r.run_id = p.run`;
+FROM classified p`;
 
 /**
  * The GitHub pull requests the store counts, as `owner/repo`, number, and T3's last state and when

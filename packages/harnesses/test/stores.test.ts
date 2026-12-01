@@ -49,8 +49,8 @@ const write = async (path: string, value: unknown) => {
 /** A Pi session file of one answer at `at`, under `~/.pi/agent/sessions`; returns its path. */
 const piSession = async (id: string, at: Date, root = `${home}/.pi/agent/sessions`) => {
   const cwd = `${home}/code/app`;
-  const path = `${root}/--code-app--/2026-11-22T10-00-00-000Z_${id}.jsonl`;
   const timestamp = at.toISOString();
+  const path = `${root}/--code-app--/${timestamp.replace(/[:.]/gu, "-")}_${id}.jsonl`;
   const lines = [
     { type: "session", version: 3, id, timestamp, cwd },
     {
@@ -359,6 +359,13 @@ const usage = (input: number, cached: number, output: number, reasoning: number,
     tokenUsage: { inputTokens: 999_999 },
   });
 
+const piRef = (nativeId: string) => ({ nativeThreadRef: { driver: "pi", nativeId } });
+const piUsage = (file: string, inputTokens: number, outputTokens: number) =>
+  JSON.stringify({
+    ...piRef(file),
+    tokenUsage: { inputTokens, cachedInputTokens: 25, outputTokens, usedTokens: 999_999 },
+  });
+
 const makeT3 = async () => {
   const db = await sqlite(`${home}/.t3/userdata/statev2.sqlite`, T3_SCHEMA);
   const project = db.prepare("INSERT INTO projection_projects VALUES (?,?,?)");
@@ -545,14 +552,24 @@ describe("T3 Code's database", () => {
     const file = await piSession(session, IN);
     await piSession("id-canary-pi-standalone", IN);
     const offRoot = await piSession("id-canary-pi-off-root", IN, `${home}/other-pi-sessions`);
-    const pt = { nativeThreadRef: { driver: "pi", nativeId: file } };
-    const turn = [["2026-11-22T10:05:00.000Z", usage(5000, 0, 500, 0)]] satisfies Parameters<
-      typeof add
-    >[5];
-    add("id-canary-pi-thread", "pi", IN.toISOString(), {}, "id-canary-p1", turn, pt);
-    add("id-canary-off-root-thread", "pi", IN.toISOString(), {}, "id-canary-p1", turn, {
-      nativeThreadRef: { driver: "pi", nativeId: offRoot },
-    });
+    add(
+      "id-canary-pi-thread",
+      "pi-custom",
+      IN.toISOString(),
+      {},
+      "id-canary-p1",
+      [["2026-11-22T10:05:00.000Z", piUsage(file, 5000, 500)]],
+      piRef(file),
+    );
+    add(
+      "id-canary-off-root-thread",
+      "pi-custom",
+      IN.toISOString(),
+      {},
+      "id-canary-p1",
+      [["2026-11-22T10:05:00.000Z", piUsage(offRoot, 5000, 500)]],
+      piRef(offRoot),
+    );
     db.prepare(
       "UPDATE orchestration_v2_projection_threads SET title=?, updated_at=? WHERE thread_id=?",
     ).run("Pi thread", IN.toISOString(), "id-canary-pi-thread");
@@ -562,13 +579,56 @@ describe("T3 Code's database", () => {
 
     expect(sessionRows(result)["pi cli 2026-11-22 ~/code/app main"]).toEqual([1, 0, 0]);
     expect(sessionRows(result)["pi t3-code 2026-11-22 ~/code/app main"]).toEqual([2, 0, 0]);
+    expect(Object.keys(sessionRows(result)).some((key) => key.startsWith("pi-custom "))).toBe(
+      false,
+    );
     expect(tokenRows(result).filter(({ key }) => key.startsWith("pi "))).toEqual([
       { key: "pi cli 2026-11-22 ~/code/app main pi-model", counts: [1, 30, 3, 0, 0, 0] },
       { key: "pi t3-code 2026-11-22 ~/code/app main pi-model", counts: [1, 30, 3, 0, 0, 0] },
-      { key: "pi t3-code 2026-11-22 ~/code/app main unknown", counts: [1, 5000, 500, 0, 0, 0] },
+      { key: "pi t3-code 2026-11-22 ~/code/app main unknown", counts: [1, 4975, 500, 0, 25, 0] },
     ]);
     expect(result.usage?.titles).toEqual([
       { harness: "pi", id: threadHash(session), title: "Pi thread" },
+    ]);
+  });
+
+  it("keeps historical Pi sessions after a provider switch and native file replacement", async () => {
+    const { db, add, addProviderThread } = await makeT3();
+    const old = await piSession(
+      "id-canary-pi-old",
+      new Date("2026-11-20T10:00:00Z"),
+      `${home}/outside`,
+    );
+    const current = await piSession("id-canary-pi-current", IN);
+    const app = "id-canary-switched-app";
+    add(app, "codex", "2026-11-19T10:00:00.000Z", {}, "id-canary-p1", []);
+    addProviderThread(
+      app,
+      "id-canary-reused-pt",
+      "pi",
+      {
+        ...piRef(current),
+        createdAt: "2026-11-19T11:00:00.000Z",
+      },
+      [
+        ["2026-11-21T11:05:00.000Z", piUsage(old, 125, 10)],
+        ["2026-11-22T11:05:00.000Z", piUsage(current, 999, 99)],
+      ],
+    );
+    db.close();
+
+    const result = await scan([pi], sessionStores, true);
+    expect(
+      Object.fromEntries(
+        Object.entries(sessionRows(result)).filter(([key]) => key.startsWith("pi ")),
+      ),
+    ).toEqual({
+      "pi t3-code 2026-11-20 ~/code/app main": [1, 0, 0],
+      "pi t3-code 2026-11-22 ~/code/app main": [1, 0, 0],
+    });
+    expect(tokenRows(result).filter(({ key }) => key.startsWith("pi "))).toEqual([
+      { key: "pi t3-code 2026-11-21 ~/code/app main unknown", counts: [1, 100, 10, 0, 25, 0] },
+      { key: "pi t3-code 2026-11-22 ~/code/app main pi-model", counts: [1, 30, 3, 0, 0, 0] },
     ]);
   });
 
@@ -1650,7 +1710,7 @@ describe("T3 Code's database", () => {
     const file = await piSession(piId, IN);
     add(
       "id-canary-pull-pi-app",
-      "pi",
+      "pi-custom",
       "2026-11-20T08:00:00.000Z",
       {
         pullRequests: [link(53)],
@@ -1661,7 +1721,7 @@ describe("T3 Code's database", () => {
     );
     run(
       "id-canary-pull-pi-app",
-      "pi",
+      "pi-custom",
       "2026-11-20T09:30:00.000Z",
       "pi-model",
       undefined,
