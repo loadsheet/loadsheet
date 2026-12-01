@@ -1,7 +1,7 @@
 // A signal sent to the program's PID alone, as `kill <pid>` or a service manager sends it, never
 // reaches a command that keeps the terminal: the terminal only signals the foreground group on
 // Ctrl-C. The program has to stop that command and what it started itself.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,6 +14,20 @@ const alive = (pid: number) => {
   } catch {
     return false;
   }
+};
+
+/** The PIDs still running. An exited process nobody has reaped yet still answers `kill(pid, 0)`. */
+const running = (pids: number[]) => {
+  const ps = spawnSync("ps", ["-A", "-o", "pid=", "-o", "stat="], { encoding: "utf8" });
+  expect(ps.status, ps.stderr).toBe(0);
+  const states = new Map(
+    ps.stdout
+      .trim()
+      .split("\n")
+      .map((line) => line.trim().split(/\s+/) as [string, string])
+      .map(([pid, state]) => [Number(pid), state]),
+  );
+  return pids.filter((pid) => states.has(pid) && !states.get(pid)!.startsWith("Z"));
 };
 
 it.skipIf(process.platform === "win32")(
@@ -66,7 +80,7 @@ it.skipIf(process.platform === "win32")(
       process.kill(child.pid!, "SIGTERM");
       const [, signal] = await closed;
       expect(signal).toBe("SIGTERM");
-      await expect.poll(() => pids.filter(alive), { timeout: 5000 }).toEqual([]);
+      await expect.poll(() => running(pids), { timeout: 5000 }).toEqual([]);
     } finally {
       for (const pid of [child.pid, ...pids])
         if (pid !== undefined && alive(pid)) process.kill(pid, "SIGKILL");
