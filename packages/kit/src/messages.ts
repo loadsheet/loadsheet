@@ -29,8 +29,8 @@ export type MessageReason =
  * Who wrote a message.
  *
  * - `user`: the user. `prompt` is a prompt they sent, `command` a slash command or a shell line
- *   they typed (`/name args`, `!cmd`), `queued` a message they typed while the agent worked, where
- *   the transcript says no more of it than that it was delivered then.
+ *   they typed (`/name args`, `!cmd`), `queued` a message they typed while the agent worked, read
+ *   where the harness delivered it, or where it dropped it from its queue undelivered.
  * - `agent`: an agent, or a tool in the user's place. `prompt` sits where the user's prompt would;
  *   `brief` is what a subagent was asked, and `result` what it returned. `call` is the tool call's
  *   id, hashed with `threadHash`, the same on a brief and its result in the parent's conversation;
