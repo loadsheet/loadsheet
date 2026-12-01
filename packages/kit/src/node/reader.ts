@@ -665,7 +665,8 @@ const placed = <State, Entry>(
   markers: format.markers,
   initial: () => format.initial(),
   ...(format.skip ? { skip: (line: LineBytes, state: State) => format.skip!(line, state) } : {}),
-  parse: (line, state) => format.parse(line, state, place, parentNames),
+  parse: (line, state, _place, _parentNames, lineIndex) =>
+    format.parse(line, state, place, parentNames, lineIndex),
   ...(format.provisional ? { provisional: (state: State) => format.provisional!(state) } : {}),
 });
 

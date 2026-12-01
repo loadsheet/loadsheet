@@ -227,9 +227,6 @@ const dropped = (record: Json, driven: boolean): Authored | undefined => {
   return Array.isArray(written) && written[0].by !== "wake" ? (written as Authored) : undefined;
 };
 
-/** The `id` of a queued message, from its name in Claude Code's queue. */
-const queueId = (name: string) => threadHash(`queued|${name}`);
-
 /**
  * Claude Code's messages. Each user line is one message: a prompt the user wrote (an image alone
  * has no text), a slash command (`/name args`) or shell line (`!cmd`) they typed, an agent's, a
@@ -248,10 +245,11 @@ const queueId = (name: string) => threadHash(`queued|${name}`);
  *
  * A message dropped from the queue undelivered comes out too, as `kind: "queued"`, from the
  * `remove` record that holds its text, at the time it was dropped. Its `id` hashes its name in
- * the queue (`commandUuid`), and an attachment's hashes the same name (`source_uuid`), so a
- * message that is in the file both ways has one `id`, and a walk whose window holds both hands
- * out one. A background handoff removal is a fallback: its reason records an attempt, not a
- * confirmed delivery, so it is read unless the window contains the matching delivery.
+ * the queue (`commandUuid`). A text-bearing attachment hashes the same name (`source_uuid`),
+ * and a background worker can reuse it as its user line's `uuid`. A handoff removal is a
+ * fallback: the reason alone does not confirm delivery. Within a file, the walk prefers a
+ * matching delivery in the window. Across files, callers can deduplicate by `id`. A textless
+ * attachment has a separate ID so it cannot hide the fallback or the replay.
  *
  * What is not returned: a message still in the queue when the session ended, and one the user
  * took back from the queue to edit, since only the `enqueue` holds either. A `remove` written
@@ -336,7 +334,12 @@ export const claudeMessages: MessageFormat<ClaudeMessagesState> = {
     const attachment =
       record.type === "attachment" && isRecord(record.attachment) ? record.attachment : undefined;
     if (record.type === "attachment" && attachment?.type !== "queued_command") return [];
-    const written = queue && !child ? dropped(record, driven) : undefined;
+    const written =
+      attachment !== undefined
+        ? queued(attachment.prompt, attachment, child, driven)
+        : queue && !child
+          ? dropped(record, driven)
+          : undefined;
     if (queue && written === undefined) return [];
     // The producer's own name for the line, or for the queued message it holds.
     const name = queue ? record.commandUuid : attachment?.source_uuid;
@@ -345,13 +348,13 @@ export const claudeMessages: MessageFormat<ClaudeMessagesState> = {
       // The file, and the resolved thread and agent, so two files of one thread differ.
       key = `${file ?? ""}|${thread ?? ""}|${agent ?? ""}|${stamp}|${record.type}|${lineIndex}`;
     }
-    const id = typeof name === "string" && name ? queueId(name) : threadHash(key);
+    const id =
+      typeof name === "string" && name
+        ? threadHash(Array.isArray(written) ? name : `queued-metadata|${name}`)
+        : threadHash(key);
     if (written !== undefined) {
       const line = said(written, id);
-      return [record.reason === BACKGROUND_HANDOFF ? { ...line, fallback: true } : line];
-    }
-    if (attachment !== undefined) {
-      return [said(queued(attachment.prompt, attachment, child, driven), id)];
+      return [queue && record.reason === BACKGROUND_HANDOFF ? { ...line, fallback: true } : line];
     }
     const message = isRecord(record.message) ? record.message : undefined;
     if (record.type === "user") {

@@ -281,6 +281,23 @@ describe("reading modes", () => {
 describe("readTranscript", () => {
   const line = (n: number, text = "x") => JSON.stringify({ k: "rec", n, text }) + "\n";
 
+  it("passes physical line indexes along with the place, including the tail", async () => {
+    const path = NodePath.join(dir, "t.jsonl");
+    const place = { home: dir, env: {} };
+    const format: LineFormat<null, { home: string | undefined; index: number | undefined }> = {
+      markers: counting.markers,
+      initial: () => null,
+      parse: (_line, _state, currentPlace, _parentNames, index) => [
+        { home: currentPlace?.home, index },
+      ],
+    };
+    await NodeFSP.writeFile(path, line(1) + line(2, "x".repeat(128)) + line(3).trimEnd());
+    const result = await readTranscript(path, format, undefined, { place, maxLineBytes: 64 });
+    expect(result?.records).toEqual([{ home: dir, index: 0 }]);
+    expect(result?.skippedLines).toBe(1);
+    expect(result?.tail).toEqual([{ home: dir, index: 2 }]);
+  });
+
   it("reads a file rewritten before the offset in full", async () => {
     const path = NodePath.join(dir, "t.jsonl");
     await NodeFSP.writeFile(path, line(1) + line(2));

@@ -631,6 +631,37 @@ describe("a prompt in Claude Code's queue", () => {
     expect(both).toEqual([{ ...recovered, at: AT }]);
   });
 
+  it("identifies a background replay and its foreground fallback as the same prompt", async () => {
+    const stamp = "2026-01-10T11:00:10.000Z";
+    const sessionId = "5e55e000-0000-4000-8000-00000000000f";
+    const worker = `-home-user-site/${sessionId}.jsonl`;
+    const handoff = queue("2026-01-10T11:02:00.000Z", "remove", {
+      reason: "carried_to_background",
+      content: "keep working",
+      commandUuid: ONE,
+    });
+    const metadata = {
+      ...delivery(stamp, "keep working", ONE, { origin: { kind: "human" } }),
+      sessionId,
+    };
+    const replay = user(stamp, "keep working", { sessionId, uuid: ONE });
+    const since = "2026-01-10T11:00:05.000Z";
+    const [recovered] = await written({ [FILE]: [START, handoff] })(since);
+    expect(recovered).toMatchObject({ ...QUEUED_BY_USER, text: "keep working" });
+    const [delivered] = await written({ [worker]: [replay] })(since);
+    expect(delivered).toMatchObject({ ...USER, text: "keep working", id: recovered!.id });
+
+    const both = await written({ [FILE]: [START, handoff], [worker]: [metadata, replay] })(since);
+    expect(both.filter((message) => message.id === recovered!.id)).toEqual(
+      expect.arrayContaining([recovered, delivered]),
+    );
+    const breadcrumb = both.find((message) => message.by === "harness");
+    expect(breadcrumb).toMatchObject({ reason: "origin" });
+    expect(breadcrumb!.id).not.toBe(recovered!.id);
+    const unique = [...new Map(both.map((message) => [message.id, message])).values()];
+    expect(unique.flatMap((message) => textOf(message) ?? [])).toEqual(["keep working"]);
+  });
+
   it("keeps UUID-less removal IDs stable after recovering an oversized row", async () => {
     const stamp = "2026-01-10T11:00:10.000Z";
     const read = written({
