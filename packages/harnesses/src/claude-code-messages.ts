@@ -265,9 +265,10 @@ const dropped = (record: Json, driven: boolean): Authored | undefined => {
  * assistant line's text is a reply, of which the walk keeps the last.
  *
  * An `id` hashes the line's `uuid`, with the block's index for a brief, since one assistant line
- * can start several subagents, or the queue's name for a queued message. A line that has neither
- * hashes its file (`MessageContext.file`), session, time, type and physical line index, so two
- * written in one millisecond differ and skipping an earlier line does not change the id.
+ * can start several subagents, or the queue's name for a queued message. Textless attachments
+ * and user rows use distinct keys from the prompt they replay. A line that has neither producer
+ * id hashes its file (`MessageContext.file`), session, time, type and physical line index, so
+ * two written in one millisecond differ and skipping an earlier line does not change the id.
  *
  * @experimental
  */
@@ -358,7 +359,8 @@ export const claudeMessages: MessageFormat<ClaudeMessagesState> = {
     }
     const message = isRecord(record.message) ? record.message : undefined;
     if (record.type === "user") {
-      return [said(author(record, state, last, child, driven, lineIndex), id)];
+      const authored = author(record, state, last, child, driven, lineIndex);
+      return [said(authored, Array.isArray(authored) ? id : threadHash(`user-metadata|${key}`))];
     }
     if (message === undefined) return [];
     const lines: MessageLine[] = [];

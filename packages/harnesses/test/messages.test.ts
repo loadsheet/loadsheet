@@ -662,6 +662,33 @@ describe("a prompt in Claude Code's queue", () => {
     expect(unique.flatMap((message) => textOf(message) ?? [])).toEqual(["keep working"]);
   });
 
+  it("keeps the handoff prompt when first-seen deduplication sees a textless replay first", async () => {
+    const sessionId = "5e55d000-0000-4000-8000-00000000000d";
+    const worker = `-home-user-site/${sessionId}.jsonl`;
+    const replay = user("2026-01-10T11:00:10.000Z", "keep working", {
+      sessionId,
+      uuid: ONE,
+      origin: { kind: "human" },
+    });
+    const handoff = queue("2026-01-10T11:02:00.000Z", "remove", {
+      reason: "carried_to_background",
+      content: "keep working",
+      commandUuid: ONE,
+    });
+    const messages = await written({ [FILE]: [START, handoff], [worker]: [replay] })(
+      "2026-01-10T11:00:05.000Z",
+    );
+    expect(messages[0]).toMatchObject({ by: "harness", reason: "origin" });
+    expect(Object.keys(messages[0]!).sort()).toEqual(HARNESS_KEYS);
+    const seen = new Set<string>();
+    const unique = messages.filter((message) => {
+      if (seen.has(message.id)) return false;
+      seen.add(message.id);
+      return true;
+    });
+    expect(unique.flatMap((message) => textOf(message) ?? [])).toEqual(["keep working"]);
+  });
+
   it("keeps UUID-less removal IDs stable after recovering an oversized row", async () => {
     const stamp = "2026-01-10T11:00:10.000Z";
     const read = written({
