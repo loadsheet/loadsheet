@@ -74,4 +74,8 @@ const report = await sync(places, host, { dryRun: true });
 
 The library writes only when its caller asks. Use fleetrc for a ready CLI: `npx fleetrc --help`.
 
+When redistributing a standalone build that bundles `/sync`, include the package's
+`dist/third-party` directory alongside the resulting bundle. It contains the licenses and
+notices for the vendored code.
+
 Part of [loadsheet](https://github.com/words-with-agents/loadsheet). MIT licensed.

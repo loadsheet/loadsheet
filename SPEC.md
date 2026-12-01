@@ -177,7 +177,7 @@ The npm bin. `cli.ts` routes to one of four places:
 
 ### `@loadsheet/fleet` (`packages/fleet`)
 
-The library [fleetrc](https://github.com/words-with-agents/fleetrc) is built on. fleetrc is the CLI and lives in its own repository: manifests, the session hooks, timers, `fleetrc fleet run`. This package has no CLI and no root entry. It ships four entries, one per folder of `src/`, with `"sideEffects": false`. Its runtime dependencies (`jsonc-parser`, `skills`, `smol-toml`, `tar`) are regular `dependencies`, left out of the build.
+The library [fleetrc](https://github.com/words-with-agents/fleetrc) is built on. fleetrc is the CLI and lives in its own repository: manifests, the session hooks, timers, `fleetrc fleet run`. This package has no CLI and no root entry. It ships four entries, one per folder of `src/`, with `"sideEffects": false`. The build leaves `jsonc-parser`, `smol-toml` and `tar` external. It vendors `skills` and the code it bundles with it, with their notices in `dist/third-party` for downstream redistributors.
 
 Every function that writes beside the user's files or reads a program's folders takes a frozen `Places` (`places.ts`: `program`, `state`, `config`, optionally `formerProgram` and `legacyHookMark`) as its first argument. `standardPlaces(program)` resolves them from the environment. `program` names everything the core writes or reads under a program's name: scratch files, records, git refs, `<PROGRAM>_*` variables such as `<PROGRAM>_SSH`, and `hosts.json`. The core never names fleetrc; fleetrc passes its names in `Places`. `test/core-boundary.test.ts` checks that each folder imports nothing outside the four, that `src` holds only them, and that no built file names fleetrc.
 

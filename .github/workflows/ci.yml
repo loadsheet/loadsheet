@@ -179,9 +179,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: words-with-agents/fleetrc
-          ref: 6c0c01e15f414a06e86f8f868654175ef2b0fa95
+          ref: refs/pull/53/head
+          fetch-depth: 0
           path: fleetrc
           persist-credentials: false
+      - name: Select the fleetrc candidate with report-time host recording
+        working-directory: fleetrc
+        run: git checkout --detach "$(git rev-parse --verify '08e6498^{commit}')"
       - name: Point fleetrc's @loadsheet/* dependencies at the tarballs
         run: node scripts/fleetrc-overrides.ts fleetrc "$RUNNER_TEMP/tarballs"
       # The overrides change fleetrc's lockfile, so it installs without --frozen-lockfile.
@@ -190,11 +194,17 @@ jobs:
         run: pnpm install --no-frozen-lockfile
       - name: Build fleetrc
         working-directory: fleetrc
-        run: pnpm build
+        run: |
+          pnpm build
+          fleet=$(node -p 'require.resolve("@loadsheet/fleet/package.json")')
+          cp -R "$(dirname "$fleet")/dist/third-party" dist/
       - name: Smoke-test the standalone fleetrc CLI
         run: |
           standalone=$(mktemp -d)
-          cp -R fleetrc/dist "$standalone/"
+          tar -czf "$RUNNER_TEMP/fleetrc-standalone.tgz" -C fleetrc dist
+          tar -xzf "$RUNNER_TEMP/fleetrc-standalone.tgz" -C "$standalone"
+          fleet=$(cd fleetrc && node -p 'require.resolve("@loadsheet/fleet/package.json")')
+          diff -r "$(dirname "$fleet")/dist/third-party" "$standalone/dist/third-party"
           cd "$standalone"
           node dist/cli.mjs --version
       - name: Test fleetrc

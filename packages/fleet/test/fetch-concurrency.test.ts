@@ -87,6 +87,39 @@ function fixture() {
   return { root, state, cache, vendor, git, run, commit, head };
 }
 
+function expectStopped(pid: number) {
+  expect(pid).toBeGreaterThan(1);
+  const status = spawnSync("ps", ["-A", "-o", "pid=", "-o", "stat="], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  expect(status.error).toBeUndefined();
+  expect(status.status, status.stderr).toBe(0);
+  const processes = status.stdout
+    .trim()
+    .split("\n")
+    .map((line) => line.trim().split(/\s+/));
+  expect(processes.some(([id]) => Number(id) === process.pid)).toBe(true);
+  const helper = processes.find(([id]) => Number(id) === pid);
+  if (helper) expect(helper[1]).toMatch(/^Z/);
+}
+
+function failProcessListing(root: string, commands: string[]) {
+  const preload = join(root, "fail-ps.mjs");
+  writeFileSync(
+    preload,
+    `import childProcess from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
+const { spawnSync } = childProcess;
+childProcess.spawnSync = (command, ...args) => ${JSON.stringify(commands)}.includes(command)
+  ? { error: Object.assign(new Error("spawnSync " + command + " ENOENT"), { code: "ENOENT" }), status: null, stdout: null }
+  : spawnSync(command, ...args);
+syncBuiltinESMExports();
+`,
+  );
+  return preload;
+}
+
 describe.skipIf(process.platform !== "linux")("foreground Git", () => {
   it("keeps the controlling terminal for a working clone and its updates", () => {
     const test = fixture();
@@ -106,6 +139,54 @@ describe.skipIf(process.platform !== "linux")("foreground Git", () => {
     };
     update(test.head);
     update(test.commit());
+  });
+
+  it("stops a working-clone fetch helper before unlocking even without ps", () => {
+    const test = fixture();
+    const transport = join(test.root, "ssh");
+    const pidFile = join(test.root, "helper.pid");
+    const url = "ssh://git@example.test/repo";
+    writeFileSync(
+      transport,
+      `#!/bin/sh
+if [ "$CORETEST_STALL_SSH" = 1 ]; then
+  (: </dev/tty) || exit 1
+  sh -c 'trap "" HUP; echo "$$" > "$1"; exec sleep 20' sh '${pidFile}' </dev/null >/dev/null 2>&1 &
+  wait
+else
+  exec git-upload-pack '${test.vendor}'
+fi
+`,
+      { mode: 0o755 },
+    );
+    const env = { GIT_SSH_COMMAND: transport, GIT_SSH_VARIANT: "simple" };
+    const seeded = test.run("working", url, env);
+    expect(seeded.status, seeded.stdout + seeded.stderr).toBe(0);
+    const working = join(test.root, "working");
+    const updated = test.commit();
+
+    const preload = failProcessListing(test.root, ["/bin/ps", "ps", "/usr/bin/ps"]);
+    const stopped = test.run(
+      "working",
+      url,
+      { ...env, CORETEST_STALL_SSH: "1", CORETEST_SYNC_TIMEOUT_MS: "2000" },
+      preload,
+    );
+    const pid = Number(readFileSync(pidFile, "utf8"));
+    try {
+      expect(stopped.status, stopped.stdout + stopped.stderr).toBe(1);
+      expect(stopped.stdout).toContain("while fetching vendor");
+      expect(existsSync(join(test.state, "sync.lock"))).toBe(false);
+      expectStopped(pid);
+      expect(test.git(working, "rev-parse", "HEAD")).toBe(test.head);
+    } finally {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {}
+    }
+    const recovered = test.run("working", url, env);
+    expect(recovered.status, recovered.stdout + recovered.stderr).toBe(0);
+    expect(test.git(working, "rev-parse", "HEAD")).toBe(updated);
   });
 
   it("uses ps on PATH to stop a foreground Git helper before unlocking the manifest cache", () => {
@@ -130,19 +211,7 @@ exec '${join(execPath, "git")}' "$@"
 `,
       { mode: 0o755 },
     );
-    const preload = join(test.root, "no-bin-ps.mjs");
-    writeFileSync(
-      preload,
-      `
-      import childProcess from "node:child_process";
-      import { syncBuiltinESMExports } from "node:module";
-      const { spawnSync } = childProcess;
-      childProcess.spawnSync = (command, ...args) => command === "/bin/ps"
-        ? { error: Object.assign(new Error("spawnSync /bin/ps ENOENT"), { code: "ENOENT" }), status: null, stdout: null }
-        : spawnSync(command, ...args);
-      syncBuiltinESMExports();
-    `,
-    );
+    const preload = failProcessListing(test.root, ["/bin/ps"]);
     const stopped = test.run(
       "cache",
       test.vendor,
@@ -160,14 +229,7 @@ exec '${join(execPath, "git")}' "$@"
       expect(existsSync(join(test.cache, `${cloneKey(test.vendor)}.git`, "shallow.lock"))).toBe(
         false,
       );
-      const status = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], {
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "pipe"],
-      });
-      expect(status.error).toBeUndefined();
-      expect(
-        status.status === 1 || (status.status === 0 && status.stdout.trim().startsWith("Z")),
-      ).toBe(true);
+      expectStopped(pid);
     } finally {
       try {
         process.kill(pid, "SIGKILL");

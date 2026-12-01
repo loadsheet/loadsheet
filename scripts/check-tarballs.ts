@@ -120,6 +120,18 @@ try {
     // `loadsheet build` and `loadsheet --ui` read the web UI's page from here.
     if (name === "loadsheet" && !files.includes("dist/web/index.html"))
       problem(`${name}: no dist/web/index.html, so this build has no web UI`);
+    if (name === "@loadsheet/fleet") {
+      for (const notice of [
+        "skills/LICENSE",
+        "skills/ThirdPartyNoticeText.txt",
+        "skills/THIRD-PARTY-LICENSES.md.gz",
+        "nostics/LICENSE",
+        "yaml/LICENSE",
+      ]) {
+        if (!files.includes(`dist/third-party/${notice}`))
+          problem(`${name}: missing vendored notice ${notice}`);
+      }
+    }
     for (const required of [/^README(?:\.md)?$/iu, /^LICENSE(?:\.md)?$/iu]) {
       if (!files.some((path) => required.test(path)))
         problem(`${name}: no ${required.source.slice(1, 7)}`);

@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn, spawnSync, type ChildProcess, type SpawnOptions } from "node:child_process";
-import { closeSync, openSync } from "node:fs";
+import { closeSync, openSync, readdirSync, readFileSync } from "node:fs";
 
 const execScope = new AsyncLocalStorage<{ signal: AbortSignal; pending: Set<Promise<void>> }>();
 
@@ -138,7 +138,39 @@ function killTree(child: ChildProcess) {
   } else child.kill("SIGKILL");
 }
 
-function processTable(): string | undefined {
+function procfsProcesses(): [pid: number, parent: number][] {
+  const processes: [number, number][] = [];
+  for (const entry of readdirSync("/proc")) {
+    if (!/^\d+$/.test(entry)) continue;
+    try {
+      const stat = readFileSync(`/proc/${entry}/stat`, "utf8");
+      const [, parent] = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+      if (parent) processes.push([Number(entry), Number(parent)]);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT" && code !== "ESRCH" && code !== "EACCES" && code !== "EPERM")
+        throw error;
+    }
+  }
+  return processes;
+}
+
+function procfsUsesLocalPids(): boolean {
+  try {
+    const status = readFileSync("/proc/self/status", "utf8");
+    return /^NStgid:[\t ]*(\d+)[\t ]*$/m.exec(status)?.[1] === String(process.pid);
+  } catch {
+    return false;
+  }
+}
+
+function processTable(): [pid: number, parent: number][] | undefined {
+  if (process.platform === "linux" && !procfsUsesLocalPids()) {
+    process.emitWarning(
+      "Could not enumerate foreground Git helpers for cancellation (cannot verify the /proc PID namespace)",
+    );
+    return;
+  }
   const failures: string[] = [];
   for (const command of ["/bin/ps", "ps", "/usr/bin/ps"]) {
     const result = spawnSync(command, ["-A", "-o", "pid=", "-o", "ppid="], {
@@ -147,10 +179,25 @@ function processTable(): string | undefined {
       timeout: 1000,
       killSignal: "SIGKILL",
     });
-    if (!result.error && result.status === 0 && result.stdout.trim()) return result.stdout;
+    if (!result.error && result.status === 0 && result.stdout.trim()) {
+      return result.stdout
+        .trim()
+        .split("\n")
+        .flatMap((line): [number, number][] => {
+          const [pid, parent] = line.trim().split(/\s+/).map(Number);
+          return pid && parent !== undefined && Number.isInteger(parent) ? [[pid, parent]] : [];
+        });
+    }
     failures.push(
       `${command}: ${result.error?.message ?? (result.stderr?.trim() || result.status)}`,
     );
+  }
+  if (process.platform === "linux") {
+    try {
+      return procfsProcesses();
+    } catch (error) {
+      failures.push(String(error));
+    }
   }
   process.emitWarning(
     `Could not enumerate foreground Git helpers for cancellation (${failures.join("; ")})`,
@@ -172,9 +219,7 @@ function killForegroundTree(root: number) {
       const table = processTable();
       if (table === undefined) break;
       const children = new Map<number, number[]>();
-      for (const line of table.trim().split("\n")) {
-        const [pid, parent] = line.trim().split(/\s+/).map(Number);
-        if (!pid || parent === undefined) continue;
+      for (const [pid, parent] of table) {
         const siblings = children.get(parent);
         if (siblings) siblings.push(pid);
         else children.set(parent, [pid]);
