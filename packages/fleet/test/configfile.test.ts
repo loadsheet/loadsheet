@@ -23,7 +23,8 @@ import {
   parseConfigText,
   readConfigFile,
   valueAt,
-} from "../src/configfile.ts";
+} from "../src/io/configfile.ts";
+import { places } from "./places.ts";
 
 const isWindows = process.platform === "win32";
 const dirs: string[] = [];
@@ -237,7 +238,7 @@ describe("editConfigFile", () => {
   it("writes the planned edits from what the file holds", () => {
     const file = setup(`{\n  "mcpServers": { "a": 1 }\n}\n`);
     let seen: unknown;
-    const result = editConfigFile(file, (root) => {
+    const result = editConfigFile(places(), file, (root) => {
       seen = root;
       return [set("b", 2), set("a")];
     });
@@ -245,7 +246,7 @@ describe("editConfigFile", () => {
     expect(seen).toEqual({ mcpServers: { a: 1 } });
     expect(read(file)).toBe(`{\n  "mcpServers": { "b": 2 }\n}\n`);
     expect(readdirSync(join(file, ".."))).toEqual([".claude.json"]);
-    expect(editConfigFile(file, () => [set("b", 2)])).toEqual({ changed: false });
+    expect(editConfigFile(places(), file, () => [set("b", 2)])).toEqual({ changed: false });
   });
 
   it.skipIf(isWindows)("keeps mode 0600, in the file and in its temporary copy", () => {
@@ -256,7 +257,7 @@ describe("editConfigFile", () => {
       for (const name of readdirSync(join(file, "..")))
         if (name.endsWith(".tmp")) modes.push(statSync(join(file, "..", name)).mode & 0o777);
     };
-    expect(editConfigFile(file, addGithub, { step })).toEqual({ changed: true });
+    expect(editConfigFile(places(), file, addGithub, { step })).toEqual({ changed: true });
     expect(modes).toEqual([0o600]);
     expect(statSync(file).mode & 0o777).toBe(0o600);
   });
@@ -264,22 +265,24 @@ describe("editConfigFile", () => {
   it.skipIf(isWindows)("keeps another mode as it was, and creates a missing file at 0600", () => {
     const file = setup();
     chmodSync(file, 0o644);
-    editConfigFile(file, addGithub);
+    editConfigFile(places(), file, addGithub);
     expect(statSync(file).mode & 0o777).toBe(0o644);
     const created = join(tempDir(), "sub", "new.json");
-    expect(editConfigFile(created, addGithub)).toEqual({
+    expect(editConfigFile(places(), created, addGithub)).toEqual({
       changed: false,
       skipped: `${created} does not exist`,
     });
     expect(existsSync(created)).toBe(false);
-    expect(editConfigFile(created, addGithub, { create: true })).toEqual({ changed: true });
+    expect(editConfigFile(places(), created, addGithub, { create: true })).toEqual({
+      changed: true,
+    });
     expect(statSync(created).mode & 0o777).toBe(0o600);
     expect(JSON.parse(read(created))).toEqual({ mcpServers: { github: server } });
   });
 
   it("aborts the write when the file changed mid-write", () => {
     const file = setup();
-    const result = editConfigFile(file, addGithub, {
+    const result = editConfigFile(places(), file, addGithub, {
       step: () => writeFileSync(file, `{ "agent": "wrote this" }\n`),
     });
     expect(result.changed).toBe(false);
@@ -293,7 +296,7 @@ describe("editConfigFile", () => {
     mkdirSync(`${file}.lock`);
     const before = read(file);
     const started = Date.now();
-    const result = editConfigFile(file, addGithub);
+    const result = editConfigFile(places(), file, addGithub);
     expect(Date.now() - started).toBeLessThan(1000);
     expect(result.changed).toBe(false);
     expect(result.skipped).toContain("is locked by another program");
@@ -306,14 +309,14 @@ describe("editConfigFile", () => {
     mkdirSync(`${file}.lock`);
     const old = new Date(Date.now() - 60_000);
     utimesSync(`${file}.lock`, old, old);
-    expect(editConfigFile(file, addGithub)).toEqual({ changed: true });
+    expect(editConfigFile(places(), file, addGithub)).toEqual({ changed: true });
     expect(existsSync(`${file}.lock`)).toBe(false);
   });
 
   it("holds the lock while it edits", () => {
     const file = setup();
     let held = false;
-    editConfigFile(file, addGithub, { step: () => (held = existsSync(`${file}.lock`)) });
+    editConfigFile(places(), file, addGithub, { step: () => (held = existsSync(`${file}.lock`)) });
     expect(held).toBe(true);
     expect(lockFile(file)).toBeTypeOf("function");
     expect(lockFile(file)).toBeUndefined();
@@ -323,13 +326,13 @@ describe("editConfigFile", () => {
     const file = setup();
     mkdirSync(`${file}.lock`);
     const before = read(file);
-    expect(editConfigFile(file, addGithub, { dryRun: true })).toEqual({ changed: true });
+    expect(editConfigFile(places(), file, addGithub, { dryRun: true })).toEqual({ changed: true });
     expect(read(file)).toBe(before);
   });
 
   it("reports a file that does not parse, writing nothing", () => {
     const file = setup(`{ "a": `);
-    const result = editConfigFile(file, addGithub);
+    const result = editConfigFile(places(), file, addGithub);
     expect(result.changed).toBe(false);
     expect(result.error).toContain("is not valid JSON");
     expect(read(file)).toBe(`{ "a": `);
@@ -342,7 +345,7 @@ describe("editConfigFile", () => {
     const file = join(dir, "opencode.jsonc");
     writeFileSync(file, `{\n  // c\n  "mcp": {},\n}\n`);
     expect(readConfigFile(file).root).toEqual({ mcp: {} });
-    expect(editConfigFile(file, () => [{ path: ["mcp", "x"], value: 1 }])).toEqual({
+    expect(editConfigFile(places(), file, () => [{ path: ["mcp", "x"], value: 1 }])).toEqual({
       changed: true,
     });
     expect(read(file)).toBe(`{\n  // c\n  "mcp": {\n    "x": 1\n  },\n}\n`);
@@ -352,9 +355,11 @@ describe("editConfigFile", () => {
     const file = setup();
     const link = join(tempDir(), ".claude.json");
     symlinkSync(file, link);
-    expect(editConfigFile(link, addGithub)).toEqual({ changed: true });
+    expect(editConfigFile(places(), link, addGithub)).toEqual({ changed: true });
     expect(JSON.parse(read(file)).mcpServers).toEqual({ github: server });
     rmSync(file);
-    expect(editConfigFile(link, addGithub, { create: true }).error).toContain("does not exist");
+    expect(editConfigFile(places(), link, addGithub, { create: true }).error).toContain(
+      "does not exist",
+    );
   });
 });

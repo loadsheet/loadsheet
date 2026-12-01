@@ -38,7 +38,7 @@ A report on answers keeps counts, rule ids, JSON pointers and key names that loo
 
 ## What leaves your machine
 
-- With `--fleet`, each of your machines sends its Scan to the one that asked, over your own ssh.
+- With `--fleet`, each of your machines sends its Scan to the one that asked, over your own ssh. Only the hosts you list, or those fleetrc recorded, are asked. loadsheet reads fleetrc's files and writes none of them.
 - A Share link from the web page holds the Report after the `#` of the URL, which browsers do not send to loadsheet.dev. The link drops every description, usage with its thread titles, backfill dates and counts, and custom settings paths and their exact edits.
 - `npx loadsheet <GitHub URL>` downloads that repository's archive from GitHub.
 - A pack page on loadsheet.dev downloads a public GitHub repository. It takes no token and stores nothing.

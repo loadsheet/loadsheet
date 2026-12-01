@@ -13,28 +13,15 @@ import {
 import { claudeMemoryItems, claudeProjectFolder } from "./claude-code-memory.ts";
 import { readManagers, skillsLockPath, type Manager } from "./managed.ts";
 import { packInventory } from "./pack.ts";
+import { trimSlash } from "./dirs.ts";
+import { agentLocations } from "./locations.ts";
 import { filesKey, isAbsolute, normalPath } from "./path.ts";
 import { readSkillMd, SKILL_NAME } from "./skill-md.ts";
 
 const HARNESS = "claude-code";
 
-const trimSlash = (path: string) => (path.length > 1 ? path.replace(/\/+$/u, "") : path);
-
 /** Claude Code's config directory: `CLAUDE_CONFIG_DIR` when set, else `~/.claude`. */
-export const claudeConfigDir = (place: Place): string => {
-  const home = trimSlash(place.home);
-  const configured = place.env.CLAUDE_CONFIG_DIR?.trim();
-  if (!configured) return `${home}/.claude`;
-  if (configured === "~" || configured.startsWith("~/"))
-    return normalPath(home + configured.slice(1));
-  return normalPath(isAbsolute(configured) ? configured : `${home}/${configured}`);
-};
-
-/** The file that holds user MCP servers: `~/.claude.json`, or inside `CLAUDE_CONFIG_DIR` when set. */
-const mcpConfigPath = (place: Place) =>
-  place.env.CLAUDE_CONFIG_DIR?.trim()
-    ? `${claudeConfigDir(place)}/.claude.json`
-    : `${trimSlash(place.home)}/.claude.json`;
+export const claudeConfigDir = (place: Place): string => agentLocations(HARNESS, place).home;
 
 /** The settings of the project loadsheet runs in, which can turn its auto memory off. */
 const projectSettingsPaths = ({ cwd, gitWorktree, gitMainWorktree, home }: Place) => {
@@ -69,20 +56,21 @@ const currentMemoryFolder = ({ cwd, gitMainWorktree, gitWorktree, env }: Place) 
 };
 
 export const claudeSources = (place: Place): string[] => {
-  const config = claudeConfigDir(place);
+  const at = agentLocations(HARNESS, place);
+  const config = at.home;
   return [
-    `${config}/CLAUDE.md`,
-    `${config}/rules`,
-    `${config}/skills`,
-    `${config}/commands`,
-    `${config}/agents`,
-    `${config}/settings.json`,
-    `${config}/plugins/installed_plugins.json`,
-    `${config}/plugins/cache`,
+    at.instructions!.file,
+    ...at.rules!,
+    at.skills!.dir,
+    at.commands!.dir,
+    at.subagents!.dir,
+    `${at.home}/settings.json`,
+    `${at.home}/plugins/installed_plugins.json`,
+    `${at.home}/plugins/cache`,
     // Each project's auto memory folder, a `*` that kit expands to every project.
     `${config}/projects/*/memory`,
     ...projectSettingsPaths(place),
-    mcpConfigPath(place),
+    ...at.mcp!.files,
     skillsLockPath(trimSlash(place.home), place.env),
   ];
 };
@@ -538,7 +526,10 @@ export const claudeSettings = async (files: Files, place: Place): Promise<Settin
  * keyed as the Files keys paths, belongs to its `owner/repo`, folders since deleted included.
  */
 export const claudeProjects = async (files: Files, place: Place): Promise<ProjectHint[]> => {
-  const { githubRepoPaths } = await readJson(files, filesKey(mcpConfigPath(place), place.home));
+  const { githubRepoPaths } = await readJson(
+    files,
+    filesKey(agentLocations(HARNESS, place).mcp!.files[0]!, place.home),
+  );
   if (!isRecord(githubRepoPaths)) return [];
   const hints: ProjectHint[] = [];
   for (const [project, paths] of Object.entries(githubRepoPaths)) {

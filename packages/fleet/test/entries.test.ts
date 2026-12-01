@@ -5,7 +5,7 @@ import {
   type EntryRecord,
   hashValue,
   sameValue,
-} from "../src/entries.ts";
+} from "../src/io/entries.ts";
 
 const file = "/home/u/.claude.json";
 const key = "mcpServers.github";

@@ -4,8 +4,8 @@ import { parse } from "tinyaml";
 import { codexNames, codexStateDb } from "./codex-state.ts";
 import { readCodexConfig, type SkillRule } from "./codex-toml.ts";
 import { CODEX_INSTRUCTIONS, codexSessionId, codexTranscripts } from "./codex-transcripts.ts";
+import { agentLocations } from "./locations.ts";
 import { readManagers, skillsLockPath, type Manager } from "./managed.ts";
-import { isAbsolute, normalPath } from "./path.ts";
 import { readSkillMd, type SkillMd } from "./skill-md.ts";
 
 /** Codex cuts a listed description to this many characters, the last three being `...`. */
@@ -367,13 +367,7 @@ const machineSettings = async (files: Files): Promise<Settings> => {
 export const codexMcpName = (server: string) => server.replace(/[^A-Za-z0-9_-]/gu, "_");
 
 /** Codex's home: `CODEX_HOME` when set, a relative one under the working directory as Codex takes it. */
-const codexHome = (place: Place) => {
-  const configured = place.env.CODEX_HOME?.replace(/\/+$/u, "");
-  if (!configured) return `${place.home}/.codex`;
-  return normalPath(
-    isAbsolute(configured) ? configured : `${place.cwd ?? place.home}/${configured}`,
-  );
-};
+const codexHome = (place: Place) => agentLocations("codex", place).home;
 
 /**
  * Codex (OpenAI's coding agent): its packs, its home directory, its rollout transcripts, and its
@@ -407,14 +401,14 @@ export const codex = defineHarness({
   machine: {
     home: codexHome,
     sources: (place) => {
-      const home = codexHome(place);
+      const at = agentLocations("codex", place);
       return [
-        `${home}/skills`,
-        `${place.home}/.agents/skills`,
-        `${home}/plugins/cache`,
-        `${home}/AGENTS.override.md`,
-        `${home}/AGENTS.md`,
-        `${home}/config.toml`,
+        ...at.skills!.also!,
+        at.skills!.dir,
+        `${at.home}/plugins/cache`,
+        ...at.instructions!.overrides!,
+        at.instructions!.file,
+        ...at.mcp!.files,
         skillsLockPath(place.home.replace(/\/+$/u, ""), place.env),
       ];
     },

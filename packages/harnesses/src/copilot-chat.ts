@@ -24,7 +24,6 @@ import { copilotChatTranscripts } from "./copilot-chat-transcripts.ts";
 import {
   absoluteOf,
   baseOf,
-  envDir,
   findSkills,
   instructionItem,
   instructionName,
@@ -39,47 +38,18 @@ import {
   skillItem,
   trimSlash,
 } from "./inventory.ts";
+import { agentLocations, vscodeDataDirs } from "./locations.ts";
 import { skillsLockPath } from "./managed.ts";
 import { packInventory } from "./pack.ts";
-import { filesKey, isAbsolute, normalPath } from "./path.ts";
+import { filesKey } from "./path.ts";
 import { readSkillMd } from "./skill-md.ts";
 
 const HARNESS = "copilot-chat";
 
-/** The VS Code builds whose user data is read, first found first. */
-const PRODUCTS = ["Code", "Code - Insiders", "VSCodium"];
 const homeOf = (place: Place) => trimSlash(place.home.replaceAll("\\", "/"));
 
-const dataDir = (place: Place, name: string) => {
-  const path = place.env[name]?.trim().replaceAll("\\", "/");
-  return path && isAbsolute(path) ? normalPath(path) : envDir(place, name);
-};
-
-/**
- * Each build's user data folder: `VSCODE_PORTABLE`'s, else under `VSCODE_APPDATA`, else under
- * `%APPDATA%` on Windows or the Linux and macOS defaults.
- */
-export const vscodeDataDirs = (place: Place): string[] => {
-  const portable = dataDir(place, "VSCODE_PORTABLE");
-  if (portable) return [`${portable}/user-data`];
-  const home = homeOf(place);
-  const appData = dataDir(place, "VSCODE_APPDATA");
-  const bases = appData
-    ? [appData]
-    : /^[A-Za-z]:\//u.test(home)
-      ? [dataDir(place, "APPDATA") ?? `${home}/AppData/Roaming`]
-      : [
-          envDir(place, "XDG_CONFIG_HOME") ?? `${home}/.config`,
-          `${home}/Library/Application Support`,
-        ];
-  return bases.flatMap((base) => PRODUCTS.map((product) => `${base}/${product}`));
-};
-
 /** VS Code's extensions folder, there when VS Code is: Copilot Chat is built in. */
-const vscodeHome = (place: Place) => {
-  const portable = dataDir(place, "VSCODE_PORTABLE");
-  return portable ? `${portable}/user-data` : `${homeOf(place)}/.vscode`;
-};
+const vscodeHome = (place: Place) => agentLocations(HARNESS, place).home;
 
 /**
  * The entry Copilot Chat lists for a skill, with the newline that joins it: name, description and

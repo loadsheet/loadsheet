@@ -22,6 +22,8 @@ export type Style = (format: Format | Format[], text: string) => string;
 export interface SummaryOptions {
   /** Colours the output; plain text when absent. */
   style?: Style;
+  /** Shell-ready fleet selector for follow-up commands, if explicitly chosen. */
+  fleetFlag?: string;
   /** Breaks this harness's context down item by item, instead of the overview of every harness. */
   harness?: string;
   /** In the breakdown, lists every skill instead of the heaviest. */
@@ -60,8 +62,10 @@ const shortId = (harness: string) =>
   harness === "copilot-chat" ? harness : harness.split("-")[0]!;
 
 /** `npx loadsheet` with arguments, as a command to copy. */
-const command = (report: Report, args: string) =>
-  `npx loadsheet ${args}${report.mode === "fleet" ? " --fleet" : ""}`;
+export const reportCommand = (report: Report, args: string, fleetFlag?: string) =>
+  `npx loadsheet ${args}${report.mode === "fleet" ? ` ${fleetFlag ?? "--fleet"}` : ""}`;
+
+type FollowUp = (args: string) => string;
 
 /** Names as a person lists them: `A`, `A and B`, `A, B and C`. */
 const listOf = (names: string[]) =>
@@ -557,7 +561,7 @@ const savingsLine = (
   return `  ${cell(style, nameFormat, name, width)}${text}${" ".repeat(gap)}${saves ? style(["green", "bold"], saves) : ""}`.trimEnd();
 };
 
-const overview = (report: Report, sheets: Sheet[], style: Style) => {
+const overview = (report: Report, sheets: Sheet[], style: Style, command: FollowUp) => {
   const out: string[] = [];
   const scale = Math.max(...sheets.map(totalOf), 1);
   for (const sheet of sheets) out.push("", ...harnessBlock(style, sheet, scale));
@@ -602,13 +606,11 @@ const overview = (report: Report, sheets: Sheet[], style: Style) => {
 
   out.push("");
   const commands = sheets
-    .map((sheet) => style("cyan", command(report, shortId(sheet.harness))))
+    .map((sheet) => style("cyan", command(shortId(sheet.harness))))
     .join("   ");
   out.push(`${cell(style, "dim", "More detail", NAME + 2)}${commands}`);
-  out.push(
-    `${cell(style, "dim", "As a web page", NAME + 2)}${style("cyan", command(report, "--ui"))}`,
-  );
-  if (hasEdits) out.push(applyLine(report, style));
+  out.push(`${cell(style, "dim", "As a web page", NAME + 2)}${style("cyan", command("--ui"))}`);
+  if (hasEdits) out.push(applyLine(style, command));
   return out;
 };
 
@@ -616,7 +618,13 @@ const overview = (report: Report, sheets: Sheet[], style: Style) => {
  * The overview when the caller links the web page: a line per harness and one sentence on what a
  * chat can drop. The page holds the parts, the fixes and the items.
  */
-const brief = (report: Report, sheets: Sheet[], style: Style, pagePath: string) => {
+const brief = (
+  report: Report,
+  sheets: Sheet[],
+  style: Style,
+  pagePath: string,
+  command: FollowUp,
+) => {
   const out = [""];
   for (const sheet of sheets) {
     const used = Math.round((totalOf(sheet) / windowOf(sheet)) * 100);
@@ -662,7 +670,7 @@ const brief = (report: Report, sheets: Sheet[], style: Style, pagePath: string) 
     out.push(`You can save ${listOf(parts)}.`);
   }
   if (decisions.length) {
-    const commands = decisions.map(({ sheet }) => command(report, sheet.harness));
+    const commands = decisions.map(({ sheet }) => command(sheet.harness));
     out.push(`Some findings need your decision. See the breakdown: ${listOf(commands)}.`);
   }
   if (hasEdits) out.push("", ...promptLines(pagePath, sheets, style));
@@ -684,8 +692,8 @@ const promptLines = (pagePath: string, sheets: Sheet[], style: Style) => {
   ];
 };
 
-const applyLine = (report: Report, style: Style) =>
-  `${cell(style, "dim", "Apply fixes", NAME + 2)}ask your agent to run ${style("cyan", command(report, "--json"))}${style("dim", "; it gets the exact edits")}`;
+const applyLine = (style: Style, command: FollowUp) =>
+  `${cell(style, "dim", "Apply fixes", NAME + 2)}ask your agent to run ${style("cyan", command("--json"))}${style("dim", "; it gets the exact edits")}`;
 
 /** Why there is no savings table: nothing added to the harnesses yet, or nothing worth cutting. */
 const nothingToCut = (sheets: Sheet[]) =>
@@ -727,7 +735,7 @@ const usesOf = (line: Line) => line.use.byModel + line.use.byUser;
 const heaviest = (a: Line, b: Line) =>
   b.tokens.value - a.tokens.value || (a.item < b.item ? -1 : 1);
 
-const breakdown = (report: Report, sheet: Sheet, style: Style, all: boolean) => {
+const breakdown = (report: Report, sheet: Sheet, style: Style, all: boolean, command: FollowUp) => {
   const out = ["", ...harnessBlock(style, sheet, totalOf(sheet))];
   const harness = harnessTokens(sheet);
   out.push("", sectionHead(style, "built-in", harness ?? 0));
@@ -793,7 +801,7 @@ const breakdown = (report: Report, sheet: Sheet, style: Style, all: boolean) => 
     const moreNever = unused.length - unusedShown.length;
     if (moreUsed + moreNever) {
       const text = `+ ${num(moreUsed + moreNever)} more: ${num(moreUsed)} used, ${num(moreNever)} never used`;
-      out.push(`  ${text}   ${style("cyan", command(report, `${shortId(sheet.harness)} --all`))}`);
+      out.push(`  ${text}   ${style("cyan", command(`${shortId(sheet.harness)} --all`))}`);
     }
   }
 
@@ -848,7 +856,7 @@ const breakdown = (report: Report, sheet: Sheet, style: Style, all: boolean) => 
       );
     }
   }
-  if (rows.length) out.push("", applyLine(report, style));
+  if (rows.length) out.push("", applyLine(style, command));
   return out;
 };
 
@@ -879,7 +887,7 @@ const nothingYet = (report: Report, hasMemory: boolean) => {
   ];
 };
 
-const memorySummary = (report: Report, style: Style, harness?: string) => {
+const memorySummary = (report: Report, style: Style, command: FollowUp, harness?: string) => {
   const findings = report.findings.filter(
     (finding) =>
       (finding.rule === "heavy-memory" || finding.rule === "stale-memory") &&
@@ -894,7 +902,7 @@ const memorySummary = (report: Report, style: Style, harness?: string) => {
       const action = finding.rule === "heavy-memory" ? "Long memory index" : "Stale memory notes";
       return `  ${action}: ${name}`;
     }),
-    ...(findings.some((finding) => finding.fixes.length) ? ["", applyLine(report, style)] : []),
+    ...(findings.some((finding) => finding.fixes.length) ? ["", applyLine(style, command)] : []),
   ];
 };
 
@@ -904,6 +912,7 @@ const memorySummary = (report: Report, style: Style, harness?: string) => {
  */
 export const renderSummary = (report: Report, options: SummaryOptions = {}): string => {
   const style = options.style ?? plain;
+  const command: FollowUp = (args) => reportCommand(report, args, options.fleetFlag);
   if (options.harness !== undefined) {
     const out = header(
       report,
@@ -912,9 +921,9 @@ export const renderSummary = (report: Report, options: SummaryOptions = {}): str
     const sheet = report.sheet.find((candidate) => candidate.harness === options.harness);
     if (!sheet || !sheet.sessions) {
       out.push("", nothingToBreakDown(report, options.harness));
-      out.push(...memorySummary(report, style, options.harness));
+      out.push(...memorySummary(report, style, command, options.harness));
     } else {
-      out.push(...breakdown(report, sheet, style, options.all ?? false));
+      out.push(...breakdown(report, sheet, style, options.all ?? false, command));
     }
     return `${out.join("\n")}\n`;
   }
@@ -924,10 +933,10 @@ export const renderSummary = (report: Report, options: SummaryOptions = {}): str
     options.pagePath === undefined ? sheets.map((sheet) => sheet.harness) : undefined,
   );
   if (!sheets.length) {
-    const memory = memorySummary(report, style);
+    const memory = memorySummary(report, style, command);
     out.push("", ...nothingYet(report, memory.length > 0), ...memory);
   } else if (options.pagePath !== undefined)
-    out.push(...brief(report, sheets, style, options.pagePath));
-  else out.push(...overview(report, sheets, style));
+    out.push(...brief(report, sheets, style, options.pagePath, command));
+  else out.push(...overview(report, sheets, style, command));
   return `${out.join("\n")}\n`;
 };

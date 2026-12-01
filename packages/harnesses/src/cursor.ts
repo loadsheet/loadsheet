@@ -26,29 +26,33 @@ import {
   skillItem,
   trimSlash,
 } from "./inventory.ts";
+import { agentLocations } from "./locations.ts";
 import { skillsLockPath } from "./managed.ts";
 import { packInventory } from "./pack.ts";
 
 const HARNESS = "cursor";
 
 /** The user skill folders Cursor reads: its own, `~/.agents`'s, and Claude's and Codex's for compatibility. */
-const SKILL_FOLDERS = [".cursor/skills", ".agents/skills", ".claude/skills", ".codex/skills"];
+const skillFolders = (place: Place) => {
+  const { dir, also = [] } = agentLocations(HARNESS, place).skills!;
+  return [dir, ...also];
+};
+const mcpFile = (place: Place) => agentLocations(HARNESS, place).mcp!.files[0]!;
 
-const cursorHome = (place: Place) => `${trimSlash(place.home)}/.cursor`;
+const cursorHome = (place: Place) => agentLocations(HARNESS, place).home;
 
 const machineInventory = async (files: Files, given?: Place): Promise<Item[]> => {
   const place = placeOr(given);
-  const user = (path: string) => keyOf(`${trimSlash(place.home)}/${path}`, place);
   const items: Item[] = [];
-  for (const folder of SKILL_FOLDERS) {
-    for (const skill of await findSkills(files, { dir: user(folder), depth: Infinity })) {
+  for (const folder of skillFolders(place)) {
+    for (const skill of await findSkills(files, { dir: keyOf(folder, place), depth: Infinity })) {
       const hidden = skill.skill.disableModelInvocation;
       // Cursor names a skill after the folder that holds its SKILL.md.
       const listed = hidden ? 0 : plainListedChars(skill.folder, skill.skill.description);
       items.push(await skillItem(HARNESS, skill, { listed, modelInvocable: !hidden }));
     }
   }
-  const mcpPath = user(".cursor/mcp.json");
+  const mcpPath = keyOf(mcpFile(place), place);
   items.push(
     ...(await jsonMcpItems(HARNESS, (await readJsonc(files, mcpPath)).mcpServers, mcpPath)),
   );
@@ -68,11 +72,10 @@ export const cursor = defineHarness({
   machine: {
     home: cursorHome,
     sources: (place) => {
-      const home = trimSlash(place.home);
       return [
-        ...SKILL_FOLDERS.map((folder) => `${home}/${folder}`),
-        `${home}/.cursor/mcp.json`,
-        skillsLockPath(home, place.env),
+        ...skillFolders(place),
+        mcpFile(place),
+        skillsLockPath(trimSlash(place.home), place.env),
       ];
     },
     inventory: machineInventory,

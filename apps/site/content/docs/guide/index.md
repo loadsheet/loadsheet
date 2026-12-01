@@ -4,7 +4,7 @@ description: Run loadsheet with npx, wait for the first scan, and read the repor
 navigation.title: Install and first run
 ---
 
-loadsheet needs Node.js 22.12 or later. Run it with `npx`, so there is nothing to install:
+loadsheet needs Node.js 22.20 or later. Run it with `npx`, so there is nothing to install:
 
 ```sh
 npx loadsheet

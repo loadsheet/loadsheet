@@ -563,7 +563,12 @@ const readPlans = async (
   else await eachLimited(reads, options.concurrency, readOne);
 };
 
-const herePlace = (): Place => ({ home: homedir(), env: process.env, cwd: process.cwd() });
+const herePlace = (): Place => ({
+  home: homedir(),
+  env: process.env,
+  cwd: process.cwd(),
+  pathStyle: process.platform === "win32" ? "win32" : "posix",
+});
 
 const git = promisify(execFile);
 

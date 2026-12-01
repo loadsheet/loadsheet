@@ -1,18 +1,14 @@
 {
   "name": "@loadsheet/fleet",
   "version": "0.1.7",
-  "description": "The same skills on every agent and every machine, synced when an agent session starts: the fleetrc CLI, run under any program name.",
+  "description": "The core behind fleetrc: read and edit agent config files, define skills, hooks and MCP servers, reach hosts over ssh and Tailscale, and sync skills from git and npm.",
   "keywords": [
     "agent-skills",
     "ai-agents",
     "claude-code",
-    "cli",
     "codex",
-    "copilot",
-    "cursor",
-    "gemini-cli",
-    "opencode",
-    "skill-md",
+    "fleetrc",
+    "mcp",
     "skills",
     "ssh",
     "sync",
@@ -30,8 +26,12 @@
     "dist"
   ],
   "type": "module",
+  "sideEffects": false,
   "exports": {
-    ".": "./dist/index.mjs",
+    "./io": "./dist/io.mjs",
+    "./definitions": "./dist/definitions.mjs",
+    "./hosts": "./dist/hosts.mjs",
+    "./sync": "./dist/sync.mjs",
     "./package.json": "./package.json"
   },
   "publishConfig": {
@@ -42,16 +42,13 @@
     "build": "tsdown",
     "prepack": "pnpm --filter @loadsheet/fleet... build"
   },
-  "devDependencies": {
-    "@vite-hub/schedule": "catalog:",
-    "cron-schedule": "catalog:",
-    "fastest-levenshtein": "catalog:",
+  "dependencies": {
     "jsonc-parser": "catalog:",
     "skills": "catalog:",
     "smol-toml": "catalog:",
     "tar": "catalog:"
   },
   "engines": {
-    "node": ">=22.12.0"
+    "node": ">=22.20.0"
   }
 }

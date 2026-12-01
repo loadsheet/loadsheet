@@ -90,7 +90,7 @@ graph TD
   ui["@loadsheet/ui"]
   page["apps/page"]
   site["apps/site"]
-  fleetrc["fleetrc (bin)"]
+  fleetrc["fleetrc (own repository)"]
 
   kit --> schema
   harnesses --> kit
@@ -114,7 +114,7 @@ graph TD
   site --> resolve
   site --> mcp
   site --> schema
-  fleetrc --> fleet
+  fleetrc -. depends on .-> fleet
 ```
 
 `core` never imports `kit` or `harnesses`, so the rules depend only on schema types. `fleet` and `mcp` import nothing from loadsheet.
@@ -155,6 +155,10 @@ One adapter per coding agent, listed in `harnesses` in `src/index.ts`. An adapte
 
 Adapters work on the `Files` and `Place` kit gives them, and never read the disk themselves.
 
+Where each agent keeps its config folder, instruction files, subagents, commands, skills, MCP servers and hooks is one table, `agentLocations(agent, place)` in `locations.ts`: adapters read their paths from it, and other programs, such as fleetrc, can import it from `@loadsheet/harnesses/locations`, a chunk with no adapter code.
+
+For a custom Windows `Place` whose home and working directory use forward-slash UNC paths (such as `//server/share`), set `pathStyle: "win32"` to distinguish them from POSIX paths with two leading slashes. Local scans and fleetrc supply their native path style.
+
 ### `@loadsheet/core` (`packages/core`)
 
 - `buildReport` (`report.ts`) takes one Scan per machine and the resolved config. It filters by harness and entrypoint, sums lines over machines, and runs the rules. The `ignore` list filters the lines the rules see, not the lines or costs in the Report.
@@ -171,7 +175,7 @@ Adapters work on the `Files` and `Place` kit gives them, and never read the disk
 
 The npm bin. `cli.ts` routes to one of five places:
 
-- `fleet …` goes to `@loadsheet/fleet`'s `run`.
+- `fleet …` prints a shell-independent hint to replace `loadsheet fleet` with `npx fleetrc` and leave the original arguments as typed, then exits 2. It loads nothing else.
 - `usage query …` goes to `query.ts` (see Queries under [The usage dataset](#the-usage-dataset)). It prints a named query's answer as text or `--json`, or with `--sql` one SELECT's columns and rows; a refused statement exits 2.
 - `mcp …` goes to `mcp.ts`. It reads a server over Streamable HTTP with `fetchMcpToolList` (100 pages, since no Worker budget applies) or a `tools/list` or session JSON file (`normalizeSession`), and prints `mcpReport` as text or `--json`. `--call <samples.json>` reads the server with `fetchMcpSession` instead (30 s a call, 120 s in all), checks the answers in memory and adds its `refused` list; it saves nothing. `--header` values are sent and never printed, and output names only the endpoint's origin. `--login` (`mcp-login.ts`) reads without a token first; on a 401, or a 403 with a Bearer challenge, it signs in through `oauth.ts` with a callback server on 127.0.0.1 (port 33418 with `cli-client.json`, else an ephemeral port with dynamic registration when offered), prints the sign-in URL to stderr, and keeps the access token in memory for that run: the read, and with `--call` its calls in the same session. It exits 1 on an error, on an answer's client finding at warn or above, or on more warnings than `--max-warnings`, 2 on a usage error and 3 when the server can't be read; the budget, the advice and the answers' causes never change it. `mcp check-result` goes to `mcp-check-result.ts`: it reads one `tools/call` result from stdin and prints `checkMcpAnswer`, with `--tools <file>` as its context or none, which skips the UUID cause; it exits 1 when a client finding warns. Both print findings through `formatMcpFindings`. `docs/mcp-session-prompt.md` is the prompt that has an agent record a session with its own client.
 - `build`, `--ui` and `wrapped` go to `ui.ts`. It inlines the Report into the `apps/page` build (copied into `dist/web` by `scripts/copy-web.ts`) and writes it to a folder or serves it on 127.0.0.1; `wrapped` serves it and prints the `#/wrapped` address. The local server answers `GET /skill-files.json` from `skill-files.ts`, reading file contents from disk on every request. Without a query, `readSkillMains` sends the SKILL.md (or single file) of each skill listed in the Report and discovered by the local inventory, keyed by its Line `path`. With `?path=`, `readSkillFolder` sends the files for one such skill; other paths, including fleet-only skills, get 404. It skips hidden names and `node_modules`, follows a link only inside the folder, sends no text for a binary file or one over 256 KiB, and stops at 200 files a folder and 32 MiB an answer. A request from another site (`Sec-Fetch-Site` other than `same-origin` or `none`) gets 403. `build` writes no such file.
@@ -180,11 +184,22 @@ The npm bin. `cli.ts` routes to one of five places:
 
 `scan-worker.ts` is the worker module `scanMachine` starts. `fleet.ts` (`fleetScans`) checks the Scans other machines send back and strips any key the schema doesn't name. A host that fails becomes one of the fixed `Unread` phrases.
 
-`main.ts` (`askFleet`) builds the remote scan command: `npx -y loadsheet@<version>` by default, or the nonempty `LOADSHEET_FLEET_COMMAND` override, followed by `--scan --days <window>` and `--no-cache` if requested. It passes that argument list to `runOnFleet`.
+`main.ts` (`askFleet`) builds the remote scan command: `npx -y loadsheet@<version>` by default, or the nonempty `LOADSHEET_FLEET_COMMAND` override, followed by `--scan --days <window>` and `--no-cache` if requested. The hosts come from `--fleet <a,b>` or `--fleet=<a,b>`, which `takeFleetList` takes out of argv before `parseArgs` (whose boolean `--fleet` has no value) and checks with `fleetEntryProblem`, else from fleetrc's `hosts.json` for the current config profile. Without a matching record, it reads hosts from the configured manifest, using only existing files and cached checkouts. For those hosts it calls `resolveHosts` and `runOnHosts` from `@loadsheet/fleet/hosts`. Without a fleet it reports this machine alone.
 
-### `@loadsheet/fleet` and `fleetrc`
+### `@loadsheet/fleet` (`packages/fleet`)
 
-fleetrc's whole CLI: manifests, sources, sync, agent hooks, timers and running commands over ssh. loadsheet uses two exports. `runOnFleet` runs the caller's argument list over SSH on every other fleet host, and `run` backs `loadsheet fleet`. `packages/fleetrc` is the private package that ships the `fleetrc` bin and `schema.json`.
+The library [fleetrc](https://github.com/words-with-agents/fleetrc) is built on. fleetrc is the CLI and lives in its own repository: manifests, the session hooks, timers, `fleetrc fleet run`. This package has no CLI and no root entry. It ships four entries, one per folder of `src/`, with `"sideEffects": false`. The build leaves `jsonc-parser`, `smol-toml` and `tar` external. It vendors `skills` and the code it bundles with it, with their notices in `dist/third-party` for downstream redistributors.
+
+Every function that writes beside the user's files or reads a program's folders takes a frozen `Places` (`places.ts`: `program`, `state`, `config`, optionally `formerProgram` and `legacyHookMark`) as its first argument. `standardPlaces(program)` resolves them from the environment. `program` names everything the core writes or reads under a program's name: scratch files, records, git refs, `<PROGRAM>_*` variables such as `<PROGRAM>_SSH`, and `hosts.json`. The core never names fleetrc; fleetrc passes its names in `Places`. `test/core-boundary.test.ts` checks that each folder imports nothing outside the four, that `src` holds only them, and that no built file names fleetrc.
+
+- `src/io/` (`@loadsheet/fleet/io`) holds the read/write primitives: files and trees, config files, JSON and TOML edits that keep the rest of the file, links, locks, git and npm fetches, archives and globs.
+- `src/definitions/` (`@loadsheet/fleet/definitions`) parses MCP server and hook definition files and translates them per agent: `parseMcpFile`, `mcpEntries`, `parseHookFile`, `codexHooksWith` and the Claude plugin and Grok hook file builders.
+- `src/hosts/` (`@loadsheet/fleet/hosts`) checks fleet entries (`hostProblem`, `tagProblem`, `fleetEntryProblem`), asks Tailscale (`tailscaleStatus`, `tailnet`), resolves entries to targets (`resolveHosts`, `notInFleet`) and runs a command on them over ssh (`runOnHosts`, `shCommand`). `resolveHosts` takes the command the run will hand ssh and the peers an earlier run kept. `recordHosts` writes `<state>/hosts.json` whole with version 1, the hosts and a hash of the config directory as the profile. `recordedHosts` ignores missing, malformed or differently scoped records. `configuredManifestHosts` is the read-only compatibility path for older writers.
+- `src/sync/` (`@loadsheet/fleet/sync`) is the sync engine: sources, sync, entries (MCP servers and hooks), files, forks, merges and adopts, and state. It works on a `Plan` (`plan.ts`): the root file's agents, sources, forks, hooks, hub and report, every source the root pulls in, and the warnings from reading them. `sync(places, host, options)` gets the rest from a `SyncHost`. `load` reads the plan inside the lock and the watchdog. `targets` and `formerTargets` give the agents' skills folders, `replacementTargets` names the targets that took a former folder's place, so a skill stays there until each of them has a usable copy, and `kinds` where each agent reads files, MCP servers and hooks. `notes` and `hookEnv` add the program's own warnings and hook variables, and `command` and `version` name it. `diffSkill`, `diffPending`, `diffEntry`, `mergeSkill`, `forkSkill` and `adoptSkill` take a plan the caller loaded. `forkSkill` and `mergeSkill` also take an `editForks` that returns a `PlanEdit`, so a plan that can't take the change stops them before any file moves. It also re-exports the parts of the `skills` package a caller needs, such as `detectAgents` and `listSkills`. `skills` has no fetch option, so `skills-fetch.ts` holds the fetch a sync scopes to one source (`withSkillsFetch`): size caps, digest checks, a team manifest's host rules and the run's signal. The library bundles the copy of `skills` it uses and binds that copy to the scoped fetcher at build time, also when a caller imports the packed entry directly.
+
+The watchdog aborts the run's signal and rejects the sync without exiting the caller. Async host callbacks (`load`, `targets`, `beforeReport`) get that signal to stop their work, and sync waits for them to settle before it releases its lock. `beforeReport` runs under the lock, before `report.run` and hub posting, and not in a preview; fleetrc records its fleet there. Reports keep the caller's name and version in `program`, separate from the report's schema `version`, and `legacyVersionKey` adds the version under one more top-level key.
+
+The library writes only when its caller asks. CI's `fleetrc downstream` job builds the fleetrc cutover candidate against the packages built here (`scripts/fleetrc-overrides.ts`).
 
 ### `@loadsheet/resolve` (`packages/resolve`)
 
@@ -224,7 +239,7 @@ The Vue views (`Landing`, `ReportShell`, `Report`, `Fixes`, `Pack`) and their co
 
 ## Adding a harness
 
-1. Write `packages/harnesses/src/<id>.ts` with `defineHarness`. Use the helpers in `inventory.ts` if it only reads what is installed. If it reads transcripts, add a `TranscriptFormat`, and a fixture made with `pnpm --filter @loadsheet/fixtures sanitize`. If it keeps usage in a database or a folder per session, add a `SessionStore` and build its Facts with the helpers in `store-facts.ts`.
+1. Add the agent's folders to `packages/harnesses/src/locations.ts`, under its `skills` id, then write `packages/harnesses/src/<id>.ts` with `defineHarness`, taking its paths from `agentLocations`. Use the helpers in `inventory.ts` if it only reads what is installed. If it reads transcripts, add a `TranscriptFormat`, and a fixture made with `pnpm --filter @loadsheet/fixtures sanitize`. If it keeps usage in a database or a folder per session, add a `SessionStore` and build its Facts with the helpers in `store-facts.ts`.
 2. Add it to `harnesses` and the exports in `src/index.ts`. Update the ordered list of built-in IDs in `packages/harnesses/test/inventory-only.test.ts`.
 3. Give it a display name in `core/src/summary.ts` (`NAMES`, plus its folders for grouping fixes) and in `ui/src/lib/report.ts` (`HARNESS`); without one, its id shows. If it can hide a skill from its model, add that fix in `core/src/fixes.ts`.
 4. List it in `apps/site/content/docs/guide/index.md` and `reference/index.md`.

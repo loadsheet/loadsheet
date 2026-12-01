@@ -18,7 +18,6 @@
 import { defineHarness, type Files, type Place } from "@loadsheet/kit";
 import type { Item } from "@loadsheet/schema";
 import {
-  envDir,
   envFlag,
   findSkills,
   instructionItem,
@@ -36,6 +35,7 @@ import {
   trimSlash,
   type FoundSkill,
 } from "./inventory.ts";
+import { agentLocations } from "./locations.ts";
 import { skillsLockPath } from "./managed.ts";
 import { opencodeDb } from "./opencode-db.ts";
 import { packInventory } from "./pack.ts";
@@ -46,11 +46,9 @@ const HARNESS = "opencode";
 /** How deep OpenCode searches a skill source: six folders below it. */
 const DEPTH = 6;
 /** The global config files, in the order OpenCode merges them: a later one's fields win. */
-const CONFIG_FILES = ["opencode.json", "opencode.jsonc"];
 
 /** OpenCode's config folder: `$XDG_CONFIG_HOME/opencode`, else `~/.config/opencode`. */
-const configDir = (place: Place) =>
-  `${envDir(place, "XDG_CONFIG_HOME") ?? `${trimSlash(place.home)}/.config`}/opencode`;
+const configDir = (place: Place) => agentLocations(HARNESS, place).home;
 
 /**
  * Whether OpenCode lists the skill for the model: `metadata.opencode/autoinvoke` when it is a
@@ -158,10 +156,11 @@ const machineInventory = async (files: Files, given?: Place): Promise<Item[]> =>
     if (source !== undefined) items.push(await instructionItem(HARNESS, { name, path, source }));
   }
 
+  const configs = agentLocations(HARNESS, place).mcp!.files;
   items.push(
     ...(await mcpServers(
       files,
-      CONFIG_FILES.map((name) => `${config}/${name}`),
+      configs.map((path) => keyOf(path, place)),
     )),
   );
   return items;
@@ -188,7 +187,7 @@ export const opencode = defineHarness({
         `${config}/skills`,
         `${config}/AGENTS.md`,
         `${home}/.claude/CLAUDE.md`,
-        ...CONFIG_FILES.map((name) => `${config}/${name}`),
+        ...agentLocations(HARNESS, place).mcp!.files,
         skillsLockPath(home, place.env),
       ];
     },

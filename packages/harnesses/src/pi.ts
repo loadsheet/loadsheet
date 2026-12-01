@@ -15,7 +15,6 @@ import type { Item } from "@loadsheet/schema";
 import {
   absoluteOf,
   baseOf,
-  envDir,
   findSkills,
   instructionItem,
   isRecord,
@@ -31,19 +30,28 @@ import {
   xmlListedChars,
   type FoundSkill,
 } from "./inventory.ts";
+import { agentLocations } from "./locations.ts";
 import { skillsLockPath } from "./managed.ts";
 import { packInventory } from "./pack.ts";
 
 const HARNESS = "pi";
 
-/** The agent folder's context file: the first of these that exists. */
-const CONTEXT_FILES = ["AGENTS.override.md", "AGENTS.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD"];
-/** Files that replace and extend Pi's system prompt, each loaded when present. */
-const SYSTEM_FILES = ["SYSTEM.md", "APPEND_SYSTEM.md"];
-
 /** Pi's agent folder: `PI_CODING_AGENT_DIR`, else `~/.pi/agent`. */
-const agentDir = (place: Place) =>
-  envDir(place, "PI_CODING_AGENT_DIR") ?? `${trimSlash(place.home)}/.pi/agent`;
+const agentDir = (place: Place) => agentLocations(HARNESS, place).home;
+
+/**
+ * The agent folder's context files, the first that exists loaded, and the files that replace and
+ * extend Pi's system prompt, each loaded when present.
+ */
+const instructionFiles = (place: Place) => {
+  const {
+    file,
+    overrides = [],
+    fallbacks = [],
+    also = [],
+  } = agentLocations(HARNESS, place).instructions!;
+  return { context: [...overrides, file, ...fallbacks], system: also };
+};
 
 /** Pi's name for a skill: its frontmatter name, else the name of the folder that holds the file. */
 const piName = (found: FoundSkill) =>
@@ -77,12 +85,13 @@ const machineInventory = async (files: Files, given?: Place): Promise<Item[]> =>
   }
 
   // Instructions: the first context file, then SYSTEM.md and APPEND_SYSTEM.md.
-  const context = CONTEXT_FILES.map((name) => `${dir}/${name}`).find((path) =>
-    files.paths.includes(path),
-  );
+  const named = instructionFiles(place);
+  const context = named.context
+    .map((path) => keyOf(path, place))
+    .find((path) => files.paths.includes(path));
   for (const path of [
     ...(context ? [context] : []),
-    ...SYSTEM_FILES.map((name) => `${dir}/${name}`),
+    ...named.system.map((path) => keyOf(path, place)),
   ]) {
     const source = await files.text(path);
     if (source === undefined) continue;
@@ -122,7 +131,8 @@ export const pi = defineHarness({
       return [
         `${dir}/skills`,
         `${home}/.agents/skills`,
-        ...[...CONTEXT_FILES, ...SYSTEM_FILES].map((name) => `${dir}/${name}`),
+        ...instructionFiles(place).context,
+        ...instructionFiles(place).system,
         `${dir}/mcp.json`,
         skillsLockPath(home, place.env),
       ];

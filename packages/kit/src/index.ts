@@ -535,6 +535,8 @@ export interface Place {
   readonly env: Readonly<Record<string, string | undefined>>;
   /** The working directory, absolute, for a harness that takes a relative variable under it; home when absent. */
   readonly cwd?: string;
+  /** Path syntax for agent locations, to distinguish a Windows `//server/share` from a POSIX `//` path. */
+  readonly pathStyle?: "win32" | "posix";
   readonly gitWorktree?: string;
   readonly gitMainWorktree?: string;
 }

@@ -271,6 +271,56 @@ describe("Copilot CLI sessions", () => {
       }
     });
 
+    it.skipIf(process.platform === "win32")(
+      "reads inventory from a //-prefixed profile",
+      async () => {
+        const profile = NodePath.join(home, "profile");
+        const skill = NodePath.join(profile, "skills", "demo");
+        await NodeFSP.mkdir(skill, { recursive: true });
+        await NodeFSP.writeFile(
+          NodePath.join(skill, "SKILL.md"),
+          "---\nname: demo\ndescription: A demo.\n---\n",
+        );
+        await NodeFSP.writeFile(NodePath.join(profile, "copilot-instructions.md"), "Be brief.\n");
+        await NodeFSP.writeFile(NodePath.join(profile, "config.json"), "{}\n");
+        const scan = await scanMachine({
+          harnesses: [copilot],
+          place: { home, env: { COPILOT_HOME: `/${profile}` } },
+          cacheDir: false,
+          days: 1,
+          tool: "loadsheet@test",
+        });
+        expect(scan.items.map((item) => item.id)).toEqual(
+          expect.arrayContaining(["skill:demo", "instructions:~/profile/copilot-instructions.md"]),
+        );
+      },
+    );
+
+    it.skipIf(process.platform === "win32")(
+      "redacts a //-prefixed cwd before caching",
+      async () => {
+        const session = NodePath.join(home, ".copilot", "session-state", SESSION_ID);
+        await NodeFSP.mkdir(session, { recursive: true });
+        await NodeFSP.writeFile(
+          NodePath.join(session, "events.jsonl"),
+          (await fixture("session.jsonl")).replaceAll("/home/u", `/${home}`),
+        );
+        const cacheDir = NodePath.join(home, "cache");
+        const scan = await scanMachine({
+          harnesses: [copilot],
+          place: { home, env: {} },
+          cacheDir,
+          days: 1,
+          tool: "loadsheet@test",
+          now: new Date("2026-11-29T23:00:00.000Z"),
+        });
+        const cache = await NodeFSP.readFile(NodePath.join(cacheDir, "copilot.json"), "utf8");
+        expect(cache).not.toContain(home);
+        expect(cache).toContain("~/play");
+        expect(scan.usage?.sessions).toEqual([expect.objectContaining({ project: "~/play" })]);
+      },
+    );
+
     it("scans both sessions from Copilot's home, the failed one with no tokens", async () => {
       const real = { home, env: {} };
       const states = NodePath.join(home, ".copilot", "session-state");
