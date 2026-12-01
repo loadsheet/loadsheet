@@ -9,7 +9,9 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import fsPromises from "node:fs/promises";
@@ -269,6 +271,53 @@ describe("the sync engine under another program's name", () => {
     expect(existsSync(join(former, "blocked"))).toBe(false);
     expect(existsSync(join(former, ".toolkit-manifest.json"))).toBe(false);
   });
+
+  it.each(["dependent link", "interrupted rename"])(
+    "keeps a former skill with a %s",
+    async (scenario) => {
+      const folder = join(root, "mine");
+      write(join(folder, "skills", "note", "SKILL.md"), skillMd("note", "note body"));
+      const current = plan([local("mine", folder)]);
+      const former = join(root, "former-skills");
+      const formerNote = join(former, "note");
+      const nextNote = join(target, "note");
+      const record = join(former, ".toolkit-manifest.json");
+      expect(
+        (
+          await sync(places, {
+            ...host(() => current),
+            targets: async () => [{ dir: former, agents: ["fake"] }],
+          })
+        ).ok,
+      ).toBe(true);
+
+      mkdirSync(target, { recursive: true });
+      if (scenario === "dependent link") {
+        const intermediate = join(root, "alias");
+        symlinkSync(former, intermediate, "junction");
+        symlinkSync(join(intermediate, "note"), nextNote, "junction");
+      } else {
+        mkdirSync(nextNote);
+        renameSync(formerNote, `${formerNote}.2147483647.rename`);
+      }
+      const after: SyncHost = {
+        ...host(() => current),
+        formerTargets: () => [former],
+        replacementTargets: () => new Map([[former, new Set([target])]]),
+      };
+      await sync(places, after, { dryRun: true });
+      expect(existsSync(formerNote)).toBe(scenario === "dependent link");
+      await sync(places, after);
+      expect(existsSync(join(formerNote, "SKILL.md"))).toBe(true);
+      expect(existsSync(record)).toBe(true);
+
+      rmSync(nextNote, { recursive: true });
+      expect((await sync(places, after)).ok).toBe(true);
+      expect(existsSync(join(nextNote, "SKILL.md"))).toBe(true);
+      expect(existsSync(formerNote)).toBe(false);
+      expect(existsSync(record)).toBe(false);
+    },
+  );
 
   it("does nothing on a second run of the same plan", async () => {
     const folder = join(root, "mine");

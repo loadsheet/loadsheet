@@ -1,7 +1,7 @@
 // How fleetrc runs the sync engine: the host that loads its manifest (config.json's spec, the
 // tailnet policy's, or one passed in), names its agents and their folders, and words its notes.
 import type { Places } from "./io/index.ts";
-import { agentTargets, formerTargets } from "./agents.ts";
+import { agentTargets, formerTargets, replacementTargets } from "./agents.ts";
 import { AGENT_KINDS } from "./kinds.ts";
 import { LEGACY_MANIFEST_DIR, legacyHookEnv, legacyHookNote, legacyWarning } from "./legacy.ts";
 import {
@@ -143,6 +143,7 @@ export function manifestHost(
     },
     targets: agentTargets,
     formerTargets,
+    replacementTargets,
     kinds: AGENT_KINDS,
     notes(_plan, state) {
       if (options.skipTimerCheck || !host.loaded) return [];

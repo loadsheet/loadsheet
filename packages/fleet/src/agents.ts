@@ -133,6 +133,28 @@ export function formerTargets(targets: readonly AgentTarget[]): string[] {
   return [...dirs].filter((dir) => !current.has(dir)).sort();
 }
 
+/** Old folders of agents that still have a target, rather than agents removed from the manifest. */
+export function replacementTargets(targets: readonly AgentTarget[]): Map<string, Set<string>> {
+  const former = new Set(formerTargets(targets));
+  const agents = new Map(getSupportedAgents().map((agent) => [agent.id, agent]));
+  const replacements = new Map<string, Set<string>>();
+  for (const target of targets) {
+    for (const id of target.agents) {
+      const agent = agents.get(id);
+      if (!agent) continue;
+      for (const path of [skillDir(agent), agent.globalSkillsDir]) {
+        if (!path) continue;
+        const dir = resolve(path);
+        if (!former.has(dir)) continue;
+        const next = replacements.get(dir) ?? new Set<string>();
+        next.add(target.dir);
+        replacements.set(dir, next);
+      }
+    }
+  }
+  return replacements;
+}
+
 /** Codex's deprecated folder, which fleetrc empties during `init` instead of writing to. */
 export const codexLegacyDir = () =>
   resolve(agentLocations("codex", currentPlace()).skills!.also![0]!);

@@ -5,6 +5,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readlinkSync,
   realpathSync,
   rmdirSync,
   rmSync,
@@ -12,7 +13,7 @@ import {
   unlinkSync,
 } from "node:fs";
 import { hostname, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, parse, resolve } from "node:path";
 import { setImmediate as yieldToWatchdog } from "node:timers/promises";
 import {
   changedFiles,
@@ -41,6 +42,7 @@ import {
   readJsonOrNothing,
   readLock,
   readTargetManifest,
+  recoverRenames,
   resolvedHashes,
   samePath,
   sameTree,
@@ -94,6 +96,7 @@ function pruneFormerTarget(
   const file = join(dir, recordFile(places));
   try {
     const manifest = readTargetManifest(places, dir, report.warnings);
+    if (!dryRun) recoverRenames(dir, new Set(Object.keys(manifest.links)));
     let changed = false;
     for (const [name, record] of Object.entries(manifest.links)) {
       if (keep(name)) continue;
@@ -137,6 +140,43 @@ function pruneFormerTarget(
     report.errors.push(`${tildify(file)}: ${errorText(error)}`);
   }
   return report;
+}
+
+/** Follow each component: realpath alone hides former entries reached via intermediate links. */
+function independentSkill(path: string, former: ReadonlySet<string>): boolean {
+  try {
+    if (!statSync(path).isFile()) return false;
+    const windows = process.platform === "win32";
+    const separator = windows ? /[\\/]/ : "/";
+    let parent = parse(path).root;
+    let parts = path.slice(parent.length).split(separator);
+    let links = 0;
+    while (parts.length > 0) {
+      const part = parts.shift()!;
+      if (!part || part === ".") continue;
+      if (part === "..") {
+        parent = dirname(parent);
+        continue;
+      }
+      const entry = join(parent, part);
+      if (former.has(windows ? parent.toLowerCase() : parent)) return false;
+      if (!lstat(entry)?.isSymbolicLink()) {
+        parent = realpathSync.native(entry);
+        continue;
+      }
+      if (++links > 40) return false;
+      const link = readlinkSync(entry);
+      const dest = windows
+        ? link.replace(/^\\\\\?\\UNC\\/i, "\\\\").replace(/^\\\\\?\\/, "")
+        : link;
+      const { root } = parse(dest);
+      if (root) parent = resolve(parent, root);
+      parts = [...dest.slice(root.length).split(separator), ...parts];
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export interface SyncOptions {
@@ -810,6 +850,15 @@ async function runSync(
       return process.platform === "win32" ? path.toLowerCase() : path;
     };
     const current = new Set(targets.map((target) => real(target.dir)));
+    const formerDirs = host
+      .formerTargets(targets)
+      .filter(
+        (dir) =>
+          lstat(dir)?.isDirectory() &&
+          !current.has(real(dir)) &&
+          existsSync(join(dir, recordFile(places))),
+      );
+    const former = new Set(formerDirs.map(real));
     const replacements = host.replacementTargets?.(targets) ?? new Map<string, Set<string>>();
     const previewLinks = new Map(
       dryRun
@@ -820,16 +869,13 @@ async function runSync(
         : [],
     );
     const usable = (dir: string, name: string) => {
-      if (previewLinks.get(dir)?.has(name)) return true;
       try {
         return statSync(join(dir, name, "SKILL.md"), { throwIfNoEntry: false })?.isFile() === true;
       } catch {
         return false;
       }
     };
-    for (const dir of host.formerTargets(targets)) {
-      if (!lstat(dir)?.isDirectory() || current.has(real(dir))) continue;
-      if (!existsSync(join(dir, recordFile(places)))) continue;
+    for (const dir of formerDirs) {
       const next = replacements.get(dir);
       // A skill stays in its former folder while a folder that replaces it has no usable copy.
       const keep = (name: string) => {
@@ -838,7 +884,11 @@ async function runSync(
           next !== undefined &&
           wanted !== undefined &&
           usable(dir, name) &&
-          [...next].some((target) => !usable(target, wanted.name))
+          [...next].some(
+            (target) =>
+              !previewLinks.get(target)?.has(wanted.name) &&
+              !independentSkill(join(resolve(target), wanted.name, "SKILL.md"), former),
+          )
         );
       };
       targetReports.push(pruneFormerTarget(places, dir, keep, dryRun));

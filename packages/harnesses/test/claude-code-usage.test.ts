@@ -171,15 +171,29 @@ describe("a sanitized Claude Code session's usage", () => {
       await NodeFSP.rm(dir, { recursive: true, force: true });
     });
 
-    it("gives the same Facts resumed after any line as read whole", async () => {
-      for (const fixture of [MAIN, AGENT]) {
+    const batches = 8;
+    const cases = [MAIN, AGENT].flatMap((fixture) =>
+      Array.from({ length: batches }, (_, batch) => ({
+        fixture,
+        batch,
+        name: NodePath.basename(fixture),
+      })),
+    );
+    it.each(cases)(
+      "gives the same Facts resumed as read whole ($name, batch $batch)",
+      async ({ fixture, batch }) => {
         const whole = await readTranscript(fixture, claudeTranscripts, undefined, { place: PLACE });
         expect(usageOf(whole!.records).length).toBeGreaterThan(0);
-        // readTranscript skips lines the parser would not change anything for; it counts the same.
-        expect(whole!.records).toEqual(parseLines(await read(fixture)).facts);
         const lines = await read(fixture);
+        // readTranscript skips lines the parser would not change anything for; it counts the same.
+        if (batch === 0) expect(whole!.records).toEqual(parseLines(lines).facts);
         const path = NodePath.join(dir, "session.jsonl");
-        for (let cut = 0; cut <= lines.length; cut += 1) {
+        const cuts = lines.length + 1;
+        for (
+          let cut = Math.floor((batch * cuts) / batches);
+          cut < Math.floor(((batch + 1) * cuts) / batches);
+          cut += 1
+        ) {
           const head = lines.slice(0, cut).map((line) => `${line}\n`);
           await NodeFSP.writeFile(path, head.join(""));
           const first = await readTranscript(path, claudeTranscripts, undefined, { place: PLACE });
@@ -196,8 +210,8 @@ describe("a sanitized Claude Code session's usage", () => {
           expect(second!.resumed || cut === 0).toBe(true);
           expect([...first!.records, ...second!.records], `cut at ${cut}`).toEqual(whole!.records);
         }
-      }
-    });
+      },
+    );
   });
 });
 

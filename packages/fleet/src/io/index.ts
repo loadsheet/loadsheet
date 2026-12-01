@@ -55,6 +55,7 @@ export {
   readJsonFile,
   readJsonOrNothing,
   readMergeRecoveryPointer,
+  recoverRenames,
   recoverReplaced,
   registerMergeWorkspace,
   removeUnchanged,
