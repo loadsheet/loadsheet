@@ -5,7 +5,7 @@
 // guards that those modules never reach the code a sync fetches with: tar, the npm fetcher and the
 // git cache.
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, join, normalize, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -33,9 +33,11 @@ const LIGHT = {
 };
 
 /** Built modules only a sync needs. */
-const HEAVY = ["io/tar.mjs", "io/npm.mjs", "io/gitcache.mjs"];
+const HEAVY = ["io/tar.mjs", "io/npm.mjs", "io/gitcache.mjs", "vendor/skills/dist/index.mjs"].map(
+  (file) => normalize(file),
+);
 /** Packages only a sync needs. */
-const HEAVY_PACKAGES = ["tar", "skills"];
+const HEAVY_PACKAGES = ["tar"];
 
 /** Each `import … from "…"` and `export … from "…"` of a built file: what loads with it. */
 function staticImports(file: string): { names: string[]; specifier: string }[] {
@@ -103,8 +105,8 @@ describe("a light import", () => {
     expect(loaded.packages.filter((name) => HEAVY_PACKAGES.includes(name))).toEqual([]);
     // The heavy modules exist under these names, so the check above can fail.
     expect(HEAVY.filter((module) => !existsSync(join(dist, module)))).toEqual([]);
-    expect(closure([join(dist, "sync.mjs")]).packages).toEqual(
-      expect.arrayContaining(HEAVY_PACKAGES),
-    );
+    const sync = closure([join(dist, "sync.mjs")]);
+    expect(sync.modules).toEqual(expect.arrayContaining(HEAVY));
+    expect(sync.packages).toEqual(expect.arrayContaining(HEAVY_PACKAGES));
   });
 });

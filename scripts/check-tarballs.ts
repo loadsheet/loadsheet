@@ -17,6 +17,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { type Routes, serveIndexV2 } from "../packages/fleet/test/index-fixture.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const keep = process.argv.includes("--keep");
@@ -157,10 +158,14 @@ try {
     npm_config_cache: join(tmp, "npm-cache"),
     npm_config_update_notifier: "false",
   };
-  const install = run("npm", ["install", "--no-audit", "--no-fund", "--ignore-scripts"], {
-    cwd: project,
-    env: npmEnv,
-  });
+  const install = run(
+    "npm",
+    ["install", "--no-audit", "--no-fund", "--ignore-scripts", "--engine-strict"],
+    {
+      cwd: project,
+      env: npmEnv,
+    },
+  );
   if (install.status !== 0) throw new Error(`npm install failed:\n${install.stderr}`);
   const lock = JSON.parse(readFileSync(join(project, "package-lock.json"), "utf8")) as {
     packages: Record<string, { resolved?: string }>;
@@ -263,6 +268,44 @@ try {
     { cwd: project, env },
   );
   if (loaded.status !== 0) problem(`@loadsheet/fleet's entries do not load: ${loaded.stderr}`);
+
+  const routes: Routes = new Map();
+  serveIndexV2(routes, [
+    { name: "tool", files: { "SKILL.md": "---\nname: tool\ndescription: A tool\n---\n" } },
+  ]);
+  const index = run(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `
+    import assert from "node:assert/strict";
+    import { resolve } from "node:path";
+    import { sync } from "@loadsheet/fleet/sync";
+    const routes = new Map(${JSON.stringify([...routes].map(([path, { body, type }]) => [path, { body: Buffer.from(body).toString("base64"), type }]))});
+    let archiveSignal;
+    globalThis.fetch = async (input, init) => {
+      const { pathname } = new URL(input instanceof Request ? input.url : input);
+      const route = routes.get(pathname);
+      if (pathname.endsWith(".tar.gz")) archiveSignal = init?.signal;
+      return route
+        ? new Response(Buffer.from(route.body, "base64"), { headers: { "content-type": route.type } })
+        : new Response(null, { status: 404 });
+    };
+    const file = resolve("manifest.json");
+    const sources = [{ kind: "index", id: "site", index: "https://site.example/", update: "auto", origin: file }];
+    const plan = { root: { file, agents: [], sources, forks: {}, hooks: [] }, sources, warnings: [] };
+    const report = await sync({ program: "smoke", state: resolve("fleet-state"), config: resolve("fleet-config") }, {
+      load: async () => ({ plan, name: file }),
+      targets: async () => [], formerTargets: () => [], kinds: {}, command: "smoke", version: "0.0.0",
+    });
+    assert(report.ok, JSON.stringify(report));
+    assert(archiveSignal instanceof AbortSignal, "index archive fetch did not receive the sync signal");
+  `,
+    ],
+    { cwd: project, env },
+  );
+  if (index.status !== 0) problem(`@loadsheet/fleet's packed index fetch failed: ${index.stderr}`);
 
   if (problems.length) throw new Error("the installed packages do not run");
   console.log(

@@ -51,11 +51,15 @@ const { entries } = mcpEntries("codex", servers);
 Find hosts over Tailscale and ssh, and run a command on each.
 
 ```ts
-import { recordedHosts, runOnHosts } from "@loadsheet/fleet/hosts";
+import { recordedHosts, resolveHosts, runOnHosts } from "@loadsheet/fleet/hosts";
 
-const hosts = (recordedHosts(places) ?? []).map((host) => ({ host }));
-for (const run of await runOnHosts(places, hosts, ["uname", "-a"]))
-  console.log(run.host, run.exitCode, run.stdout);
+const hosts = recordedHosts(places) ?? [];
+const runs = await runOnHosts(
+  places,
+  async (remoteCommand) => (await resolveHosts(places, hosts, { remoteCommand })).targets,
+  ["uname", "-a"],
+);
+for (const run of runs) console.log(run.host, run.exitCode, run.stdout);
 ```
 
 ## `@loadsheet/fleet/sync`
