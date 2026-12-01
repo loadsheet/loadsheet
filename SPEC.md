@@ -150,6 +150,10 @@ One adapter per coding agent, listed in `harnesses` in `src/index.ts`. An adapte
 
 Adapters work on the `Files` and `Place` kit gives them, and never read the disk themselves.
 
+Where each agent keeps its config folder, instruction files, subagents, commands, skills, MCP servers and hooks is one table, `agentLocations(agent, place)` in `locations.ts`: adapters read their paths from it, and fleetrc's writers import it from `@loadsheet/harnesses/locations`, a chunk with no adapter code.
+
+For a custom Windows `Place` whose home and working directory use forward-slash UNC paths (such as `//server/share`), set `pathStyle: "win32"` to distinguish them from POSIX paths with two leading slashes. Local scans and fleetrc supply their native path style.
+
 ### `@loadsheet/core` (`packages/core`)
 
 - `buildReport` (`report.ts`) takes one Scan per machine and the resolved config. It filters by harness and entrypoint, sums lines over machines, and runs the rules. The `ignore` list filters the lines the rules see, not the lines or costs in the Report.
@@ -212,7 +216,7 @@ The Vue views (`Landing`, `ReportShell`, `Report`, `Fixes`, `Pack`) and their co
 
 ## Adding a harness
 
-1. Write `packages/harnesses/src/<id>.ts` with `defineHarness`. Use the helpers in `inventory.ts` if it only reads what is installed. If it reads transcripts, add a `TranscriptFormat`, and a fixture made with `pnpm --filter @loadsheet/fixtures sanitize`. If it keeps usage in a database or a folder per session, add a `SessionStore` and build its Facts with the helpers in `store-facts.ts`.
+1. Add the agent's folders to `packages/harnesses/src/locations.ts`, under its `skills` id, then write `packages/harnesses/src/<id>.ts` with `defineHarness`, taking its paths from `agentLocations`. Use the helpers in `inventory.ts` if it only reads what is installed. If it reads transcripts, add a `TranscriptFormat`, and a fixture made with `pnpm --filter @loadsheet/fixtures sanitize`. If it keeps usage in a database or a folder per session, add a `SessionStore` and build its Facts with the helpers in `store-facts.ts`.
 2. Add it to `harnesses` and the exports in `src/index.ts`. Update the ordered list of built-in IDs in `packages/harnesses/test/inventory-only.test.ts`.
 3. Give it a display name in `core/src/summary.ts` (`NAMES`, plus its folders for grouping fixes) and in `ui/src/lib/report.ts` (`HARNESS`); without one, its id shows. If it can hide a skill from its model, add that fix in `core/src/fixes.ts`.
 4. List it in `apps/site/content/docs/guide/index.md` and `reference/index.md`.

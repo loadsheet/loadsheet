@@ -4,8 +4,8 @@
 // docs do not confirm is left out.
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
-import { claudeHome, xdgDir } from "./paths.ts";
+import { normalize } from "node:path";
+import { agentLocations } from "@loadsheet/harnesses/locations";
 
 /** Kinds of single files a source can provide, besides skills. */
 export const FILE_KINDS = ["instructions", "subagents", "commands"] as const;
@@ -51,147 +51,88 @@ export type AgentHooksCell =
       file: () => string;
       format: "json" | "jsonc";
       /** Top-level keys a file fleetrc creates starts with. */
-      seed?: Record<string, unknown>;
+      seed?: Readonly<Record<string, unknown>>;
     }
   | { style: "files"; dir: () => string; prefix: string };
 
 export interface AgentKinds {
   /** The agent's config folder, with the overrides the agent and `skills` honor. */
   home: () => string;
-  /** The instruction file, relative to `home`. */
-  instructions?: string;
-  /** The subagents folder, relative to `home`. */
-  subagents?: string;
-  /** The commands folder, relative to `home`. */
-  commands?: string;
+  instructions?: () => string;
+  subagents?: () => string;
+  commands?: () => string;
   mcp?: McpCell;
   agentHooks?: AgentHooksCell;
 }
 
-const env = (name: string) => process.env[name]?.trim() || undefined;
-const codexHome = () => env("CODEX_HOME") ?? join(homedir(), ".codex");
-const grokHome = () => env("GROK_HOME") ?? join(homedir(), ".grok");
-const configHome = () => xdgDir("XDG_CONFIG_HOME") ?? join(homedir(), ".config");
-const geminiSettings = () => join(homedir(), ".gemini", "settings.json");
+export const currentPlace = (): Parameters<typeof agentLocations>[1] => ({
+  home: homedir(),
+  env: process.env,
+  cwd: process.cwd(),
+  pathStyle: process.platform === "win32" ? "win32" : "posix",
+});
 
-/** The agents fleetrc links files into, by `skills` agent id. */
-export const AGENT_KINDS: Readonly<Record<string, AgentKinds>> = {
-  "claude-code": {
-    home: claudeHome,
-    instructions: "CLAUDE.md",
-    // https://code.claude.com/docs/en/sub-agents: "User subagents (`~/.claude/agents/`)", read
-    // recursively.
-    subagents: "agents",
-    // https://code.claude.com/docs/en/slash-commands: `.claude/commands/frontend/component.md` is
-    // `/frontend:component`, so subfolders keep their place.
-    commands: "commands",
-    mcp: {
-      file: () =>
-        env("CLAUDE_CONFIG_DIR")
-          ? join(env("CLAUDE_CONFIG_DIR")!, ".claude.json")
-          : join(homedir(), ".claude.json"),
-      format: "json",
-      key: ["mcpServers"],
-    },
-    agentHooks: { style: "plugin" },
-  },
-  codex: {
-    home: codexHome,
-    instructions: "AGENTS.md",
-    subagents: "agents",
-    mcp: { file: () => join(codexHome(), "config.toml"), format: "toml", key: ["mcp_servers"] },
-    agentHooks: { style: "file", file: () => join(codexHome(), "hooks.json") },
-  },
-  grok: {
-    home: grokHome,
-    instructions: "AGENTS.md",
-    subagents: "agents",
-    // https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-pager/docs/user-guide/05-configuration.md:
-    // `[mcp_servers.<name>]` in ~/.grok/config.toml.
-    mcp: { file: () => join(grokHome(), "config.toml"), format: "toml", key: ["mcp_servers"] },
-    agentHooks: { style: "files", dir: () => join(grokHome(), "hooks"), prefix: "fleetrc-" },
-  },
-  "gemini-cli": {
-    home: () => join(homedir(), ".gemini"),
-    // https://geminicli.com/docs/cli/gemini-md/: "Location: `~/.gemini/GEMINI.md`".
-    instructions: "GEMINI.md",
-    // https://geminicli.com/docs/core/subagents/: "User-level: `~/.gemini/agents/*.md`".
-    subagents: "agents",
-    commands: "commands",
-    // https://geminicli.com/docs/tools/mcp-server/: the `mcpServers` object of settings.json,
-    // which Gemini CLI reads through strip-json-comments (packages/cli/src/config/settings.ts), so
-    // it is edited as JSONC.
-    mcp: { file: () => geminiSettings(), format: "jsonc", key: ["mcpServers"] },
-    // https://geminicli.com/docs/hooks/: matcher groups under `hooks.<Event>` of
-    // ~/.gemini/settings.json. Gemini CLI ignores a group's keys besides `matcher`, `sequential`
-    // and `hooks` (packages/core/src/hooks/hookRegistry.ts), so fleetrc marks its groups there.
-    agentHooks: { style: "entries", file: () => geminiSettings(), format: "jsonc" },
-  },
-  opencode: {
-    home: () => join(configHome(), "opencode"),
-    // https://opencode.ai/docs/rules/: the global `~/.config/opencode/AGENTS.md`.
-    instructions: "AGENTS.md",
-    // https://opencode.ai/docs/agents/: `~/.config/opencode/agents/<name>.md`.
-    subagents: "agents",
-    // https://opencode.ai/docs/commands/: `~/.config/opencode/commands/`; nested paths become
-    // `/team/review`.
-    commands: "commands",
-    // https://opencode.ai/docs/mcp-servers/ ("V2 does not place server names directly under
-    // `mcp`") and the config schema https://opencode.ai/config.json, which marks a server under
-    // `mcp.<name>` deprecated: servers go under `mcp.servers` of
-    // `~/.config/opencode/opencode.json`, or `opencode.jsonc` when that is the file there.
-    mcp: {
-      file: () => {
-        const dir = join(configHome(), "opencode");
-        return existsSync(join(dir, "opencode.jsonc"))
-          ? join(dir, "opencode.jsonc")
-          : join(dir, "opencode.json");
+const writerAgents = [
+  "claude-code",
+  "codex",
+  "grok",
+  "gemini-cli",
+  "opencode",
+  "cursor",
+  "github-copilot",
+] as const;
+
+function writerKinds(id: (typeof writerAgents)[number]): AgentKinds {
+  const locations = () => agentLocations(id, currentPlace());
+  const { instructions, subagents, commands, mcp, hooks } = locations();
+  const agentHooks: AgentHooksCell | undefined =
+    hooks &&
+    (() => {
+      switch (hooks.style) {
+        case "plugin":
+          return hooks;
+        case "files":
+          return {
+            ...hooks,
+            dir: () => {
+              const current = locations().hooks;
+              return normalize(current?.style === "files" ? current.dir : hooks.dir);
+            },
+          };
+        case "file":
+        case "entries":
+          return {
+            ...hooks,
+            file: () => {
+              const current = locations().hooks;
+              return normalize(current?.style === hooks.style ? current.file : hooks.file);
+            },
+          };
+      }
+    })();
+  return {
+    home: () => normalize(locations().home),
+    ...(instructions && { instructions: () => normalize(locations().instructions!.file) }),
+    ...(subagents && { subagents: () => normalize(locations().subagents!.dir) }),
+    ...(commands && id !== "grok" && { commands: () => normalize(locations().commands!.dir) }),
+    ...(mcp && {
+      mcp: {
+        format: mcp.format,
+        key: mcp.key,
+        file: () => {
+          const files = locations().mcp!.files;
+          return normalize(files.findLast((file) => existsSync(file)) ?? files[0]!);
+        },
       },
-      format: "jsonc",
-      key: ["mcp", "servers"],
-    },
-  },
-  cursor: {
-    home: () => join(homedir(), ".cursor"),
-    // https://cursor.com/docs/context/subagents: "`~/.cursor/agents/`: available across all
-    // projects for the current user"; cursor-agent reads it recursively.
-    subagents: "agents",
-    // Commands left out: Cursor's docs dropped the commands page when commands became skills,
-    // and the 1.6 changelog names only a project's `.cursor/commands`.
-    // https://cursor.com/docs/context/mcp: "Create `~/.cursor/mcp.json` in your home directory".
-    mcp: {
-      file: () => join(homedir(), ".cursor", "mcp.json"),
-      format: "json",
-      key: ["mcpServers"],
-    },
-    // https://cursor.com/docs/agent/hooks: user hooks in `~/.cursor/hooks.json`, `{"version": 1,
-    // "hooks": {"<event>": [script, …]}}`. cursor-agent's validator (validators/hooksConfig.js)
-    // checks a script's known fields only, so fleetrc marks its scripts with a key of its own.
-    agentHooks: {
-      style: "entries",
-      file: () => join(homedir(), ".cursor", "hooks.json"),
-      format: "json",
-      seed: { version: 1 },
-    },
-  },
-  "github-copilot": {
-    // https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-custom-instructions:
-    // `$HOME/.copilot/copilot-instructions.md`, or `COPILOT_HOME` in place of `$HOME/.copilot`.
-    home: () => env("COPILOT_HOME") ?? join(homedir(), ".copilot"),
-    instructions: "copilot-instructions.md",
-    // https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/create-custom-agents-for-cli:
-    // user custom agents in `~/.copilot/agents/`, `<name>.agent.md` or `<name>.md`; a subfolder
-    // joins the id with `--`.
-    subagents: "agents",
-    // https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers:
-    // `mcpServers` of ~/.copilot/mcp-config.json.
-    mcp: {
-      file: () => join(env("COPILOT_HOME") ?? join(homedir(), ".copilot"), "mcp-config.json"),
-      format: "json",
-      key: ["mcpServers"],
-    },
-  },
-};
+    }),
+    ...(agentHooks && { agentHooks }),
+  };
+}
+
+/** The agents fleetrc links non-skill files into, by `skills` agent id. */
+export const AGENT_KINDS: Readonly<Record<string, AgentKinds>> = Object.fromEntries(
+  writerAgents.map((id) => [id, writerKinds(id)]),
+);
 
 /**
  * The agents a manifest string sends a kind to: an instructions file goes to every agent with one,
@@ -211,8 +152,7 @@ export const agentsWith = (kind: FileKind): string[] =>
  */
 export function kindPath(agent: string, kind: FileKind): string | undefined {
   const cell = Object.hasOwn(AGENT_KINDS, agent) ? AGENT_KINDS[agent]! : undefined;
-  const rel = cell?.[kind];
-  return cell && rel ? join(cell.home(), rel) : undefined;
+  return cell?.[kind]?.();
 }
 
 /** Each kind `agent` reads, with its path, for `fleetrc agents`. */

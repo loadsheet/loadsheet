@@ -15,6 +15,7 @@ import { parseReport, parseScan } from "@loadsheet/schema";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import { fleetScans, scanOf } from "../src/fleet.ts";
 import { distinctSshHost } from "./fake-ssh.ts";
+import { remoteShellPath } from "./fleet-host.ts";
 
 // Runs the built CLI, so `pnpm build` comes first.
 const cli = fileURLToPath(new URL("../dist/cli.mjs", import.meta.url));
@@ -43,11 +44,12 @@ const makeHome = (home: string, skill: string) => {
 /**
  * A fake `ssh` on PATH. It logs each call, skips ssh's options and the `--`, and runs the remote
  * command with `sh -c` as host `box`, `extra`, `junk`, `broken` or `slow`, with FLEET_HOST set and HOME at
- * that host's home. The folder fleet's run makes here is renamed, so no host passes for this
- * machine. Any other host is unreachable: ssh says why, with the secret, and exits 255.
+ * that host's home. The remote shell's hostname is distinct for fleet's self check. Any other
+ * host is unreachable: ssh says why, with the secret, and exits 255.
  */
 const fakeSsh = (bin: string, log: string, homes: string) => {
   mkdirSync(bin, { recursive: true });
+  const remotePath = remoteShellPath(join(bin, "remote"), "loadsheet-fleet-peer");
   writeFileSync(
     join(bin, "ssh"),
     `#!${process.execPath}
@@ -69,6 +71,7 @@ const run = spawnSync("sh", ["-c", remoteCommand], {
   stdio: "inherit",
   env: {
     ...process.env,
+    PATH: ${JSON.stringify(remotePath)},
     FLEET_HOST: host,
     HOME: home,
     XDG_CACHE_HOME: join(home, ".cache"),

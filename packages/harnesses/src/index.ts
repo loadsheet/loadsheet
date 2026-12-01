@@ -31,13 +31,28 @@ export {
 export { codex, codexDescription, codexListedChars, codexMcpName } from "./codex.ts";
 export { readCodexConfig, type CodexConfig } from "./codex-toml.ts";
 export { copilot, copilotHome, copilotListedChars } from "./copilot.ts";
-export { copilotChat, copilotChatListedChars, vscodeDataDirs } from "./copilot-chat.ts";
+export { copilotChat, copilotChatListedChars } from "./copilot-chat.ts";
 export { copilotChatTranscripts } from "./copilot-chat-transcripts.ts";
 export { copilotTranscripts } from "./copilot-transcripts.ts";
 export { cursor } from "./cursor.ts";
 export { gemini } from "./gemini.ts";
 export { grok } from "./grok.ts";
 export { NO_USAGE } from "./inventory.ts";
+export {
+  AGENT_IDS,
+  agentLocations,
+  agentOfHarness,
+  GROK_INSTRUCTION_FILES,
+  HARNESS_AGENT,
+  isAgentId,
+  vscodeDataDirs,
+  type AgentId,
+  type AgentLocations,
+  type Folders,
+  type HooksCell,
+  type InstructionFiles,
+  type McpCell,
+} from "./locations.ts";
 export { kiro } from "./kiro.ts";
 export { windsurf } from "./windsurf.ts";
 export { opencode } from "./opencode.ts";

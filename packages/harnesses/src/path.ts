@@ -1,22 +1,6 @@
-/** Whether `path` starts at a root: `/`, or a drive such as `C:\`. */
-export const isAbsolute = (path: string) => path.startsWith("/") || /^[A-Za-z]:[\\/]/u.test(path);
+import { isAbsolute, normalPath } from "./dirs.ts";
 
-/**
- * `path` by its spelling alone: repeated `/`, `.` segments and a trailing `/` dropped, and each `..`
- * taking back the segment before it, as kit does to a source path before it keys it under home. So
- * `//home/u/./.codex/` and `/home/u/.codex` name one folder and get one Files key.
- */
-export const normalPath = (path: string): string => {
-  const root = /^[A-Za-z]:\//u.exec(path)?.[0] ?? (path.startsWith("/") ? "/" : "");
-  const parts: string[] = [];
-  for (const part of path.slice(root.length).split("/")) {
-    if (part === "" || part === ".") continue;
-    if (part === ".." && parts.length > 0 && parts.at(-1) !== "..") parts.pop();
-    else if (part !== ".." || !root) parts.push(part);
-  }
-  const joined = parts.join("/");
-  return `${root}${joined}` || ".";
-};
+export { isAbsolute, normalPath };
 
 /** An absolute path as a Files key, with the current user's home replaced by `~`. */
 export const filesKey = (path: string, home: string): string => {

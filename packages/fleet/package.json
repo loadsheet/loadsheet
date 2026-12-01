@@ -43,6 +43,7 @@
     "prepack": "pnpm --filter @loadsheet/fleet... build"
   },
   "devDependencies": {
+    "@loadsheet/harnesses": "workspace:*",
     "@vite-hub/schedule": "catalog:",
     "cron-schedule": "catalog:",
     "fastest-levenshtein": "catalog:",

@@ -7,12 +7,12 @@
 // the reasoning. A turn's day is the UTC day it ended. `usage.json` gives the same numbers as the
 // `turn_completed` events of `updates.jsonl`, which ccusage reads, in a file a hundred times smaller.
 import { repoOfRemote, type FolderStore, type Place, type StoreFact } from "@loadsheet/kit";
-import { envDir, isRecord, trimSlash } from "./inventory.ts";
+import { isRecord } from "./inventory.ts";
+import { agentLocations } from "./locations.ts";
 import { count, modelName, noTokens, projectOfCwd, tokensOf, utcDay } from "./store-facts.ts";
 
 /** Grok's home: `GROK_HOME`, else `~/.grok`. */
-export const grokHome = (place: Place) =>
-  envDir(place, "GROK_HOME") ?? `${trimSlash(place.home)}/.grok`;
+export const grokHome = (place: Place) => agentLocations("grok", place).home;
 
 const json = (text: string | undefined): Record<string, unknown> => {
   if (text === undefined) return {};

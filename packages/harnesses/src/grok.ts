@@ -35,6 +35,7 @@ import {
   trimSlash,
   type FoundSkill,
 } from "./inventory.ts";
+import { GROK_INSTRUCTION_FILES } from "./locations.ts";
 import { readManagers, skillsLockPath } from "./managed.ts";
 import { packInventory } from "./pack.ts";
 import { readSkillMd, splitFrontmatter } from "./skill-md.ts";
@@ -42,14 +43,7 @@ import { readSkillMd, splitFrontmatter } from "./skill-md.ts";
 const HARNESS = "grok";
 
 /** The instruction files Grok loads from a folder, every one present, in this order. */
-const NAMED_FILES = [
-  "Agents.md",
-  "Claude.md",
-  "CLAUDE.md",
-  "CLAUDE.local.md",
-  "AGENT.md",
-  "AGENTS.md",
-];
+const NAMED_FILES = GROK_INSTRUCTION_FILES;
 
 /** Cursor's own default skills, which Grok always filters out. The guide names these three. */
 const CURSOR_DEFAULTS = new Set(["shell", "canvas", "statusline"]);

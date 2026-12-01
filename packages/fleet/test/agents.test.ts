@@ -203,4 +203,56 @@ describe("agents", () => {
       else process.env[key] = saved;
     }
   });
+
+  it("keeps relocated profiles when a background sync starts in the state directory", async () => {
+    const m = machine();
+    const folder = join(m.root, "source");
+    const env = {
+      CLAUDE_CONFIG_DIR: "claude-profile",
+      GEMINI_CLI_HOME: "gemini-profile",
+      COPILOT_HOME: "~/copilot-profile",
+      PI_CODING_AGENT_DIR: "pi-profile",
+    };
+    const foreground = { env, cwd: m.root };
+    const file = "skills/one/SKILL.md";
+    const hook = "skills/fleetrc/hooks/hooks.json";
+    writeFiles(folder, {
+      [file]: skillMd("one"),
+      "hooks.json": JSON.stringify({
+        hooks: { PreToolUse: [{ hooks: [{ type: "command", command: "echo one" }] }] },
+      }),
+    });
+    const manifest = m.manifest({
+      agents: ["claude-code", "gemini-cli", "github-copilot", "pi"],
+      sources: [
+        {
+          id: "local",
+          local: folder,
+          skills: "skills/*",
+          agentHooks: { "claude-code": "hooks.json" },
+        },
+      ],
+    });
+    const init = await m.runWith(foreground, "init", manifest, "--copy");
+    expect(init.code, init.stderr).toBe(0);
+    const profiles = [
+      m.at("claude-profile"),
+      join(m.root, "gemini-profile/.gemini"),
+      m.at("copilot-profile"),
+      m.at("pi-profile"),
+    ];
+    for (const profile of profiles) expect(read(join(profile, file))).toBe(skillMd("one"));
+    expect(read(join(profiles[0]!, hook))).toContain("echo one");
+    expect(read(m.at("claude-profile/settings.json"))).toContain("SessionStart");
+    const backgroundEnv = JSON.parse(read(join(m.stateDir, "hook-env.json"))) as NodeJS.ProcessEnv;
+    const changed = skillMd("one") + "\nUpdated.\n";
+    writeFiles(folder, { [file]: changed });
+    const sync = await m.runWith({ env: backgroundEnv, cwd: m.stateDir }, "sync", "--copy");
+    expect(sync.code, sync.stderr).toBe(0);
+    for (const profile of profiles) expect(read(join(profile, file))).toBe(changed);
+    for (const profile of [".claude", ".gemini", ".copilot", ".pi/agent"])
+      expect(existsSync(m.at(profile, file))).toBe(false);
+    expect(existsSync(join(m.root, "claude-profile"))).toBe(false);
+    expect(existsSync(join(m.stateDir, "gemini-profile"))).toBe(false);
+  });
 });

@@ -21,7 +21,6 @@ import { defineHarness, type Files, type Place } from "@loadsheet/kit";
 import type { Item } from "@loadsheet/schema";
 import {
   absoluteOf,
-  envDir,
   findSkills,
   instructionItem,
   isRecord,
@@ -39,6 +38,7 @@ import {
   xmlListedChars,
   type FoundSkill,
 } from "./inventory.ts";
+import { agentLocations } from "./locations.ts";
 import { skillsLockPath } from "./managed.ts";
 import { packInventory } from "./pack.ts";
 
@@ -48,9 +48,11 @@ const HARNESS = "gemini";
 const CONTEXT_FILES = ["GEMINI.md", "AGENTS.md"];
 const EXTENSION_MANIFEST = "gemini-extension.json";
 
-/** The folder Gemini CLI takes for home: `GEMINI_CLI_HOME`, else the user's home. */
-const geminiBase = (place: Place) => envDir(place, "GEMINI_CLI_HOME") ?? trimSlash(place.home);
-const geminiHome = (place: Place) => `${geminiBase(place)}/.gemini`;
+const AGENT = "gemini-cli";
+/** `~/.gemini`, under `GEMINI_CLI_HOME` when that is set. */
+const geminiHome = (place: Place) => agentLocations(AGENT, place).home;
+/** `~/.agents/skills`, under `GEMINI_CLI_HOME` when that is set. */
+const sharedSkills = (place: Place) => agentLocations(AGENT, place).skills!.also![0]!;
 
 /** Gemini's name for a skill: its frontmatter name with `:\/<>*?"|` made `-`. */
 const geminiName = (found: FoundSkill) => found.skill.name!.replace(/[:\\/<>*?"|]/gu, "-");
@@ -120,7 +122,7 @@ const machineInventory = async (files: Files, given?: Place): Promise<Item[]> =>
   };
   for (const extension of installed) await add(`${extension.dir}/skills`, extension);
   await add(`${home}/skills`);
-  await add(keyOf(`${geminiBase(place)}/.agents/skills`, place));
+  await add(keyOf(sharedSkills(place), place));
   const skillSettings = isRecord(settings.skills) ? settings.skills : {};
   const skillsOff = skillSettings.enabled === false;
   const disabled = new Set(strings(skillSettings.disabled).map((name) => name.toLowerCase()));
@@ -201,11 +203,12 @@ export const gemini = defineHarness({
   machine: {
     home: geminiHome,
     sources: (place) => {
-      const home = geminiHome(place);
+      const at = agentLocations(AGENT, place);
+      const home = at.home;
       return [
-        `${home}/skills`,
-        `${geminiBase(place)}/.agents/skills`,
-        `${home}/settings.json`,
+        at.skills!.dir,
+        sharedSkills(place),
+        ...at.mcp!.files,
         ...CONTEXT_FILES.map((name) => `${home}/${name}`),
         `${home}/extensions`,
         skillsLockPath(trimSlash(place.home), place.env),
