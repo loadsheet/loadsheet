@@ -331,7 +331,7 @@
           "digest": {
             "type": "string",
             "pattern": "^[0-9a-f]{64}$",
-            "description": "The sha256 of its file content, as lowercase hex."
+            "description": "The sha256 of its file content (or metadata for an oversized memory index), as lowercase hex."
           },
           "chars": {
             "type": "object",
@@ -366,9 +366,16 @@
                 "pattern": "^[a-f0-9]{64}$"
               },
               "lines": {
-                "type": "integer",
-                "minimum": 0,
-                "description": "Lines in the index."
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Lines in the index; null when it exceeds the inventory read cap."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "bytes": {
                 "type": "integer",
@@ -388,7 +395,7 @@
               "stale": {
                 "type": "integer",
                 "minimum": 0,
-                "description": "Of those files, the memories (not the index) whose text after the frontmatter names a pull request, a branch or a date, unchanged for over 30 days."
+                "description": "Of those files, non-durable notes whose body names a pull request, a branch or a date, unchanged for over 30 days."
               }
             },
             "required": ["lines", "bytes", "files", "stale"],

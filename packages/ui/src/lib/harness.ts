@@ -17,9 +17,19 @@ export function useHarness() {
       if (c.installed) sessions.set(c.harness, (sessions.get(c.harness) ?? 0) + c.sessions);
     for (const s of report.value.sheet)
       if (!sessions.has(s.harness)) sessions.set(s.harness, s.sessions);
+    const withFixes = new Set(
+      report.value.findings
+        .filter(
+          (finding) =>
+            (finding.rule === "heavy-memory" || finding.rule === "stale-memory") &&
+            finding.fixes.length,
+        )
+        .flatMap((finding) => finding.where.map(({ harness }) => harness)),
+    );
+    for (const harness of withFixes) if (!sessions.has(harness)) sessions.set(harness, 0);
     return [...sessions]
       .sort((a, b) => b[1] - a[1])
-      .map(([id, n]) => ({ id, hasReport: n > 0 || populated.value.has(id) }));
+      .map(([id, n]) => ({ id, hasReport: n > 0 || populated.value.has(id) || withFixes.has(id) }));
   });
   const current = computed(() => {
     const q = route.query.h;

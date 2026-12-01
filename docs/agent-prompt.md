@@ -47,7 +47,9 @@ Change nothing until I accept a fix.
      skill on its own, and I can still call it by name.
    - `shorten`: say when to use the skill in fewer characters in its SKILL.md `description`, or
      keep one short line per memory outside `archive/` in a `MEMORY.md` (limits: `evidence` or
-     `config.rules`). First check `managedBy` in `sheet[].lines` for the same item, exact file
+     `config.rules`). After a `stale-memory` archive command, remove only links to notes it reports
+     as archived, even if it reports an error for other notes. First check `managedBy` in
+     `sheet[].lines` for the same item, exact file
      or containing skill folder, machine, and harness. If ownership is unclear, verify locally
      or ask me. For a copy not managed by `hand`, name its installer (`pack` if present) and
      suggest asking its author instead. Skip the installer check when `mode` is `pack`: those

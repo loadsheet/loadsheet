@@ -17,12 +17,20 @@ export const heavyMemory = defineRule({
     const findings: Finding[] = [];
     for (const [item, all] of memoryInstalls(context)) {
       const over = all.filter(
-        ({ item, memory }) => memory.lines > maxLines || indexChars(item) > maxChars,
+        ({ item, memory }) =>
+          memory.lines === null || memory.lines > maxLines || indexChars(item) > maxChars,
       );
       if (!over.length) continue;
+      const measured = over.filter(({ memory }) => memory.lines !== null);
+      const oversized = over.filter(({ memory }) => memory.lines === null);
       const evidence = {
-        lines: Math.max(...over.map(({ memory }) => memory.lines)),
-        chars: Math.max(...over.map(({ item }) => indexChars(item))),
+        ...(measured.length && {
+          lines: Math.max(...measured.map(({ memory }) => memory.lines!)),
+          chars: Math.max(...measured.map(({ item }) => indexChars(item))),
+        }),
+        ...(oversized.length && {
+          oversizedBytes: Math.max(...oversized.map(({ memory }) => memory.bytes)),
+        }),
         files: Math.max(...over.map(({ memory }) => memory.files)),
         maxLines,
         maxChars,
@@ -33,6 +41,10 @@ export const heavyMemory = defineRule({
         ),
       );
     }
-    return findings.sort(byEvidence("chars"));
+    return findings.sort(
+      (a, b) =>
+        (b.evidence.oversizedBytes ?? 0) - (a.evidence.oversizedBytes ?? 0) ||
+        byEvidence("chars")(a, b),
+    );
   },
 });

@@ -138,7 +138,7 @@ export interface ItemRow {
   modelInvocable: number;
   /** For a project's memory index: the files in its memory folder, the index among them; else null. */
   memoryFiles: number | null;
-  /** For a memory index: its lines; else null. */
+  /** For a measured memory index: its lines; else null. */
   memoryLines: number | null;
   /** For a memory index: its bytes; else null. */
   memoryBytes: number | null;

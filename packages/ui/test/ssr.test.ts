@@ -129,6 +129,22 @@ const escape = (s: string) =>
     .replace(/'/g, "&#39;");
 
 describe("the views on a server", () => {
+  it("links to and renders memory fixes without startup-context data", async () => {
+    const memoryOnly = {
+      ...exampleReport,
+      coverage: [],
+      sheet: [],
+      usage: undefined,
+      findings: exampleReport.findings.filter((finding) => finding.rule === "heavy-memory"),
+    };
+    const setup = await render("/report", undefined, memoryOnly);
+    expect(setup).toContain("No startup-context data");
+    expect(setup).toContain('href="/report/fixes"');
+    expect(setup).toContain("View fixes");
+    const fixes = await render("/report/fixes", undefined, memoryOnly);
+    expect(fixes).toContain("Shorten the memory index");
+    expect(fixes).not.toContain("No sessions found");
+  });
   it("renders usage and its navigation when there are no setup sheets", async () => {
     const report = {
       ...exampleReport,

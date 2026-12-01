@@ -159,6 +159,7 @@ const MAX_SOURCE_FILE_BYTES = 64 * 1024 * 1024;
 
 interface SourceFile {
   text: () => Promise<string | undefined>;
+  size: () => Promise<number | undefined>;
   modified: () => Promise<number | undefined>;
   isDirect?: () => Promise<boolean>;
 }
@@ -204,6 +205,7 @@ const sourceFiles = async (sources: readonly string[], home: string): Promise<Fi
           `${key}/${path}`,
           {
             text: () => files!.text(path).catch(() => undefined),
+            size: () => files!.size!(path).catch(() => undefined),
             modified: () => files!.modified!(path).catch(() => undefined),
             ...(globRoot === undefined
               ? {}
@@ -221,6 +223,7 @@ const sourceFiles = async (sources: readonly string[], home: string): Promise<Fi
                   ? undefined
                   : readFile(source, "utf8").catch(() => undefined),
               modified: async () => info.mtimeMs,
+              size: async () => info.size,
               ...(globRoot === undefined ? {} : { isDirect: () => directFrom(globRoot, source) }),
             },
           ],
@@ -233,6 +236,7 @@ const sourceFiles = async (sources: readonly string[], home: string): Promise<Fi
   return {
     paths: [...readers.keys()].sort(),
     text: async (path) => readers.get(path)?.text(),
+    size: async (path) => readers.get(path)?.size(),
     modified: async (path) => readers.get(path)?.modified(),
     isDirect: async (path) => readers.get(path)?.isDirect?.(),
   };

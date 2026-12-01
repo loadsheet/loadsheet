@@ -37,6 +37,10 @@ export const STALE_MEMORY_DAYS = 30;
 export const DATED_STATE =
   "PR ?#?[0-9]+|pull/[0-9]+|#[0-9][0-9]+|(feat|fix|chore|refactor|docs|test|perf|ci|build|release)/[A-Za-z0-9._-]+|20[0-9][0-9]-[01][0-9]-[0-3][0-9]";
 
+export const MEMORY_FRONTMATTER_START = String.raw`^\uFEFF?---[^\S\r\n]*\r?\n`;
+export const MEMORY_FRONTMATTER = String.raw`${MEMORY_FRONTMATTER_START}([\s\S]*?)(?<=\n)---[^\S\r\n]*(?:\r?\n|$)`;
+export const DURABLE_MEMORY_TYPE = String.raw`^[ \t]*(?:type|"type"|'type')[ \t]*:[ \t]*(?:(feedback|user|reference)|"(?:feedback|user|reference)"|'(?:feedback|user|reference)')[ \t]*(?:#.*)?\r?$`;
+
 /** Maximum bytes read by the standard file inventory and the stale-memory fix. */
 export const MAX_FILE_BYTES = 1024 * 1024;
 

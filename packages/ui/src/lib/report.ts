@@ -222,6 +222,8 @@ export function evidence(f: Finding, r: Report): string {
     case "heavy-instructions":
       return `${n("chars")} characters, read in ${n("sessions")} sessions.`;
     case "heavy-memory":
+      if (e.oversizedBytes !== undefined)
+        return `Up to ${n("oversizedBytes")} bytes on disk. Lines and characters were not measured for indexes over the read cap. Session loads are not verified.`;
       return `${n("lines")} lines and ${n("chars")} characters on disk. Session loads are not verified.`;
     case "stale-memory":
       return `${n("stale")} of its ${n("files")} files name a pull request, branch or date and haven't changed in ${n("days")} days.`;
@@ -270,8 +272,8 @@ export function fixView(
     return {
       type: "ask",
       text: x.run
-        ? `Shorten the memory index by removing references to the archived notes. To locate it, run: ${x.run}`
-        : `Shorten ${x.path} by removing references to the archived notes`,
+        ? `Shorten the memory index by removing only references to notes the archive command reports as moved. To locate it, run: ${x.run}`
+        : `Shorten ${x.path} by removing only references to notes the archive command reports as moved`,
     };
   if (x.run && f.rule !== "heavy-memory") return { type: "cmd", text: x.run };
   const name = findingName(f);

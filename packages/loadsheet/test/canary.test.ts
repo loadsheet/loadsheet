@@ -557,11 +557,19 @@ describe("no canary leaves the machine", () => {
       const retained = join(memory, "standing-guidance.md");
       const oversized = join(memory, "oversized.md");
       const linked = join(memory, "linked.md");
+      const collision = join(memory, "collision.md");
+      const archivedCollision = join(memory, "archive", "collision.md");
       const newlineNote = "dated\nnote.md";
       const old = new Date(Date.now() - 40 * 86_400_000);
       write(index, `${original}${"one line of memory\n".repeat(40)}`);
-      write(retained, "---\ntype: feedback\n---\nAlways create a branch before editing.\n");
+      write(
+        retained,
+        '---\r\ntype: "feedback" # Standing convention\r\n---\r\nAlways create a branch before editing, as agreed in PR #41.\r\n',
+      );
       utimesSync(retained, old, old);
+      write(archivedCollision, "Earlier version\n");
+      write(collision, "Waiting on PR #42\n");
+      utimesSync(collision, old, old);
       write(oversized, `Waiting on PR #12\n${"a".repeat(1024 * 1024)}`);
       utimesSync(oversized, old, old);
       symlinkSync(dated, linked);
@@ -582,10 +590,17 @@ describe("no canary leaves the machine", () => {
           expect(target.stdout.trimEnd()).toBe(index);
         }
         const stale = report.findings.find((finding) => finding.rule === "stale-memory")!;
-        expect(stale.evidence.stale).toBe(2);
-        expect(spawnSync("sh", ["-c", stale.fixes[0]!.run!], { env }).status).toBe(0);
+        expect(stale.evidence.stale).toBe(3);
+        const result = spawnSync("sh", ["-c", stale.fixes[0]!.run!], { env, encoding: "utf8" });
+        expect(result.status).toBe(1);
+        expect(result.stderr).toContain('Not archived (destination exists): "collision.md"');
+        expect(result.stdout).toContain(`Archived: ${JSON.stringify(newlineNote)}`);
+        expect(result.stdout).not.toContain("collision.md");
+        expect(readFileSync(collision, "utf8")).toBe("Waiting on PR #42\n");
+        expect(readFileSync(archivedCollision, "utf8")).toBe("Earlier version\n");
         expect(readdirSync(join(memory, "archive")).sort()).toEqual([
           `${C.memoryFile}.md`,
+          "collision.md",
           newlineNote,
         ]);
         expect(readdirSync(memory)).toContain("linked.md");
@@ -597,6 +612,7 @@ describe("no canary leaves the machine", () => {
         rmSync(retained, { force: true });
         rmSync(oversized, { force: true });
         rmSync(linked, { force: true });
+        rmSync(collision, { force: true });
         rmSync(join(memory, newlineNote), { force: true });
         if (existsSync(archived)) {
           write(dated, readFileSync(archived, "utf8"));
@@ -607,38 +623,83 @@ describe("no canary leaves the machine", () => {
     },
   );
 
-  it("keeps copied memories with a matching suffix in inventory without offering edits", () => {
-    const copied = join(home, ".claude", "projects", "-home-old-user-site", "memory");
-    const live = join(
-      home,
-      ".claude",
-      "projects",
-      `${home.replace(/[^A-Za-z0-9]/gu, "-")}-site`,
-      "memory",
-    );
-    write(join(copied, "MEMORY.md"), "notebook\n".repeat(40));
-    const old = new Date(Date.now() - 40 * 86_400_000);
-    const note = join(copied, "old.md");
-    write(note, "Waiting on PR #41\n");
-    utimesSync(note, old, old);
-    try {
-      const { sections } = JSON.parse(run("usage", "query", "memory-weight", "--json").stdout);
-      expect(sections[0].rows).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({ project: expect.stringMatching(/^~unknown-/u), stale: 1 }),
-          expect.objectContaining({ project: "~-site", stale: 1 }),
-        ]),
+  it.each(["-home-", "-var-home-", "-root-", "C--Documents-and-Settings-"])(
+    "keeps copied memories under %s opaque and inventory-only",
+    (prefix) => {
+      const copiedName = `${prefix}copied-private-user-site`;
+      const copied = join(home, ".claude", "projects", copiedName, "memory");
+      const live = join(
+        home,
+        ".claude",
+        "projects",
+        `${home.replace(/[^A-Za-z0-9]/gu, "-")}-site`,
+        "memory",
       );
-      const { findings } = parseReport(JSON.parse(run("--json").stdout));
-      expect(
-        findings
-          .filter((finding) => /^(?:heavy|stale)-memory$/u.test(finding.rule))
-          .map((finding) => finding.item),
-      ).toEqual(["memory:~-site"]);
-      expect(existsSync(join(live, `${C.memoryFile}.md`))).toBe(true);
-    } finally {
-      rmSync(copied, { recursive: true, force: true });
-    }
+      write(join(copied, "MEMORY.md"), "notebook\n".repeat(40));
+      const old = new Date(Date.now() - 40 * 86_400_000);
+      const note = join(copied, "old.md");
+      write(note, "Waiting on PR #41\n");
+      utimesSync(note, old, old);
+      try {
+        const scan = run("--scan");
+        const json = run("--json");
+        const query = run("usage", "query", "memory-weight", "--json");
+        for (const result of [scan, json, query]) {
+          expect(result.status).toBe(0);
+          expect(result.stdout).not.toContain(copiedName);
+        }
+        expect(scan.stdout).toContain("memory:~unknown-");
+        const { sections } = JSON.parse(query.stdout);
+        expect(sections[0].rows).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ project: expect.stringMatching(/^~unknown-/u), stale: 1 }),
+            expect.objectContaining({ project: "~-site", stale: 1 }),
+          ]),
+        );
+        const { findings } = parseReport(JSON.parse(json.stdout));
+        expect(
+          findings
+            .filter((finding) => /^(?:heavy|stale)-memory$/u.test(finding.rule))
+            .map((finding) => finding.item),
+        ).toEqual(["memory:~-site"]);
+        expect(existsSync(join(live, `${C.memoryFile}.md`))).toBe(true);
+      } finally {
+        rmSync(copied, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("reports an oversized index with no transcripts or other setup", () => {
+    const isolated = mkdtempSync(join(root, "only-memory-"));
+    const runOnly = (...args: string[]) =>
+      spawnSync(process.execPath, [cli, ...args], {
+        encoding: "utf8",
+        cwd: isolated,
+        env: {
+          ...env,
+          HOME: isolated,
+          USERPROFILE: isolated,
+          XDG_CACHE_HOME: join(isolated, ".cache"),
+        },
+      });
+    const folder = isolated.replace(/[^A-Za-z0-9]/gu, "-");
+    const bytes = 1024 * 1024 + 1;
+    write(join(isolated, ".claude", "projects", folder, "memory", "MEMORY.md"), "x".repeat(bytes));
+    const text = runOnly();
+    expect(text.status).toBe(0);
+    expect(text.stdout).toContain("Long memory index: ~");
+    expect(text.stdout).not.toContain("nothing to measure");
+    const report = parseReport(JSON.parse(runOnly("--json").stdout));
+    expect(report.sheet.flatMap((sheet) => sheet.lines)).toHaveLength(0);
+    const heavy = report.findings.find((finding) => finding.rule === "heavy-memory");
+    expect(heavy?.evidence).toMatchObject({ oversizedBytes: bytes });
+    expect(heavy?.evidence).not.toHaveProperty("chars");
+    const result = JSON.parse(runOnly("usage", "query", "memory-weight", "--json").stdout);
+    expect(result.sections[0].rows).toEqual([
+      { project: "~", files: 1, bytes, lines: null, stale: 0 },
+    ]);
+    expect(result.coverage[0]).toMatchObject({ matched: 0, total: 1 });
+    expect(result.notes.join(" ")).toContain("Line counts were not measured");
   });
 
   it.skipIf(process.platform === "win32")(

@@ -6,12 +6,24 @@
 import type { Files, Place } from "@loadsheet/kit";
 import { sha256 } from "@loadsheet/kit";
 import { normalPath } from "./path.ts";
-import { DATED_STATE, STALE_MEMORY_DAYS, type Item, type MemoryStats } from "@loadsheet/schema";
+import {
+  DATED_STATE,
+  DURABLE_MEMORY_TYPE,
+  MAX_FILE_BYTES,
+  MEMORY_FRONTMATTER,
+  MEMORY_FRONTMATTER_START,
+  STALE_MEMORY_DAYS,
+  type Item,
+  type MemoryStats,
+} from "@loadsheet/schema";
 
 /** How Claude Code names a project's folder under `projects/`: each character but a letter or digit becomes `-`. */
 export const claudeProjectFolder = (path: string) => path.replace(/[^A-Za-z0-9]/gu, "-");
 
 const DATED = new RegExp(DATED_STATE, "u");
+const FRONTMATTER_START = new RegExp(MEMORY_FRONTMATTER_START, "u");
+const FRONTMATTER = new RegExp(MEMORY_FRONTMATTER, "u");
+const DURABLE = new RegExp(DURABLE_MEMORY_TYPE, "imu");
 
 /** The most of MEMORY.md a session loads, as Claude Code documents it: the first 200 lines or 25KB. */
 const LOADED_LINES = 200;
@@ -30,24 +42,18 @@ const loadedChars = (text: string) => {
   return loaded.length;
 };
 
-/**
- * A memory's text after its frontmatter, whose `modified:` date every memory carries; none when
- * the frontmatter never closes. The stale-memory fix reads it the same way.
- */
-const bodyOf = (text: string) => {
-  const lines = text.split("\n");
-  if (lines[0]?.trimEnd() !== "---") return text;
-  const end = lines.findIndex((line, index) => index > 0 && line.trimEnd() === "---");
-  return end === -1 ? "" : lines.slice(end + 1).join("\n");
+/** Whether a note looks like dated state rather than durable guidance. */
+export const looksDated = (text: string) => {
+  const frontmatter = FRONTMATTER.exec(text);
+  if (!frontmatter) return !FRONTMATTER_START.test(text) && DATED.test(text);
+  return !DURABLE.test(frontmatter[1]!) && DATED.test(text.slice(frontmatter[0].length));
 };
-
-/** Whether a memory's text, after its frontmatter, looks like dated state. */
-export const looksDated = (text: string) => DATED.test(bodyOf(text));
 
 const MEMORY = /^(.*)\/projects\/([^/]+)\/memory\/(.+)$/su;
 
 /** A home folder's own name, as Claude Code spells it in a folder name when no home is known. */
-const SOME_HOME = /^(?:[A-Za-z]-)?-(?:home|[Uu]sers)-[^-]+/u;
+const SOME_HOME =
+  /^(?:-+(?:home-+|users-+|var-+home-+|root(?:-|$))|[a-z]--+(?:users|documents-and-settings)-+)/iu;
 
 /**
  * The name of a project's memory: its folder, with the part that spells the home directory written
@@ -103,7 +109,8 @@ export const claudeMemoryItems = async (
     if (!MEMORY_NAME.test(name) || name === "") continue;
     const indexPath = `${key}/memory/MEMORY.md`;
     const index = await files.text(indexPath);
-    if (index === undefined) continue;
+    const size = index === undefined ? await files.size?.(indexPath) : bytesOf(index);
+    if (size === undefined || (index === undefined && size <= MAX_FILE_BYTES)) continue;
     const directIndex = (await files.isDirect?.(indexPath)) !== false;
     let latest: number | undefined;
     let stale = 0;
@@ -120,8 +127,8 @@ export const claudeMemoryItems = async (
       if (text !== undefined && looksDated(text)) stale += 1;
     }
     const memory: MemoryStats = {
-      lines: linesOf(index),
-      bytes: bytesOf(index),
+      lines: index === undefined ? null : linesOf(index),
+      bytes: size,
       files: names.length,
       stale,
       ...(place && !unknownHome && directIndex ? { folderDigest } : {}),
@@ -134,8 +141,11 @@ export const claudeMemoryItems = async (
       scope: "project",
       managedBy: "hand",
       path: `${root}/projects/${name}/memory/MEMORY.md`,
-      digest: await sha256(index),
-      chars: { listed: loadedChars(index), body: index.length },
+      digest: await sha256(index ?? `oversized-memory:${folderDigest}:${size}`),
+      chars:
+        index === undefined
+          ? { listed: 0, body: 0 }
+          : { listed: loadedChars(index), body: index.length },
       modelInvocable: true,
       memory,
     });

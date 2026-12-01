@@ -57,5 +57,9 @@ export const dirFiles = async (
     },
     modified: async (path) =>
       known.has(path) ? (await stat(join(root, path))).mtimeMs : undefined,
+    size: async (path) => {
+      const info = known.has(path) ? await stat(join(root, path)) : undefined;
+      return info?.isFile() ? info.size : undefined;
+    },
   };
 };
