@@ -237,6 +237,39 @@ describe("the sync engine under another program's name", () => {
     });
   });
 
+  it("keeps a skill in a former folder while the folder that replaced it has no usable copy", async () => {
+    const folder = join(root, "mine");
+    write(join(folder, "skills", "blocked", "SKILL.md"), skillMd("blocked", "blocked body"));
+    write(join(folder, "skills", "moved", "SKILL.md"), skillMd("moved", "moved body"));
+    const current = plan([local("mine", folder)]);
+    const former = join(root, "former-skills");
+    const before: SyncHost = {
+      ...host(() => current),
+      targets: async () => [{ dir: former, agents: ["fake"] }],
+    };
+    expect((await sync(places, before)).ok).toBe(true);
+    expect(readdirSync(former).sort()).toEqual([".toolkit-manifest.json", "blocked", "moved"]);
+
+    // A folder of the user's own sits where the skill would go, so the new folder cannot take it.
+    mkdirSync(join(target, "blocked"), { recursive: true });
+    const after: SyncHost = {
+      ...host(() => current),
+      formerTargets: () => [former],
+      replacementTargets: () => new Map([[former, new Set([target])]]),
+    };
+    await sync(places, after);
+    expect(existsSync(join(former, "blocked", "SKILL.md"))).toBe(true);
+    expect(existsSync(join(former, "moved"))).toBe(false);
+    expect(existsSync(join(target, "moved", "SKILL.md"))).toBe(true);
+
+    rmSync(join(target, "blocked"), { recursive: true });
+    const retried = await sync(places, after);
+    expect(retried.ok, JSON.stringify(retried.errors)).toBe(true);
+    expect(existsSync(join(target, "blocked", "SKILL.md"))).toBe(true);
+    expect(existsSync(join(former, "blocked"))).toBe(false);
+    expect(existsSync(join(former, ".toolkit-manifest.json"))).toBe(false);
+  });
+
   it("does nothing on a second run of the same plan", async () => {
     const folder = join(root, "mine");
     write(join(folder, "skills", "note", "SKILL.md"), skillMd("note", "note body"));

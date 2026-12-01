@@ -201,6 +201,11 @@ export interface SyncHost {
   targets(agents: PlanRoot["agents"], signal: AbortSignal): Promise<AgentTarget[]>;
   /** Global skills folders that are not targets now, where links made earlier may remain. */
   formerTargets(targets: readonly AgentTarget[]): string[];
+  /**
+   * For a former folder, the current targets that took its place. A skill stays in the former
+   * folder while one of them has no usable copy of it. Without this, former folders are emptied.
+   */
+  replacementTargets?(targets: readonly AgentTarget[]): Map<string, Set<string>>;
   /** Where each agent reads each kind of file, by agent id. */
   kinds: Readonly<Record<string, AgentKinds>>;
   /** Warnings a sync that is not a dry run adds, such as a timer whose schedule drifted. */
