@@ -50,25 +50,6 @@ describe("remote repositories and URLs", () => {
     expect(rewriteUrl("gh:owner/repo", rules)).toBe("https://github.com/owner/repo");
   });
 
-  it("gives the rewrite rules git reads through the library's sync entry", async () => {
-    const { urlRewrites, rewriteUrl: rewrite } = await import("@loadsheet/fleet/sync");
-    const before = { ...process.env };
-    Object.assign(process.env, {
-      GIT_CONFIG_COUNT: "1",
-      GIT_CONFIG_KEY_0: "url.https://git.example.com/.insteadOf",
-      GIT_CONFIG_VALUE_0: "work:",
-    });
-    try {
-      const rules = await urlRewrites();
-      expect(rules).toContainEqual({ to: "https://git.example.com/", from: "work:", push: false });
-      expect(rewrite("work:team/repo.git", rules)).toBe("https://git.example.com/team/repo.git");
-    } finally {
-      for (const key of ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"])
-        if (before[key] === undefined) delete process.env[key];
-        else process.env[key] = before[key];
-    }
-  });
-
   it("CX16. each loopback or local spelling of a host is local", () => {
     const local = [
       "git://localhost/repo.git",
@@ -189,6 +170,18 @@ describe("team git hosts, with HOME and git config in a temporary folder", () =>
       "ssh://git@github.com/x.git",
     ])
       expect.soft(isRemoteGit(url), url).toBe(true);
+  });
+
+  it("gives the rewrite rules git reads through the library's sync entry", async () => {
+    const { urlRewrites, rewriteUrl: rewrite } = await import("@loadsheet/fleet/sync");
+    write("gitconfig", '[url "https://git.example.com/"]\n\tinsteadOf = work:\n');
+    try {
+      const rules = await urlRewrites(root);
+      expect(rules).toEqual([{ to: "https://git.example.com/", from: "work:", push: false }]);
+      expect(rewrite("work:team/repo.git", rules)).toBe("https://git.example.com/team/repo.git");
+    } finally {
+      write("gitconfig", "");
+    }
   });
 
   it("uses the transport's config for the team Git redirect check", async () => {
