@@ -373,7 +373,7 @@ const skillEntries = (names: readonly string[], content: string) => {
 };
 
 /** The text a user line starts with: its string content, or its first text block. */
-const userText = (message: unknown) => {
+export const userText = (message: unknown) => {
   if (!isRecord(message)) return undefined;
   const { content } = message;
   if (typeof content === "string") return content;
