@@ -29,13 +29,15 @@ export type MessageReason =
  * Who wrote a message.
  *
  * - `user`: the user. `prompt` is a prompt they sent, `command` a slash command or a shell line
- *   they typed (`/name args`, `!cmd`), `queued` a message they typed while the agent worked.
+ *   they typed (`/name args`, `!cmd`), `queued` a message they typed while the agent worked, where
+ *   the transcript says no more of it than that it was delivered then.
  * - `agent`: an agent, or a tool in the user's place. `prompt` sits where the user's prompt would;
  *   `brief` is what a subagent was asked, and `result` what it returned. `call` is the tool call's
  *   id, hashed with `threadHash`, the same on a brief and its result in the parent's conversation;
  *   a subagent's own copy of its brief has none. `agent` is the subagent that answered, as
  *   `SessionMessages.agent` names it, so the parent's copy joins the child's session.
- * - `wake`: a notification a harness wrote, with its kind.
+ * - `wake`: a notification a harness wrote, with its kind: one of `WakeKind`, the kinds usage
+ *   counts, or `other` for a notification of a harness that has none of them.
  * - `harness`: the harness itself, with the reason the line is no one's message. It has no text.
  *
  * @experimental
@@ -50,15 +52,16 @@ export type MessageBy =
       readonly call: string;
       readonly agent: string;
     }
-  | { readonly by: "wake"; readonly kind: WakeKind }
+  | { readonly by: "wake"; readonly kind: WakeKind | "other" }
   | { readonly by: "harness"; readonly reason: MessageReason };
 
 /** What every message and reply has: an id and a time. */
 interface Said {
   /**
-   * The same for the same transcript line in every walk: a hash (`threadHash`) of the line's own
-   * id, and of the block's index where one line yields several. It names nothing and holds no
-   * text. A caller whose windows overlap drops the messages whose `id` it has seen.
+   * The same for the same transcript line in every walk, and no other line's in its file: a hash
+   * (`threadHash`) of the line's own id, and of the block's index where one line yields several.
+   * It names nothing and holds no text. A caller whose windows overlap drops the messages whose
+   * `id` it has seen.
    */
   readonly id: string;
   /** When the line says it was written, in epoch milliseconds. */
@@ -186,6 +189,21 @@ export interface SessionMessages {
 }
 
 /**
+ * The lines of one transcript file a walk passed over unread, and the session `fromPath` says the
+ * file holds.
+ *
+ * @experimental
+ */
+export interface SkippedLines {
+  /** The harness's id, such as `claude-code`. */
+  readonly harness: string;
+  readonly child: boolean;
+  readonly thread: string;
+  readonly agent?: string;
+  readonly lines: number;
+}
+
+/**
  * What a walk returns once it has yielded every session.
  *
  * @experimental
@@ -194,8 +212,15 @@ export interface MessagesSummary {
   /** Transcript files read. */
   readonly files: number;
   /**
-   * Complete lines longer than the reader decodes (8 MB), passed over unread. More than zero means
-   * the window may lack a message.
+   * Lines longer than the walk decodes (`ReadMessagesOptions.maxLineBytes`), passed over unread,
+   * in every file: a complete line, or a last line with no newline yet. More than zero means the
+   * window may lack a message.
    */
   readonly skippedLines: number;
+  /**
+   * The same lines by file, for each file that has any and whose path names its thread: the
+   * session to hold a mark for. A thread may be in more than one entry. A file whose path names no
+   * thread is in `skippedLines` alone.
+   */
+  readonly skipped: readonly SkippedLines[];
 }

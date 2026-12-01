@@ -12,6 +12,7 @@ import type {
   MessageLine,
   MessagesSummary,
   SessionMessages,
+  SkippedLines,
 } from "../messages.ts";
 import { readTranscript, type LineFormat } from "./reader.ts";
 
@@ -27,16 +28,25 @@ export interface ReadMessagesOptions {
   readonly since: Date | number;
   /** The window's end: a message written at this instant is out. Default: when the walk starts. */
   readonly until?: Date | number;
+  /**
+   * The longest line decoded, in bytes. Default 64 MB, eight times what a scan decodes, since a
+   * prompt with pasted screenshots is one line that can pass a scan's 8 MB.
+   */
+  readonly maxLineBytes?: number;
 }
 
 const UNKNOWN = "unknown";
+/** How long before `since` a file may have last been written and still be read. */
+const MTIME_MARGIN_MS = 60 * 60_000;
+const MAX_LINE_BYTES = 64 * 1024 * 1024;
 
 const isGone = (error: unknown): boolean =>
   error instanceof Error && "code" in error && error.code === "ENOENT";
 
 /**
- * The `.jsonl` and `.jsonl.zst` files under `dir` last written at or after `since`. A folder or a
- * file that is gone holds nothing; one that cannot be listed or stat'd throws, naming its path.
+ * The `.jsonl` and `.jsonl.zst` files under `dir` last written at or after `since`, less the
+ * margin. A folder or a file that is gone holds nothing; one that cannot be listed or stat'd
+ * throws, naming its path.
  */
 const listFiles = async (dir: string, since: number, found: Set<string>): Promise<void> => {
   let entries;
@@ -57,8 +67,9 @@ const listFiles = async (dir: string, since: number, found: Set<string>): Promis
         if (isGone(cause)) continue;
         throw new Error(`readMessages: cannot read ${path}`, { cause });
       }
-      // A file last written before the window holds no message in it.
-      if (stats.mtimeMs >= since) found.add(path);
+      // A harness stamps a line as it writes it, so a file's mtime can sit just before its last
+      // line's time; a file last written a whole margin before the window holds nothing in it.
+      if (stats.mtimeMs >= since - MTIME_MARGIN_MS) found.add(path);
     }
   }
 };
@@ -97,13 +108,28 @@ const exists = async (path: string): Promise<boolean> => {
  * `id` it has already seen. Every message and reply has an `id` that is the same in every walk.
  * A line with no timestamp is in no window, however the windows are laid.
  *
+ * **Which files are read.** Those last written since an hour before `since`, each from its start;
+ * every line is then kept or left by its own timestamp. The hour is a margin: a file's mtime can
+ * sit slightly before the time its last line carries. A file older than that is not opened.
+ *
+ * **What is not returned.** Text the user types into a tool's dialog sits in that tool's result
+ * line, and no tool result is read but a subagent's: the feedback given when denying a
+ * permission, an answer to a question the agent asked, the feedback on a rejected plan.
+ *
+ * **One thread can come back more than once in a walk.** Sessions are grouped per file, so a
+ * thread whose messages are in several files is several `SessionMessages`; a caller merges them
+ * by `harness`, `thread`, `child` and `agent`. On a `result`, `call` is the call that carried the
+ * brief: the `brief` with the same `call`, in the same parent conversation.
+ *
  * **A read that fails throws; it never looks like an empty window.** A root that does not exist
  * holds nothing, and so does a file deleted during the walk. A root or folder that cannot be
  * listed, or a listed file that is still there and cannot be read, makes the walk throw an error
  * that names the path and nothing of its content. The caller moves its mark forward only when the
- * walk returns normally. What it returns then is a `MessagesSummary`: `skippedLines` counts lines
- * too long to decode, which `for await` does not show, so a caller that cares reads the
- * generator's last `value`.
+ * walk returns normally. What it returns then is a `MessagesSummary`, which `for await` does not
+ * show, so a caller that cares reads the generator's last `value`. Its `skippedLines` counts the
+ * lines longer than `maxLineBytes` (64 MB unless told), which are not decoded, a last line with
+ * no newline among them; `skipped` says which file's thread each is in, so the caller can hold
+ * its mark for that session alone.
  *
  * @experimental The shape may change in any release while it is used by one program.
  */
@@ -115,8 +141,10 @@ export async function* readMessages(
   if (Number.isNaN(since) || Number.isNaN(until)) {
     throw new TypeError("readMessages: since and until must be valid times");
   }
+  const maxLineBytes = options.maxLineBytes ?? MAX_LINE_BYTES;
   let files = 0;
   let skippedLines = 0;
+  const skipped: SkippedLines[] = [];
   for (const format of options.formats) {
     const paths = new Set<string>();
     for (const root of format.roots(options.place)) await listFiles(root, since, paths);
@@ -131,13 +159,23 @@ export async function* readMessages(
         initial: () => format.initial(),
         parse: (line, state) => format.parse(line, state, context),
       };
-      const read = await readTranscript(path, lineFormat, undefined, { wipe: true });
+      const read = await readTranscript(path, lineFormat, undefined, { wipe: true, maxLineBytes });
       if (!read) {
         if (await exists(path)) throw new Error(`readMessages: cannot read ${path}`);
         continue;
       }
       files += 1;
-      skippedLines += read.skippedLines;
+      const lines = read.skippedLines + (read.skippedTail ? 1 : 0);
+      skippedLines += lines;
+      if (lines > 0 && source?.thread !== undefined) {
+        skipped.push({
+          harness: format.harness,
+          child: source.child,
+          thread: source.thread,
+          ...(source.agent === undefined ? {} : { agent: source.agent }),
+          lines,
+        });
+      }
       const sessions = new Map<
         string,
         { -readonly [K in keyof SessionMessages]: SessionMessages[K] } & { messages: Message[] }
@@ -169,5 +207,5 @@ export async function* readMessages(
       yield* sessions.values();
     }
   }
-  return { files, skippedLines };
+  return { files, skippedLines, skipped };
 }

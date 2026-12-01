@@ -74,6 +74,7 @@ type WalkOptions = {
   since: number;
   until?: number;
   format?: MessageFormat<{ lines: number }>;
+  maxLineBytes?: number;
 };
 /** Every session of a walk, and what the walk returned once it had yielded them. */
 const drain = async (options: WalkOptions) => {
@@ -82,6 +83,7 @@ const drain = async (options: WalkOptions) => {
     formats: [options.format ?? format()],
     since: options.since,
     ...(options.until === undefined ? {} : { until: options.until }),
+    ...(options.maxLineBytes === undefined ? {} : { maxLineBytes: options.maxLineBytes }),
   });
   const found: SessionMessages[] = [];
   for (;;) {
@@ -135,6 +137,24 @@ describe("readMessages", () => {
       text: "text 5",
     });
     expect(found[1]!.lastReply).toBeUndefined();
+  });
+
+  it("reads a file last written just before `since`, and filters its lines by their own time", async () => {
+    // The harness stamped the second line after the first walk's mark, and the file's mtime sits before it.
+    await NodeFSP.writeFile(file(), `${row({ n: 1 })}\n${row({ n: 5 })}\n`);
+    const since = t0 + 3;
+    await NodeFSP.utimes(file(), new Date(since - 30_000), new Date(since - 30_000));
+    expect(texts(await walk({ since, until: t0 + 10 }))).toEqual(["text 5"]);
+  });
+
+  it("does not open a file last written more than an hour before `since`", async () => {
+    await NodeFSP.writeFile(file(), `${row({ n: 5 })}\n`);
+    await NodeFSP.writeFile(file("b.jsonl"), `${row({ n: 6, thread: "two" })}\n`);
+    const old = new Date(t0 - 2 * 3_600_000);
+    await NodeFSP.utimes(file("b.jsonl"), old, old);
+    const { found, summary } = await drain({ since: t0, until: t0 + 10 });
+    expect(texts(found)).toEqual(["text 5"]);
+    expect(summary.files).toBe(1);
   });
 
   it("yields no session for a file with nothing in the window", async () => {
@@ -228,7 +248,7 @@ describe("a read that fails", () => {
     await NodeFSP.rm(sessions, { recursive: true });
     expect(await drain({ since: t0 })).toEqual({
       found: [],
-      summary: { files: 0, skippedLines: 0 },
+      summary: { files: 0, skippedLines: 0, skipped: [] },
     });
   });
 
@@ -271,17 +291,41 @@ describe("a read that fails", () => {
     const deleting = format(() => NodeFS.rmSync(file("b.jsonl"), { force: true }));
     const { found, summary } = await drain({ since: t0, format: deleting });
     expect(texts(found)).toEqual(["text 1"]);
-    expect(summary).toEqual({ files: 1, skippedLines: 0 });
+    expect(summary).toEqual({ files: 1, skippedLines: 0, skipped: [] });
   });
 
   it("counts the lines too long to decode, and returns the count", async () => {
     await NodeFSP.writeFile(
       file(),
-      `${row({ n: 1 })}\n${row({ n: 2, pad: 8 * 1024 * 1024 })}\n${row({ n: 3 })}\n`,
+      `${row({ n: 1 })}\n${row({ n: 2, pad: 4096 })}\n${row({ n: 3 })}\n`,
     );
-    const { found, summary } = await drain({ since: t0 });
+    const { found, summary } = await drain({ since: t0, maxLineBytes: 1024 });
     expect(texts(found)).toEqual(["text 1", "text 3"]);
-    expect(summary).toEqual({ files: 1, skippedLines: 1 });
+    // This format's path names no thread, so the total is all there is.
+    expect(summary).toEqual({ files: 1, skippedLines: 1, skipped: [] });
+  });
+
+  it("counts a last line too long to decode that has no newline, and says whose file it is in", async () => {
+    await NodeFSP.writeFile(file(), `${row({ n: 1 })}\n${row({ n: 2, pad: 4096 })}`);
+    await NodeFSP.writeFile(file("b.jsonl"), `${row({ n: 3, thread: "two" })}\n`);
+    const named: MessageFormat<{ lines: number }> = {
+      ...format(),
+      fromPath: (path) => ({ child: false, thread: NodePath.basename(path, ".jsonl") }),
+    };
+    const { found, summary } = await drain({ since: t0, format: named, maxLineBytes: 1024 });
+    expect(texts(found)).toEqual(["text 1", "text 3"]);
+    expect(summary).toEqual({
+      files: 2,
+      skippedLines: 1,
+      skipped: [{ harness: "invented", child: false, thread: "a", lines: 1 }],
+    });
+  });
+
+  it("decodes a line longer than a scan does, unless told a shorter one", async () => {
+    await NodeFSP.writeFile(file(), `${row({ n: 1, pad: 8 * 1024 * 1024 })}\n`);
+    const { found, summary } = await drain({ since: t0 });
+    expect(texts(found)).toEqual(["text 1"]);
+    expect(summary.skippedLines).toBe(0);
   });
 });
 

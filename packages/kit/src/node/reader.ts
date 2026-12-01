@@ -81,6 +81,11 @@ export interface ReadResult<Entry> {
   readonly resumed: boolean;
   /** Complete lines longer than `maxLineBytes`, skipped without being decoded. */
   readonly skippedLines: number;
+  /**
+   * The file ends in a line longer than `maxLineBytes` with no newline, which was not decoded and
+   * is not in `skippedLines`: a read resumed from `position` meets it again.
+   */
+  readonly skippedTail: boolean;
 }
 
 export interface ReadOptions {
@@ -390,7 +395,7 @@ class LineSplitter<State, Entry> {
    * Parses an unterminated last line into `tail`, against a copy of the state so the state
    * returned covers complete lines only. Adds provisional records from the resulting end state.
    */
-  finish(): { tail: Entry[]; state: State } {
+  finish(): { tail: Entry[]; state: State; skippedTail: boolean } {
     const tail: Entry[] = [];
     const text =
       this.#oversized || this.#end === this.#start
@@ -401,7 +406,7 @@ class LineSplitter<State, Entry> {
       for (const record of this.#format.parse(text, state)) tail.push(record);
     }
     for (const record of this.#format.provisional?.(state) ?? []) tail.push(record);
-    return { tail, state: this.#state };
+    return { tail, state: this.#state, skippedTail: this.#oversized };
   }
 
   /** The line's text without its carriage return, or undefined when `skip` or the gate drops it. */
@@ -659,7 +664,7 @@ const plainResult = <State, Entry>(
   resumed: boolean,
   guardHash: number,
 ): ReadResult<Entry> => {
-  const { tail, state } = lines.finish();
+  const { tail, state, skippedTail } = lines.finish();
   const { offset } = lines;
   return {
     records: lines.records,
@@ -667,6 +672,7 @@ const plainResult = <State, Entry>(
     position: { offset, guardLength: Math.min(GUARD_LENGTH, offset), guardHash, state },
     resumed,
     skippedLines: lines.skippedLines,
+    skippedTail,
   };
 };
 
@@ -777,13 +783,14 @@ async function readCompressed<State, Entry>(
     lines = new LineSplitter(format, startState(format), 0, maxLineBytes, chunkBytes, wipe);
     const input = handle.createReadStream({ autoClose: false, highWaterMark: chunkBytes });
     for await (const chunk of zstdFrames(input)) lines.push(chunk);
-    const { tail, state } = lines.finish();
+    const { tail, state, skippedTail } = lines.finish();
     return {
       records: lines.records,
       tail,
       position: { offset: 0, guardLength: 0, guardHash: 0, state },
       resumed: false,
       skippedLines: lines.skippedLines,
+      skippedTail,
     };
   } catch {
     return null;

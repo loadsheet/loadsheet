@@ -27,6 +27,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 // CLI, so `pnpm build` comes first.
 const SESSION = "5e55a000-0000-4000-8000-00000000000a";
 const DRIVEN = "5e55b000-0000-4000-8000-00000000000b";
+const QUEUED = "5e55c000-0000-4000-8000-00000000000c";
 const AGENT = "a1b2c3d4e5f60718";
 const worker = new URL("../dist/scan-worker.mjs", import.meta.url);
 const cli = fileURLToPath(new URL("../dist/cli.mjs", import.meta.url));
@@ -54,18 +55,19 @@ const walk = async () => {
   return sessions;
 };
 /**
- * What a scan counted of this fixture and of no other home: the three prompts its user wrote, its
- * two threads and their requests, its three `Agent` calls, and the subagent it started. A scan
+ * What a scan counted of this fixture and of no other home: the five prompts its user wrote, its
+ * three threads and their requests, its three `Agent` calls, and the subagent it started. A scan
  * that never read the fixture has none of them, and then finding no canary in it proves nothing.
  */
 const expectFixtureCounted = (scan: Scan) => {
   const usage = scan.usage!;
   const claude = <T extends { harness: string }>(rows: readonly T[] | undefined) =>
     (rows ?? []).filter((row) => row.harness === "claude-code");
-  expect(claude(usage.turns).reduce((sum, row) => sum + (row.spoke ?? 0), 0)).toBe(3);
+  expect(claude(usage.turns).reduce((sum, row) => sum + (row.spoke ?? 0), 0)).toBe(5);
   expect(Object.fromEntries(claude(usage.threads).map((row) => [row.id, row.requests]))).toEqual({
     [threadHash(SESSION)]: 9,
     [threadHash(DRIVEN)]: 2,
+    [threadHash(QUEUED)]: 3,
   });
   expect(claude(usage.agents)).toEqual([
     { harness: "claude-code", id: threadHash(SESSION), agent: threadHash(AGENT), type: "Explore" },
@@ -154,8 +156,8 @@ describe("a message's text", () => {
           cacheDir,
           ...(pooled ? { worker, workers: 2, minPooledBytes: 0 } : {}),
         });
-        // One job posted for each of the fixture's three transcripts, or none at all.
-        expect(posted.mock.calls.length).toBe(pooled ? 3 : 0);
+        // One job posted for each of the fixture's four transcripts, or none at all.
+        expect(posted.mock.calls.length).toBe(pooled ? 4 : 0);
       } finally {
         posted.mockRestore();
       }
