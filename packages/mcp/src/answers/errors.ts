@@ -7,6 +7,9 @@ const HTTP_LINES: readonly RegExp[] = [
   /\[(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\]\s+"?[^\s"]*"?:\s*(\d{3})\b/,
   // axios.
   /\bRequest failed with status code (\d{3})\b/i,
+  // @nuxtjs/mcp-toolkit's text for an h3 error: `[404] Not Found`. Starts a line and has text after
+  // it on the same line, so `[400]` alone above a JSON body doesn't count.
+  /^[ \t]*\[(\d{3})\][ \t]+\S/m,
   // `HTTP 500 Internal Server Error`, `HTTP/1.1 502 Bad Gateway`, `HTTP error! status: 404`.
   /\bHTTP(?:\/\d(?:\.\d)?)?(?:\s+error!?)?(?:\s+status:?)?\s+(\d{3})\b/i,
   // A bare status and reason phrase, alone or after `Error:`.
