@@ -130,7 +130,7 @@ It calls only tools listed with `annotations.readOnlyHint: true`. Every other en
 npx loadsheet mcp check-result --tool search_orders --tools tools.json < result.json
 ```
 
-`--tool` names the tool that answered. `--tools` takes the server's `tools/list` as JSON, in any form `loadsheet mcp <file>` reads. Without it, the checks that need the list are skipped: the [`uuid`](#uuid) cause, the tool's own result limits, and other tool names as a next step in an error. `--client` and `--json` work as in `loadsheet mcp`; `--json` prints one entry of `answers`. It exits `0` once the result is checked, whatever it finds, and `2` on invalid usage or input.
+`--tool` names the tool that answered. `--tools` takes the server's `tools/list` as JSON, in any form `loadsheet mcp <file>` reads. Without it, the checks that need the list are skipped: the [`uuid`](#uuid) cause, the tool's own result limits, and other tool names as a next step in an error. `--client` and `--json` work as in `loadsheet mcp`; `--json` prints one entry of `answers`. It exits `1` when a client check warns on the result, `0` when none does, and `2` on invalid usage or input. Causes and advice never fail it.
 
 ### Answers on loadsheet.dev
 
@@ -182,7 +182,7 @@ MCP0004, indented JSON in tool output, needs the server's source, so `loadsheet 
 
 ## Budget, advice and answers
 
-After the diagnostics, a report has three sections of loadsheet's own: `budget`, `advice` and `answers`. Every rule in them is `info`, and none of them changes the exit code.
+After the diagnostics, a report has three sections of loadsheet's own: `budget`, `advice` and `answers`. Every rule in them is `info`, and none of them changes the exit code. The one exception is each answer's `clientFindings`: a client check at `warn` fails the run, as [exit codes](#exit-codes) explain.
 
 ### Budget
 
@@ -240,12 +240,14 @@ The `budget`, `advice` and `answers` sections hold counts, rule ids, JSON pointe
 
 | Code | Meaning                                                                                                                                                            |
 | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `0`  | No `error` diagnostics, and the warning count is within any `--max-warnings` limit.                                                                                |
-| `1`  | At least one `error` diagnostic, or more warnings than `--max-warnings` allows.                                                                                    |
+| `0`  | No `error` diagnostics, no client check warns on an answer, and the warning count is within any `--max-warnings` limit.                                            |
+| `1`  | At least one `error` diagnostic, a client check at `warn` or `error` on an answer, or more warnings than `--max-warnings` allows.                                  |
 | `2`  | A bad flag, a file that can't be read, or a file that isn't a `tools/list` or a session.                                                                           |
 | `3`  | loadsheet can't read the server: the connection fails, it answers 401, or it returns an error. A `--login` sign-in declined or not finished in time exits `3` too. |
 
-`info` never affects the exit code, and neither do the budget, the advice or the answers. A sample call that fails or isn't made doesn't either. Without `--max-warnings`, warnings alone don't fail a run.
+`info` never affects the exit code, and neither do the budget, the advice or an answer's causes. A sample call that fails or isn't made doesn't either. Without `--max-warnings`, diagnostic warnings alone don't fail a run.
+
+An answer's client checks fail it at `warn`. None of them is an `error`: the client still gets the answer, but cuts it, saves it to a file, or drops the part the model needed. A warning there is the failure worth catching, so a run, or a test, that checks answers fails on it.
 
 ## Run in CI
 
@@ -278,14 +280,13 @@ Call each page's tools before listing the next page: `listTools` replaces the SD
 ```ts [tests/e2e/mcp.spec.ts]
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { checkMcpClientLimits, checkMcpToolResult } from "@loadsheet/mcp";
+import { checkMcpClientLimits, checkMcpToolResult, formatMcpFindings } from "@loadsheet/mcp";
 import { expect, test } from "vitest";
 import { sampleArguments } from "./mcp-arguments";
 
 test("every client gets every tool intact", async () => {
   const client = new Client({ name: "e2e", version: "1.0.0" });
   await client.connect(new StreamableHTTPClientTransport(new URL("http://localhost:3000/mcp")));
-  const lost = (finding: { severity: string }) => finding.severity !== "info";
   const tools = [];
   let cursor: string | undefined;
 
@@ -297,14 +298,25 @@ test("every client gets every tool intact", async () => {
         name: tool.name,
         arguments: sampleArguments[tool.name],
       });
-      expect(checkMcpToolResult(result, { tool }).filter(lost)).toEqual([]);
+      expect(formatMcpFindings(checkMcpToolResult(result, { tool }))).toBe("");
     }
     cursor = page.nextCursor;
   } while (cursor !== undefined);
 
-  expect(checkMcpClientLimits({ tools }, { serverName: "portal" }).filter(lost)).toEqual([]);
+  expect(formatMcpFindings(checkMcpClientLimits({ tools }, { serverName: "portal" }))).toBe("");
 });
 ```
+
+`formatMcpFindings` prints every finding at `warn` or `error` as text, the worst first, and an empty string when there is none, so a failing test shows each finding's rule, tool, message and fix instead of a JSON diff:
+
+```text
+warn codex/structured-content-replaces-text search_orders at /structuredContent
+  When Codex calls MCP tools directly (…), it sends the model only `structuredContent` as JSON, …
+  fix: Put everything the model needs in `structuredContent`, or make the text content the same JSON.
+  source: https://github.com/openai/codex/…
+```
+
+Fail a test on `warn`, not only on `error`. No check of an answer is an `error`, because the client still gets the answer, so a test that fails only on errors checks no answer at all. Pass `{ severity: "info" }` to print info too. `formatMcpFindings` also takes what `checkMcpToolList` returns, one `checkMcpAnswer`, or a whole `mcpReport`, where it names each answer's tool and call.
 
 Pass `clients: ["claude-code", "vscode"]` to check only the clients you support, and `codes` to `checkMcpToolList` to report only some codes. `mcpReport` returns what `loadsheet mcp --json` prints, without `source` and `endpoint`. `checkMcpAnswer({ name, arguments, result }, { tool, tools })` returns one entry of its `answers`, so a test can check each answer's causes and advice too.
 
