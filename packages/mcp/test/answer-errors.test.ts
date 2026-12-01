@@ -30,6 +30,19 @@ for (const [name, { call, ...expected }] of Object.entries(
   });
 }
 
+test("a marked bracketed status takes precedence over a status mentioned in the message", () => {
+  const call: McpCall = {
+    name: "get_order",
+    result: {
+      isError: true,
+      content: [{ type: "text", text: "[502] Upstream request returned HTTP 500" }],
+    },
+  };
+  expect(answerErrorAdvice(call, context(call))).toMatchObject([
+    { rule: "answer/raw-http-error", status: 502 },
+  ]);
+});
+
 test("naming a listed tool counts only when the session lists it", () => {
   const call: McpCall = {
     name: "get_order",
