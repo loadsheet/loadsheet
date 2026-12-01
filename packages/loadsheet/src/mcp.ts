@@ -250,7 +250,7 @@ function renderMcpText(
   );
   const subject = (d: McpDiagnostic) => (d.tool === undefined ? "server" : d.tool);
   const failing = formatMcpFindings(sorted);
-  if (failing) lines.push("", ...failing.split("\n"));
+  if (failing) lines.push("", failing);
   const notes = sorted.filter((d) => d.severity === "info");
   if (notes.length) {
     lines.push("", "info: client behavior notes (--json has each in full)");

@@ -509,6 +509,23 @@ describe("loadsheet mcp check-result", () => {
     expect(json.stdout).not.toContain(S);
   });
 
+  it("does not fail when blank blocks accompany matching JSON text", async () => {
+    const paged = {
+      content: [
+        { type: "text", text: '{"hasMore":true}' },
+        { type: "text", text: " \n\t" },
+      ],
+      structuredContent: { hasMore: true },
+    };
+    const out = await runWithStdin(
+      ["check-result", "--tool", "lookup", "--json"],
+      JSON.stringify(paged),
+    );
+    expect(out.stderr).toBe("");
+    expect(out.status).toBe(0);
+    expect(JSON.parse(out.stdout).clientFindings).toEqual([]);
+  });
+
   it("exits 1 when a client check warns on the result, and prints it in full", async () => {
     const paged = { content: [{ type: "text", text: "{}" }], structuredContent: { hasMore: true } };
     const out = await runWithStdin(["check-result", "--tool", "lookup"], JSON.stringify(paged));
