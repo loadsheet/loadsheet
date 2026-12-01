@@ -151,3 +151,247 @@ describe("named queries", () => {
     expect(text).toContain("3 of 4 sessions (75.0%)");
   });
 });
+
+// One thread on 2026-11-21: a prompt, a pull request linked 100 s later, the work after it, then
+// the user's next prompt. Times are Unix seconds.
+const t0 = Date.UTC(2026, 10, 21, 10) / 1000;
+const threadPart: TallyPart = {
+  harness: "claude-code",
+  items: [],
+  tally: {
+    sessions: [],
+    cells: [],
+    usage: {
+      sessions: [],
+      tokens: [tokens("2026-11-21", "claude-opus-5-5", "subagent", 2_000)],
+      skills: [],
+      agents: [{ harness: "claude-code", id: "t1", agent: "a1", type: "Explore" }],
+    },
+    spend: [
+      {
+        harness: "claude-code",
+        id: "t1",
+        via: "t3-code",
+        project: "brewery",
+        model: "claude-opus-5-5",
+        // [first, last, requests, tokens, context, since]
+        runs: [
+          [t0, t0 + 60, 2, 1_000, 800, t0 - 10],
+          [t0 + 200, t0 + 400, 4, 4_000, 3_000, t0 - 10],
+          [t0 + 1_000, t0 + 1_000, 1, 500, 400, t0 + 990],
+        ].flat(),
+      },
+      {
+        harness: "claude-code",
+        id: "t1",
+        agent: "a1",
+        via: "t3-code",
+        project: "brewery",
+        model: "claude-opus-5-5",
+        runs: [t0 + 300, t0 + 300, 1, 2_000, 1_500, 0],
+      },
+    ],
+    firsts: [
+      {
+        day: "2026-11-21",
+        harness: "claude-code",
+        via: "t3-code",
+        project: "brewery",
+        id: "t1",
+        at: t0 - 10,
+        tokens: 30_000,
+      },
+      {
+        day: "2026-11-21",
+        harness: "claude-code",
+        via: "t3-code",
+        project: "brewery",
+        id: "t2",
+        at: t0,
+        tokens: 50_000,
+      },
+    ],
+    wakes: [
+      {
+        day: "2026-11-21",
+        harness: "claude-code",
+        via: "t3-code",
+        project: "brewery",
+        id: "t1",
+        kind: "pull",
+        wakes: 2,
+      },
+      {
+        day: "2026-11-21",
+        harness: "claude-code",
+        via: "t3-code",
+        project: "brewery",
+        id: "t2",
+        kind: "task",
+        wakes: 1,
+      },
+    ],
+  },
+};
+const pull = {
+  day: "2026-11-21",
+  harness: "claude-code",
+  via: "t3-code",
+  project: "brewery",
+  model: "claude-opus-5-5",
+} as const;
+const threadTables = queryTables(
+  [threadPart],
+  { since: "2026-11-09", until: "2026-11-30" },
+  {
+    pulls: [
+      { ...pull, state: "merged", id: "t1", linkedAt: t0 + 100 },
+      { ...pull, state: "open" },
+    ],
+  },
+);
+
+describe("thread queries", () => {
+  it("runs carry the subagent's type and the main thread's last prompt", () => {
+    expect(threadTables.runs.map((row) => [row.thread, row.agentType, row.since])).toEqual([
+      ["main", null, t0 - 10],
+      ["main", null, t0 - 10],
+      ["main", null, t0 + 990],
+      ["subagent", "Explore", null],
+    ]);
+  });
+
+  it("subagent-cost groups subagent runs by type and model", () => {
+    const answer = findQuery("subagent-cost")!.run(threadTables, {});
+    expect(answer.sections[0]!.rows).toEqual([
+      {
+        type: "Explore",
+        model: "claude-opus-5-5",
+        subagents: 1,
+        requests: 1,
+        tokens: 2_000,
+        context: 1_500,
+      },
+    ]);
+    expect(answer.coverage[1]).toMatchObject({ matched: 2_000, total: 2_000 });
+  });
+
+  it("wakes counts each kind's wakes and threads, and their sum", () => {
+    const answer = findQuery("wakes")!.run(threadTables, {});
+    expect(answer.sections[0]!.rows).toEqual([
+      { kind: "pull", wakes: 2, threads: 1 },
+      { kind: "task", wakes: 1, threads: 1 },
+      { kind: "all", wakes: 3, threads: 2 },
+    ]);
+    expect(answer.coverage[0]).toMatchObject({ matched: 1, total: 2 });
+  });
+
+  it("spend-after-pull counts the runs between the link and the next prompt", () => {
+    const answer = findQuery("spend-after-pull")!.run(threadTables, {});
+    expect(answer.sections[0]!.rows).toEqual([
+      { state: "merged", pulls: 1, spent: 1, tokens: 6_000, mean: 6_000, max: 6_000 },
+    ]);
+    expect(answer.sections[1]!.rows[0]).toMatchObject({ runs: 2, requests: 5, tokens: 6_000 });
+    expect(answer.coverage.map((each) => [each.matched, each.total])).toEqual([
+      [1, 2],
+      [1, 1],
+      [1, 1],
+    ]);
+  });
+
+  it("spend-after-pull leaves out a thread whose harness records no prompts", () => {
+    // Runs with since -1: the harness never said when the user prompted.
+    const unbounded = queryTables(
+      [
+        {
+          ...threadPart,
+          harness: "codex",
+          tally: {
+            ...threadPart.tally,
+            spend: [
+              {
+                ...threadPart.tally.spend![0]!,
+                harness: "codex",
+                runs: [t0 + 200, t0 + 400, 4, 4_000, 3_000, -1],
+              },
+            ],
+          },
+        },
+      ],
+      { since: "2026-11-09", until: "2026-11-30" },
+      { pulls: [{ ...pull, harness: "codex", state: "merged", id: "t1", linkedAt: t0 + 100 }] },
+    );
+    expect(unbounded.runs[0]!.since).toBeNull();
+    const answer = findQuery("spend-after-pull")!.run(unbounded, {});
+    expect(answer.sections[0]!.rows).toEqual([]);
+    expect(answer.coverage.map((each) => [each.matched, each.total])).toEqual([
+      [1, 1],
+      [1, 1],
+      [0, 1],
+    ]);
+  });
+
+  it("spend-after-pull counts the part of a run after the link", () => {
+    const spanning = queryTables(
+      [{ ...threadPart, tally: { ...threadPart.tally, spend: [threadPart.tally.spend![0]!] } }],
+      { since: "2026-11-09", until: "2026-11-30" },
+      { pulls: [{ ...pull, state: "merged", id: "t1", linkedAt: t0 + 30 }] },
+    );
+    const answer = findQuery("spend-after-pull")!.run(spanning, {});
+    // Half of the first run, then all of the second.
+    expect(answer.sections[0]!.rows[0]).toMatchObject({ tokens: 4_500 });
+  });
+
+  it("cost-per-merged-pull divides the thread's tokens by its merged pull requests", () => {
+    const answer = findQuery("cost-per-merged-pull")!.run(threadTables, {});
+    expect(answer.sections[0]!.rows).toEqual([
+      {
+        project: "brewery",
+        model: "claude-opus-5-5",
+        pulls: 2,
+        merged: 1,
+        joined: 1,
+        tokens: 7_500,
+        perMerged: 7_500,
+        covered: "partial",
+      },
+    ]);
+    expect(answer.coverage[0]).toMatchObject({ matched: 1, total: 2 });
+  });
+
+  it("cost-per-merged-pull gives no estimate when no pull request has tokens", () => {
+    const unmatched = queryTables(
+      [threadPart],
+      { since: "2026-11-09", until: "2026-11-30" },
+      {
+        pulls: [{ ...pull, state: "merged" }],
+      },
+    );
+    const answer = findQuery("cost-per-merged-pull")!.run(unmatched, {});
+    expect(answer.sections[0]!.rows[0]).toMatchObject({
+      merged: 1,
+      joined: 0,
+      tokens: null,
+      perMerged: null,
+      covered: "none",
+    });
+  });
+
+  it("first-turn-context lists every thread's first request by entrypoint", () => {
+    const answer = findQuery("first-turn-context")!.run(threadTables, {});
+    expect(answer.sections[1]!.rows).toEqual([
+      {
+        harness: "Claude Code",
+        via: "t3-code",
+        threads: 2,
+        median: 30_000,
+        p90: 50_000,
+        max: 50_000,
+      },
+    ]);
+    expect(answer.sections[2]!.rows.map((row) => row.time)).toEqual([
+      "2026-11-21T10:00Z",
+      "2026-11-21T09:59Z",
+    ]);
+  });
+});

@@ -82,11 +82,17 @@ export {
   queryTables,
   type ColumnType,
   type ConversationRow,
+  type FirstTurnRow,
   type ItemRow,
+  type PullLinkRow,
   type QueryTables,
+  type RunRow,
   type SessionRow,
   type SkillCallRow,
+  type StorePull,
   type TableRange,
   type TallyPart,
   type TokenRow,
+  type WakeRow,
 } from "./queries/tables.ts";
+export { pullSpends, type PullSpend } from "./queries/spend-after-pull.ts";

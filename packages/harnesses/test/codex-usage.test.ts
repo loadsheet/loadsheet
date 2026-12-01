@@ -265,6 +265,26 @@ describe("codex turns, hours, tools and limits", () => {
     });
   });
 
+  it("dates each main request's turn from the user's prompt, and not from an agent's brief", () => {
+    const said = (time: string, text: string) => ({
+      timestamp: at(time),
+      type: "response_item",
+      payload: { type: "message", role: "user", content: [{ type: "input_text", text }] },
+    });
+    const sinceOf = (originator: string) =>
+      usageOf(
+        parseAll([
+          meta({ originator }),
+          started(at("10:00:00")),
+          said("10:00:01", "Act as the reviewer for this task. Please review the diff."),
+          tokens(at("10:00:05"), usage(100, 0, 10)),
+        ]).facts,
+      ).map((fact) => fact.since);
+    expect(sinceOf("codex_cli_rs")).toEqual([seconds(at("10:00:01"))]);
+    // T3 Code wrote the brief: no prompt of the user's yet.
+    expect(sinceOf("T3 Code")).toEqual([0]);
+  });
+
   it("reads a role brief as an agent's only in a session T3 Code started", () => {
     const said = (time: string, text: string) => ({
       timestamp: at(time),
@@ -586,6 +606,8 @@ describe("codex usage", () => {
         threadId: threadHash("session-id-1234"),
         at: Date.parse(at("10:00:05")) / 1000,
         activeSeconds: 0,
+        // No prompt was read: a turn the user never started.
+        since: 0,
       },
       {
         type: "usage-tokens",
@@ -602,6 +624,8 @@ describe("codex usage", () => {
         at: Date.parse(at("10:00:09")) / 1000,
         // Four seconds after the request before.
         activeSeconds: 4,
+        // No prompt was read: a turn the user never started.
+        since: 0,
       },
       {
         type: "usage-tokens",
@@ -618,6 +642,8 @@ describe("codex usage", () => {
         at: Date.parse(at("00:00:05", "2026-11-11")) / 1000,
         // Hours after the request before: a pause, not work.
         activeSeconds: 0,
+        // No prompt was read: a turn the user never started.
+        since: 0,
       },
     ]);
     // The steps add up to the last totals, uncached input apart from cached.

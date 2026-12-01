@@ -10,9 +10,10 @@ import {
   type QueryAnswer,
   type QuerySection,
   type Style,
+  type StorePull,
   type TallyPart,
 } from "@loadsheet/core";
-import { harnesses, sessionDrivers } from "@loadsheet/harnesses";
+import { harnesses, sessionDrivers, t3Pulls } from "@loadsheet/harnesses";
 import { scanMachine } from "@loadsheet/kit/node";
 import pkg from "../package.json" with { type: "json" };
 import { scanProgress } from "./progress.ts";
@@ -43,8 +44,9 @@ Options:
   --no-cache               Read every transcript in full and write no cache
   -h, --help               Print this help
 
-Tables (days are UTC; tokens are counted on the day of the request, sessions, skill calls and
-first turns on the day the session started; project is as the transcript has it):
+Tables (days are UTC; tokens are counted on the day of the request, runs on the day of their first
+request, wakes on the day they were written, pulls on the day they were opened, and sessions, skill
+calls and first turns on the day the session started; project is as the transcript has it):
 ${sqlSchema()}
 
 Every answer says how much of each join found its other side.
@@ -146,12 +148,15 @@ export async function run(argv: string[]): Promise<void> {
   const days = Math.max(1, daysFrom(since, currentDay));
 
   let parts: TallyPart[] = [];
+  let stores: { pulls: readonly StorePull[] } = { pulls: [] };
   const progress = scanProgress();
   try {
     // The cache is shared with every other command: the same tool, so the same cached tallies.
     await scanMachine({
       harnesses,
       drivers: sessionDrivers,
+      // Read for the pull requests alone: the `pulls` table, joined to threads by their hash.
+      stores: [t3Pulls],
       days,
       tool: `loadsheet@${pkg.version}`,
       onProgress: progress.update,
@@ -160,8 +165,9 @@ export async function run(argv: string[]): Promise<void> {
         import.meta.url,
       ),
       ...(values["no-cache"] ? { cacheDir: false as const } : {}),
-      onTallies: (read) => {
+      onTallies: (read, stored) => {
         parts = read.map(({ harness, items, tally }) => ({ harness, items, tally }));
+        stores = stored;
       },
     });
   } catch (error) {
@@ -170,11 +176,15 @@ export async function run(argv: string[]): Promise<void> {
     process.exit(1);
   }
   progress.stop();
-  const tables = queryTables(parts, {
-    since,
-    until,
-    ...(values.harness ? { harnesses: values.harness } : {}),
-  });
+  const tables = queryTables(
+    parts,
+    {
+      since,
+      until,
+      ...(values.harness ? { harnesses: values.harness } : {}),
+    },
+    stores,
+  );
   const range = { since, until };
 
   if (values.sql !== undefined) {
