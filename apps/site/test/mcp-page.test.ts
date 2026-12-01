@@ -1,4 +1,4 @@
-import { H3 } from "h3";
+import { H3 } from "nitro/h3";
 import { expect, test, vi } from "vite-plus/test";
 import mcpPage from "../server/middleware/mcp-page.ts";
 

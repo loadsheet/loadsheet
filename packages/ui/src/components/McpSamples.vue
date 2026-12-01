@@ -70,6 +70,7 @@ watch(
         </template>
         <p v-else-if="!preview.length" class="mc-none">No tools to preview.</p>
         <button
+          type="button"
           v-if="preview.length"
           data-slot="button"
           data-size="sm"

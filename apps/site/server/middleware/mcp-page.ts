@@ -1,4 +1,4 @@
-import { defineMiddleware } from "h3";
+import { defineMiddleware } from "nitro/h3";
 import { fetchService } from "nitro/services";
 
 /**

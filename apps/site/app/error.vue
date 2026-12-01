@@ -4,7 +4,7 @@ import type { NuxtError } from "#app";
 
 const props = defineProps<{ error: NuxtError }>();
 const missing = computed(() => props.error.status === 404);
-useHead({ title: missing.value ? "Not found · loadsheet" : "Error · loadsheet" });
+useSeoMeta({ title: () => (missing.value ? "Not found · loadsheet" : "Error · loadsheet") });
 </script>
 
 <template>

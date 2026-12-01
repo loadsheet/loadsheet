@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Mcp, type McpCheck, mcpUrl, shortUrl } from "@loadsheet/ui";
+import { useEventListener } from "@vueuse/core";
 import { useMcpCheck } from "~/utils/mcpCheck";
 
 definePageMeta({ name: "mcp" });
@@ -19,7 +20,7 @@ definePageMeta({ name: "mcp" });
   to a checked server's read-only tools go from this tab too (`mcpLocal.ts`); the Worker never calls a tool.
 */
 const route = useRoute();
-const router = useRouter();
+const requestUrl = useRequestURL();
 const queried = () => {
   const q = route.query.url;
   return mcpUrl((Array.isArray(q) ? q[0] : q) ?? "");
@@ -49,9 +50,12 @@ const {
     scan: (next) => $fetch<McpCheck>("/api/mcp", { method: "POST", body: { url: next } }),
     load: () => import("~/utils/mcpSignIn"),
     local: () => import("~/utils/mcpLocal"),
-    env: () => ({ origin: location.origin, storage: sessionStorage }),
-    replaceQuery: (query) => void router.replace({ query }),
-    assign: (next) => location.assign(next),
+    // The sign-in needs the Storage itself, read when a sign-in starts or returns so a blocked one throws there.
+    // doctor-disable-next-line nuxt/hydration/no-browser-global-in-universal-code -- useMcpCheck calls env() only from the sign-in steps, which run in the browser
+    // doctor-disable-next-line vueuse/prefer-use-storage -- the sign-in keeps its own state in the raw Storage, and a blocked one must throw where the sign-in starts
+    env: () => ({ origin: requestUrl.origin, storage: window.sessionStorage }),
+    replaceQuery: (query) => void navigateTo({ query }, { replace: true }),
+    assign: (next) => void navigateTo(next, { external: true }),
   },
   queried(),
 );
@@ -72,13 +76,12 @@ useSeoMeta({
   ogDescription: description,
 });
 
+useEventListener("pageshow", pageShown);
 onMounted(() => {
-  window.addEventListener("pageshow", pageShown);
-  const params = new URLSearchParams(location.search);
+  const params = requestUrl.searchParams;
   if (params.has("state") && (params.has("code") || params.has("error"))) returned(params);
   else if (url.value) void scan(url.value);
 });
-onUnmounted(() => window.removeEventListener("pageshow", pageShown));
 // Back and forward between checks, or a link to another server's report.
 watch(queried, (next) => {
   if (next && next !== url.value) void scan(next);
@@ -98,7 +101,7 @@ const CALLBACK_PARAMS = new Set([
 function check(next: string) {
   if (next !== queried()) {
     const kept = Object.entries(route.query).filter(([name]) => !CALLBACK_PARAMS.has(name));
-    void router.replace({ query: { ...Object.fromEntries(kept), url: next } });
+    void navigateTo({ query: { ...Object.fromEntries(kept), url: next } }, { replace: true });
   }
   void scan(next);
 }
@@ -108,7 +111,7 @@ function pasted(text: string) {
   const kept = Object.entries(route.query).filter(
     ([name]) => name !== "url" && !CALLBACK_PARAMS.has(name),
   );
-  void router.replace({ query: Object.fromEntries(kept) });
+  void navigateTo({ query: Object.fromEntries(kept) }, { replace: true });
   void paste(text);
 }
 </script>

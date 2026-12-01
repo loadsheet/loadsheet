@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import { useEventListener, usePreferredReducedMotion } from "@vueuse/core";
+import { computed, nextTick, onMounted, ref, shallowRef, watch } from "vue";
 import Cmd from "../components/Cmd.vue";
 import CopyIcon from "../components/CopyIcon.vue";
 import McpAdvice from "../components/McpAdvice.vue";
@@ -129,6 +130,7 @@ const cardIds = computed(() => {
   for (const p of problems.value) if (![...ids.values()].includes(p.code)) ids.set(p, p.code);
   return ids;
 });
+const motion = usePreferredReducedMotion();
 async function aim() {
   target.value = r.value ? mcpTarget(problems.value, anchorOf(location.hash)) : undefined;
   if (!target.value) return;
@@ -138,15 +140,14 @@ async function aim() {
     document.querySelector(".mc-prob[data-on]");
   el?.scrollIntoView({
     block: "center",
-    behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+    behavior: motion.value === "reduce" ? "auto" : "smooth",
   });
 }
 watch(r, aim, { flush: "post" });
+useEventListener("hashchange", aim);
 onMounted(() => {
-  window.addEventListener("hashchange", aim);
   if (r.value) void aim();
 });
-onBeforeUnmount(() => window.removeEventListener("hashchange", aim));
 /** Puts an anchor in the address bar and copies the whole link, the server's URL with it. */
 function link(anchor: string) {
   history.replaceState(history.state, "", mcpHash(anchor));
@@ -192,7 +193,13 @@ const ask = computed(() =>
           autocomplete="off"
           autocapitalize="off"
         />
-        <button data-slot="button" data-variant="solid" data-size="lg" :disabled="pending">
+        <button
+          type="submit"
+          data-slot="button"
+          data-variant="solid"
+          data-size="lg"
+          :disabled="pending"
+        >
           {{ pending ? "Checking…" : "Check" }}
         </button>
       </form>
@@ -223,7 +230,9 @@ const ask = computed(() =>
             @drop.prevent="dropped"
           />
           <div>
-            <button data-slot="button" :disabled="pending || !session.trim()">Check JSON</button>
+            <button type="submit" data-slot="button" :disabled="pending || !session.trim()">
+              Check JSON
+            </button>
           </div>
         </form>
       </details>

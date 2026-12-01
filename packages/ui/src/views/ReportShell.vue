@@ -4,7 +4,8 @@ import {
   SegmentedControlIndicator,
   SegmentedControlItem,
 } from "@ui-sdk/vue/segmented-control";
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { useResizeObserver } from "@vueuse/core";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import CopyIcon from "../components/CopyIcon.vue";
 import HarnessMark, { hasMark } from "../components/HarnessMark.vue";
@@ -122,20 +123,17 @@ function fit() {
     if (clear(el)) return;
   }
 }
-let watching: ResizeObserver | undefined;
 let width = 0;
 onMounted(() => {
   fit();
-  watching = new ResizeObserver(([entry]) => {
-    if (entry && entry.contentRect.width !== width) {
-      width = entry.contentRect.width;
-      fit();
-    }
-  });
-  watching.observe(bar.value!);
   void document.fonts?.ready.then(fit);
 });
-onBeforeUnmount(() => watching?.disconnect());
+useResizeObserver(bar, ([entry]) => {
+  if (entry && entry.contentRect.width !== width) {
+    width = entry.contentRect.width;
+    fit();
+  }
+});
 watch(
   () => [shown.value.map((x) => x.id).join(), pages.value.length, wrapped.value, running.value],
   () => void nextTick(fit),

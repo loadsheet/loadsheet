@@ -1,0 +1,17 @@
+{
+  "rules": {
+    "vue/lifecycle/prefer-use-event-listener": "warn"
+  },
+  "suppressions": [
+    {
+      "ruleId": "vue/security/restrict-v-html",
+      "file": "src/components/Overlays.vue",
+      "reason": "The tip's HTML comes from showTip() and tipUnder(), whose callers build it from fixed markup and esc() of every value."
+    },
+    {
+      "ruleId": "vue/lifecycle/require-cleanup",
+      "file": "src/lib/wrapped/share-modal.ts",
+      "reason": "share-modal.ts is a plain factory, not a component: its destroy() removes the keydown listener, and Wrapped.vue calls it from the story's destroy() on unmount."
+    }
+  ]
+}

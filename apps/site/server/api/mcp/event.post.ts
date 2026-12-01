@@ -1,6 +1,6 @@
-import { HTTPError, defineHandler } from "h3";
+import { HTTPError, defineHandler } from "nitro/h3";
 import { requireRateLimit } from "vite-hub/rate-limit";
-import { McpScanError, clientKey, countMcpEvent, parseMcpEvent } from "../../utils/mcp";
+import { McpScanError, clientKey, countMcpEvent, parseMcpEvent } from "#server/utils/mcp";
 
 /**
   `POST /api/mcp/event` with `{ event }`: the MCP page says how a sign-in in the visitor's browser went (`oauth-ready`,
