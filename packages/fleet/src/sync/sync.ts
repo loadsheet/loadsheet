@@ -96,6 +96,8 @@ function removeFormerCopy(places: Places, path: string, hashes: Hashes): boolean
     if (lstat(aside) && !lstat(path)) renameSync(aside, path);
     if (!lstat(aside)) rmSync(work, { recursive: true, force: true });
     throw error;
+  } finally {
+    if (!lstat(aside)) rmdirSync(stage);
   }
 }
 
