@@ -1,6 +1,6 @@
-// The core: the parts of @loadsheet/fleet another program builds on, which know nothing of fleetrc.
-// Each entry names a built file and the source folder it comes from; a later unit that moves more
-// of fleetrc into the core adds its entry here.
+// @loadsheet/fleet is the core another program, such as fleetrc, builds on, and knows nothing of
+// it. Each entry names a built file and the source folder it comes from. The build keeps one file
+// per module (dist/io.mjs re-exports dist/io/*.mjs), so a check of an entry walks what it imports.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -36,7 +36,7 @@ function reachable(entry: string): string[] {
     seen.add(file);
     for (const specifier of relativeImports(readFileSync(file, "utf8"))) {
       const target = resolve(dirname(file), specifier);
-      // A declaration file names a shared chunk by its .mjs; the types are in its .d.mts.
+      // A declaration file names a module by its .mjs; the types are in its .d.mts.
       visit(file.endsWith(".d.mts") ? target.replace(/\.mjs$/, ".d.mts") : target);
     }
   };
@@ -82,20 +82,8 @@ describe("core boundary", () => {
     });
   }
 
-  it("top-level modules import the core only through each folder's index.ts", () => {
-    const core = CORE.map((entry) => join(fleetDir, entry.src));
-    const top = readdirSync(join(fleetDir, "src"), { withFileTypes: true })
-      .filter((entry) => entry.isFile() && entry.name.endsWith(".ts"))
-      .map((entry) => join(entry.parentPath, entry.name));
-    const around = top.flatMap((file) =>
-      relativeImports(readFileSync(file, "utf8"))
-        .filter((specifier) => {
-          const target = resolve(dirname(file), specifier);
-          const folder = core.find((dir) => target.startsWith(dir + sep));
-          return folder !== undefined && target !== join(folder, "index.ts");
-        })
-        .map((specifier) => `${relative(fleetDir, file)} imports ${specifier}`),
-    );
-    expect(around).toEqual([]);
+  it("src holds the core folders and nothing else", () => {
+    const folders = CORE.map((entry) => entry.src.replace("src/", ""));
+    expect(readdirSync(join(fleetDir, "src")).sort()).toEqual(folders.sort());
   });
 });

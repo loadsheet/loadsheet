@@ -1,68 +1,58 @@
-import { definePackage } from "../../tsdown.shared.ts";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { skillsAgentTable } from "./scripts/agent-table.ts";
-import { barrelImports } from "./scripts/barrel-imports.ts";
-import { skillsFetchBinding } from "./scripts/skills-fetch.ts";
+import { definePackage } from "../../tsdown.shared.ts";
 
-// Every dependency is bundled, so dist/cli.mjs runs on its own: self-install copies dist/ into the
-// state folder, away from node_modules, for the timer and the hooks to run.
+const skillsDependencies = ["skills", "nostics", "yaml"];
+const fetchAdapter = fileURLToPath(new URL("./src/sync/skills-fetch.ts", import.meta.url));
+const skillsManifest = createRequire(import.meta.url).resolve("skills/package.json");
+const fromSkills = createRequire(skillsManifest);
+
+// The four entries of the library, built one file per source module so that a bundler that takes
+// one function from an entry loads only the modules it needs, not the npm, tar and git code beside
+// it in a shared chunk. Only the copy of skills that needs the fetch binding is bundled.
 export default definePackage({
   entry: {
-    index: "src/index.ts",
-    cli: "src/entry.ts",
     io: "src/io/index.ts",
     definitions: "src/definitions/index.ts",
     hosts: "src/hosts/index.ts",
     sync: "src/sync/index.ts",
   },
+  unbundle: true,
   platform: "node",
-  plugins: [
-    skillsFetchBinding(),
-    barrelImports(
-      ["io", "definitions", "hosts", "sync"].map((core) =>
-        fileURLToPath(new URL(`src/${core}/index.ts`, import.meta.url)),
-      ),
-    ),
-  ],
-  // A CLI module imports the core (io, definitions, hosts, sync) through its barrels. Their modules
-  // run nothing when loaded (io's fs.ts's exit counter aside, and fs.ts is always loaded), so one that
-  // is not used stays out of the importer's chunks: the session hook does not load tar and git for
-  // a barrel import.
-  treeshake: {
-    moduleSideEffects: [
-      { test: /[\\/]src[\\/]io[\\/](?!fs\.ts$)[^\\/]+\.ts$/, sideEffects: false },
-      { test: /[\\/]src[\\/](?:definitions|hosts|sync)[\\/][^\\/]+\.ts$/, sideEffects: false },
-    ],
-  },
-  // The session hook and `list --json` use two small engine modules (plan.ts's kinds, through
-  // kinds.ts, and skill-record.ts). The sync entry shares them, so on their own they would be two
-  // more chunks for the hook to load; they go in fs.ts's chunk, which both already load.
+  deps: { alwaysBundle: skillsDependencies, onlyBundle: skillsDependencies },
   outputOptions: {
-    codeSplitting: {
-      groups: [
-        {
-          name: "fs",
-          test: /[\\/]src[\\/](?:io[\\/]fs|sync[\\/]plan|sync[\\/]skill-record)\.ts$/,
-          includeDependenciesRecursively: false,
-        },
-      ],
+    entryFileNames: ({ name }) =>
+      `${name.replaceAll("\\", "/").replace(/^node_modules\/(?:\.pnpm\/[^/]+\/node_modules\/)?/u, "vendor/")}.mjs`,
+  },
+  plugins: [
+    {
+      name: "fleet-vendor-notices",
+      generateBundle() {
+        for (const name of skillsDependencies) {
+          const root = dirname(fromSkills.resolve(`${name}/package.json`));
+          const notices =
+            name === "skills"
+              ? ["LICENSE", "ThirdPartyNoticeText.txt", "dist/THIRD-PARTY-LICENSES.md.gz"]
+              : ["LICENSE"];
+          for (const notice of notices) {
+            this.emitFile({
+              type: "asset",
+              fileName: `third-party/${name}/${notice.replace(/^dist\//u, "")}`,
+              source: readFileSync(join(root, notice)),
+            });
+          }
+        }
+      },
     },
-  },
-  define: skillsAgentTable(),
-  deps: {
-    alwaysBundle: ["skills", "@vite-hub/schedule", "@loadsheet/harnesses/locations"],
-    onlyBundle: [
-      "skills",
-      "@loadsheet/harnesses/locations",
-      "yaml",
-      "nostics",
-      "tar",
-      "@vite-hub/schedule",
-      "@vite-hub/runtime",
-      "cron-schedule",
-      "jsonc-parser",
-      "smol-toml",
-      "fastest-levenshtein",
-    ],
-  },
+    {
+      name: "fleet-skills-fetch",
+      transform(code, id) {
+        if (!/[\\/]node_modules[\\/]skills[\\/]dist[\\/].*\.mjs$/u.test(id)) return;
+        if (!/\bfetch\(/u.test(code)) return;
+        return `import { skillsFetch as fetch } from ${JSON.stringify(fetchAdapter)};\n${code}`;
+      },
+    },
+  ],
 });

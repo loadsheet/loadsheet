@@ -6,7 +6,6 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
-  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { hostname, tmpdir } from "node:os";
@@ -128,16 +127,16 @@ describe("loadsheet with a fleet", () => {
   let home: string;
   let log: string;
   let env: Record<string, string>;
-  const manifest = (fleet: string[]) => {
-    const file = join(root, "manifest", ".fleetrc", "manifest.json");
-    mkdirSync(join(root, "manifest", ".fleetrc"), { recursive: true });
-    writeFileSync(file, JSON.stringify({ agents: ["claude-code"], sources: [], fleet }));
-    mkdirSync(join(root, "config", "fleetrc"), { recursive: true });
+  /** Records `hosts` in fleetrc's hosts.json, as its sync does. */
+  const recorded = (hosts: string[]) => {
+    mkdirSync(join(root, "state", "fleetrc"), { recursive: true });
     writeFileSync(
-      join(root, "config", "fleetrc", "config.json"),
-      JSON.stringify({ manifest: file }),
+      join(root, "state", "fleetrc", "hosts.json"),
+      JSON.stringify({ version: 1, hosts }),
     );
   };
+  const noFleet =
+    "No fleet to ask, so only this machine is read: run `npx fleetrc sync` once, or pass --fleet a,b\n";
   const loadsheet = (args: string[], extra: Record<string, string> = {}) =>
     spawnSync(process.execPath, [cli, ...args], {
       encoding: "utf8",
@@ -175,7 +174,7 @@ describe("loadsheet with a fleet", () => {
   afterAll(() => rmSync(root, { recursive: true, force: true }));
 
   it("merges the other machine's Scan into one Report, with findings from both", () => {
-    manifest(["box"]);
+    recorded(["box"]);
     const result = loadsheet(["--fleet", "--json", ...findings]);
     expect(result.status, result.stderr).toBe(0);
     expect(result.stderr).toBe("Read 2 of 2 machines\n");
@@ -200,7 +199,7 @@ describe("loadsheet with a fleet", () => {
   });
 
   it("lists a host that sends no Scan with a fixed phrase, and nothing it printed", () => {
-    manifest(["box", "extra", "gone", "junk", "broken", "slow"]);
+    recorded(["box", "extra", "gone", "junk", "broken", "slow"]);
     const json = loadsheet(["--fleet", "--json", "--timeout", "4", ...findings]);
     expect(json.status, json.stderr).toBe(0);
     expect(json.stderr).toBe("Read 3 of 7 machines\n");
@@ -228,7 +227,7 @@ describe("loadsheet with a fleet", () => {
   }, 30_000);
 
   it("bounds the hosts' usage when loadsheet usage --days bounds this machine's", () => {
-    manifest(["box"]);
+    recorded(["box"]);
     const argv = join(root, "argv.log");
     const sent = (args: string[]) => {
       rmSync(argv, { force: true });
@@ -246,7 +245,7 @@ describe("loadsheet with a fleet", () => {
   });
 
   it("reports this machine alone, exit 0, when no other machine answers", () => {
-    manifest(["gone"]);
+    recorded(["gone"]);
     const result = loadsheet(["--fleet", "--json"]);
     expect(result.status).toBe(0);
     expect(result.stderr).toBe("Read 1 of 2 machines; no other machine could be read\n");
@@ -270,8 +269,7 @@ describe("loadsheet with a fleet", () => {
   const machinesOf = (result: ReturnType<typeof loadsheet>) =>
     parseReport(JSON.parse(result.stdout)).machines.map(({ name, reachable }) => [name, reachable]);
 
-  it("runs on the hosts fleetrc recorded in hosts.json before the manifest's", () => {
-    manifest(["gone"]);
+  it("runs on the hosts fleetrc recorded in hosts.json", () => {
     withHostsFile(JSON.stringify({ version: 1, hosts: ["box"] }), () => {
       const result = loadsheet(["--fleet", "--json"]);
       expect(result.status, result.stderr).toBe(0);
@@ -281,7 +279,7 @@ describe("loadsheet with a fleet", () => {
         [`${hostname()} (box)`, true],
       ]);
     });
-    // A recorded fleet with no host is no fleet, whatever the manifest says.
+    // A recorded fleet with no host is no fleet.
     rmSync(log, { force: true });
     withHostsFile(JSON.stringify({ version: 1, hosts: [] }), () => {
       const result = loadsheet(["--fleet", "--json"]);
@@ -290,68 +288,6 @@ describe("loadsheet with a fleet", () => {
       expect(parseReport(JSON.parse(result.stdout)).mode).toBe("local");
       expect(sshCalls()).toBe(false);
     });
-  });
-
-  it("keeps bare --fleet on the configured manifest after one-off sync and fleet add", () => {
-    manifest(["box"]);
-    const config = join(root, "config", "fleetrc", "config.json");
-    const original = readFileSync(config, "utf8");
-    const alternate = join(root, "alternate.json");
-    const record = join(root, "state", "fleetrc", "hosts.json");
-    writeFileSync(
-      alternate,
-      JSON.stringify({ agents: ["claude-code"], sources: [], fleet: ["extra"] }),
-    );
-    try {
-      for (const command of [
-        ["sync", "--offline"],
-        ["sync", "--offline", "--manifest", alternate],
-        ["fleet", "add", "gone", "--manifest", alternate],
-      ]) {
-        const run = loadsheet(["fleet", ...command]);
-        expect(run.status, run.stderr).toBe(0);
-        expect(readFileSync(config, "utf8")).toBe(original);
-        expect(JSON.parse(readFileSync(record, "utf8"))).toEqual({ version: 1, hosts: ["box"] });
-      }
-      const report = loadsheet(["--fleet", "--json"]);
-      expect(report.status, report.stderr).toBe(0);
-      expect(machinesOf(report)).toEqual([
-        [hostname(), true],
-        [`${hostname()} (box)`, true],
-      ]);
-    } finally {
-      rmSync(record, { force: true });
-    }
-  });
-
-  it("refreshes the recorded fleet when fleet add edits the configured manifest through its real path", () => {
-    manifest(["box"]);
-    const config = join(root, "config", "fleetrc", "config.json");
-    const record = join(root, "state", "fleetrc", "hosts.json");
-    const directory = join(root, "manifest");
-    const alias = join(root, "manifest-alias");
-    symlinkSync(directory, alias, "junction");
-    writeFileSync(config, JSON.stringify({ manifest: alias }));
-    try {
-      const sync = loadsheet(["fleet", "sync", "--offline"]);
-      expect(sync.status, sync.stderr).toBe(0);
-      expect(JSON.parse(readFileSync(record, "utf8"))).toEqual({ version: 1, hosts: ["box"] });
-
-      const add = loadsheet(["fleet", "fleet", "add", "extra", "--manifest", directory]);
-      expect(add.status, add.stderr).toBe(0);
-      expect(JSON.parse(readFileSync(record, "utf8"))).toEqual({
-        version: 1,
-        hosts: ["box", "extra"],
-      });
-
-      const report = loadsheet(["--fleet", "--json"]);
-      expect(report.status, report.stderr).toBe(0);
-      expect(machinesOf(report)).toContainEqual([`${hostname()} (extra)`, true]);
-    } finally {
-      rmSync(record, { force: true });
-      rmSync(alias);
-      manifest(["box"]);
-    }
   });
 
   it("uses the exact dispatched SSH command for route verification and keeps tags in follow-ups", () => {
@@ -395,21 +331,18 @@ describe("loadsheet with a fleet", () => {
     ["not JSON", "{"],
     ["another version", JSON.stringify({ version: 2, hosts: ["gone"] })],
     ["a host that is not a string", JSON.stringify({ version: 1, hosts: ["gone", 7] })],
-  ])("falls back to the manifest's fleet when hosts.json is %s", (_, text) => {
-    manifest(["box"]);
+  ])("reads this machine alone and says how to name a fleet when hosts.json is %s", (_, text) => {
+    rmSync(log, { force: true });
     withHostsFile(text, () => {
       const result = loadsheet(["--fleet", "--json"]);
       expect(result.status, result.stderr).toBe(0);
-      expect(result.stderr).toBe("Read 2 of 2 machines\n");
-      expect(machinesOf(result)).toEqual([
-        [hostname(), true],
-        [`${hostname()} (box)`, true],
-      ]);
+      expect(result.stderr).toBe(noFleet);
+      expect(parseReport(JSON.parse(result.stdout)).mode).toBe("local");
     });
+    expect(sshCalls()).toBe(false);
   });
 
-  it("runs on the hosts --fleet lists, before hosts.json and the manifest", () => {
-    manifest(["gone"]);
+  it("runs on the hosts --fleet lists, before hosts.json", () => {
     withHostsFile(JSON.stringify({ version: 1, hosts: ["gone"] }), () => {
       const one = loadsheet(["--fleet", "box", "--json"]);
       expect(one.status, one.stderr).toBe(0);
@@ -443,7 +376,7 @@ describe("loadsheet with a fleet", () => {
     [["--fleet=tag:"], "--fleet: "],
   ])("refuses the list in %j before any ssh, exit 2", (args, said) => {
     rmSync(log, { force: true });
-    manifest(["box"]);
+    recorded(["box"]);
     const result = loadsheet([...args, "--json"]);
     expect(result.status).toBe(2);
     expect(result.stdout).toBe("");
@@ -503,7 +436,7 @@ describe("loadsheet with a fleet", () => {
 
   it("takes a fleet of empty entries for no fleet", () => {
     rmSync(log, { force: true });
-    manifest(["", " "]);
+    recorded(["", " "]);
     const result = loadsheet(["--fleet", "--json"]);
     expect(result.status).toBe(0);
     expect(result.stderr).toBe("");
@@ -511,24 +444,24 @@ describe("loadsheet with a fleet", () => {
     expect(sshCalls()).toBe(false);
   });
 
-  it("reports this machine alone without --fleet, with the old --local, and with no fleet config", () => {
+  it("reports this machine alone without --fleet, with the old --local, and with no hosts.json", () => {
     rmSync(log, { force: true });
-    manifest(["box"]);
+    recorded(["box"]);
     for (const args of [["--json"], ["--json", "--local"]]) {
       const local = loadsheet(args);
       expect(local.status).toBe(0);
       expect(local.stderr).toBe("");
       expect(parseReport(JSON.parse(local.stdout)).mode).toBe("local");
     }
-    const none = loadsheet(["--fleet", "--json"], { XDG_CONFIG_HOME: join(root, "no-config") });
+    const none = loadsheet(["--fleet", "--json"], { XDG_STATE_HOME: join(root, "no-state") });
     expect(none.status).toBe(0);
-    expect(none.stderr).toBe("");
+    expect(none.stderr).toBe(noFleet);
     expect(parseReport(JSON.parse(none.stdout)).mode).toBe("local");
     expect(sshCalls()).toBe(false);
   });
 
   it("--scan prints this machine's Scan and nothing else", () => {
-    manifest(["box"]);
+    recorded(["box"]);
     rmSync(log, { force: true });
     const result = loadsheet(["--scan", "--days", "3650", "--no-cache"]);
     expect(result.status).toBe(0);
@@ -541,15 +474,14 @@ describe("loadsheet with a fleet", () => {
     expect(sshCalls()).toBe(false);
   });
 
-  it("loadsheet fleet runs fleetrc's CLI under that name, with its own flags", () => {
+  it("loadsheet fleet says the command moved to fleetrc, with the same words, and runs nothing", () => {
     rmSync(log, { force: true });
-    const help = loadsheet(["fleet", "--help"]);
-    expect(help.status).toBe(0);
-    expect(help.stdout).toContain("Usage: loadsheet fleet [command]");
-    // --dry-run is fleetrc's alone: loadsheet's parser would refuse it.
-    const run = loadsheet(["fleet", "fleet", "run", "--dry-run", "--", "true"]);
+    const run = loadsheet(["fleet", "fleet", "run", "--dry-run", "--", "echo", "it's here"]);
     expect(run.status).toBe(2);
-    expect(run.stderr).toBe("loadsheet fleet: fleet run has no --dry-run\n");
+    expect(run.stdout).toBe("");
+    expect(run.stderr).toBe(
+      "loadsheet fleet moved to fleetrc: run `npx fleetrc fleet run --dry-run -- echo 'it'\\''s here'`\n",
+    );
     expect(sshCalls()).toBe(false);
   });
 });

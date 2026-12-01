@@ -86,4 +86,37 @@ describe("editJsonText", () => {
     const text = `{ "sources": [] } // note`;
     expect(editJsonText(text, { sources: [] }, { sources: [1] })).toBeUndefined();
   });
+
+  it("R8-8. says which key a manifest repeats when it writes the file out whole", () => {
+    const text = `{\n  "agents": ["codex"],\n  "agents": ["claude-code"]\n}\n`;
+    const notes: string[] = [];
+    const before = JSON.parse(text) as Record<string, unknown>;
+    expect(editJsonText(text, before, { ...before, fleet: ["box"] }, notes)).toBeUndefined();
+    expect(notes.join("\n")).toContain('"agents"');
+  });
+
+  it("R8-9. keeps the layout when every member of an object is replaced", () => {
+    // Dropping every member and adding one makes two edits of the same span: the second lands on
+    // text the first already shortened, the result fails its own check, and the whole file is
+    // rewritten with two-space indents and LF.
+    const text = `{\r\n\t"agents": ["codex"],\r\n\t"forks": {\r\n\t\t"a": { "from": "x/y", "path": "a", "base": "1" }\r\n\t}\r\n}\r\n`;
+    const before = JSON.parse(text) as Record<string, unknown>;
+    const after = { ...before, forks: { b: { from: "x/y", path: "b", base: "2" } } };
+    const out = editJsonText(text, before, after);
+    expect(out).toBeDefined();
+    expect(out).toContain('\r\n\t"agents": ["codex"],\r\n');
+    expect(out).toContain(
+      '\t"forks": {\r\n\t\t"b": { "from": "x/y", "path": "b", "base": "2" }\r\n\t}',
+    );
+    expect(JSON.parse(out!)).toEqual(after);
+  });
+
+  it("R8-9. keeps the layout when every member of a one-line object is replaced", () => {
+    const text = `{\n\t"forks": { "a": 1, "b": 2 },\n\t"agents": ["codex"]\n}\n`;
+    const before = JSON.parse(text) as Record<string, unknown>;
+    const after = { ...before, forks: { c: 3 } };
+    expect(editJsonText(text, before, after)).toBe(
+      `{\n\t"forks": { "c": 3 },\n\t"agents": ["codex"]\n}\n`,
+    );
+  });
 });

@@ -84,11 +84,11 @@ const mcpImports = {
   patterns: [{ group: ["node:*", "@loadsheet/*", "loadsheet/*", "ajv/*"], message: mcpMessage }],
 };
 
-// The loadsheet CLI runs on a fleet through fleet's hosts entry, and through its root for the
-// fleetrc CLI and the fallback that reads fleetrc's manifest; the rest of fleet is fleetrc's.
+// The loadsheet CLI runs on a fleet through fleet's hosts entry; the rest of fleet is fleetrc's.
 const loadsheetMessage =
-  "loadsheet imports @loadsheet/fleet/hosts and @loadsheet/fleet, no other @loadsheet/fleet entry.";
+  "loadsheet imports @loadsheet/fleet/hosts, no other @loadsheet/fleet entry.";
 const loadsheetImports = {
+  paths: [{ name: "@loadsheet/fleet", message: loadsheetMessage }],
   patterns: [
     { group: ["@loadsheet/fleet/*", "!@loadsheet/fleet/hosts"], message: loadsheetMessage },
   ],
@@ -110,7 +110,6 @@ export default defineConfig({
             "packages/schema/schema/**",
             "packages/*/package.json",
             "packages/*/tsdown.config.ts",
-            "packages/fleet/scripts/*.ts",
             "packages/loadsheet/scripts/copy-web.ts",
             "apps/page/src/**",
             "apps/page/index.html",
@@ -138,7 +137,7 @@ export default defineConfig({
         test: {
           name: "packages",
           include: ["packages/*/test/**/*.test.ts"],
-          // fleet runs as its own project, with its own setup and timeouts.
+          // fleet runs as its own project, with its own timeouts.
           exclude: ["**/node_modules/**", "packages/fleet/**", "packages/ui/**"],
         },
       },

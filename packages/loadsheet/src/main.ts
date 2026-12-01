@@ -11,7 +11,6 @@ import {
   renderUsage,
   type Style,
 } from "@loadsheet/core";
-import { runOnFleet } from "@loadsheet/fleet";
 import {
   fleetEntryProblem,
   recordedHosts,
@@ -48,8 +47,6 @@ Usage: loadsheet [options]                     Scan this machine's sessions: how
        loadsheet usage [options]               Sessions, compactions and tokens per project
                                                and org, and the settings behind them
        loadsheet <dir | GitHub URL> [options]  Weigh a skill pack, with no usage data
-       loadsheet fleet [command] [options]     Run fleetrc, which keeps a fleet's skills in sync;
-                                               \`loadsheet fleet --help\` lists its commands
        loadsheet mcp <url | file> [options]    Check an MCP server's tools/list against what each
                                                client does with it; \`loadsheet mcp --help\`
        loadsheet build [--out <dir>] [options] Write the report as a web page to <dir>
@@ -101,9 +98,8 @@ Rules: ${RULES.join(", ")}.
 With --fleet: loadsheet asks each machine of the fleet over ssh for its Scan, counters, names and
 skill descriptions, by running \`npx -y loadsheet@${pkg.version} --scan --days <n>\` there, and
 reports every machine in one Report. The fleet is the hosts after --fleet, else the one fleetrc's
-last sync saw ($XDG_STATE_HOME/fleetrc/hosts.json, else ~/.local/state/fleetrc/hosts.json), else
-the fleet of the manifest fleetrc's config.json ($XDG_CONFIG_HOME/fleetrc, else ~/.config/fleetrc)
-names. LOADSHEET_FLEET_COMMAND, split on spaces, replaces
+last sync saw ($XDG_STATE_HOME/fleetrc/hosts.json, else ~/.local/state/fleetrc/hosts.json). With
+neither, run \`npx fleetrc sync\` once or pass --fleet a,b. LOADSHEET_FLEET_COMMAND, split on spaces, replaces
 \`npx -y loadsheet@${pkg.version}\`, to run another build there, such as one not yet on npm.
 
 loadsheet changes none of your files. To have your agent apply the fixes you accept,
@@ -375,9 +371,8 @@ const print = async (report: Report) => {
 
 /**
  * The Scan of each other machine in the fleet, or undefined when it has none. The fleet is the
- * hosts --fleet names, else the one fleetrc's hosts.json keeps, else the one in the manifest
- * fleetrc's config.json names. A fleet config that does not read is said on stderr, and this
- * machine is reported alone.
+ * hosts --fleet names, else the one fleetrc's hosts.json keeps. With neither, or a fleet that does
+ * not resolve, stderr says why and this machine is reported alone.
  */
 const askFleet = async (): Promise<RunResult[] | undefined> => {
   const custom = process.env.LOADSHEET_FLEET_COMMAND?.trim().split(/\s+/u).filter(Boolean);
@@ -397,24 +392,28 @@ const askFleet = async (): Promise<RunResult[] | undefined> => {
     const places = standardPlaces("fleetrc");
     // An empty entry names no host: ssh could not try it, and a Report has no name to list it under.
     const hosts = (fleetList.list ?? recordedHosts(places))?.filter((entry) => entry.trim() !== "");
+    if (hosts === undefined) {
+      process.stderr.write(
+        "No fleet to ask, so only this machine is read: run `npx fleetrc sync` once, or pass --fleet a,b\n",
+      );
+      return undefined;
+    }
     const results =
-      hosts === undefined
-        ? await runOnFleet(argv, { timeoutMs })
-        : hosts.length === 0
-          ? undefined
-          : await runOnHosts(
-              places,
-              async (remoteCommand) =>
-                (await resolveHosts(places, hosts, { remoteCommand, timeoutMs })).targets,
-              argv,
-              timeoutMs,
-              { here: "leave out" },
-            );
+      hosts.length === 0
+        ? undefined
+        : await runOnHosts(
+            places,
+            async (remoteCommand) =>
+              (await resolveHosts(places, hosts, { remoteCommand, timeoutMs })).targets,
+            argv,
+            timeoutMs,
+            { here: "leave out" },
+          );
     // A fleet whose every host is this machine is no fleet.
     return results?.length ? results : undefined;
   } catch (error) {
     process.stderr.write(
-      `Cannot read the fleet's config, so only this machine is read: ${(error as Error).message}\n`,
+      `Cannot find the fleet's hosts, so only this machine is read: ${(error as Error).message}\n`,
     );
     return undefined;
   }

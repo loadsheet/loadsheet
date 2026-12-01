@@ -34,7 +34,7 @@ import {
   type SyncHost,
   withSyncLock,
 } from "@loadsheet/fleet/sync";
-import { serveIndexV2, type Http } from "./fixture.ts";
+import { type Routes, serveIndexV2 } from "./index-fixture.ts";
 
 const PROGRAM = "toolkit";
 
@@ -709,7 +709,7 @@ it("leaves global fetch alone during overlapping index syncs", async () => {
 });
 
 it("keeps the previous index skill and state when staging times out", async () => {
-  const routes: Http["routes"] = new Map();
+  const routes: Routes = new Map();
   vi.stubGlobal("fetch", ((input) => {
     const url = new URL(input instanceof Request ? input.url : input.toString());
     const route = routes.get(url.pathname);
@@ -722,7 +722,7 @@ it("keeps the previous index skill and state when staging times out", async () =
     );
   }) satisfies typeof fetch);
   const publish = (version: string) =>
-    serveIndexV2({ routes }, [{ name: "tool", files: { "SKILL.md": skillMd("tool", version) } }]);
+    serveIndexV2(routes, [{ name: "tool", files: { "SKILL.md": skillMd("tool", version) } }]);
   const current = plan(
     [
       {

@@ -10,7 +10,7 @@ import {
   parseHookFile,
 } from "../src/definitions/index.ts";
 import type { Places } from "../src/io/index.ts";
-import { places } from "../src/paths.ts";
+import { places } from "./places.ts";
 
 const HOOK_MARK = hookMark(places());
 
