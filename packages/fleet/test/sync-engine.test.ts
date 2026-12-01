@@ -454,6 +454,46 @@ describe("the sync engine under another program's name", () => {
   );
 
   it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "says in a dry run that a copy with a read-only folder inside stays, as the real run does",
+    async () => {
+      const folder = join(root, "mine");
+      write(join(folder, "skills", "note", "SKILL.md"), skillMd("note", "note body"));
+      write(join(folder, "skills", "note", "assets", "guide.txt"), "guide");
+      const current = plan([local("mine", folder)]);
+      const former = join(root, "former-skills");
+      const before: SyncHost = {
+        ...host(() => current),
+        targets: async () => [{ dir: former, agents: ["fake"] }],
+      };
+      expect((await sync(places, before, { copy: true })).ok).toBe(true);
+      const after: SyncHost = { ...host(() => current), formerTargets: () => [former] };
+      const removed = (report: Awaited<ReturnType<typeof sync>>) =>
+        report.targets.find(({ dir }) => dir === former)?.removed;
+
+      // Wherever the copy is: under its name, or where a run that deleted part of it left the rest.
+      const assets = () => {
+        const work = readdirSync(former).find((name) => name.startsWith(".pruning-"));
+        return join(former, ...(work ? [work, "copy"] : ["note"]), "assets");
+      };
+      chmodSync(assets(), 0o555);
+      try {
+        for (const dryRun of [true, false, true]) {
+          const blocked = await sync(places, after, { dryRun });
+          expect(blocked.ok).toBe(false);
+          expect(removed(blocked)).toEqual([]);
+          expect(readFileSync(join(assets(), "guide.txt"), "utf8")).toBe("guide");
+        }
+      } finally {
+        chmodSync(assets(), 0o755);
+      }
+      const finished = await sync(places, after);
+      expect(finished.ok, JSON.stringify(finished.errors)).toBe(true);
+      expect(removed(finished)).toEqual(["note"]);
+      expect(readdirSync(former)).toEqual([]);
+    },
+  );
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     "reports no error for a read-only former folder whose only skill stays",
     async () => {
       const folder = join(root, "mine");
@@ -560,8 +600,58 @@ describe("the sync engine under another program's name", () => {
     const after: SyncHost = { ...host(() => current), formerTargets: () => [former] };
     const removed = (report: Awaited<ReturnType<typeof sync>>) =>
       report.targets.find(({ dir }) => dir === former)?.removed;
-    return { former, record, staged, after, removed };
+    return { former, record, staged, after, removed, current };
   }
+
+  it("puts a moved-aside former copy back while the agent still needs it there", async () => {
+    const { former, record, current, removed } = await stoppedMidRemoval();
+    // A folder of the user's own blocks the replacement, so the former copy is the one in use.
+    mkdirSync(join(target, "note"), { recursive: true });
+    const needed: SyncHost = {
+      ...host(() => current),
+      formerTargets: () => [former],
+      replacementTargets: () => new Map([[former, new Set([target])]]),
+    };
+
+    const preview = await sync(places, needed, { dryRun: true });
+    expect(existsSync(join(former, "note"))).toBe(false);
+    expect(removed(preview)).toEqual([]);
+
+    const restored = await sync(places, needed);
+    expect(JSON.stringify(restored.errors)).not.toContain("former-skills");
+    expect(removed(restored)).toEqual([]);
+    expect(readdirSync(former).sort()).toEqual([".toolkit-manifest.json", "note"]);
+    expect(readFileSync(join(former, "note", "SKILL.md"), "utf8")).toContain("note body");
+    expect(JSON.parse(readFileSync(record, "utf8")).links.note.pruneAside).toBeUndefined();
+  });
+
+  it("reports a moved-aside copy that lost a file while the agent still needs it", async () => {
+    const { former, record, staged, current } = await stoppedMidRemoval();
+    rmSync(join(staged, "copy", "SKILL.md"));
+    mkdirSync(join(target, "note"), { recursive: true });
+    const needed: SyncHost = {
+      ...host(() => current),
+      formerTargets: () => [former],
+      replacementTargets: () => new Map([[former, new Set([target])]]),
+    };
+
+    const report = await sync(places, needed);
+    expect(JSON.stringify(report.errors)).toContain("incomplete cleanup");
+    expect(existsSync(join(staged, "copy"))).toBe(true);
+    expect(JSON.parse(readFileSync(record, "utf8")).links.note.pruneAside).toBe(".pruning-Ab12Cd");
+  });
+
+  it("leaves what took the name since, when it finishes a removal a stopped run began", async () => {
+    const { former, staged, after, removed } = await stoppedMidRemoval();
+    // The same skill again, put there by hand: the record is for the copy that was moved.
+    fs.cpSync(join(staged, "copy"), join(former, "note"), { recursive: true });
+
+    const finished = await sync(places, after);
+    expect(finished.ok, JSON.stringify(finished.errors)).toBe(true);
+    expect(removed(finished)).toEqual(["note"]);
+    expect(readdirSync(former)).toEqual(["note"]);
+    expect(readFileSync(join(former, "note", "SKILL.md"), "utf8")).toContain("note body");
+  });
 
   it("finishes removing a former copy that a stopped run left moved aside", async () => {
     const { former, staged, after, removed } = await stoppedMidRemoval();
