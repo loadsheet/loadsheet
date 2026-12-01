@@ -101,11 +101,13 @@ class Tail {
 
 // Shell commands and cancellable background jobs run in their own process group on POSIX, so
 // stopping them also stops their children. Those groups don't get Ctrl-C, so it is passed on.
-// Ordinary foreground commands stay in ours so SSH can still prompt on the terminal.
+// Ordinary foreground commands stay in ours so SSH can still prompt on the terminal. A signal sent
+// to this process alone reaches neither, so both are stopped when one arrives.
 const groups = new Set<number>();
 const FORWARDED = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 function forward(signal: NodeJS.Signals) {
   for (const pid of groups) killGroup(pid, signal);
+  for (const child of foreground) if (child.pid !== undefined) killForegroundTree(child.pid);
   for (const name of FORWARDED) process.removeListener(name, forward);
   process.kill(process.pid, signal);
 }
@@ -118,7 +120,14 @@ function killGroup(pid: number, signal: NodeJS.Signals) {
 
 /** Every command running now, so a sync stopped for taking too long stops them too. */
 const running = new Set<ChildProcess>();
+/** Commands that keep the terminal: in our process group, stopped by walking what they started. */
 const foreground = new Set<ChildProcess>();
+
+/**
+ * Whether a command in our process group can be stopped with everything it started. Linux lists
+ * processes by PID, which only names ours when /proc shows this PID namespace.
+ */
+const foregroundCancellable = () => process.platform !== "linux" || procfsUsesLocalPids();
 
 /** Kills every command `exec` started that is still running, and what they started. */
 export function stopAll() {
@@ -251,10 +260,13 @@ export function exec(command: string, args: readonly string[], options: ExecOpti
   const result = new Promise<ExecResult>((resolve, reject) => {
     const signal = execSignal(options.signal);
     signal?.throwIfAborted();
+    // A command that can't be stopped whole in our group gets its own, and loses the terminal.
+    const keepTerminal =
+      options.keepTerminal === true && process.platform !== "win32" && foregroundCancellable();
     const group =
       process.platform !== "win32" &&
-      !options.keepTerminal &&
-      (options.shell === true || signal !== undefined);
+      !keepTerminal &&
+      (options.shell === true || signal !== undefined || options.keepTerminal === true);
     const spawnOptions: SpawnOptions = {
       cwd: options.cwd,
       env: options.env ?? process.env,
@@ -264,7 +276,6 @@ export function exec(command: string, args: readonly string[], options: ExecOpti
     };
     const child = spawn(command, args, spawnOptions);
     running.add(child);
-    if (options.keepTerminal && process.platform !== "win32") foreground.add(child);
     const max = options.maxOutput ?? DEFAULT_MAX_OUTPUT;
     const stdout = new Tail(max);
     const stderr = new Tail(max, options.stderrHead);
@@ -272,18 +283,21 @@ export function exec(command: string, args: readonly string[], options: ExecOpti
     let done = false;
     let stopping: Promise<void> | undefined;
     let exited = false;
-    if (group && child.pid !== undefined) {
-      if (groups.size === 0) for (const name of FORWARDED) process.on(name, forward);
-      groups.add(child.pid);
+    if ((group || keepTerminal) && child.pid !== undefined) {
+      if (groups.size === 0 && foreground.size === 0)
+        for (const name of FORWARDED) process.on(name, forward);
+      if (group) groups.add(child.pid);
+      else foreground.add(child);
     }
     const finish = (code: number | null, error?: Error) => {
       if (done) return;
       done = true;
       running.delete(child);
-      foreground.delete(child);
       clearTimeout(timer);
       signal?.removeEventListener("abort", abort);
-      if (child.pid !== undefined && groups.delete(child.pid) && groups.size === 0)
+      const watched =
+        foreground.delete(child) || (child.pid !== undefined && groups.delete(child.pid));
+      if (watched && groups.size === 0 && foreground.size === 0)
         for (const name of FORWARDED) process.removeListener(name, forward);
       child.stdin?.destroy();
       child.stdout?.destroy();
