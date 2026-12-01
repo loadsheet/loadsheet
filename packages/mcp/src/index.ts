@@ -5,6 +5,7 @@ export { answerMismatchAdvice } from "./answers/mismatch.ts";
 export { mcpBudget } from "./budget.ts";
 export { checkMcpClientLimits, type CheckMcpClientLimitsOptions } from "./check.ts";
 export { mcpClientRules } from "./clients/index.ts";
+export { formatMcpFindings, type FormatMcpFindingsOptions, type McpSeverity } from "./format.ts";
 export { isMcpHeaderName, mcpEndpointLabel, parseMcpEndpoint } from "./endpoint.ts";
 export {
   fetchMcpSession,

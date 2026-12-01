@@ -3,11 +3,11 @@ import { parseArgs } from "node:util";
 import {
   fetchMcpSession,
   fetchMcpToolList,
+  formatMcpFindings,
   isMcpHeaderName,
   McpAuthError,
   MCP_CLIENT_LABELS,
   McpFetchError,
-  mcpDocsUrl,
   mcpEndpointLabel,
   mcpReport,
   normalizeSession,
@@ -59,10 +59,12 @@ Options:
   --json                  Print the result as JSON: the shape loadsheet.dev's POST /api/mcp answers
   -h, --help              Print this help
 
-Exit codes: 0 with no error diagnostics and within any --max-warnings limit, 1 on an error
-diagnostic or when that limit is exceeded, 2 on invalid usage or file input, 3 when the server
-can't be read. Warnings alone pass by default; use --max-warnings 0 to fail on any warning. The
-budget, advice and answers are info and never fail a run.
+Exit codes: 0 with no error diagnostics, no answer a client check warns on, and within any
+--max-warnings limit; 1 on an error diagnostic, on an answer's client warning or error, or when
+that limit is exceeded; 2 on invalid usage or file input; 3 when the server can't be read.
+Diagnostic warnings alone pass by default; use --max-warnings 0 to fail on any. An answer's
+client checks are warn at most, so a warning there fails the run. The budget, the advice and
+each answer's causes are info and never fail a run.
 Each code is explained at https://loadsheet.dev/docs/reference/mcp.
 `;
 
@@ -211,12 +213,16 @@ export async function run(argv: string[]): Promise<void> {
   };
   const errors = report.diagnostics.filter((d) => d.severity === "error").length;
   const warnings = report.diagnostics.filter((d) => d.severity === "warn").length;
+  // An answer's client checks top out at warn, and a warning there means the client loses part of it.
+  const answerFailures = report.answers.some((answer) =>
+    answer.clientFindings.some((finding) => finding.severity !== "info"),
+  );
   process.stdout.write(
     values.json
       ? `${JSON.stringify(report, null, 2)}\n`
       : renderMcpText(report, endpoint ?? target),
   );
-  if (errors > 0 || (maxWarnings !== undefined && warnings > Number(maxWarnings)))
+  if (errors > 0 || answerFailures || (maxWarnings !== undefined && warnings > Number(maxWarnings)))
     process.exitCode = 1;
 }
 
@@ -243,15 +249,8 @@ function renderMcpText(
     (a, b) => ORDER[a.severity] - ORDER[b.severity] || a.code.localeCompare(b.code),
   );
   const subject = (d: McpDiagnostic) => (d.tool === undefined ? "server" : d.tool);
-  for (const d of sorted.filter((d) => d.severity !== "info")) {
-    lines.push(
-      "",
-      `${d.severity} ${d.code} ${subject(d)}`,
-      `  ${d.message}`,
-      `  fix: ${d.fix}`,
-      `  docs: ${mcpDocsUrl(d.code)}`,
-    );
-  }
+  const failing = formatMcpFindings(sorted);
+  if (failing) lines.push("", ...failing.split("\n"));
   const notes = sorted.filter((d) => d.severity === "info");
   if (notes.length) {
     lines.push("", "info: client behavior notes (--json has each in full)");
@@ -353,11 +352,9 @@ export function renderAnswer(answer: McpAnswer, indent: string, numbered = true)
     );
   for (const item of answer.advice)
     lines.push(`${indent}  ${item.rule}: ${item.message}`, `${indent}    fix: ${item.fix}`);
-  const findings = answer.clientFindings.filter((finding) => finding.severity !== "info");
-  if (findings.length)
-    lines.push(
-      `${indent}  clients: ${findings.map((finding) => `${finding.severity} ${finding.rule}`).join(", ")}`,
-    );
+  const findings = formatMcpFindings(answer);
+  if (findings)
+    for (const line of findings.split("\n")) lines.push(line ? `${indent}  ${line}` : "");
   return lines;
 }
 

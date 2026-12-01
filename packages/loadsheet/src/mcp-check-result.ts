@@ -33,7 +33,9 @@ Options:
   --json                  Print the check as JSON: one entry of \`loadsheet mcp --json\`'s answers
   -h, --help              Print this help
 
-Exit codes: 0 once the result is checked, whatever it finds, and 2 on invalid usage or input.
+Exit codes: 0 when no client check warns on the result, 1 when one does (a client cuts it, saves
+it to a file or drops part of it), and 2 on invalid usage or input. Causes and advice are info and
+never fail it.
 `;
 
 function fail(message: string): never {
@@ -95,6 +97,7 @@ export async function run(argv: string[]): Promise<void> {
     normalizeToolResult,
   );
   const answer = checkMcpAnswer({ name, result }, context, clients ? { clients } : {});
+  if (answer.clientFindings.some((finding) => finding.severity !== "info")) process.exitCode = 1;
   if (values.json) {
     process.stdout.write(`${JSON.stringify(answer, null, 2)}\n`);
     return;
