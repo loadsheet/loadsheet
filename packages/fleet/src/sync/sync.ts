@@ -81,11 +81,10 @@ import { loadState, sourceState, type State, StateFile } from "./state.ts";
  * cannot be deleted goes back under its name, where its record still finds it.
  */
 function removeFormerCopy(places: Places, path: string, hashes: Hashes): boolean {
-  // A short name of its own: the copy's name may be as long as a name can be.
-  const aside = join(dirname(path), `.pruning.${process.pid}`);
-  rmSync(aside, { recursive: true, force: true });
-  renameSync(path, aside);
+  const stage = mkdtempSync(join(dirname(path), `.${places.program}-prune-`));
+  const aside = join(stage, "copy");
   try {
+    renameSync(path, aside);
     if (sameTree(hashDir(places, aside), hashes)) {
       rmSync(aside, { recursive: true, force: true });
       return true;
@@ -95,6 +94,8 @@ function removeFormerCopy(places: Places, path: string, hashes: Hashes): boolean
   } catch (error) {
     if (lstat(aside) && !lstat(path)) renameSync(aside, path);
     throw error;
+  } finally {
+    if (!lstat(aside)) rmdirSync(stage);
   }
 }
 

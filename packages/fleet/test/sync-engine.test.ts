@@ -472,6 +472,26 @@ describe("the sync engine under another program's name", () => {
     expect(readdirSync(former)).toEqual([]);
   });
 
+  it("preserves unrelated files beside a former copy during pruning", async () => {
+    const folder = join(root, "mine");
+    write(join(folder, "skills", "note", "SKILL.md"), skillMd("note", "note body"));
+    const current = plan([local("mine", folder)]);
+    const former = join(root, "former-skills");
+    const before: SyncHost = {
+      ...host(() => current),
+      targets: async () => [{ dir: former, agents: ["fake"] }],
+    };
+    expect((await sync(places, before, { copy: true })).ok).toBe(true);
+    const unrelated = `.pruning.${process.pid}`;
+    const marker = join(former, unrelated, "notes.txt");
+    write(marker, "keep this");
+
+    const pruned = await sync(places, { ...host(() => current), formerTargets: () => [former] });
+    expect(pruned.ok, JSON.stringify(pruned.errors)).toBe(true);
+    expect(readdirSync(former)).toEqual([unrelated]);
+    expect(readFileSync(marker, "utf8")).toBe("keep this");
+  });
+
   it("does nothing on a second run of the same plan", async () => {
     const folder = join(root, "mine");
     write(join(folder, "skills", "note", "SKILL.md"), skillMd("note", "note body"));
