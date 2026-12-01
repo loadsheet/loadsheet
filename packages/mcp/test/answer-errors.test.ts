@@ -34,6 +34,7 @@ test.each([
   ["[502] Upstream request returned HTTP 500", 502],
   ['[GET] "/api/orders": 503 Service Unavailable\nUpstream response:\n[404] Not Found', 503],
   ["Upstream response:\n[404] Not Found", 404],
+  ["Upstream response:\n[502] Upstream request returned HTTP 500", 502],
 ])("reports the outer HTTP status for %j", (text, status) => {
   const call: McpCall = {
     name: "get_order",

@@ -130,9 +130,9 @@ function httpFailure(text: string, isError: boolean): { status?: number } | unde
   if (!isError && (trimmed.length > 200 || trimmed.includes("\n"))) return undefined;
   const bracketed = isError ? BRACKETED_HTTP_ERROR.exec(trimmed) : null;
   const bracketedStatus = errorStatus(bracketed?.[1]);
-  if (bracketed?.index === 0 && bracketedStatus !== undefined) return { status: bracketedStatus };
+  const beforeBracketed = bracketed ? trimmed.slice(0, bracketed.index) : trimmed;
   for (const line of HTTP_LINES) {
-    const status = errorStatus(line.exec(trimmed)?.[1]);
+    const status = errorStatus(line.exec(beforeBracketed)?.[1]);
     if (status !== undefined) return { status };
   }
   if (bracketedStatus !== undefined) return { status: bracketedStatus };
