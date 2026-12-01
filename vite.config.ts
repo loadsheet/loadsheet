@@ -94,6 +94,29 @@ const loadsheetImports = {
   ],
 };
 
+// A message's text goes to the local program that calls `readMessages`, and to nothing loadsheet
+// runs or serves: the CLI, the scan and its cache, and the web never import the readers or the walk.
+const messagesMessage =
+  "A message's text never reaches a command, a Scan, a Report, the cache or the web: no @loadsheet/harnesses/messages and no readMessages here.";
+const messagesImports = {
+  paths: [
+    { name: "@loadsheet/harnesses/messages", message: messagesMessage },
+    { name: "@loadsheet/kit/node", importNames: ["readMessages"], message: messagesMessage },
+  ],
+  patterns: [
+    // A relative path to the readers or the walk gets past the names above.
+    { regex: "^\\.{1,2}/(.*/)?(claude-code-)?messages(\\.ts|\\.mjs)?$", message: messagesMessage },
+  ],
+};
+/** `base` with the messages guard added to it. */
+const withMessagesGuard = (base: {
+  paths: { name: string; message: string }[];
+  patterns: object[];
+}) => ({
+  paths: [...base.paths, ...messagesImports.paths],
+  patterns: [...base.patterns, ...messagesImports.patterns],
+});
+
 // Written by packages/mcp/scripts/generate.ts.
 const generated = ["packages/mcp/src/generated/**"];
 
@@ -171,16 +194,30 @@ export default defineConfig({
         rules: { "no-restricted-imports": "off" },
       },
       {
+        // kit's scan and cache code, and what reads for them.
+        files: [
+          "packages/kit/src/node/scan.ts",
+          "packages/kit/src/node/cache.ts",
+          "packages/kit/src/node/workers.ts",
+          "packages/kit/src/node/stores.ts",
+        ],
+        rules: { "no-restricted-imports": ["error", messagesImports] },
+      },
+      {
         files: ["packages/ui/src/**"],
-        rules: { "no-restricted-imports": ["error", uiImports] },
+        rules: { "no-restricted-imports": ["error", withMessagesGuard(uiImports)] },
       },
       {
         files: ["packages/resolve/src/**"],
-        rules: { "no-restricted-imports": ["error", workerImports] },
+        rules: { "no-restricted-imports": ["error", withMessagesGuard(workerImports)] },
       },
       {
         files: ["packages/loadsheet/src/**"],
-        rules: { "no-restricted-imports": ["error", loadsheetImports] },
+        rules: { "no-restricted-imports": ["error", withMessagesGuard(loadsheetImports)] },
+      },
+      {
+        files: ["apps/page/src/**", "apps/site/app/**", "apps/site/server/**"],
+        rules: { "no-restricted-imports": ["error", messagesImports] },
       },
       {
         files: ["packages/mcp/src/**"],

@@ -775,4 +775,5 @@ export interface Harness<State = unknown> {
 export const defineHarness = <H extends Harness>(harness: H): H => harness;
 
 export * from "./fold.ts";
+export type * from "./messages.ts";
 export * from "./project.ts";

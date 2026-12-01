@@ -36,6 +36,16 @@ To check what an MCP server's answers cost, loadsheet reads the answers themselv
 
 A report on answers keeps counts, rule ids, JSON pointers and key names that look like identifiers. It never keeps a value from an answer, such as an id or a name, the arguments of a call, or the text of an error. A key name that looks like a UUID or a number, or holds other characters, shows only as a count.
 
+## Reading is not keeping
+
+loadsheet's library has one function that returns what you and your agents wrote: `readMessages`, in `@loadsheet/kit/node`, with the readers in `@loadsheet/harnesses/messages`. A program on your machine calls it to get each session's messages in a span of time, such as a queue of the prompts you wrote since it last looked. The text goes from the transcript to that program, in memory. loadsheet writes it to no file and no cache, and remembers nothing between calls.
+
+No loadsheet command calls it. A Report, a Scan, the cache, `--json`, `--fleet` and a share link hold none of that text, exactly as before, and a test checks that the built CLI contains no code that could read it.
+
+Once the text is handed over, what happens to it is the calling program's responsibility: loadsheet's promise covers what loadsheet keeps and sends, not what a program you run does with what it asked for.
+
+`readMessages` is experimental, and its shape may change in any release.
+
 ## What leaves your machine
 
 - With `--fleet`, each of your machines sends its Scan to the one that asked, over your own ssh. Only the hosts you list, or those fleetrc recorded, are asked. loadsheet reads fleetrc's files and writes none of them.

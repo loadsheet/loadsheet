@@ -1,4 +1,6 @@
 import { definePackage } from "../../tsdown.shared.ts";
 
 // `./locations` is its own entry so fleetrc bundles the agent locations table without the adapters.
-export default definePackage({ entry: ["src/index.ts", "src/locations.ts"] });
+// `./messages` is its own entry so the readers that hand over a message's text are in no build
+// that imports the adapters: the CLI, the scan worker and the web never load it.
+export default definePackage({ entry: ["src/index.ts", "src/locations.ts", "src/messages.ts"] });
