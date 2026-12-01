@@ -1,6 +1,8 @@
 import type { Finding, Fix, Grade, Line, Report, Sheet, Skipped } from "@loadsheet/schema";
 import { SIGNALS } from "@loadsheet/schema";
+import { oversizedSubagentModel } from "./rules/oversized-subagent.ts";
 import { harnessTokens, setupTokens } from "./setup.ts";
+import { tokens as short } from "./usage-view.ts";
 
 /** Where the prompt a person pastes into their agent lives. */
 export const PROMPT_DOC =
@@ -227,6 +229,11 @@ const RULE_TITLE: Record<string, string> = {
   "dead-pack": "a pack none of whose skills is used",
   duplicate: "installed more than once",
   "heavy-instructions": "an instruction file larger than it should be",
+  "heavy-memory": "a memory index larger than an index needs to be",
+  "stale-memory": "memories that look like dated state and have not changed in a month",
+  "heavy-skill": "a long skill body loaded often",
+  "oversized-subagent": "subagent requests that send a large context",
+  "pull-waiting": "threads that pull-request updates keep waking",
   "idle-mcp": "an MCP server listed and never called",
   "harness-mismatch": "installed for a harness you do not use",
   drift: "differs between machines",
@@ -279,6 +286,35 @@ const evidenceOf = (finding: Finding): string => {
       if (has("chars", "maxChars")) {
         const head = `${num(e.chars!)} characters, over ${num(e.maxChars!)}`;
         return has("sessions") ? `${head}; loaded in ${plural(e.sessions!, "session")}` : head;
+      }
+      break;
+    case "heavy-memory":
+      if (has("oversizedBytes"))
+        return `up to ${num(e.oversizedBytes!)} bytes on disk; lines and characters not measured for indexes over the read cap`;
+      if (has("lines", "chars", "maxLines", "maxChars"))
+        return `${plural(e.lines!, "line")} and ${num(e.chars!)} characters, over ${num(e.maxLines!)} lines or ${num(e.maxChars!)} characters`;
+      break;
+    case "stale-memory":
+      if (has("stale", "files"))
+        return `${num(e.stale!)} of ${plural(e.files!, "file")} name a PR, branch or date, unchanged ${plural(e.days ?? 30, "day")}`;
+      break;
+    case "heavy-skill":
+      if (has("chars", "loads", "maxChars"))
+        return `up to ${num(e.chars!)} chars (>${num(e.maxChars!)}), ${plural(e.loads!, "recorded invocation")} (unverified loads)`;
+      break;
+    case "oversized-subagent":
+      if (has("context", "requests", "maxContext")) {
+        const model = oversizedSubagentModel(finding);
+        return `${short(e.context!)} mean context${model ? ` on ${model}` : ""}, over ${short(e.maxContext!)}, in ${plural(e.requests!, "request")}`;
+      }
+      break;
+    case "pull-waiting":
+      if (has("wakes", "threads", "maxWakes")) {
+        const head = `${num(e.wakes!)} wakes in ${plural(e.threads!, "thread")}, ${(e.wakes! / e.threads!).toFixed(1)} each, over ${num(e.maxWakes!)}`;
+        // Only the pull requests a store joined to a thread count toward the spend.
+        return has("pulls", "joined", "tokensAfterPull")
+          ? `${head}; ${short(e.tokensAfterPull!)} spent after ${num(e.joined!)} of ${num(e.pulls!)} links`
+          : head;
       }
       break;
     case "idle-mcp":
@@ -401,6 +437,16 @@ const noFixReason = (report: Report, finding: Finding): string => {
       return "no setting loadsheet reads turns caching off. A gateway or proxy between the harness and the API may drop it; ask its provider whether it passes prompt caching through.";
     case "heavy-instructions":
       return "every session that loads the file pays for all of it; trim what the agent does not need.";
+    case "heavy-memory":
+      return "this is the index on disk, not a confirmed session load. Keep one line per memory there and move details into each memory's own file.";
+    case "stale-memory":
+      return "the command moves eligible memories into archive/ without overwriting existing files. Drop only the lines for notes the command reports as archived.";
+    case "heavy-skill":
+      return "a successful load puts the whole body in context; move what the agent rarely needs into files the skill points to.";
+    case "oversized-subagent":
+      return "check which agent definition and model setting the runs use; give the agent a shorter brief, or choose a smaller model where you start it.";
+    case "pull-waiting":
+      return "each update of a watched pull request starts a turn; watch fewer pull requests, or until checks finish rather than until merged.";
     case "idle-mcp":
       return "the sessions that listed the server never called it; turn it off where you do not need it.";
     case "duplicate":

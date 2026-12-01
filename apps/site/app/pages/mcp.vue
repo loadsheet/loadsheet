@@ -12,7 +12,11 @@ definePageMeta({ name: "mcp" });
   A server that answers 401 with an OAuth challenge can be signed in to from this tab (`utils/mcpSignIn.ts`, loaded
   only then; the steps are in `utils/mcpCheck.ts`): the authorization server sends the browser back to
   `/mcp?code=…&state=…`, the page swaps that for `?url=` before it exchanges the code, and it reads and checks the
-  server here. Nothing about that read, neither the URL nor the tool list nor the token, goes to `/api/mcp`.
+  server here. Nothing about that read, neither the URL nor the tool list nor the token, goes to `/api/mcp`. The token
+  stays in that module's memory for the page's life, so the visitor can sample calls with it.
+
+  A pasted session is checked in this tab by `utils/mcpLocal.ts` and drops `?url=` from the address bar. Sample calls
+  to a checked server's read-only tools go from this tab too (`mcpLocal.ts`); the Worker never calls a tool.
 */
 const route = useRoute();
 const router = useRouter();
@@ -21,10 +25,30 @@ const queried = () => {
   return mcpUrl((Array.isArray(q) ? q[0] : q) ?? "");
 };
 
-const { url, pending, result, error, signIn, scan, startSignIn, returned, pageShown } = useMcpCheck(
+const {
+  url,
+  pending,
+  result,
+  error,
+  signIn,
+  refused,
+  sampling,
+  samplePreview,
+  previewRefused,
+  sampleFailed,
+  canSample,
+  scan,
+  paste,
+  sample,
+  cancelSample,
+  startSignIn,
+  returned,
+  pageShown,
+} = useMcpCheck(
   {
     scan: (next) => $fetch<McpCheck>("/api/mcp", { method: "POST", body: { url: next } }),
     load: () => import("~/utils/mcpSignIn"),
+    local: () => import("~/utils/mcpLocal"),
     env: () => ({ origin: location.origin, storage: sessionStorage }),
     replaceQuery: (query) => void router.replace({ query }),
     assign: (next) => location.assign(next),
@@ -78,6 +102,15 @@ function check(next: string) {
   }
   void scan(next);
 }
+
+/** A pasted session names no server, so the address bar loses its `?url=` and the old fragment. */
+function pasted(text: string) {
+  const kept = Object.entries(route.query).filter(
+    ([name]) => name !== "url" && !CALLBACK_PARAMS.has(name),
+  );
+  void router.replace({ query: Object.fromEntries(kept) });
+  void paste(text);
+}
 </script>
 
 <template>
@@ -87,7 +120,16 @@ function check(next: string) {
     :result="result"
     :error="error"
     :sign-in="signIn"
+    :refused="refused"
+    :can-sample="canSample"
+    :sampling="sampling"
+    :sample-preview="samplePreview"
+    :preview-refused="previewRefused"
+    :sample-failed="sampleFailed"
     @check="check"
+    @paste="pasted"
     @sign-in="startSignIn"
+    @sample="sample"
+    @cancel-sample="cancelSample"
   />
 </template>

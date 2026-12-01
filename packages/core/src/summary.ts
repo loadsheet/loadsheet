@@ -212,6 +212,14 @@ const NOUN: Record<string, (n: number, report: Report, brief?: boolean) => strin
   "idle-mcp": (n) => `${plural(n, "MCP server")} never called`,
   "heavy-instructions": (n, report) =>
     `${plural(n, "instruction file")} over ${num(report.config.rules["heavy-instructions"].maxChars)} chars`,
+  "heavy-memory": (n, report) =>
+    `${plural(n, "memory index", "memory indexes")} over ${report.config.rules["heavy-memory"].maxLines} lines or ${report.config.rules["heavy-memory"].maxChars.toLocaleString("en-US")} characters`,
+  "stale-memory": (n) => `${plural(n, "memory folder")} with stale memories`,
+  "heavy-skill": (n, report) =>
+    `${plural(n, "skill")} with a body over ${num(report.config.rules["heavy-skill"].maxChars)} chars`,
+  "oversized-subagent": (n, report) =>
+    `${plural(n, "subagent type")} over ${num(report.config.rules["oversized-subagent"].maxContext)} tokens a request`,
+  "pull-waiting": () => "threads pull-request updates keep waking",
   duplicate: (n) => plural(n, "duplicate copy", "duplicate copies"),
   "harness-mismatch": (n) => `${plural(n, "item")} for a harness you do not use`,
   "invisible-skill": (n) => `${plural(n, "skill")} listed without a description`,
@@ -227,6 +235,11 @@ const VERB: Record<string, string> = {
   "manual-only": "hide",
   "idle-mcp": "turn off",
   "heavy-instructions": "trim",
+  "heavy-memory": "shorten",
+  "stale-memory": "archive",
+  "heavy-skill": "trim",
+  "oversized-subagent": "downsize",
+  "pull-waiting": "quiet",
   duplicate: "remove",
   "harness-mismatch": "remove",
   "invisible-skill": "make room for",
@@ -267,7 +280,11 @@ export const linesOf = (finding: Finding, sheet: Sheet) =>
       : finding.pack !== undefined && line.pack === finding.pack && line.ref.kind === "skill",
   );
 
-/** Whether a finding asks for a change to the harness's context as it is now. */
+/**
+ * Whether a finding asks for a change to the harness's context as it is now. A project's auto
+ * memory is no line of a sheet, so a finding about one concerns the harness it names, with no
+ * tokens to save: a session in another project never loads that memory.
+ */
 export const concerns = (finding: Finding, sheet: Sheet) =>
   !SILENT.has(finding.rule) &&
   (!SETTINGS.has(finding.rule) || finding.fixes.length > 0) &&
@@ -275,7 +292,7 @@ export const concerns = (finding: Finding, sheet: Sheet) =>
   finding.where.some((where) => where.harness === sheet.harness) &&
   (finding.item === undefined && finding.pack === undefined
     ? true
-    : linesOf(finding, sheet).length > 0);
+    : finding.item?.startsWith("memory:") || linesOf(finding, sheet).length > 0);
 
 /** Items and the tokens a session of the harness would save, counting each item once. */
 export const tally = (findings: Finding[], sheet: Sheet) => {
@@ -862,11 +879,30 @@ const nothingToBreakDown = (report: Report, harness: string) => {
 };
 
 /** Said when no harness had a chat, on two lines that fit a terminal. */
-const nothingYet = (report: Report) => {
+const nothingYet = (report: Report, hasMemory: boolean) => {
   const where = report.machines.length > 1 ? "on these machines" : "on this machine";
   return [
-    `No Claude Code or Codex chats were found ${where} in the last ${plural(report.config.window, "day")},`,
-    "so there is nothing to measure yet.",
+    `No Claude Code or Codex chats were found ${where} in the last ${plural(report.config.window, "day")}${hasMemory ? "." : ","}`,
+    ...(hasMemory ? [] : ["so there is nothing to measure yet."]),
+  ];
+};
+
+const memorySummary = (report: Report, style: Style, command: FollowUp, harness?: string) => {
+  const findings = report.findings.filter(
+    (finding) =>
+      (finding.rule === "heavy-memory" || finding.rule === "stale-memory") &&
+      (harness === undefined || finding.where.some((where) => where.harness === harness)),
+  );
+  if (!findings.length) return [];
+  return [
+    "",
+    style("bold", "Project memory (on disk)"),
+    ...findings.map((finding) => {
+      const name = visible(finding.item?.slice("memory:".length) ?? "MEMORY.md");
+      const action = finding.rule === "heavy-memory" ? "Long memory index" : "Stale memory notes";
+      return `  ${action}: ${name}`;
+    }),
+    ...(findings.some((finding) => finding.fixes.length) ? ["", applyLine(style, command)] : []),
   ];
 };
 
@@ -885,6 +921,7 @@ export const renderSummary = (report: Report, options: SummaryOptions = {}): str
     const sheet = report.sheet.find((candidate) => candidate.harness === options.harness);
     if (!sheet || !sheet.sessions) {
       out.push("", nothingToBreakDown(report, options.harness));
+      out.push(...memorySummary(report, style, command, options.harness));
     } else {
       out.push(...breakdown(report, sheet, style, options.all ?? false, command));
     }
@@ -895,8 +932,10 @@ export const renderSummary = (report: Report, options: SummaryOptions = {}): str
     report,
     options.pagePath === undefined ? sheets.map((sheet) => sheet.harness) : undefined,
   );
-  if (!sheets.length) out.push("", ...nothingYet(report));
-  else if (options.pagePath !== undefined)
+  if (!sheets.length) {
+    const memory = memorySummary(report, style, command);
+    out.push("", ...nothingYet(report, memory.length > 0), ...memory);
+  } else if (options.pagePath !== undefined)
     out.push(...brief(report, sheets, style, options.pagePath, command));
   else out.push(...overview(report, sheets, style, command));
   return `${out.join("\n")}\n`;

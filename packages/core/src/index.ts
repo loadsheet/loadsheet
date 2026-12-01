@@ -34,6 +34,7 @@ export {
   type SummaryOptions,
 } from "./summary.ts";
 export { PROMPT_DOC, renderText } from "./text.ts";
+export { oversizedSubagentModel } from "./rules/oversized-subagent.ts";
 export { pullTotals, sumPullRows, type PullRow, type PullTotals } from "./pulls.ts";
 export { REPORT_THREADS, sumUsage, threadTotals, type ThreadTotal } from "./usage.ts";
 export {
@@ -63,3 +64,37 @@ export {
   type WrappedFix,
   type WrappedOptions,
 } from "./wrapped.ts";
+export { findQuery, queries } from "./queries/index.ts";
+export {
+  defineQuery,
+  type ColumnFormat,
+  type JoinCoverage,
+  type NamedQuery,
+  type QueryAnswer,
+  type QueryColumn,
+  type QueryOptions,
+  type QueryRow,
+  type QuerySection,
+  type QueryValue,
+} from "./queries/query.ts";
+export { coverageLine, renderQuery, renderQueryList, type QueryHeader } from "./queries/render.ts";
+export {
+  QUERY_TABLES,
+  queryTables,
+  type ColumnType,
+  type ConversationRow,
+  type FirstTurnRow,
+  type ItemRow,
+  type PullLinkRow,
+  type QueryTables,
+  type RunRow,
+  type SessionRow,
+  type SkillCallRow,
+  type StorePull,
+  type TableRange,
+  type TallyPart,
+  type TokenRow,
+  type WakeRow,
+} from "./queries/tables.ts";
+export { pullSpends, type PullSpend } from "./queries/spend-after-pull.ts";
+export { ruleUsage, withRuleUsage } from "./queries/rule-usage.ts";

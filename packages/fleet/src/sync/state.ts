@@ -1,5 +1,5 @@
 import { chmodSync, copyFileSync, mkdirSync, statSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, parse, resolve } from "node:path";
 import {
   dict,
   type EntryRecord,
@@ -124,7 +124,11 @@ export interface State {
   /** MCP records outside the current config file, grouped by file and then entry id. */
   otherMcpEntries?: Record<string, Record<string, OwnedEntry>>;
   otherHookEntries?: Record<string, Record<string, OwnedEntry>>;
+  /** Legacy records without a known base directory, kept out of reconciliation. */
+  unresolvedOwnership?: Ownership;
 }
+
+type Ownership = Pick<State, "links" | "entries" | "otherMcpEntries" | "otherHookEntries">;
 
 /** An entry the program wrote, and the source it came from. */
 export interface OwnedEntry extends EntryRecord {
@@ -159,23 +163,26 @@ export const emptyState = (): State => ({ version: 1, sources: dict(), skills: d
 /**
  * Reads state.json. A file that does not parse, or has a shape this version does not know (another
  * version wrote it), reads as empty: the sync rebuilds what it can from the store, and vendored
- * copies it cannot vouch for count as edited, so nothing local is overwritten. With `warnings` (a
- * sync that will write a new state), the old file is copied to the backup folder and stays in
+ * copies it cannot vouch for count as edited, so nothing local is overwritten. With `backupInvalid`
+ * (a sync that will write a new state), the old file is copied to the backup folder and stays in
  * place until the atomic save, so other invocations still see the same state directory.
  * On Windows, a read-only original is made writable so the atomic save can replace it.
  */
-export function loadState(places: Places, warnings?: string[]): State {
+export function loadState(
+  places: Places,
+  { warnings, backupInvalid = false }: { warnings?: string[]; backupInvalid?: boolean } = {},
+): State {
   let raw: unknown;
   try {
     raw = readJson(placePaths(places).state());
   } catch (error) {
     if (!(error instanceof JsonFileError)) throw error;
-    if (warnings) backUp(places, "was corrupt", warnings);
+    if (backupInvalid) backUp(places, "was corrupt", warnings);
     return emptyState();
   }
   if (raw === undefined) return emptyState();
   if (!isRecord(raw) || raw.version !== 1 || !isRecord(raw.sources) || !isRecord(raw.skills)) {
-    if (warnings)
+    if (backupInvalid)
       backUp(
         places,
         isRecord(raw) && typeof raw.version === "number" && raw.version !== 1
@@ -201,33 +208,93 @@ export function loadState(places: Places, warnings?: string[]): State {
     ...(isRecord(raw.skillChanges)
       ? { skillChanges: records(raw.skillChanges, skillChanges) }
       : {}),
-    ...(isRecord(raw.links) ? { links: destinationRecords(raw.links, fileLink) } : {}),
-    ...(isRecord(raw.entries) ? { entries: records(raw.entries, ownedEntry) } : {}),
-    ...(isRecord(raw.otherMcpEntries)
-      ? {
-          otherMcpEntries: profileEntries(raw.otherMcpEntries),
-        }
-      : {}),
-    ...(isRecord(raw.otherHookEntries)
-      ? {
-          otherHookEntries: profileEntries(raw.otherHookEntries),
-        }
-      : {}),
+    ...loadOwnership(places, raw, warnings),
   };
 }
 
-/** Old profile paths were used relative to the CLI's cwd. Keep ownership of that same destination. */
-const destination = (path: string) => (path ? resolve(path) : path);
+/** A Windows path rooted on the current drive also lacks a stable base. */
+const hasKnownBase = (path: string) =>
+  isAbsolute(path) && (process.platform !== "win32" || parse(path).root.length > 1);
+
+function readOwnership(raw: Record<string, unknown>): Required<Ownership> {
+  const grouped = (value: unknown) =>
+    records(value, (group) => (isRecord(group) ? records(group, ownedEntry) : undefined));
+  return {
+    links: records(raw.links, fileLink),
+    entries: records(raw.entries, ownedEntry),
+    otherMcpEntries: grouped(raw.otherMcpEntries),
+    otherHookEntries: grouped(raw.otherHookEntries),
+  };
+}
+
+function loadOwnership(
+  places: Places,
+  raw: Record<string, unknown>,
+  warnings?: string[],
+): Ownership & {
+  unresolvedOwnership?: Ownership;
+} {
+  const active = readOwnership(raw);
+  const unresolved = readOwnership(
+    isRecord(raw.unresolvedOwnership) ? raw.unresolvedOwnership : {},
+  );
+  for (const [path, record] of Object.entries(active.links)) {
+    if (hasKnownBase(path)) continue;
+    unresolved.links[path] = record;
+    delete active.links[path];
+  }
+  const separateEntries = (
+    entries: Record<string, OwnedEntry>,
+    pending: Record<string, OwnedEntry>,
+    groupHasKnownBase = true,
+  ) => {
+    for (const [id, record] of Object.entries(entries)) {
+      if (groupHasKnownBase && hasKnownBase(record.file)) {
+        record.file = resolve(record.file);
+        continue;
+      }
+      pending[id] = record;
+      delete entries[id];
+    }
+  };
+  separateEntries(active.entries, unresolved.entries);
+  for (const kind of ["otherMcpEntries", "otherHookEntries"] as const)
+    for (const [path, entries] of Object.entries(active[kind])) {
+      const pending = unresolved[kind][path] ?? dict<OwnedEntry>();
+      separateEntries(entries, pending, hasKnownBase(path));
+      if (Object.keys(pending).length) unresolved[kind][path] = pending;
+      if (!Object.keys(entries).length) delete active[kind][path];
+    }
+
+  active.links = destinationRecords(active.links);
+  active.otherMcpEntries = profileEntries(active.otherMcpEntries);
+  active.otherHookEntries = profileEntries(active.otherHookEntries);
+  const omitEmpty = (ownership: Required<Ownership>): Ownership =>
+    Object.fromEntries(
+      Object.entries(ownership).filter(([, records]) => Object.keys(records).length),
+    );
+
+  const known = omitEmpty(active);
+  const pending = omitEmpty(unresolved);
+  if (!Object.keys(pending).length) return known;
+  warnings?.push(
+    [
+      `legacy ownership paths have no recorded base directory and are excluded from sync. A live sync saves them under unresolvedOwnership in ${tildify(placePaths(places).state())}.`,
+      "To recover only verified records, move file links to links[absoluteFile].",
+      "For MCP and hook entries, set record.file to the verified absolute destination and move the record to otherMcpEntries[absoluteFile][id] or otherHookEntries[absoluteFile][id], respectively.",
+      "Leave entries[id] intact and do not overwrite existing records.",
+    ].join(" "),
+  );
+  return { ...known, unresolvedOwnership: pending };
+}
 
 function destinationRecords<T>(
-  value: unknown,
-  read: (record: unknown) => T | undefined,
+  parsed: Record<string, T>,
   combine: (older: T, canonical: T) => T = (_older, canonical) => canonical,
 ) {
-  const parsed = records(value, read);
   const normalized = dict<T>();
   for (const [path, record] of Object.entries(parsed)) {
-    const file = destination(path);
+    const file = resolve(path);
     const previous = normalized[file];
     normalized[file] =
       previous === undefined
@@ -239,11 +306,9 @@ function destinationRecords<T>(
   return normalized;
 }
 
-const profileEntries = (value: unknown) =>
-  destinationRecords(
-    value,
-    (group) => (isRecord(group) ? records(group, ownedEntry) : undefined),
-    (older, canonical) => Object.assign(dict<OwnedEntry>(), older, canonical),
+const profileEntries = (value: Record<string, Record<string, OwnedEntry>>) =>
+  destinationRecords(value, (older, canonical) =>
+    Object.assign(dict<OwnedEntry>(), older, canonical),
   );
 
 function ownedEntry(record: unknown): OwnedEntry | undefined {
@@ -255,7 +320,7 @@ function ownedEntry(record: unknown): OwnedEntry | undefined {
     ? record.sources.filter((source): source is string => typeof source === "string")
     : undefined;
   return {
-    file: destination(file),
+    file,
     key,
     hash,
     ...strings(record, "source", "configTarget"),
@@ -410,7 +475,7 @@ function conflictRecord(record: unknown): MergeConflict | undefined {
   };
 }
 
-function backUp(places: Places, problem: string, warnings: string[]) {
+function backUp(places: Places, problem: string, warnings?: string[]) {
   const at = placePaths(places);
   const from = at.state();
   const to = join(at.backup(), `state-${new Date().toISOString().replace(/[:.]/g, "-")}.json`);
@@ -420,7 +485,7 @@ function backUp(places: Places, problem: string, warnings: string[]) {
     const { mode } = statSync(from);
     if (!(mode & 0o200)) chmodSync(from, mode | 0o200);
   }
-  warnings.push(
+  warnings?.push(
     `${tildify(from)} ${problem} so ${places.program} started a new one and kept the old one at ${tildify(to)}`,
   );
 }

@@ -1,7 +1,7 @@
 import pkg from "../package.json" with { type: "json" };
 import { parseMcpEndpoint } from "./endpoint.ts";
-import { validateInitialize, validateTools } from "./input.ts";
-import type { McpInitializeResult, McpTool, McpToolList } from "./types.ts";
+import { normalizeToolResult, validateInitialize, validateTools } from "./input.ts";
+import type { McpCall, McpInitializeResult, McpSession, McpTool, McpToolList } from "./types.ts";
 
 const PROTOCOL_VERSION = "2025-11-25";
 
@@ -70,46 +70,142 @@ export async function fetchMcpToolList(
   url: string | URL,
   options: FetchMcpToolListOptions = {},
 ): Promise<McpToolList> {
+  const requester = connect(url, options);
+  try {
+    return await readToolList(requester.request, options);
+  } finally {
+    await requester.close();
+  }
+}
+
+/** A call `fetchMcpSession` may make: a tool's name and the arguments to send it. */
+export interface McpSampleCall {
+  name: string;
+  arguments?: { [argument: string]: unknown };
+}
+
+export interface FetchMcpSessionOptions extends FetchMcpToolListOptions {
+  /** The calls to make, in order, after `tools/list`; only tools listed with `readOnlyHint: true` are called. */
+  calls: readonly McpSampleCall[] | ((list: McpToolList) => readonly McpSampleCall[]);
+}
+
+/**
+ * Why a sample call was not made or gave no result: the tool is `not-listed`, is `not-read-only`
+ * (its `annotations.readOnlyHint` is not `true`), was skipped because the response byte budget was
+ * exhausted, or `failed` at the transport or JSON-RPC level, with `error` saying how.
+ */
+export interface McpRefusedCall {
+  name: string;
+  reason: "not-listed" | "not-read-only" | "budget-exhausted" | "failed";
+  /** For `failed`: the read's failure reason, and `status` for an HTTP answer. */
+  error?: McpFetchErrorReason;
+  status?: number;
+}
+
+/**
+ * Connects like `fetchMcpToolList`, then calls each listed read-only tool of `calls` in the same
+ * MCP session and records its answer. A tool that isn't listed, isn't marked read-only, or whose
+ * call fails is not in the session's `calls`; `refused` names it, with no argument or error text.
+ */
+export async function fetchMcpSession(
+  url: string | URL,
+  { calls, ...options }: FetchMcpSessionOptions,
+): Promise<{ session: McpSession; refused: McpRefusedCall[] }> {
+  const requester = connect(url, options);
+  try {
+    const list = await readToolList(requester.request, options);
+    // A name listed twice is read-only only when every entry says so.
+    const readOnly = new Map<string, boolean>();
+    for (const tool of list.tools)
+      readOnly.set(
+        tool.name,
+        (readOnly.get(tool.name) ?? true) && tool.annotations?.readOnlyHint === true,
+      );
+    const made: McpCall[] = [];
+    const refused: McpRefusedCall[] = [];
+    for (const call of typeof calls === "function" ? calls(list) : calls) {
+      const isReadOnly = readOnly.get(call.name);
+      if (isReadOnly === undefined) {
+        refused.push({ name: call.name, reason: "not-listed" });
+        continue;
+      }
+      if (!isReadOnly) {
+        refused.push({ name: call.name, reason: "not-read-only" });
+        continue;
+      }
+      if (!requester.hasBudget()) {
+        refused.push({ name: call.name, reason: "budget-exhausted" });
+        continue;
+      }
+      const params = { name: call.name, arguments: call.arguments ?? {} };
+      try {
+        const result = normalizeToolResult(await requester.request("tools/call", params));
+        made.push({ ...params, result });
+      } catch (error) {
+        if (error instanceof TypeError) {
+          refused.push({ name: call.name, reason: "failed", error: "invalid-response" });
+          continue;
+        }
+        if (!(error instanceof McpFetchError)) throw error;
+        refused.push({
+          name: call.name,
+          reason: "failed",
+          error: error.reason,
+          ...(error.status === undefined ? {} : { status: error.status }),
+        });
+      }
+    }
+    return { session: { ...list, calls: made }, refused };
+  } finally {
+    await requester.close();
+  }
+}
+
+type Request = (method: string, params: unknown, notification?: boolean) => Promise<unknown>;
+
+function connect(url: string | URL, options: FetchMcpToolListOptions) {
   const endpoint = parseMcpEndpoint(url);
   if (!endpoint)
     throw new McpFetchError("Expected an absolute HTTP(S) MCP endpoint.", "invalid-url");
+  return createRequester(endpoint, options);
+}
+
+async function readToolList(
+  request: Request,
+  options: FetchMcpToolListOptions,
+): Promise<McpToolList> {
   const maxPages = options.maxPages ?? 40;
-  const { request, close } = createRequester(endpoint, options);
-  try {
-    const initialize = (await request("initialize", {
-      protocolVersion: PROTOCOL_VERSION,
-      capabilities: {},
-      clientInfo: options.clientInfo ?? { name: pkg.name, version: pkg.version },
-    })) as McpInitializeResult;
-    await request("notifications/initialized", undefined, true);
-    const tools: McpTool[] = [];
-    let cursor: string | undefined;
-    for (let page = 0; page < maxPages; page++) {
-      const result = (await request("tools/list", cursor ? { cursor } : {})) as {
-        tools?: unknown;
-        nextCursor?: unknown;
-      };
-      if (!Array.isArray(result?.tools))
-        throw new McpFetchError(
-          "The server's tools/list result has no `tools` array.",
-          "invalid-response",
-        );
-      try {
-        tools.push(...validateTools(result.tools));
-      } catch (error) {
-        if (!(error instanceof TypeError)) throw error;
-        throw new McpFetchError(error.message, "invalid-response");
-      }
-      cursor = typeof result.nextCursor === "string" ? result.nextCursor : undefined;
-      if (!cursor) return { initialize, tools };
+  const initialize = (await request("initialize", {
+    protocolVersion: PROTOCOL_VERSION,
+    capabilities: {},
+    clientInfo: options.clientInfo ?? { name: pkg.name, version: pkg.version },
+  })) as McpInitializeResult;
+  await request("notifications/initialized", undefined, true);
+  const tools: McpTool[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < maxPages; page++) {
+    const result = (await request("tools/list", cursor ? { cursor } : {})) as {
+      tools?: unknown;
+      nextCursor?: unknown;
+    };
+    if (!Array.isArray(result?.tools))
+      throw new McpFetchError(
+        "The server's tools/list result has no `tools` array.",
+        "invalid-response",
+      );
+    try {
+      tools.push(...validateTools(result.tools));
+    } catch (error) {
+      if (!(error instanceof TypeError)) throw error;
+      throw new McpFetchError(error.message, "invalid-response");
     }
-    throw new McpFetchError(
-      `The server's tools/list kept paginating past ${maxPages} pages; raise \`maxPages\` to read more.`,
-      "too-many-pages",
-    );
-  } finally {
-    await close();
+    cursor = typeof result.nextCursor === "string" ? result.nextCursor : undefined;
+    if (!cursor) return { initialize, tools };
   }
+  throw new McpFetchError(
+    `The server's tools/list kept paginating past ${maxPages} pages; raise \`maxPages\` to read more.`,
+    "too-many-pages",
+  );
 }
 
 function createRequester(url: URL, options: FetchMcpToolListOptions) {
@@ -215,7 +311,7 @@ function createRequester(url: URL, options: FetchMcpToolListOptions) {
       );
     }
   }
-  return { request, close };
+  return { request, close, hasBudget: () => budget.left > 0 };
 }
 
 function cancelBody(response: Response): void {

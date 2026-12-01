@@ -211,14 +211,25 @@ async function share() {
       </template>
     </StateBox>
   </main>
-  <main v-else-if="h.empty.value && !everyHarness" class="pg-body">
-    <StateBox :title="report.usage ? 'No setup data' : 'No sessions found'">
-      <template v-if="report.usage">No startup-context data was recorded for this report.</template>
+  <main
+    v-else-if="h.empty.value && !everyHarness && !(route.name === 'fixes' && h.fixes.value.length)"
+    class="pg-body"
+  >
+    <StateBox :title="report.usage || h.fixes.value.length ? 'No setup data' : 'No sessions found'">
+      <template v-if="report.usage || h.fixes.value.length">
+        No startup-context data was recorded for this report.
+      </template>
       <template v-else
         >loadsheet found no agent sessions to read. Run your agent once, then run this
         again.</template
       >
       <template #actions>
+        <RouterLink
+          v-if="h.fixes.value.length"
+          data-slot="button"
+          :to="{ name: 'fixes', query: route.query, hash: route.hash }"
+          >View fixes</RouterLink
+        >
         <RouterLink
           v-if="report.usage || report.coverage.some((row) => row.unread?.length)"
           data-slot="button"

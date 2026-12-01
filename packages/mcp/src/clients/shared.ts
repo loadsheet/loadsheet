@@ -260,11 +260,12 @@ export function hasImage(result: McpToolResult): boolean {
   return (result.content ?? []).some((item) => item?.type === "image");
 }
 
-/** Whether some text item of the result is not the same JSON as `structuredContent`. */
+/** Whether a nonblank text item differs from `structuredContent`. */
 export function structuredContentHidesText(result: McpToolResult): boolean {
-  return textItems(result).some(
-    (item) => !jsonEqual(parseJson(item.text!), result.structuredContent),
-  );
+  return textItems(result).some((item) => {
+    const text = item.text!;
+    return text.trim() !== "" && !jsonEqual(parseJson(text), result.structuredContent);
+  });
 }
 
 function parseJson(text: string): unknown {
