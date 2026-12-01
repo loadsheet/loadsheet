@@ -14,6 +14,9 @@ const HTTP_LINES: readonly RegExp[] = [
   /\b(?:response\s+)?status(?:\s+code)?\s*[:=]?\s*(\d{3})\b/i,
 ];
 
+// @nuxtjs/mcp-toolkit's `[404] Not Found` needs text on the same line and an explicit error flag.
+const BRACKETED_HTTP_ERROR = /^[ \t]*\[([45]\d{2})\][ \t]+\S/m;
+
 /** A request that never got a response; there is no status to show. */
 const NETWORK =
   /\b(?:fetch failed|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|socket hang up)\b/;
@@ -125,10 +128,14 @@ function httpFailure(text: string, isError: boolean): { status?: number } | unde
   if (body !== undefined) return { status: body };
   // A page that only mentions an HTTP error, such as a docs page about error handling, isn't one.
   if (!isError && (trimmed.length > 200 || trimmed.includes("\n"))) return undefined;
+  const bracketed = isError ? BRACKETED_HTTP_ERROR.exec(trimmed) : null;
+  const bracketedStatus = errorStatus(bracketed?.[1]);
+  const beforeBracketed = bracketed ? trimmed.slice(0, bracketed.index) : trimmed;
   for (const line of HTTP_LINES) {
-    const status = errorStatus(line.exec(trimmed)?.[1]);
+    const status = errorStatus(line.exec(beforeBracketed)?.[1]);
     if (status !== undefined) return { status };
   }
+  if (bracketedStatus !== undefined) return { status: bracketedStatus };
   return NETWORK.test(trimmed) ? {} : undefined;
 }
 

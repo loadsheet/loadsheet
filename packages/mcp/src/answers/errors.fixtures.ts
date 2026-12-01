@@ -101,6 +101,37 @@ export function answerErrorCases(S: string) {
       rule: "answer/raw-http-error",
       status: 429,
     },
+    // @nuxtjs/mcp-toolkit's `[${statusCode}] ${message}` for an h3 error.
+    "bracketed status and reason": {
+      call: error("get_order", "[404] Not Found"),
+      rule: "answer/raw-http-error",
+      status: 404,
+    },
+    "bracketed status without a next step": {
+      call: error("get_order", `[404] Deploy provider not found: ${S}`),
+      rule: "answer/raw-http-error",
+      status: 404,
+    },
+    "bracketed status with a next step": {
+      call: error(
+        "get_order",
+        `[404] Documentation page not found: ${S}. Use search_orders to find pages by topic.`,
+      ),
+    },
+    "successful answer with a bracketed ID": {
+      call: {
+        name: "get_order",
+        arguments: { id: S },
+        result: {
+          content: [{ type: "text", text: `[500] Alpine Trail Jacket (${S})` }],
+          structuredContent: { id: 500, name: "Alpine Trail Jacket" },
+        },
+      },
+    },
+    "list marker that isn't a status": {
+      call: error("get_order", `[1] ${S} failed`),
+      rule: "answer/error-no-next-step",
+    },
     // Words that look like a next step and aren't.
     "re-check and unchecked": {
       call: error("get_order", `Order ${S} could not be re-checked; the record stays unchecked.`),
