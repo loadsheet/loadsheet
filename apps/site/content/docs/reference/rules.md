@@ -1,6 +1,6 @@
 ---
 title: Rules
-description: The fifteen rules loadsheet runs, what each one checks, and the thresholds you can change.
+description: The eighteen rules loadsheet runs, what each one checks, and the thresholds you can change.
 navigation.order: 1
 ---
 
@@ -8,23 +8,26 @@ Each rule reads the sheets and returns findings. A finding's level says how stro
 
 Change a threshold with `--rule <id>.<option>=<n>` or in the [config file](/docs/reference/config). Turn a rule off with `--rule <id>=off`.
 
-| Rule                    | Level | Finds                                                                                                                                     | Options and defaults             |
-| ----------------------- | ----- | ----------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- |
-| `dead-skill`            | cut   | A skill listed for weeks and never invoked, by the model or by you.                                                                       | `minSessions` 20, `minDays` 14   |
-| `dead-pack`             | cut   | A pack none of whose skills is used. One finding covers all its skills.                                                                   | `minSkills` 5                    |
-| `invisible-skill`       | fix   | A skill listed without its description in most sessions, so the model cannot tell when to use it.                                         | `minSessions` 5, `bareShare` 0.5 |
-| `manual-only`           | fix   | A skill the model may invoke, but only you do. Hiding it from the model keeps `/name` and saves its listing.                              | `minUserUses` 3                  |
-| `expensive-description` | fix   | A skill whose listing entry is longer than it needs to be.                                                                                | `maxChars` 300                   |
-| `duplicate`             | fix   | The same skill installed twice on one machine, from two sources or with two contents.                                                     | none                             |
-| `harness-mismatch`      | fix   | A skill installed only for harnesses you do not use.                                                                                      | `minSessions` 1                  |
-| `drift`                 | fix   | The same skill with different contents on two machines. Fleet reports only.                                                               | none                             |
-| `heavy-instructions`    | info  | An instruction file longer than it should be. Every session that loads it pays for all of it.                                             | `maxChars` 12000                 |
-| `heavy-memory`          | fix   | A project's on-disk `MEMORY.md` index over its line or character limit. The rule does not verify session loads.                           | `maxLines` 30, `maxChars` 4000   |
-| `stale-memory`          | cut   | Memories that name a pull request, a branch or a date and have not changed in 30 days. The fix archives them; it never deletes one.       | `minFiles` 1                     |
-| `idle-mcp`              | info  | An MCP server listed and never called.                                                                                                    | `minSessions` 20                 |
-| `short-history`         | info  | Too little history to judge use. It becomes a fix when Claude Code's `cleanupPeriodDays` deletes what the window needs: the fix sets 365. | `minDays` 30                     |
-| `cache-ttl`             | fix   | Claude Code kept its prompt cache 5 minutes on the last 3 days with 1M cache writes, per entrypoint.                                      | none                             |
-| `cache-off`             | fix   | No request read the prompt cache, over at least 10 sessions and 1M tokens sent.                                                           | none                             |
+| Rule                    | Level | Finds                                                                                                                                     | Options and defaults                   |
+| ----------------------- | ----- | ----------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
+| `dead-skill`            | cut   | A skill listed for weeks and never invoked, by the model or by you.                                                                       | `minSessions` 20, `minDays` 14         |
+| `dead-pack`             | cut   | A pack none of whose skills is used. One finding covers all its skills.                                                                   | `minSkills` 5                          |
+| `invisible-skill`       | fix   | A skill listed without its description in most sessions, so the model cannot tell when to use it.                                         | `minSessions` 5, `bareShare` 0.5       |
+| `manual-only`           | fix   | A skill the model may invoke, but only you do. Hiding it from the model keeps `/name` and saves its listing.                              | `minUserUses` 3                        |
+| `expensive-description` | fix   | A skill whose listing entry is longer than it needs to be.                                                                                | `maxChars` 300                         |
+| `duplicate`             | fix   | The same skill installed twice on one machine, from two sources or with two contents.                                                     | none                                   |
+| `harness-mismatch`      | fix   | A skill installed only for harnesses you do not use.                                                                                      | `minSessions` 1                        |
+| `drift`                 | fix   | The same skill with different contents on two machines. Fleet reports only.                                                               | none                                   |
+| `heavy-instructions`    | info  | An instruction file longer than it should be. Every session that loads it pays for all of it.                                             | `maxChars` 12000                       |
+| `heavy-memory`          | fix   | A project's on-disk `MEMORY.md` index over its line or character limit. The rule does not verify session loads.                           | `maxLines` 30, `maxChars` 4000         |
+| `stale-memory`          | cut   | Memories that name a pull request, a branch or a date and have not changed in 30 days. The fix archives them; it never deletes one.       | `minFiles` 1                           |
+| `idle-mcp`              | info  | An MCP server listed and never called.                                                                                                    | `minSessions` 20                       |
+| `short-history`         | info  | Too little history to judge use. It becomes a fix when Claude Code's `cleanupPeriodDays` deletes what the window needs: the fix sets 365. | `minDays` 30                           |
+| `cache-ttl`             | fix   | Claude Code kept its prompt cache 5 minutes on the last 3 days with 1M cache writes, per entrypoint.                                      | none                                   |
+| `cache-off`             | fix   | No request read the prompt cache, over at least 10 sessions and 1M tokens sent.                                                           | none                                   |
+| `heavy-skill`           | info  | A skill whose body is long and loaded often. Every load puts the whole body in context.                                                   | `maxChars` 6000, `minLoads` 20         |
+| `oversized-subagent`    | info  | A subagent type whose requests on one model send a large context on average.                                                              | `maxContext` 100000, `minRequests` 500 |
+| `pull-waiting`          | info  | Threads that pull request updates woke many times each, turns that run while nobody asked.                                                | `maxWakes` 8, `minThreads` 10          |
 
 `minSessions` counts the sessions that listed the item. `minDays` counts days of history. For `harness-mismatch`, a harness with fewer than `minSessions` sessions in the window counts as unused.
 
@@ -39,6 +42,16 @@ Claude Code writes prompts to a cache that lives 5 minutes or 1 hour. `cache-ttl
 Claude Code keeps an auto memory per project in `~/.claude/projects/<project>/memory/`: a `MEMORY.md` index it can load at session start, up to its first 200 lines or 25KB, and topic files it reads on demand. Worktrees and subdirectories of a repository share an index by default. loadsheet counts files (`archive/` left out), index lines and bytes, and stale notes, without keeping their text or file names. It applies the user settings and environment and checks project settings for the current project, including when a project directory name is explicitly configured. `autoMemoryEnabled: false` or `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` disables memory; `CLAUDE_CODE_DISABLE_AUTO_MEMORY=0` overrides the toggle. Custom `autoMemoryDirectory` locations are not scanned. Other projects' indexes are on-disk inventory, not confirmed session loads. Local fixes resolve the exact scanned directory without revealing its home prefix; copied or unknown-home folders are inventory only.
 
 `heavy-memory` asks you to shorten an index that holds memories instead of pointing to them. `stale-memory` judges each memory where it reads it: its text after the frontmatter names a pull request (`PR #12`, `pull/12`, `#123`), a branch by its prefix (`feat/…` and the like; the bare word is as often a standing instruction) or a date, and the file is unchanged for 30 days. Its fix is a command that moves those files into `archive/` beside them, where Claude Code no longer reads them, and a second fix to drop their lines from `MEMORY.md`. Codex's memories are an opt-in feature in a SQLite database, and no other harness keeps a memory folder, so these rules read Claude Code alone.
+
+## Skills, subagents and pull requests
+
+These three rules judge what [`loadsheet usage query`](/docs/reference#usage-query) measures, over the report's window.
+
+`heavy-skill` counts a skill's loads, by the model and by you, and its body's characters after the frontmatter. A body over `maxChars` loaded at least `minLoads` times is reported, longest loaded first. In a fleet, only loads on machines and harnesses with a qualifying body count. What to cut is your call, so it has no fix.
+
+`oversized-subagent` divides the input and cache tokens of a subagent type's requests on one model by their number, the mean context `subagent-cost` shows. A mean over `maxContext`, over at least `minRequests` requests, is reported once per type and model. The finding is informational: the history cannot establish which file or model setting produced the requests. Add `subagent:<type>` to `ignore` to leave a type out. The finding and subagent ignore entries stay out of share links because type labels can come from Claude Code and Codex transcripts.
+
+`pull-waiting` counts the turns a pull request update started, as `wakes` does, and the threads they woke. More than `maxWakes` wakes per woken thread, over at least `minThreads` threads, is reported once per harness. Its evidence adds the tokens spent after a pull request's link, from the pull requests the store joined to a thread; a store names the thread of only some of them, so that number is never the threshold. Reports filtered by entrypoint omit spend evidence because a thread's total can include runs from other entrypoints.
 
 ## When a rule does not run
 

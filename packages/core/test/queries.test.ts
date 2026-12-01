@@ -1,6 +1,13 @@
 import type { Item, UsageTokenCell } from "@loadsheet/schema";
 import { describe, expect, it } from "vite-plus/test";
-import { findQuery, queries, queryTables, renderQuery, type TallyPart } from "../src/index.ts";
+import {
+  findQuery,
+  queries,
+  queryTables,
+  renderQuery,
+  ruleUsage,
+  type TallyPart,
+} from "../src/index.ts";
 
 const tokens = (
   day: string,
@@ -324,6 +331,34 @@ describe("thread queries", () => {
       [1, 2],
       [1, 1],
       [1, 1],
+    ]);
+  });
+
+  it("ruleUsage carries what subagent-cost, wakes and spend-after-pull count, as Scan cells", () => {
+    const parts = ruleUsage(
+      [threadPart],
+      { since: "2026-11-09", until: "2026-11-30" },
+      {
+        pulls: [
+          { ...pull, state: "merged", id: "t1", linkedAt: t0 + 100 },
+          { ...pull, state: "open" },
+        ],
+      },
+    );
+    expect(
+      parts.subagents?.map(({ type, model, requests, context }) => [
+        type,
+        model,
+        requests,
+        context,
+      ]),
+    ).toEqual([["Explore", "claude-opus-5-5", 1, 1_500]]);
+    expect(parts.wakes?.map(({ kind, wakes }) => [kind, wakes])).toEqual([
+      ["pull", 2],
+      ["task", 1],
+    ]);
+    expect(parts.pullSpend?.map(({ pulls, joined, tokens }) => [pulls, joined, tokens])).toEqual([
+      [2, 1, 6_000],
     ]);
   });
 

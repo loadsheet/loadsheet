@@ -26,6 +26,9 @@ import type {
   UsageSkillCell,
   UsageActivityCell,
   UsageAgent,
+  UsagePullSpendCell,
+  UsageSubagentCell,
+  UsageWakeCell,
   UsageThreadCell,
   UsageTitle,
   UsageToolCell,
@@ -49,6 +52,9 @@ export const RULES = [
   "cache-off",
   "heavy-memory",
   "stale-memory",
+  "heavy-skill",
+  "oversized-subagent",
+  "pull-waiting",
 ] as const satisfies readonly RuleId[];
 
 /** The signals a harness can provide. */
@@ -906,6 +912,49 @@ const UsageAgentSchema = v.pipe(
   v.description("A subagent's type, as its parent conversation named it."),
 );
 
+const UsageSubagentCellSchema = v.pipe(
+  v.looseObject({
+    day: day("The UTC day."),
+    harness: nonEmpty("The harness id."),
+    via: nonEmpty("The entrypoint, as a session cell's."),
+    type: nonEmpty("The subagent's type, such as `Explore`, as the call that started it named it."),
+    model: nonEmpty("The model, as the harness names it."),
+    requests: count("Requests made."),
+    context: count("Input and cache tokens, summed over the requests: the prompts' size."),
+  }),
+  v.description(
+    "Subagent requests of one type and model, on the day of each run's first request, with their prompts' size: what the oversized-subagent rule judges.",
+  ),
+);
+
+const UsageWakeCellSchema = v.pipe(
+  v.looseObject({
+    day: day("The UTC day the notification was written."),
+    harness: nonEmpty("The harness id."),
+    via: nonEmpty("The entrypoint, as a session cell's."),
+    id: nonEmpty("The thread, as a thread cell's `id`."),
+    kind: nonEmpty("What wrote it: pull, schedule, agent, relay, delegate, task or cancelled."),
+    wakes: count("Turns it started."),
+  }),
+  v.description(
+    "Turns a notification of one kind started in one thread on a day, rather than the user: what the pull-waiting rule judges.",
+  ),
+);
+
+const UsagePullSpendCellSchema = v.pipe(
+  v.looseObject({
+    day: day("The UTC day the pull requests were opened."),
+    harness: nonEmpty("The harness of the thread that linked them."),
+    via: nonEmpty("The entrypoint, as a session cell's."),
+    pulls: count("Pull requests counted."),
+    joined: count("Of those, the ones whose thread was found with its runs and prompts."),
+    tokens: count("Tokens those threads spent after the link, before the user's next prompt."),
+  }),
+  v.description(
+    "The pull requests agents opened on a day and what their threads spent after linking them: the pull-waiting rule's evidence.",
+  ),
+);
+
 const UsageSchema = v.pipe(
   v.looseObject({
     sessions: describe(v.array(UsageSessionCellSchema), "Session counters."),
@@ -968,6 +1017,24 @@ const UsageSchema = v.pipe(
       describe(
         v.array(UsageAgentSchema),
         "The types of the subagents in `activity` whose parent named one.",
+      ),
+    ),
+    subagents: v.optional(
+      describe(
+        v.array(UsageSubagentCellSchema),
+        "Subagent requests by type and model in the scan's window; absent when no subagent's type is known. A Scan's alone, for the rules: a Report leaves it out.",
+      ),
+    ),
+    wakes: v.optional(
+      describe(
+        v.array(UsageWakeCellSchema),
+        "Turns a notification started, by thread and kind, in the scan's window; absent when no harness read reports them. A Scan's alone, for the rules.",
+      ),
+    ),
+    pullSpend: v.optional(
+      describe(
+        v.array(UsagePullSpendCellSchema),
+        "Pull requests by day with the spend after their link, in the scan's window; absent when no store reports them. A Scan's alone, for the rules.",
       ),
     ),
   }),
@@ -1059,6 +1126,18 @@ const ruleEntries = {
     maxChars: count("Most characters, default 4000."),
   },
   "stale-memory": { minFiles: count("Least stale memories in one folder, default 1.") },
+  "heavy-skill": {
+    maxChars: count("Most body characters, default 6000."),
+    minLoads: count("Least loads in the window, default 20."),
+  },
+  "oversized-subagent": {
+    maxContext: count("Most mean context tokens per request, default 100000."),
+    minRequests: count("Least requests in the window, default 500."),
+  },
+  "pull-waiting": {
+    maxWakes: count("Most pull-request wakes per woken thread, default 8."),
+    minThreads: count("Least woken threads in the window, default 10."),
+  },
 } as const satisfies Record<RuleId, v.ObjectEntries>;
 
 const ruleDocs: Record<RuleId, string> = {
@@ -1077,6 +1156,9 @@ const ruleDocs: Record<RuleId, string> = {
   "cache-off": "No request read the prompt cache.",
   "heavy-memory": "An auto memory index longer than it should be.",
   "stale-memory": "Memories that look like dated state and have not changed in 30 days.",
+  "heavy-skill": "A skill whose body is long and loaded often.",
+  "oversized-subagent": "A subagent type whose requests carry a large context on one model.",
+  "pull-waiting": "Threads that pull-request notifications keep waking.",
 };
 
 const configRule = <E extends v.ObjectEntries>(entries: E, doc: string) =>
@@ -1140,6 +1222,12 @@ const configSchema = v.pipe(
           "cache-off": configRule(ruleEntries["cache-off"], ruleDocs["cache-off"]),
           "heavy-memory": configRule(ruleEntries["heavy-memory"], ruleDocs["heavy-memory"]),
           "stale-memory": configRule(ruleEntries["stale-memory"], ruleDocs["stale-memory"]),
+          "heavy-skill": configRule(ruleEntries["heavy-skill"], ruleDocs["heavy-skill"]),
+          "oversized-subagent": configRule(
+            ruleEntries["oversized-subagent"],
+            ruleDocs["oversized-subagent"],
+          ),
+          "pull-waiting": configRule(ruleEntries["pull-waiting"], ruleDocs["pull-waiting"]),
         }),
         v.description("Per rule: false turns it off, an object overrides its thresholds."),
       ),
@@ -1209,6 +1297,18 @@ const ResolvedConfigSchema = v.pipe(
         "stale-memory": v.optional(
           resolvedRule(ruleEntries["stale-memory"], ruleDocs["stale-memory"]),
           { enabled: true, minFiles: 1 },
+        ),
+        "heavy-skill": v.optional(
+          resolvedRule(ruleEntries["heavy-skill"], ruleDocs["heavy-skill"]),
+          { enabled: true, maxChars: 6000, minLoads: 20 },
+        ),
+        "oversized-subagent": v.optional(
+          resolvedRule(ruleEntries["oversized-subagent"], ruleDocs["oversized-subagent"]),
+          { enabled: true, maxContext: 100000, minRequests: 500 },
+        ),
+        "pull-waiting": v.optional(
+          resolvedRule(ruleEntries["pull-waiting"], ruleDocs["pull-waiting"]),
+          { enabled: true, maxWakes: 8, minThreads: 10 },
         ),
       }),
       v.description("Each rule, whether it runs, and its thresholds."),
@@ -1537,6 +1637,9 @@ export type SchemasMatchTypes = [
   Assert<Same<v.InferOutput<typeof UsagePullCellSchema>, UsagePullCell>>,
   Assert<Same<v.InferOutput<typeof UsageActivityCellSchema>, UsageActivityCell>>,
   Assert<Same<v.InferOutput<typeof UsageAgentSchema>, UsageAgent>>,
+  Assert<Same<v.InferOutput<typeof UsageSubagentCellSchema>, UsageSubagentCell>>,
+  Assert<Same<v.InferOutput<typeof UsageWakeCellSchema>, UsageWakeCell>>,
+  Assert<Same<v.InferOutput<typeof UsagePullSpendCellSchema>, UsagePullSpendCell>>,
   Assert<Same<v.InferOutput<typeof LineSchema>, Line>>,
   Assert<Same<v.InferOutput<typeof ResolvedConfigSchema>, ResolvedConfig>>,
   Assert<Same<v.InferOutput<typeof configSchema>, Config>>,

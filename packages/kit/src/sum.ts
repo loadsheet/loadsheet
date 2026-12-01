@@ -12,13 +12,16 @@ import type {
   UsageHourCell,
   UsageLimitCell,
   UsagePullCell,
+  UsagePullSpendCell,
   UsageSessionCell,
   UsageSkillCell,
+  UsageSubagentCell,
   UsageThreadCell,
   UsageTitle,
   UsageTokenCell,
   UsageToolCell,
   UsageTurnCell,
+  UsageWakeCell,
 } from "@loadsheet/schema";
 import type { Fact } from "./index.ts";
 import type {
@@ -49,6 +52,10 @@ const usageToolKey = (cell: UsageToolCell) =>
   [cell.day, cell.harness, cell.thread, cell.tool].join(SEP);
 const usageSkillKey = (cell: UsageSkillCell) =>
   [cell.day, cell.harness, cell.via, cell.project, cell.thread, cell.item].join(SEP);
+const usageSubagentKey = (cell: UsageSubagentCell) =>
+  [cell.day, cell.harness, cell.via, cell.type, cell.model].join(SEP);
+const usageWakeKey = (cell: UsageWakeCell) =>
+  [cell.day, cell.harness, cell.via, cell.id, cell.kind].join(SEP);
 const usageThreadKey = (cell: UsageThreadCell) =>
   [cell.day, cell.harness, cell.via, cell.project, cell.id].join(SEP);
 const titleKey = (title: { harness: string; id: string }) => [title.harness, title.id].join(SEP);
@@ -141,6 +148,9 @@ export class Accumulator {
   readonly #usageHours = new Map<string, UsageHourCell>();
   readonly #usageTools = new Map<string, UsageToolCell>();
   readonly #usageSkills = new Map<string, UsageSkillCell>();
+  readonly #usageSubagents = new Map<string, UsageSubagentCell>();
+  readonly #usageWakes = new Map<string, UsageWakeCell>();
+  readonly #usagePullSpend = new Map<string, UsagePullSpendCell>();
   readonly #listedSkills = new Map<string, SkillListed>();
   readonly #usageLimits = new Map<string, UsageLimitCell>();
   readonly #usageThreads = new Map<string, UsageThreadCell>();
@@ -479,6 +489,32 @@ export class Accumulator {
     for (const from of usage.skills ?? []) {
       if (this.keepUsage(from.day)) this.addUsageSkill(from, from.calls);
     }
+    for (const from of usage.subagents ?? []) {
+      if (!this.keepUsage(from.day)) continue;
+      const cell = cellIn(this.#usageSubagents, usageSubagentKey(from), {
+        ...from,
+        requests: 0,
+        context: 0,
+      });
+      cell.requests += from.requests;
+      cell.context += from.context;
+    }
+    for (const from of usage.wakes ?? []) {
+      if (!this.keepUsage(from.day)) continue;
+      cellIn(this.#usageWakes, usageWakeKey(from), { ...from, wakes: 0 }).wakes += from.wakes;
+    }
+    for (const from of usage.pullSpend ?? []) {
+      if (!this.keepUsage(from.day)) continue;
+      const cell = cellIn(this.#usagePullSpend, sessionKey(from), {
+        ...from,
+        pulls: 0,
+        joined: 0,
+        tokens: 0,
+      });
+      cell.pulls += from.pulls;
+      cell.joined += from.joined;
+      cell.tokens += from.tokens;
+    }
     for (const from of usage.limits ?? []) if (this.keepUsage(from.day)) this.usageLimit(from);
     for (const from of usage.threads ?? []) {
       if (!this.keepUsage(from.day)) continue;
@@ -805,6 +841,9 @@ export class Accumulator {
       this.#usageHours.size,
       this.#usageTools.size,
       this.#usageSkills.size,
+      this.#usageSubagents.size,
+      this.#usageWakes.size,
+      this.#usagePullSpend.size,
       this.#usageLimits.size,
       this.#usageThreads.size,
       this.#usagePulls.size,
@@ -826,6 +865,15 @@ export class Accumulator {
         : {}),
       ...(this.#usageSkills.size
         ? { skills: sortedBy(this.#usageSkills.values(), usageSkillKey) }
+        : {}),
+      ...(this.#usageSubagents.size
+        ? { subagents: sortedBy(this.#usageSubagents.values(), usageSubagentKey) }
+        : {}),
+      ...(this.#usageWakes.size
+        ? { wakes: sortedBy(this.#usageWakes.values(), usageWakeKey) }
+        : {}),
+      ...(this.#usagePullSpend.size
+        ? { pullSpend: sortedBy(this.#usagePullSpend.values(), sessionKey) }
         : {}),
       ...(this.#usageLimits.size
         ? { limits: sortedBy(this.#usageLimits.values(), usageLimitKey) }

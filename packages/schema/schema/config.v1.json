@@ -348,6 +348,81 @@
             }
           ],
           "description": "Memories that look like dated state and have not changed in 30 days."
+        },
+        "heavy-skill": {
+          "anyOf": [
+            {
+              "const": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "maxChars": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Most body characters, default 6000."
+                },
+                "minLoads": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Least loads in the window, default 20."
+                }
+              },
+              "required": [],
+              "additionalProperties": false
+            }
+          ],
+          "description": "A skill whose body is long and loaded often."
+        },
+        "oversized-subagent": {
+          "anyOf": [
+            {
+              "const": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "maxContext": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Most mean context tokens per request, default 100000."
+                },
+                "minRequests": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Least requests in the window, default 500."
+                }
+              },
+              "required": [],
+              "additionalProperties": false
+            }
+          ],
+          "description": "A subagent type whose requests carry a large context on one model."
+        },
+        "pull-waiting": {
+          "anyOf": [
+            {
+              "const": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "maxWakes": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Most pull-request wakes per woken thread, default 8."
+                },
+                "minThreads": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Least woken threads in the window, default 10."
+                }
+              },
+              "required": [],
+              "additionalProperties": false
+            }
+          ],
+          "description": "Threads that pull-request notifications keep waking."
         }
       },
       "required": [],

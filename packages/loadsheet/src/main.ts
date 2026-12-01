@@ -9,7 +9,10 @@ import {
   renderSummary,
   renderText,
   renderUsage,
+  withRuleUsage,
+  type StorePull,
   type Style,
+  type TallyPart,
 } from "@loadsheet/core";
 import { runOnFleet, type RunResult } from "@loadsheet/fleet";
 import {
@@ -364,6 +367,8 @@ if (positionals.length === 0) {
   }
   const fleet = values.fleet ? askFleet() : undefined;
   let scan;
+  let parts: TallyPart[] = [];
+  let pulls: { pulls: readonly StorePull[] } = { pulls: [] };
   // A fleet host's --scan runs over ssh, where no one reads stderr.
   const progress = values.scan ? { update: () => {}, stop: () => {} } : scanProgress();
   try {
@@ -383,7 +388,14 @@ if (positionals.length === 0) {
         import.meta.url,
       ),
       ...(values["no-cache"] ? { cacheDir: false as const } : {}),
+      onTallies: (read, stored) => {
+        parts = read.map(({ harness, items, tally }) => ({ harness, items, tally }));
+        pulls = stored;
+      },
     });
+    // What the rules over the named queries judge, from the same Tallies, for this machine and for
+    // a fleet host's --scan alike.
+    scan = withRuleUsage(scan, parts, pulls);
   } catch (error) {
     progress.stop();
     process.stderr.write(`Cannot scan this machine: ${(error as Error).message}\n`);

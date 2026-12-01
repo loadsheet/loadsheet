@@ -11,10 +11,21 @@ import {
   type Scan,
   type SessionCell,
   type Signal,
+  type UsagePullSpendCell,
+  type UsageSubagentCell,
+  type UsageWakeCell,
 } from "@loadsheet/schema";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
@@ -27,6 +38,7 @@ import {
   setupTokens,
   wrappedData,
   wrappedFixes,
+  withRuleUsage,
   type BuildReportInput,
   REPORT_THREADS,
 } from "../src/index.ts";
@@ -2970,5 +2982,295 @@ describe("Report threads", () => {
     expect(built.usage?.threads).toHaveLength(REPORT_THREADS);
     expect(built.usage?.threads?.some((cell) => cell.id === "t0")).toBe(false);
     expect(built.usage?.titles).toEqual(titles);
+  });
+});
+
+describe("rules over the usage queries", () => {
+  type Line =
+    | { skill: { name: string; body: number; loads: number } }
+    | { subagent: UsageSubagentCell }
+    | { wake: UsageWakeCell }
+    | { pullSpend: UsagePullSpendCell };
+
+  /**
+   * One machine's Scan from a fixture of 2026-11-16..30, made from a real machine's numbers with the
+   * fixtures sanitizer: skills that were loaded 20 times or more, the subagent, pull wake and spend
+   * after pull cells. The clean one keeps only what falls under each rule's defaults.
+   */
+  const fixture = (name: "dirty" | "clean"): Scan => {
+    const lines = readFileSync(
+      new URL(`fixtures/usage-rules.${name}.jsonl`, import.meta.url),
+      "utf8",
+    )
+      .split("\n")
+      .filter((line) => line.trim())
+      .map((line) => JSON.parse(line) as Line);
+    const skills = lines.flatMap((line) => ("skill" in line ? [line.skill] : []));
+    return scan("laptop", {
+      window: ["2026-11-16", "2026-11-30"],
+      sessions: sessions(30, { day: "2026-11-20" }),
+      items: skills.map(({ name, body }) => skill(name, { chars: { listed: 120, body } })),
+      cells: skills.map(({ name, loads }) => cell(name, 30, { byModel: loads })),
+      usage: {
+        sessions: [],
+        tokens: [],
+        subagents: lines.flatMap((line) => ("subagent" in line ? [line.subagent] : [])),
+        wakes: lines.flatMap((line) => ("wake" in line ? [line.wake] : [])),
+        pullSpend: lines.flatMap((line) => ("pullSpend" in line ? [line.pullSpend] : [])),
+      },
+    });
+  };
+  const evidenceOf = (scans: Scan[], rule: string, config: Config = {}) =>
+    Object.fromEntries(
+      findingsOf(scans, rule, config).findings.map((finding) => [finding.id, finding.evidence]),
+    );
+
+  it("heavy-skill names each long skill loaded often, longest loaded first, and is quiet on short ones", () => {
+    const heavy = evidenceOf([fixture("dirty")], "heavy-skill");
+    expect(Object.keys(heavy)).toHaveLength(12);
+    expect(Object.values(heavy)[0]).toEqual({
+      chars: 6685,
+      loads: 824,
+      maxChars: 6000,
+      minLoads: 20,
+    });
+    for (const { chars, loads } of Object.values(heavy)) {
+      expect(chars).toBeGreaterThan(6000);
+      expect(loads).toBeGreaterThanOrEqual(20);
+    }
+    const { findings, skipped } = findingsOf([fixture("clean")], "heavy-skill");
+    expect(findings).toEqual([]);
+    expect(skipped).toEqual([]);
+  });
+
+  it("heavy-skill fires on the plan's two shapes and holds below either limit", () => {
+    const at = (body: number, loads: number, config: Config = {}) =>
+      findingsOf(
+        [
+          scan("laptop", {
+            items: [skill("s", { chars: { listed: 120, body } })],
+            cells: [cell("s", 30, { byModel: loads })],
+          }),
+        ],
+        "heavy-skill",
+        config,
+      ).items;
+    expect(at(7292, 1000)).toEqual(["skill:s"]);
+    expect(at(49160, 100)).toEqual(["skill:s"]);
+    expect(at(4425, 1000)).toEqual([]);
+    expect(at(6000, 1000)).toEqual([]);
+    expect(at(49160, 19)).toEqual([]);
+    expect(at(4425, 1000, { rules: { "heavy-skill": { maxChars: 4000 } } })).toEqual(["skill:s"]);
+  });
+
+  it("heavy-skill counts only in-window loads of qualifying fleet copies on selected entrypoints", () => {
+    const short = scan("laptop", {
+      items: [skill("shared", { chars: { listed: 120, body: 1200 } })],
+      cells: [cell("shared", 30, { byModel: 25 })],
+    });
+    const long = scan("server", {
+      items: [skill("shared", { chars: { listed: 120, body: 8000 } })],
+      cells: [
+        cell("shared", 0, { via: "app", byModel: 30 }),
+        cell("shared", 0, { day: "2026-01-01", byModel: 35 }),
+      ],
+    });
+    const idle = scan("idle", {
+      items: [skill("shared", { chars: { listed: 120, body: 50000 } })],
+      cells: [cell("shared", 0, { via: "app", byModel: 30 })],
+    });
+    const config = { via: { include: ["cli"] } };
+    expect(findingsOf([short, long, idle], "heavy-skill", config).findings).toEqual([]);
+    long.cells.push(cell("shared", 30, { byModel: 18, byUser: 2 }));
+    expect(findingsOf([short, long, idle], "heavy-skill", config).findings).toMatchObject([
+      {
+        where: [{ machine: "server", harness: "claude-code" }],
+        evidence: { chars: 8000, loads: 20 },
+      },
+    ]);
+  });
+
+  it("does not credit a shadowed command or an ambiguous copy with skill loads", () => {
+    const active = skill("deploy", {
+      path: "~/.claude/skills/deploy",
+      chars: { listed: 120, body: 1100 },
+    });
+    const shadowed = skill("deploy", {
+      path: "~/.claude/commands/deploy.md",
+      chars: { listed: 120, body: 8250 },
+    });
+    const copies = (items: Item[]) =>
+      findingsOf(
+        [
+          scan("laptop", {
+            items,
+            cells: [cell("deploy", 30, { byModel: 20 })],
+          }),
+        ],
+        "heavy-skill",
+      ).findings;
+    expect(copies([active, shadowed])).toEqual([]);
+    expect(copies([active, { ...shadowed, path: "~/.claude/skills/another-deploy" }])).toEqual([]);
+    expect(copies([shadowed])).toMatchObject([{ evidence: { chars: 8250, loads: 20 } }]);
+    const alias = { ...shadowed, path: "~/.claude/skills/deploy-staging" };
+    expect(copies([{ ...active, path: shadowed.path }, alias])).toEqual([]);
+    expect(copies([{ ...alias, path: active.path }, shadowed])).toMatchObject([
+      { evidence: { chars: 8250, loads: 20 } },
+    ]);
+  });
+
+  it("oversized-subagent names each type and model over 100K of mean context, and is quiet under it", () => {
+    expect(evidenceOf([fixture("dirty")], "oversized-subagent")).toEqual({
+      "oversized-subagent:subagent:general-purpose@claude-opus-5-5": {
+        context: 150507,
+        requests: 165620,
+        maxContext: 100000,
+        minRequests: 500,
+      },
+      "oversized-subagent:subagent:general-purpose@claude-haiku-5-5": {
+        context: 100725,
+        requests: 3283,
+        maxContext: 100000,
+        minRequests: 500,
+      },
+      "oversized-subagent:subagent:agent-1@claude-opus-5-5": {
+        context: 118187,
+        requests: 1280,
+        maxContext: 100000,
+        minRequests: 500,
+      },
+    });
+    expect(findingsOf([fixture("clean")], "oversized-subagent").findings).toEqual([]);
+  });
+
+  const subagentCell = {
+    day: "2026-11-20",
+    harness: "claude-code",
+    via: "cli",
+    type: "agent-1",
+    model: "claude-opus-5-5",
+    requests: 500,
+    context: 60_000_000,
+  } satisfies UsageSubagentCell;
+
+  it.each([
+    { label: "a potentially shadowed personal file", models: ["claude-opus-5-5"] },
+    { label: "Opus and Sonnet history", models: ["claude-opus-5-5", "claude-sonnet-5"] },
+  ])("oversized-subagent is informational with $label", ({ models }) => {
+    const input = scan("laptop", {
+      items: [
+        {
+          ...skill("agent-1"),
+          id: "subagent:agent-1",
+          ref: { kind: "subagent", name: "agent-1" },
+          path: "~/.claude/agents/agent-1.md",
+        },
+      ],
+      usage: {
+        sessions: [],
+        tokens: [],
+        subagents: models.map((model) => ({ ...subagentCell, model })),
+      },
+    });
+    const { findings } = findingsOf([input], "oversized-subagent");
+    expect(findings).toHaveLength(models.length);
+    for (const finding of findings) {
+      expect(finding).toMatchObject({ item: "subagent:agent-1", level: "info", fixes: [] });
+    }
+  });
+
+  it("oversized-subagent respects ignored types", () => {
+    const ignored = findingsOf([fixture("dirty")], "oversized-subagent", {
+      ignore: ["subagent:general-purpose"],
+    });
+    expect(ignored.items).toEqual(["subagent:agent-1"]);
+  });
+
+  it("keeps transcript-only subagent labels out of the serialized share report", () => {
+    const input = scan("laptop", {
+      usage: {
+        sessions: [],
+        tokens: [],
+        subagents: [{ ...subagentCell, type: "unlisted-canary" }],
+      },
+    });
+    const built = report([input], only("oversized-subagent"));
+    expect(built.findings).toMatchObject([{ item: "subagent:unlisted-canary" }]);
+    const payload = JSON.stringify(shareableReport(built));
+    expect(payload).not.toContain("unlisted-canary");
+    expect(parseReport(JSON.parse(payload)).findings).toEqual([]);
+  });
+
+  it("pull-waiting fires over 8 pull wakes a thread, with the spend after pull as evidence", () => {
+    expect(evidenceOf([fixture("dirty")], "pull-waiting")).toEqual({
+      "pull-waiting:claude-code": {
+        wakes: 2650,
+        threads: 170,
+        maxWakes: 8,
+        minThreads: 10,
+        pulls: 1984,
+        joined: 1138,
+        tokensAfterPull: 15982853335,
+      },
+    });
+    // The clean fixture keeps the 92 threads woken 8 times or fewer: no spend, so no spend evidence.
+    expect(findingsOf([fixture("clean")], "pull-waiting").findings).toEqual([]);
+    expect(
+      evidenceOf([fixture("clean")], "pull-waiting", {
+        rules: { "pull-waiting": { maxWakes: 3 } },
+      }),
+    ).toEqual({
+      "pull-waiting:claude-code": expect.not.objectContaining({ pulls: expect.anything() }),
+    });
+  });
+
+  it("keeps pull wakes but omits inseparable spend from entrypoint-filtered scans", () => {
+    const source = fixture("dirty");
+    const day = source.window[1];
+    const at = Date.parse(`${day}T12:00:00Z`) / 1000;
+    const thread = { harness: "claude-code", via: "t3-code", id: "joined", project: "owner/repo" };
+    const mixed = withRuleUsage(
+      source,
+      [
+        {
+          harness: thread.harness,
+          items: [],
+          tally: {
+            sessions: [],
+            cells: [],
+            wakes: [{ ...thread, day, kind: "pull", wakes: 9 }],
+            spend: [
+              { ...thread, model: "unknown", runs: [at + 1, at + 1, 1, 100, 100, at - 1] },
+              {
+                ...thread,
+                model: "unknown",
+                via: "sdk-ts",
+                agent: "worker",
+                runs: [at + 2, at + 2, 1, 500, 500, -1],
+              },
+            ],
+          },
+        },
+      ],
+      { pulls: [{ ...thread, day, linkedAt: at, model: "unknown", state: "open" }] },
+    );
+    const evidence = (via?: Config["via"]) =>
+      evidenceOf([mixed], "pull-waiting", {
+        ...(via ? { via } : {}),
+        rules: { "pull-waiting": { minThreads: 1 } },
+      })["pull-waiting:claude-code"];
+    expect(evidence()).toMatchObject({ wakes: 9, tokensAfterPull: 600 });
+    for (const via of [{ include: ["t3-code"] }, { exclude: ["sdk-ts"] }]) {
+      expect(evidence(via)).toMatchObject({ wakes: 9 });
+      expect(evidence(via)).not.toHaveProperty("tokensAfterPull");
+    }
+  });
+
+  it("keeps the rule parts out of the Report's usage", () => {
+    const built = report([fixture("dirty")]);
+    expect(built.usage).toBeDefined();
+    expect(Object.keys(built.usage!)).not.toEqual(expect.arrayContaining(["subagents"]));
+    for (const key of ["subagents", "wakes", "pullSpend"])
+      expect(built.usage).not.toHaveProperty(key);
   });
 });

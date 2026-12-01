@@ -39,8 +39,8 @@ Change nothing until I accept a fix.
        every other `[[skills.config]]` entry; the end of the file is fine.
      - `agents/openai.yaml` (YAML): `policy.allow_implicit_invocation` is
        `allow_implicit_invocation` under `policy`.
-     - `SKILL.md`: `disable-model-invocation` goes in the YAML frontmatter between the `---`
-       lines at the top.
+     - `SKILL.md` and an agent file such as `~/.claude/agents/<name>.md`: the key, such as
+       `disable-model-invocation` or `model`, goes in the YAML frontmatter at the top.
      Create a missing file or parent key. Keep everything else in the file as it is. Show me
      the lines you changed, and nothing else from a file that holds keys or tokens.
    - `hide-from-model` carries a `set` (apply it as above): the model stops invoking the

@@ -96,3 +96,4 @@ export {
   type WakeRow,
 } from "./queries/tables.ts";
 export { pullSpends, type PullSpend } from "./queries/spend-after-pull.ts";
+export { ruleUsage, withRuleUsage } from "./queries/rule-usage.ts";
