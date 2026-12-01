@@ -128,14 +128,14 @@ function httpFailure(text: string, isError: boolean): { status?: number } | unde
   if (body !== undefined) return { status: body };
   // A page that only mentions an HTTP error, such as a docs page about error handling, isn't one.
   if (!isError && (trimmed.length > 200 || trimmed.includes("\n"))) return undefined;
-  if (isError) {
-    const status = errorStatus(BRACKETED_HTTP_ERROR.exec(trimmed)?.[1]);
-    if (status !== undefined) return { status };
-  }
+  const bracketed = isError ? BRACKETED_HTTP_ERROR.exec(trimmed) : null;
+  const bracketedStatus = errorStatus(bracketed?.[1]);
+  if (bracketed?.index === 0 && bracketedStatus !== undefined) return { status: bracketedStatus };
   for (const line of HTTP_LINES) {
     const status = errorStatus(line.exec(trimmed)?.[1]);
     if (status !== undefined) return { status };
   }
+  if (bracketedStatus !== undefined) return { status: bracketedStatus };
   return NETWORK.test(trimmed) ? {} : undefined;
 }
 
