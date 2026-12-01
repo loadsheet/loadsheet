@@ -421,6 +421,57 @@ describe("the sync engine under another program's name", () => {
     },
   );
 
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "puts a former copy it cannot delete back under its name",
+    async () => {
+      const folder = join(root, "mine");
+      write(join(folder, "skills", "note", "SKILL.md"), skillMd("note", "note body"));
+      const current = plan([local("mine", folder)]);
+      const former = join(root, "former-skills");
+      const record = join(former, ".toolkit-manifest.json");
+      const before: SyncHost = {
+        ...host(() => current),
+        targets: async () => [{ dir: former, agents: ["fake"] }],
+      };
+      expect((await sync(places, before, { copy: true })).ok).toBe(true);
+      const recorded = readFileSync(record, "utf8");
+      const after: SyncHost = { ...host(() => current), formerTargets: () => [former] };
+
+      // The folder lets the copy be renamed; the copy does not let its files go.
+      chmodSync(join(former, "note"), 0o555);
+      try {
+        expect((await sync(places, after)).ok).toBe(false);
+        expect(readdirSync(former).sort()).toEqual([".toolkit-manifest.json", "note"]);
+        expect(readFileSync(join(former, "note", "SKILL.md"), "utf8")).toContain("note body");
+        expect(readFileSync(record, "utf8")).toBe(recorded);
+      } finally {
+        chmodSync(join(former, "note"), 0o755);
+      }
+
+      const retried = await sync(places, after);
+      expect(retried.ok, JSON.stringify(retried.errors)).toBe(true);
+      expect(readdirSync(former)).toEqual([]);
+    },
+  );
+
+  it("removes a former copy whose name is as long as a name can be", async () => {
+    const name = "n".repeat(255);
+    const folder = join(root, "mine");
+    write(join(folder, "skills", name, "SKILL.md"), skillMd(name, "long body"));
+    const current = plan([local("mine", folder)]);
+    const former = join(root, "former-skills");
+    const before: SyncHost = {
+      ...host(() => current),
+      targets: async () => [{ dir: former, agents: ["fake"] }],
+    };
+    expect((await sync(places, before, { copy: true })).ok).toBe(true);
+    expect(existsSync(join(former, name, "SKILL.md"))).toBe(true);
+
+    const pruned = await sync(places, { ...host(() => current), formerTargets: () => [former] });
+    expect(pruned.ok, JSON.stringify(pruned.errors)).toBe(true);
+    expect(readdirSync(former)).toEqual([]);
+  });
+
   it("does nothing on a second run of the same plan", async () => {
     const folder = join(root, "mine");
     write(join(folder, "skills", "note", "SKILL.md"), skillMd("note", "note body"));
