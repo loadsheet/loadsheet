@@ -139,15 +139,15 @@ function removeFormerCopy(
 }
 
 /** Throws what a removal in `dir` would: a dry run removes nothing, so it asks the folder instead. */
-const wouldWrite = (dir: string) => accessSync(dir, constants.W_OK);
+const wouldWrite = (dir: string) => accessSync(dir, constants.W_OK | constants.X_OK);
 
 /** Throws what removing the folder `tree` would: each folder in it has to let its entries go. */
-function wouldRemove(tree: string) {
+function wouldRemove(tree: string, willRename = false) {
   wouldWrite(dirname(tree));
   const walk = (dir: string) => {
-    wouldWrite(dir);
-    for (const entry of readdirSync(dir, { withFileTypes: true }))
-      if (entry.isDirectory()) walk(join(dir, entry.name));
+    const entries = readdirSync(dir, { withFileTypes: true });
+    if (entries.length > 0 || (willRename && dir === tree)) wouldWrite(dir);
+    for (const entry of entries) if (entry.isDirectory()) walk(join(dir, entry.name));
   };
   walk(tree);
 }
@@ -261,7 +261,7 @@ async function pruneFormerTarget(
             record.pruneAside = folder;
             stagedNow = true;
           };
-          if (dryRun) wouldRemove(path);
+          if (dryRun) wouldRemove(path, true);
           else if (!removeFormerCopy(places, path, record.hashes, staging)) {
             report.warnings.push(changed(path));
             delete manifest.links[name];
