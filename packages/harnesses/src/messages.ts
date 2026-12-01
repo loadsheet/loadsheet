@@ -1,5 +1,4 @@
 // `@loadsheet/harnesses/messages`: the readers that hand a message's text to `readMessages` in
-// `@loadsheet/kit/node`. An entry of its own, which the package's main entry never imports, so the
-// scan, the CLI and the web hold none of it; `vp lint` refuses the import there.
+// `@loadsheet/kit/messages`. An entry of its own, which the package's main entry never imports, so
+// the scan, the CLI and the web hold none of it; `vp lint` refuses the import there.
 export { claudeMessages, type ClaudeMessagesState } from "./claude-code-messages.ts";
-export { type NotPrompt } from "./claude-code-transcripts.ts";

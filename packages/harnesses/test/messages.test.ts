@@ -1,9 +1,10 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { CANARY } from "@loadsheet/fixtures";
-import type { Message, Place, SessionMessages } from "@loadsheet/kit";
+import type { Place } from "@loadsheet/kit";
 import { threadHash } from "@loadsheet/kit";
-import { readMessages, readTranscript } from "@loadsheet/kit/node";
+import { readMessages, type Message, type SessionMessages } from "@loadsheet/kit/messages";
+import { readTranscript } from "@loadsheet/kit/node";
 import { describe, expect, it } from "vite-plus/test";
 import { claudeTranscripts } from "../src/index.ts";
 import { claudeMessages } from "../src/messages.ts";
@@ -36,13 +37,24 @@ const walk = async (since = SINCE, until = UNTIL) => {
   }
   return sessions;
 };
-/** Who wrote a message, and how its text starts. */
+const textOf = (message: Message) => (message.by === "harness" ? undefined : message.text);
+/** Who wrote a message, and its text: all of it for what the user typed, else how it starts. */
 const told = (message: Message) => {
-  const { at: _at, text, ...by } = message;
-  return [by, text.split(" ")[0]] as const;
+  const { id: _id, at: _at, ...rest } = message;
+  if (rest.by === "harness") return [rest] as const;
+  const { text, ...by } = rest;
+  return [by, by.by === "user" && by.kind !== "prompt" ? text : text.split(" ")[0]] as const;
 };
 const find = (sessions: readonly SessionMessages[], thread: string, child: boolean) =>
   sessions.find((session) => session.thread === threadHash(thread) && session.child === child)!;
+const parse = (record: object, path = FILES[0]!) =>
+  claudeMessages.parse(JSON.stringify(record), claudeMessages.initial(), {
+    place: PLACE,
+    source: claudeMessages.fromPath!(path),
+  });
+const USER = { by: "user", kind: "prompt" } as const;
+const HARNESS_KEYS = ["at", "by", "id", "reason"];
+const harness = (reason: string) => [{ by: "harness", reason }] as const;
 
 describe("claudeMessages", () => {
   it("says who wrote each line of the main conversation", async () => {
@@ -50,24 +62,78 @@ describe("claudeMessages", () => {
     expect(main).toMatchObject({ harness: "claude-code", via: "cli", project: "~/site" });
     expect(main.agent).toBeUndefined();
     expect(main.messages.map(told)).toEqual([
-      [{ by: "user" }, "CANARY-LS-prompt"],
-      [{ by: "user" }, ""],
-      [{ by: "harness", reason: "compaction" }, "CANARY-LS-summary"],
-      [{ by: "harness", reason: "meta" }, "CANARY-LS-meta"],
-      [{ by: "harness", reason: "origin" }, "CANARY-LS-origin"],
-      [{ by: "harness", reason: "tool-result" }, ""],
-      [{ by: "harness", reason: "empty" }, ""],
-      [{ by: "harness", reason: "wrapper" }, "<system-reminder>CANARY-LS-wrapper"],
-      [{ by: "harness", reason: "peer" }, "<teammate-message"],
-      [{ by: "harness", reason: "interrupt" }, "[Request"],
+      [USER, "CANARY-LS-prompt"],
+      [USER, ""],
+      harness("compaction"),
+      harness("meta"),
+      harness("origin"),
+      harness("tool-result"),
+      harness("empty"),
+      harness("wrapper"),
+      harness("peer"),
+      harness("interrupt"),
       [{ by: "wake", kind: "task" }, "<task-notification>CANARY-LS-wake"],
-      [{ by: "agent", kind: "brief" }, "CANARY-LS-brief"],
-      [{ by: "agent", kind: "result" }, "CANARY-LS-result"],
-      [{ by: "agent" }, "Delegated"],
+      [{ by: "agent", kind: "brief", call: threadHash("toolu_02") }, "CANARY-LS-brief"],
+      [
+        { by: "agent", kind: "result", call: threadHash("toolu_02"), agent: threadHash(AGENT) },
+        "CANARY-LS-result",
+      ],
+      [{ by: "agent", kind: "prompt" }, "Delegated"],
       // A line no rule recognises is the user's.
-      [{ by: "user" }, "CANARY-LS-unknown"],
+      [USER, "CANARY-LS-unknown"],
+      // Typed while the agent worked: an attachment, the second with an image beside its text.
+      [{ by: "user", kind: "queued" }, "CANARY-LS-queued also update the changelog"],
+      [{ by: "user", kind: "queued" }, "CANARY-LS-queued and match this screenshot"],
+      // A notification Claude Code queued the same way.
+      [{ by: "wake", kind: "task" }, "<task-notification>CANARY-LS-wake"],
+      // A slash command with arguments, the expansion Claude Code wrote for it, one with none
+      // and its output, then a shell line and its output.
+      [{ by: "user", kind: "command" }, "/deploy CANARY-LS-args staging --dry-run"],
+      harness("meta"),
+      [{ by: "user", kind: "command" }, "/clear"],
+      harness("wrapper"),
+      [{ by: "user", kind: "command" }, "!ls CANARY-LS-shell"],
+      harness("wrapper"),
+      // Two subagents with the same brief, and each one's result.
+      [{ by: "agent", kind: "brief", call: threadHash("toolu_04") }, "CANARY-LS-brief"],
+      [{ by: "agent", kind: "brief", call: threadHash("toolu_05") }, "CANARY-LS-brief"],
+      [
+        {
+          by: "agent",
+          kind: "result",
+          call: threadHash("toolu_04"),
+          agent: threadHash("b1b2c3d4e5f60718"),
+        },
+        "CANARY-LS-result",
+      ],
+      [
+        {
+          by: "agent",
+          kind: "result",
+          call: threadHash("toolu_05"),
+          agent: threadHash("c1b2c3d4e5f60718"),
+        },
+        "CANARY-LS-result",
+      ],
+      // A background subagent: its brief, and the notice that it started, which is no result.
+      [{ by: "agent", kind: "brief", call: threadHash("toolu_07") }, "CANARY-LS-brief"],
+      harness("tool-result"),
+      // A tool result that names a subagent and answers no Agent call of this transcript.
+      harness("tool-result"),
     ]);
-    expect(main.reply?.text).toBe("CANARY-LS-reply Done for now.");
+    expect(main.lastReply?.text).toBe("CANARY-LS-reply Done for now.");
+  });
+
+  it("hands out no text for a line Claude Code wrote", async () => {
+    const sessions = await walk();
+    for (const message of sessions.flatMap((session) => session.messages)) {
+      if (message.by === "harness") expect(Object.keys(message).sort()).toEqual(HARNESS_KEYS);
+    }
+    const text = JSON.stringify(sessions);
+    for (const kind of ["summary", "meta", "origin", "wrapper", "peer", "stdout"]) {
+      expect(text, kind).not.toContain(`${CANARY}-${kind}`);
+    }
+    expect(text).not.toContain("Request interrupted");
   });
 
   it("reads a tool's input and output from no line", async () => {
@@ -77,14 +143,97 @@ describe("claudeMessages", () => {
     expect(text).not.toContain("CANARY-LS-synthetic");
   });
 
+  it("takes of a line with two tool results only the one that answers the Agent call", async () => {
+    const results = find(await walk(), SESSION, false).messages.filter(
+      (message) => message.by === "agent" && message.kind === "result",
+    );
+    expect(results.map(textOf)).toEqual([
+      "CANARY-LS-result There are 12 pages under docs.",
+      "CANARY-LS-result Every link resolves.",
+      "CANARY-LS-result Two links are broken.",
+    ]);
+  });
+
+  it("tells two subagents with the same brief apart, and joins each to its result", async () => {
+    const messages = find(await walk(), SESSION, false).messages;
+    const briefs = messages.filter(
+      (message) =>
+        message.by === "agent" &&
+        message.kind === "brief" &&
+        message.text === "CANARY-LS-brief Check that every link on the page resolves.",
+    );
+    expect(briefs).toHaveLength(2);
+    expect(new Set(briefs.map((brief) => brief.id)).size).toBe(2);
+    const answers = briefs.map((brief) => {
+      const call = brief.by === "agent" && brief.kind === "brief" ? brief.call : undefined;
+      const result = messages.find(
+        (message) => message.by === "agent" && message.kind === "result" && message.call === call,
+      );
+      return result?.by === "agent" && result.kind === "result"
+        ? [result.agent, result.text]
+        : undefined;
+    });
+    expect(answers).toEqual([
+      [threadHash("b1b2c3d4e5f60718"), "CANARY-LS-result Every link resolves."],
+      [threadHash("c1b2c3d4e5f60718"), "CANARY-LS-result Two links are broken."],
+    ]);
+  });
+
+  it("gives every message and reply an id of its own, the same in every walk", async () => {
+    const ids = (sessions: readonly SessionMessages[]) =>
+      sessions.flatMap((session) => [
+        ...session.messages.map((message) => message.id),
+        ...(session.lastReply ? [session.lastReply.id] : []),
+      ]);
+    const first = ids(await walk());
+    // 31 messages and a reply in the main conversation, 2 and 1 in its subagent's, 3 and 1 in the driven one.
+    expect(first).toHaveLength(39);
+    expect(new Set(first).size).toBe(first.length);
+    expect(ids(await walk())).toEqual(first);
+    for (const id of first) expect(id).toMatch(/^[0-9a-f]{16}$/u);
+    // A narrower window gives the lines it holds the ids the wider one gave them.
+    const late = ids(await walk(Date.parse("2026-01-10T10:14:41.000Z")));
+    expect(late.length).toBeGreaterThan(0);
+    expect(first).toEqual(expect.arrayContaining(late));
+  });
+
+  it("hashes a line's own id, and the block's index where a line holds several briefs", () => {
+    const line = {
+      type: "assistant",
+      uuid: "0d000000-0000-4000-8000-000000000001",
+      sessionId: SESSION,
+      entrypoint: "cli",
+      timestamp: "2026-01-10T10:00:00.000Z",
+      message: {
+        role: "assistant",
+        model: "claude-opus-5-5",
+        content: [
+          { type: "text", text: "On it." },
+          { type: "tool_use", id: "toolu_a", name: "Agent", input: { prompt: "one" } },
+          { type: "tool_use", id: "toolu_b", name: "Agent", input: { prompt: "two" } },
+        ],
+      },
+    };
+    expect(parse(line).map((said) => (said.message ?? said.reply)!.id)).toEqual([
+      threadHash(line.uuid),
+      threadHash(`${line.uuid}#1`),
+      threadHash(`${line.uuid}#2`),
+    ]);
+    // A line with no id of its own still gets one, the same each time.
+    const { uuid: _uuid, ...bare } = line;
+    expect(parse(bare).map((said) => (said.message ?? said.reply)!.id)).toEqual(
+      parse(bare).map((said) => (said.message ?? said.reply)!.id),
+    );
+  });
+
   it("gives a subagent a session of its own, with its brief and its result", async () => {
     const child = find(await walk(), SESSION, true);
     expect(child).toMatchObject({ via: "cli", project: "~/site", agent: threadHash(AGENT) });
     expect(child.messages.map(told)).toEqual([
       [{ by: "agent", kind: "brief" }, "CANARY-LS-brief"],
-      [{ by: "harness", reason: "tool-result" }, ""],
+      harness("tool-result"),
     ]);
-    expect(child.reply?.text).toBe("CANARY-LS-result There are 12 pages under docs.");
+    expect(child.lastReply?.text).toBe("CANARY-LS-result There are 12 pages under docs.");
   });
 
   it("knows a child by its path when its lines do not say so", () => {
@@ -94,25 +243,47 @@ describe("claudeMessages", () => {
       thread: threadHash(SESSION),
       agent: threadHash(AGENT),
     });
-    expect(claudeMessages.fromPath!(NodePath.join(PROJECT, `${SESSION}.jsonl`))).toEqual({
+    expect(claudeMessages.fromPath!(FILES[0]!)).toEqual({
       child: false,
       thread: threadHash(SESSION),
     });
-    // Its first message reads like any prompt, and `isSidechain` alone makes it a brief.
-    const [line] = claudeMessages.parse(
-      JSON.stringify({
-        type: "user",
-        isSidechain: true,
-        agentId: AGENT,
-        sessionId: SESSION,
-        entrypoint: "cli",
-        timestamp: "2026-01-10T10:00:00.000Z",
-        message: { role: "user", content: "please fix the build" },
-      }),
-      claudeMessages.initial(),
-      PLACE,
+    // Its first message reads like any prompt: `isSidechain` alone makes it a brief, and so does
+    // the path alone, on a line that names neither its session nor its subagent.
+    const line = {
+      type: "user",
+      entrypoint: "cli",
+      timestamp: "2026-01-10T10:00:00.000Z",
+      message: { role: "user", content: "please fix the build" },
+    };
+    const [marked] = parse({ ...line, isSidechain: true, agentId: AGENT, sessionId: SESSION });
+    expect(marked).toMatchObject({ child: true, message: { by: "agent", kind: "brief" } });
+    const [placed] = parse(line, sub);
+    expect(placed).toMatchObject({
+      child: true,
+      thread: threadHash(SESSION),
+      agent: threadHash(AGENT),
+      message: { by: "agent", kind: "brief", text: "please fix the build" },
+    });
+    expect(parse(line)[0]).toMatchObject({ child: false, message: USER });
+  });
+
+  it("calls no line of a subagent's file the user's", () => {
+    const sub = NodePath.join(PROJECT, SESSION, "subagents", `agent-${AGENT}.jsonl`);
+    const line = { entrypoint: "cli", timestamp: "2026-01-10T10:00:00.000Z" };
+    const [command] = parse(
+      { ...line, type: "user", message: { content: "<command-name>/clear</command-name>" } },
+      sub,
     );
-    expect(line).toMatchObject({ child: true, message: { by: "agent", kind: "brief" } });
+    expect(command!.message).toMatchObject({ by: "harness", reason: "wrapper" });
+    const [queued] = parse(
+      {
+        ...line,
+        type: "attachment",
+        attachment: { type: "queued_command", prompt: "keep going", commandMode: "prompt" },
+      },
+      sub,
+    );
+    expect(queued!.message).toMatchObject({ by: "agent", kind: "prompt", text: "keep going" });
   });
 
   it("puts a line with no time in no window", () => {
@@ -122,8 +293,6 @@ describe("claudeMessages", () => {
       entrypoint: "cli",
       message: { role: "user", content: "a prompt with no time" },
     };
-    const parse = (record: object) =>
-      claudeMessages.parse(JSON.stringify(record), claudeMessages.initial(), PLACE);
     expect(parse(line)).toEqual([]);
     expect(parse({ ...line, timestamp: "2026-01-10T10:00:00.000Z" })).toHaveLength(1);
   });
@@ -132,9 +301,9 @@ describe("claudeMessages", () => {
     const driven = find(await walk(), DRIVEN, false);
     expect(driven.via).toBe("t3-code");
     expect(driven.messages.map(told)).toEqual([
-      [{ by: "agent" }, "Act"],
+      [{ by: "agent", kind: "prompt" }, "Act"],
       [{ by: "wake", kind: "pull" }, "Update"],
-      [{ by: "user" }, "CANARY-LS-prompt"],
+      [USER, "CANARY-LS-prompt"],
     ]);
   });
 
@@ -148,8 +317,9 @@ describe("claudeMessages", () => {
     }
     const written = (await walk())
       .flatMap((session) => session.messages)
-      // An image alone is the user's too, and usage counts no prompt with no text as written.
-      .filter((message) => message.by === "user" && message.text !== "");
+      // An image alone is the user's too, and usage counts no prompt with no text as written. A
+      // command and a queued message are the user's, and usage counts neither as a prompt.
+      .filter((message) => message.by === "user" && message.kind === "prompt" && message.text);
     expect(spoke).toBe(3);
     expect(written).toHaveLength(spoke);
   });
@@ -158,15 +328,17 @@ describe("claudeMessages", () => {
     const prompts = (await walk())
       .flatMap((session) => session.messages)
       .filter((message) => message.by === "user")
-      .map((message) => message.text);
+      .map(textOf);
     expect(prompts).toContain(`${CANARY}-prompt rename the helper in the sidebar`);
   });
 
   it("holds no text in its state", () => {
     const state = claudeMessages.initial();
     for (const path of FILES) {
+      const context = { place: PLACE, source: claudeMessages.fromPath!(path) };
       for (const line of NodeFS.readFileSync(path, "utf8").split("\n")) {
-        if (line) claudeMessages.parse(line, state, PLACE);
+        if (line) claudeMessages.parse(line, state, context);
+        expect(JSON.stringify(state)).not.toContain(CANARY);
       }
     }
     expect(state).toEqual({ via: "cli", folder: "~/site" });

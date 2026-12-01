@@ -1,6 +1,5 @@
 export * from "./files.ts";
 export * from "./github.ts";
-export * from "./messages.ts";
 export * from "./projects.ts";
 export * from "./reader.ts";
 export { defaultCacheDir } from "./cache.ts";

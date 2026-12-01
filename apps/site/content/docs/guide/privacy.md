@@ -38,9 +38,9 @@ A report on answers keeps counts, rule ids, JSON pointers and key names that loo
 
 ## Reading is not keeping
 
-loadsheet's library has one function that returns what you and your agents wrote: `readMessages`, in `@loadsheet/kit/node`, with the readers in `@loadsheet/harnesses/messages`. A program on your machine calls it to get each session's messages in a span of time, such as a queue of the prompts you wrote since it last looked. The text goes from the transcript to that program, in memory. loadsheet writes it to no file and no cache, and remembers nothing between calls.
+loadsheet's library has one function that returns what you and your agents wrote: `readMessages`, in `@loadsheet/kit/messages`, with the readers in `@loadsheet/harnesses/messages`. A program on your machine calls it to get each session's messages in a span of time, such as a queue of the prompts you wrote since it last looked. It returns the text of prompts, notifications, agent replies, and what a subagent was asked and answered; of a line your agent's harness wrote itself, such as a command's output, it returns only the kind. The text goes from the transcript to that program, in memory. loadsheet writes it to no file and no cache, and remembers nothing between calls.
 
-No loadsheet command calls it. A Report, a Scan, the cache, `--json`, `--fleet` and a share link hold none of that text, exactly as before, and a test checks that the built CLI contains no code that could read it.
+No loadsheet command calls it. A Report, a Scan, the cache, `--json`, `--fleet` and a share link hold none of that text, exactly as before. Three tests hold loadsheet to this. One scans an invented session whose every text carries a marker, on each of the two paths a scan reads by, and finds the marker in no output and no cache file. One checks that no file of the built CLI names the function or its readers. One checks that the parts of the library the CLI loads do not include it. The CLI still reads your transcripts, to count what is in them: what the tests show is that it has no way to hand their text on.
 
 Once the text is handed over, what happens to it is the calling program's responsibility: loadsheet's promise covers what loadsheet keeps and sends, not what a program you run does with what it asked for.
 

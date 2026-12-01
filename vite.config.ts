@@ -95,16 +95,17 @@ const loadsheetImports = {
 };
 
 // A message's text goes to the local program that calls `readMessages`, and to nothing loadsheet
-// runs or serves: the CLI, the scan and its cache, and the web never import the readers or the walk.
+// runs or serves: the CLI, the scan and its cache, and the web never import the readers or the
+// walk. A path with no `importNames` refuses every form of import, a namespace import included.
 const messagesMessage =
-  "A message's text never reaches a command, a Scan, a Report, the cache or the web: no @loadsheet/harnesses/messages and no readMessages here.";
+  "A message's text never reaches a command, a Scan, a Report, the cache or the web: no @loadsheet/harnesses/messages and no @loadsheet/kit/messages here.";
 const messagesImports = {
   paths: [
     { name: "@loadsheet/harnesses/messages", message: messagesMessage },
-    { name: "@loadsheet/kit/node", importNames: ["readMessages"], message: messagesMessage },
+    { name: "@loadsheet/kit/messages", message: messagesMessage },
   ],
   patterns: [
-    // A relative path to the readers or the walk gets past the names above.
+    // A relative path to the readers, the walk or its types gets past the names above.
     { regex: "^\\.{1,2}/(.*/)?(claude-code-)?messages(\\.ts|\\.mjs)?$", message: messagesMessage },
   ],
 };
@@ -187,21 +188,25 @@ export default defineConfig({
       },
       {
         files: ["packages/harnesses/src/**", "packages/kit/src/**"],
-        rules: { "no-restricted-imports": ["error", nodeFreeImports] },
+        rules: { "no-restricted-imports": ["error", withMessagesGuard(nodeFreeImports)] },
       },
       {
+        // Everything `@loadsheet/kit/node` exports, the scan, its cache and its workers among it.
         files: ["packages/kit/src/node/**"],
+        rules: { "no-restricted-imports": ["error", messagesImports] },
+      },
+      {
+        // The walk itself, the one file of kit's node folder that reads a message's text.
+        files: ["packages/kit/src/node/messages.ts"],
         rules: { "no-restricted-imports": "off" },
       },
       {
-        // kit's scan and cache code, and what reads for them.
+        // The readers the walk is given, which no other file of harnesses imports.
         files: [
-          "packages/kit/src/node/scan.ts",
-          "packages/kit/src/node/cache.ts",
-          "packages/kit/src/node/workers.ts",
-          "packages/kit/src/node/stores.ts",
+          "packages/harnesses/src/messages.ts",
+          "packages/harnesses/src/claude-code-messages.ts",
         ],
-        rules: { "no-restricted-imports": ["error", messagesImports] },
+        rules: { "no-restricted-imports": ["error", nodeFreeImports] },
       },
       {
         files: ["packages/ui/src/**"],

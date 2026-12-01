@@ -1,37 +1,90 @@
 // What a message reader is written against. A message's text is handed, in memory, to the local
-// program that called `readMessages` in `@loadsheet/kit/node`, and to nothing else: no Fact, State,
-// Tally, Scan, Report or cache has a field for it.
+// program that called `readMessages` in `@loadsheet/kit/messages`, and to nothing else: no Fact,
+// State, Tally, Scan, Report or cache has a field for it. These types are exported from that entry
+// alone, never from the kit's root or `@loadsheet/kit/node`.
 import type { Place } from "./index.ts";
 import type { WakeKind } from "./tone.ts";
 
 /**
- * Who wrote a message: the user; an agent in the user's place (`kind` says when it is the brief a
- * subagent received or the result it returned); a notification a harness wrote, with its kind; or
- * the harness itself, with the reason its reader gives for the line not being a prompt.
+ * Why a line a harness wrote is not a message of anyone's: `compaction` a compaction's summary,
+ * `meta` a line the harness marked as its own, such as a skill's body, `origin` a line that names
+ * where it came from, `tool-result` a tool's result, `empty` a line with no text, `wrapper` text
+ * the harness wrapped in a tag, such as a command's output, `peer` a peer's message, `interrupt`
+ * the line written where the user stopped a turn, `other` a reason this version has no name for.
+ *
+ * @experimental
+ */
+export type MessageReason =
+  | "compaction"
+  | "meta"
+  | "origin"
+  | "tool-result"
+  | "empty"
+  | "wrapper"
+  | "peer"
+  | "interrupt"
+  | "other";
+
+/**
+ * Who wrote a message.
+ *
+ * - `user`: the user. `prompt` is a prompt they sent, `command` a slash command or a shell line
+ *   they typed (`/name args`, `!cmd`), `queued` a message they typed while the agent worked.
+ * - `agent`: an agent, or a tool in the user's place. `prompt` sits where the user's prompt would;
+ *   `brief` is what a subagent was asked, and `result` what it returned. `call` is the tool call's
+ *   id, hashed with `threadHash`, the same on a brief and its result in the parent's conversation;
+ *   a subagent's own copy of its brief has none. `agent` is the subagent that answered, as
+ *   `SessionMessages.agent` names it, so the parent's copy joins the child's session.
+ * - `wake`: a notification a harness wrote, with its kind.
+ * - `harness`: the harness itself, with the reason the line is no one's message. It has no text.
  *
  * @experimental
  */
 export type MessageBy =
-  | { readonly by: "user" }
-  | { readonly by: "agent"; readonly kind?: "brief" | "result" }
+  | { readonly by: "user"; readonly kind: "prompt" | "command" | "queued" }
+  | { readonly by: "agent"; readonly kind: "prompt" }
+  | { readonly by: "agent"; readonly kind: "brief"; readonly call?: string }
+  | {
+      readonly by: "agent";
+      readonly kind: "result";
+      readonly call: string;
+      readonly agent: string;
+    }
   | { readonly by: "wake"; readonly kind: WakeKind }
-  | { readonly by: "harness"; readonly reason: string };
+  | { readonly by: "harness"; readonly reason: MessageReason };
 
-/**
- * One message of a session: when its line says it was written, in epoch milliseconds, who wrote
- * it, and its text. The text is the line's own text blocks; a tool's input and output are not read.
- *
- * @experimental
- */
-export type Message = MessageBy & { readonly at: number; readonly text: string };
-
-/**
- * The agent's reply: the text of one assistant message and when it was written, in epoch ms.
- *
- * @experimental
- */
-export interface Reply {
+/** What every message and reply has: an id and a time. */
+interface Said {
+  /**
+   * The same for the same transcript line in every walk: a hash (`threadHash`) of the line's own
+   * id, and of the block's index where one line yields several. It names nothing and holds no
+   * text. A caller whose windows overlap drops the messages whose `id` it has seen.
+   */
+  readonly id: string;
+  /** When the line says it was written, in epoch milliseconds. */
   readonly at: number;
+}
+
+/**
+ * One message of a session: its `id`, when its line says it was written, who wrote it, and its
+ * text. The text is the line's own text; a tool's input and output are not read, but for a
+ * subagent's brief and result. A `by: "harness"` message has no `text`: its `reason` is all that
+ * comes out.
+ *
+ * @experimental
+ */
+export type Message = Said &
+  (
+    | (Exclude<MessageBy, { readonly by: "harness" }> & { readonly text: string })
+    | Extract<MessageBy, { readonly by: "harness" }>
+  );
+
+/**
+ * Text the agent wrote: one assistant message's text, its `id` and when it was written.
+ *
+ * @experimental
+ */
+export interface Reply extends Said {
   readonly text: string;
 }
 
@@ -46,7 +99,7 @@ export interface MessageLine {
   readonly via: string;
   /** The folder the session ran in, as the Files keys paths (`~/...` under the home), or `unknown`. */
   readonly project: string;
-  /** Whether harness metadata on the line says a subagent's conversation holds it. */
+  /** Whether a subagent's conversation holds the line, from harness metadata or the file's path. */
   readonly child: boolean;
   /** The thread, as `threadHash` gives it; a child's is its parent's. */
   readonly thread?: string;
@@ -57,32 +110,51 @@ export interface MessageLine {
 }
 
 /**
+ * What a transcript's path says of its session: whether the file is a child's, and the thread and
+ * child ids, hashed with `threadHash`.
+ *
+ * @experimental
+ */
+export interface MessageSource {
+  readonly child: boolean;
+  readonly thread?: string;
+  readonly agent?: string;
+}
+
+/**
+ * What `parse` is given beside the line: the machine being read, and what `fromPath` said of the
+ * file the line is in.
+ *
+ * @experimental
+ */
+export interface MessageContext {
+  readonly place: Place;
+  readonly source?: MessageSource;
+}
+
+/**
  * How a harness's transcript lines become messages. It has the shape of the `LineFormat` that
  * `readTranscript` in `@loadsheet/kit/node` reads, with a state of its own that holds no text, and
  * no cache ever stores that state: each file is read from its start.
  *
+ * The format alone says whose a line is. The walk rewrites nothing: a harness whose subagent files
+ * hold no prompt of the user's says so in `parse`, with `context.source` in hand.
+ *
  * @experimental
  */
 export interface MessageFormat<State = unknown> {
-  /** The harness's id, such as `claude-code`. */
+  /** The harness's id, such as `claude-code`: the `id` of its `Harness`. */
   readonly harness: string;
   /** The directories its session transcripts are under, absolute. */
   roots(place: Place): string[];
-  /**
-   * What a transcript's path says of its session, for a line that does not say it: whether the
-   * file is a child's, and the thread and child ids, hashed with `threadHash`.
-   */
-  fromPath?(path: string): {
-    readonly child: boolean;
-    readonly thread?: string;
-    readonly agent?: string;
-  };
+  /** What a transcript's path says of its session, passed to `parse` as `context.source`. */
+  fromPath?(path: string): MessageSource;
   /** A line that contains none of these byte strings is skipped before it is decoded. */
   readonly markers: readonly [string, ...string[]];
   /** Plain JSON data, with no text of a message in it. */
   initial(): State;
-  /** May mutate `state`. A throw fails the whole file, so catch malformed lines inside. */
-  parse(line: string, state: State, place?: Place): readonly MessageLine[];
+  /** May mutate `state`. A throw fails the whole file, and the walk, so catch malformed lines inside. */
+  parse(line: string, state: State, context: MessageContext): readonly MessageLine[];
 }
 
 /**
@@ -105,6 +177,25 @@ export interface SessionMessages {
   readonly agent?: string;
   /** In the order the transcript holds them. */
   readonly messages: readonly Message[];
-  /** The agent's last reply in the window; for a child, the result it returned. */
-  readonly reply?: Reply;
+  /**
+   * The last text the agent wrote in the window. It is not the answer to any one message: the
+   * agent may still be working on the last prompt, or have answered an earlier one. For a child it
+   * is what the subagent last wrote, which is its result once it has finished.
+   */
+  readonly lastReply?: Reply;
+}
+
+/**
+ * What a walk returns once it has yielded every session.
+ *
+ * @experimental
+ */
+export interface MessagesSummary {
+  /** Transcript files read. */
+  readonly files: number;
+  /**
+   * Complete lines longer than the reader decodes (8 MB), passed over unread. More than zero means
+   * the window may lack a message.
+   */
+  readonly skippedLines: number;
 }

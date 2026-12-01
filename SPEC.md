@@ -128,7 +128,7 @@ graph TD
 
 ### `@loadsheet/kit` (`packages/kit`)
 
-Two entries:
+Three entries:
 
 - `.` is the contract a harness adapter is written against: `Files`, `Fact`, `TranscriptFormat`, `SessionStore` (a `SqliteStore` or a `FolderStore` of per-session JSON files that turns rows into usage Facts), `SessionDriver`, `MachineReader`, `Harness` and `defineHarness`. It also holds `fold.ts`, which turns Facts into a Tally, Tallies into a Scan, and merges Scans and Items.
 - `./node` touches the disk:
@@ -139,7 +139,8 @@ Two entries:
   - `reader.ts` streams JSONL lines (ported from t3code). A format's `skip` drops a line from its raw bytes, before it is decoded, when `parse` would get nothing from it. `workers.ts` runs the reads on worker threads, largest file first, once there are enough bytes to be worth it, with more threads as the bytes grow.
   - `files.ts` (`dirFiles`) and `github.ts` (`githubFiles`, from a tarball) produce `Files` for packs.
   - `reach.ts` works out what removing an Item would also remove, by walking inodes. Fixes use this to avoid deleting a folder that another Item needs.
-  - `messages.ts` (`readMessages`, experimental) is the one place a message's text comes out, and only to the local program that calls it: an async iterable of each session's messages in `[since, until)`, as `{ at, by, text }`, with the agent's last reply. It reads on the caller's thread with `readTranscript`, through no worker and no cache, writes no file and stores no cursor. Its readers are `MessageFormat`s (`kit/src/messages.ts`), which make no Fact. The scan, the cache and `loadsheet` never import it, and `vp lint` refuses it there.
+
+`@loadsheet/kit/messages` (`src/node/messages.ts`, experimental) is a third entry, which neither of the two above exports or imports. `readMessages` is the one place a message's text comes out, and only to the local program that calls it: an async generator of each session's messages in `[since, until)`, each with a stable `id`, `at`, who wrote it and its `text`, and the last text the agent wrote. It reads on the caller's thread with `readTranscript`, through no worker and no cache, writes no file, stores no cursor and zeroes its read buffer. A read that fails throws, naming the path; the generator returns the count of files read and lines skipped for size. Its readers are `MessageFormat`s (`src/messages.ts`), which make no Fact and alone decide whose a line is. `vp lint` refuses the entry, and a relative path to its files, in the rest of kit and harnesses, in `packages/loadsheet/src` and in the web packages. `packages/kit/test/messages.test.ts` checks that no built chunk the root or `@loadsheet/kit/node` loads holds the walk, and `packages/loadsheet/test/messages.test.ts` that no file of the built CLI and scan worker names it.
 
 ### `@loadsheet/harnesses` (`packages/harnesses`)
 
@@ -156,7 +157,7 @@ One adapter per coding agent, listed in `harnesses` in `src/index.ts`. An adapte
 
 Adapters work on the `Files` and `Place` kit gives them, and never read the disk themselves.
 
-`@loadsheet/harnesses/messages` is an entry of its own, experimental, that the main entry never imports: `claudeMessages` (`claude-code-messages.ts`), the `MessageFormat` that `readMessages` walks Claude Code's transcripts with. It classifies a user line with the usage reader's `notPrompt` and `writtenBy`, so a dated line with text is `by: "user"` exactly where usage counts a prompt the user wrote, and it reads a subagent's brief and result where the transcript holds them. `vp lint` refuses the entry in `packages/loadsheet/src`, in kit's scan and cache code and in the web packages; `packages/loadsheet/test/messages.test.ts` checks the built CLI and scan worker hold none of it.
+`@loadsheet/harnesses/messages` is an entry of its own, experimental, that the main entry never imports: `claudeMessages` (`claude-code-messages.ts`), the `MessageFormat` that `readMessages` walks Claude Code's transcripts with. It classifies a user line with the usage reader's `notPrompt` and `writtenBy`, so a dated line with text is `by: "user"` with `kind: "prompt"` exactly where usage counts a prompt the user wrote. Beyond that it gives the user a slash command or shell line they typed (`command`) and a message typed while the agent worked (`queued`, an `attachment` line of type `queued_command`), and it reads a subagent's brief and result where the transcript holds them: the `Agent` or `Task` call's prompt, and the one tool result block that answers that call. A line Claude Code wrote comes out as a reason, with no text. `vp lint` refuses the entry everywhere `@loadsheet/kit/messages` is refused.
 
 Where each agent keeps its config folder, instruction files, subagents, commands, skills, MCP servers and hooks is one table, `agentLocations(agent, place)` in `locations.ts`: adapters read their paths from it, and other programs, such as fleetrc, can import it from `@loadsheet/harnesses/locations`, a chunk with no adapter code.
 
