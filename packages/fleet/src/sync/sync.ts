@@ -1,7 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import {
-  accessSync,
-  constants,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -45,6 +43,7 @@ import {
   readLock,
   readTargetManifest,
   recoverRenames,
+  removeUnchanged,
   resolvedHashes,
   samePath,
   sameTree,
@@ -97,16 +96,11 @@ function pruneFormerTarget(
   };
   const file = join(dir, recordFile(places));
   try {
-    // Removing a copy empties it before the folder refuses to drop the entry, so check first.
-    accessSync(dir, constants.W_OK);
-  } catch (error) {
-    report.errors.push(`${tildify(dir)}: ${errorText(error)}; its former skills were not removed`);
-    return report;
-  }
-  try {
     const manifest = readTargetManifest(places, dir, report.warnings);
     if (!dryRun) recoverRenames(dir, new Set(Object.keys(manifest.links)));
-    let changed = false;
+    const changed = (path: string) =>
+      `${tildify(path)} changed since ${places.program} made it, so it is not removed`;
+    let forgot = false;
     for (const [name, record] of Object.entries(manifest.links)) {
       if (keep(name)) continue;
       const path = join(dir, name);
@@ -128,22 +122,22 @@ function pruneFormerTarget(
           record.hashes &&
           sameTree(hashDir(places, path), record.hashes)
         ) {
-          if (!dryRun) rmSync(path, { recursive: true, force: true });
-          report.removed.push(name);
+          // Renamed aside whole before anything in it goes: a folder that refuses keeps the copy.
+          if (!dryRun && removeUnchanged(places, path, record.hashes).length > 0)
+            report.warnings.push(changed(path));
+          else report.removed.push(name);
         } else if (current) {
-          report.warnings.push(
-            `${tildify(path)} changed since ${places.program} made it, so it is not removed`,
-          );
+          report.warnings.push(changed(path));
         }
         delete manifest.links[name];
-        changed = true;
+        forgot = true;
       } catch (error) {
         report.errors.push(`${tildify(path)}: ${errorText(error)}`);
       }
     }
     if (!dryRun) {
       if (Object.keys(manifest.links).length === 0) rmSync(file, { force: true });
-      else if (changed) writeJson(file, manifest);
+      else if (forgot) writeJson(file, manifest);
     }
   } catch (error) {
     report.errors.push(`${tildify(file)}: ${errorText(error)}`);
