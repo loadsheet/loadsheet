@@ -14,7 +14,14 @@ import {
   type Place,
   type TranscriptFormat,
 } from "@loadsheet/kit";
+import { agentLocations } from "./locations.ts";
 import { projectOfCwd } from "./path.ts";
+
+/** The folders Codex keeps its rollouts under: its sessions, and the ones it archived. */
+export const codexRoots = (place: Place): string[] => {
+  const { home } = agentLocations("codex", place);
+  return [`${home}/sessions`, `${home}/archived_sessions`];
+};
 
 /** The thread id in a rollout's name, `rollout-<YYYY-MM-DDTHH-MM-SS>-<thread id>.jsonl`. */
 export const codexSessionId = (path: string): string | undefined =>
@@ -145,13 +152,13 @@ const isoDay = (value: unknown): string | undefined => {
   return Number.isNaN(time) ? undefined : new Date(time).toISOString().slice(0, 10);
 };
 
-const record = (value: unknown): Record<string, unknown> | undefined =>
+export const record = (value: unknown): Record<string, unknown> | undefined =>
   typeof value === "object" && value !== null && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : undefined;
 
 /** The texts of a `response_item` message's content parts. */
-const texts = (payload: Record<string, unknown>): string[] =>
+export const texts = (payload: Record<string, unknown>): string[] =>
   Array.isArray(payload.content)
     ? payload.content.flatMap((part) => {
         const text = record(part)?.text;
@@ -334,7 +341,7 @@ const BUILT_IN_NAMESPACED_TOOLS = new Map([
   ["collaboration", new Set(["spawn_agent"])],
 ]);
 /** The tool that starts a subagent. */
-const SPAWN_AGENT = "spawn_agent";
+export const SPAWN_AGENT = "spawn_agent";
 
 /** The line types `parse` reads; it returns nothing for any other. */
 const READ = new Set([
@@ -462,7 +469,7 @@ const REQUEST = "## My request for Codex:";
 const EXTERNAL = /^(?:\s*<(external_[^>]*)>[\s\S]*?<\/\1>)+/u;
 
 /** The request the user wrote in a user message, or undefined for context Codex sent. */
-const requestOf = (text: string): string | undefined => {
+export const requestOf = (text: string): string | undefined => {
   const own = text.replace(EXTERNAL, "").trimStart();
   const at = own.indexOf(REQUEST);
   const request = at === -1 ? own : own.slice(at + REQUEST.length);
@@ -527,7 +534,7 @@ const skip = (line: LineBytes, state: CodexState): boolean => {
  * The project a session ran in: the `owner/repo` of the git remote Codex recorded, else its
  * working directory keyed as the Files keys paths (`~/...` under the home, absolute elsewhere).
  */
-const projectOf = (payload: Record<string, unknown>, place: Place | undefined): string => {
+export const projectOf = (payload: Record<string, unknown>, place: Place | undefined): string => {
   const url = record(payload.git)?.repository_url;
   const repo = typeof url === "string" ? repoOfRemote(url) : undefined;
   return repo ?? projectOfCwd(payload.cwd, place);
@@ -719,6 +726,68 @@ const taskEnd = (payload: Record<string, unknown>, state: CodexState): Fact[] =>
 };
 
 /**
+ * What a rollout's first `session_meta` says of its session, as usage counts it: how it started,
+ * whether it is a subagent's, the thread its requests count in, and whether it opens with a copy of
+ * another thread's history. Undefined when the line has no date.
+ */
+export interface CodexSession {
+  day: string;
+  via: string;
+  /** A fork or subagent, whose copied history runs until its own first `task_started`. */
+  copying: boolean;
+  /** When the session began, in whole seconds since the epoch. */
+  since: number;
+  thread: "main" | "subagent";
+  project: string;
+  /** The thread its requests count in, as `threadHash` gives it: a subagent's is its parent's. */
+  threadId?: string;
+  /** A subagent's own conversation, as `threadHash` gives it; absent for a main one. */
+  agent?: string;
+  /** The role its spawn named, trimmed; empty when it named none. */
+  role: string;
+}
+
+export const codexSession = (
+  payload: Record<string, unknown>,
+  written: unknown,
+  place: Place | undefined,
+): CodexSession | undefined => {
+  const stamp = isoDay(payload.timestamp) ? payload.timestamp : written;
+  const day = isoDay(stamp);
+  if (day === undefined) return undefined;
+  const source = payload.source;
+  const spawned = record(source)?.subagent !== undefined;
+  const thread = spawned || payload.thread_source === "subagent" ? "subagent" : "main";
+  const spawn = record(record(record(source)?.subagent)?.thread_spawn);
+  // A subagent names its parent in its spawn, else in the thread it was forked from.
+  const parent =
+    spawn?.parent_thread_id ?? (thread === "subagent" ? payload.forked_from_id : undefined);
+  const own = typeof payload.id === "string" && payload.id ? payload.id : undefined;
+  const id = typeof parent === "string" && parent ? parent : own;
+  return {
+    day,
+    via: codexVia(payload.originator, source, spawned),
+    copying: typeof payload.forked_from_id === "string" || spawned,
+    since: Math.floor(Date.parse(stamp as string) / 1000),
+    thread,
+    project: projectOf(payload, place),
+    ...(id ? { threadId: threadHash(id) } : {}),
+    ...(id !== own && own ? { agent: threadHash(own) } : {}),
+    role: typeof spawn?.agent_role === "string" ? spawn.agent_role.trim() : "",
+  };
+};
+
+/**
+ * Whether a `task_started` is the session's own first one, which ends the copy of its parent's
+ * history: a copied one started before the session began (`since`, in whole seconds).
+ */
+export const endsCopy = (payload: Record<string, unknown>, since: number | undefined): boolean =>
+  payload.type === "task_started" &&
+  typeof payload.started_at === "number" &&
+  since !== undefined &&
+  payload.started_at >= since;
+
+/**
  * Date the task's human prompt, with tone and spoken counters only for text. Generated messages
  * start a task but are not human prompts.
  */
@@ -826,33 +895,18 @@ export const codexTranscripts: TranscriptFormat<CodexState> = {
 
     if (value.type === "session_meta") {
       if (state.started) return [];
-      const stamp = isoDay(payload.timestamp) ? payload.timestamp : value.timestamp;
-      const day = isoDay(stamp);
-      if (day === undefined) return [];
-      const source = payload.source;
-      const via = codexVia(payload.originator, source, record(source)?.subagent !== undefined);
+      const session = codexSession(payload, value.timestamp, place);
+      if (session === undefined) return [];
+      const { day, via, thread, project, role } = session;
       state.started = true;
       state.day = day;
       state.via = via;
-      state.copying =
-        typeof payload.forked_from_id === "string" || record(source)?.subagent !== undefined;
-      state.since = Math.floor(Date.parse(stamp as string) / 1000);
-      const thread =
-        record(source)?.subagent !== undefined || payload.thread_source === "subagent"
-          ? "subagent"
-          : "main";
-      const project = projectOf(payload, place);
+      state.copying = session.copying;
+      state.since = session.since;
       state.thread = thread;
       state.project = project;
-      const spawn = record(record(record(source)?.subagent)?.thread_spawn);
-      // A subagent names its parent in its spawn, else in the thread it was forked from.
-      const parent =
-        spawn?.parent_thread_id ?? (thread === "subagent" ? payload.forked_from_id : undefined);
-      const own = typeof payload.id === "string" && payload.id ? payload.id : undefined;
-      const id = typeof parent === "string" && parent ? parent : own;
-      if (id) state.threadId = threadHash(id);
-      if (id !== own && own) state.agent = threadHash(own);
-      const role = typeof spawn?.agent_role === "string" ? spawn.agent_role.trim() : "";
+      if (session.threadId) state.threadId = session.threadId;
+      if (session.agent) state.agent = session.agent;
       const version = payload.cli_version;
       return [
         ...(state.agent && state.threadId && AGENT_ROLE.test(role)
@@ -961,14 +1015,7 @@ export const codexTranscripts: TranscriptFormat<CodexState> = {
 
     if (value.type === "event_msg") {
       // A fork's copy holds the parent's `task_started` events too, all started before the fork.
-      if (
-        payload.type === "task_started" &&
-        typeof payload.started_at === "number" &&
-        state.since !== undefined &&
-        payload.started_at >= state.since
-      ) {
-        state.copying = false;
-      }
+      if (endsCopy(payload, state.since)) state.copying = false;
       if (payload.type === "task_started") {
         if (state.copying) return [];
         const moment = momentOf(payload.started_at) ?? momentOf(value.timestamp);

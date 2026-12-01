@@ -106,7 +106,10 @@ const messagesImports = {
   ],
   patterns: [
     // A relative path to the readers, the walk or its types gets past the names above.
-    { regex: "^\\.{1,2}/(.*/)?(claude-code-)?messages(\\.ts|\\.mjs)?$", message: messagesMessage },
+    {
+      regex: "^\\.{1,2}/(.*/)?((claude-code|codex)-)?messages(\\.ts|\\.mjs)?$",
+      message: messagesMessage,
+    },
   ],
 };
 /** `base` with the messages guard added to it. */
@@ -205,6 +208,7 @@ export default defineConfig({
         files: [
           "packages/harnesses/src/messages.ts",
           "packages/harnesses/src/claude-code-messages.ts",
+          "packages/harnesses/src/codex-messages.ts",
         ],
         rules: { "no-restricted-imports": ["error", nodeFreeImports] },
       },
