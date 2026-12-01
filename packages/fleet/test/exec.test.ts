@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
-import { once } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { readdirSync, readFileSync, readlinkSync } from "node:fs";
 import { expect, it, vi } from "vite-plus/test";
 import { exec } from "../src/io/exec.ts";
@@ -102,6 +102,39 @@ it.skipIf(process.platform === "win32")(
       expect(process.listeners("SIGTERM")).not.toContain(forward);
       expect((await running).code).toBe(0);
       expect(spawnSync).not.toHaveBeenCalled();
+    } finally {
+      vi.resetAllMocks();
+    }
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "keeps watching a command whose group got the PID of an exited command that keeps the terminal",
+  async () => {
+    vi.mocked(readFileSync).mockReturnValue(`NStgid:\t${process.pid}\n`);
+    const fake = () =>
+      Object.assign(new EventEmitter(), { pid: 424242, exitCode: null, kill: () => true });
+    try {
+      const before = new Set(process.listeners("SIGTERM"));
+      const first = fake();
+      vi.mocked(spawn).mockReturnValueOnce(first as unknown as ChildProcess);
+      const foreground = exec("first", [], { keepTerminal: true });
+      first.emit("exit", 0);
+
+      // The second command gets the same PID while the first one's output is still open.
+      const second = fake();
+      vi.mocked(spawn).mockReturnValueOnce(second as unknown as ChildProcess);
+      const grouped = exec("second", [], { shell: true });
+      const forward = process.listeners("SIGTERM").find((listener) => !before.has(listener));
+      expect(forward).toBeDefined();
+
+      first.emit("close", 0);
+      expect((await foreground).code).toBe(0);
+      expect(process.listeners("SIGTERM")).toContain(forward);
+
+      second.emit("close", 0);
+      expect((await grouped).code).toBe(0);
+      expect(process.listeners("SIGTERM")).not.toContain(forward);
     } finally {
       vi.resetAllMocks();
     }
