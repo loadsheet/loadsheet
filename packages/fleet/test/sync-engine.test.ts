@@ -472,6 +472,25 @@ describe("the sync engine under another program's name", () => {
     expect(readdirSync(former)).toEqual([]);
   });
 
+  it("leaves a folder of the user's alone whatever its name while it removes a former copy", async () => {
+    const folder = join(root, "mine");
+    write(join(folder, "skills", "note", "SKILL.md"), skillMd("note", "note body"));
+    const current = plan([local("mine", folder)]);
+    const former = join(root, "former-skills");
+    const before: SyncHost = {
+      ...host(() => current),
+      targets: async () => [{ dir: former, agents: ["fake"] }],
+    };
+    expect((await sync(places, before, { copy: true })).ok).toBe(true);
+    write(join(former, `.pruning.${process.pid}`, "mine.txt"), "mine");
+    write(join(former, ".pruning-", "mine.txt"), "mine");
+
+    const pruned = await sync(places, { ...host(() => current), formerTargets: () => [former] });
+    expect(pruned.ok, JSON.stringify(pruned.errors)).toBe(true);
+    expect(readdirSync(former).sort()).toEqual([".pruning-", `.pruning.${process.pid}`].sort());
+    expect(readFileSync(join(former, `.pruning.${process.pid}`, "mine.txt"), "utf8")).toBe("mine");
+  });
+
   it("does nothing on a second run of the same plan", async () => {
     const folder = join(root, "mine");
     write(join(folder, "skills", "note", "SKILL.md"), skillMd("note", "note body"));
