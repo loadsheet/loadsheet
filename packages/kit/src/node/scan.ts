@@ -368,12 +368,15 @@ const planTranscripts = async (
   const format = machine.transcripts;
   // An inventory-only harness: no transcripts to read, and no cache to open for it.
   if (!format || !machine.roots) return undefined;
-  const [cache, files] = await Promise.all([
+  const [cache, allFiles] = await Promise.all([
     options.cacheDir === false
       ? undefined
       : openCache(options.cacheDir, harness, options.tool, format),
-    transcriptFiles(machine.roots(place), since.listMs),
+    transcriptFiles(machine.roots(place), format.threadFallback ? 0 : since.listMs),
   ]);
+  const files = format.threadFallback
+    ? allFiles.filter((file) => file.mtimeMs >= since.listMs)
+    : allFiles;
   const kept = new Map<string, CachedFile>();
   const keptParents = new Map<string, ParentContext>();
   const listed = new Set<string>();
@@ -391,7 +394,7 @@ const planTranscripts = async (
     });
   }
   if (format.threadFallback) {
-    for (const file of files) {
+    for (const file of allFiles) {
       const id = machine.sessionId?.(file.path);
       if (id !== undefined) listed.add(threadHash(id));
     }

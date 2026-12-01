@@ -36,12 +36,13 @@ const read = async (
 const writeTranscript = (path: string, lines: unknown[]) =>
   NodeFSP.writeFile(path, lines.map((value) => `${JSON.stringify(value)}\n`).join(""));
 
-const scan = (harness: typeof claudeCode | typeof codex, time: string) =>
+const scan = (harness: typeof claudeCode | typeof codex, time: string, usageDays?: number) =>
   scanMachine({
     harnesses: [harness],
     place: { home: dir, env: {} },
     cacheDir: NodePath.join(dir, "cache"),
     days: 1,
+    ...(usageDays === undefined ? {} : { usageDays }),
     tool: "loadsheet@test",
     now: new Date(time),
   });
@@ -260,6 +261,54 @@ describe("Claude Code activity", () => {
     expect(foldFacts("claude-code", facts).usage!.agents).toBeUndefined();
   });
 
+  it.each(["", " (This tool result is internal metadata — never quote it.)"])(
+    "attributes a nested async launch only to its matching Agent call (%j)",
+    async (notice) => {
+      const side = { isSidechain: true, agentId: "agent-a" };
+      const launch = (id: string) =>
+        `Async agent launched successfully.${notice}\nagentId: ${id} (internal ID - do not mention to user. Keep for later.)\noutput_file: /home/jo/private-launch.jsonl`;
+      const answer = (toolUseId: string, text: string) =>
+        line({
+          type: "user",
+          timestamp: "2026-03-02T10:02:00Z",
+          message: {
+            role: "user",
+            content: [
+              { type: "tool_result", tool_use_id: toolUseId, content: [{ type: "text", text }] },
+            ],
+          },
+          ...side,
+        });
+      const facts = await read(
+        [
+          reply("b", "2026-03-02T10:01:00Z", [call("toolu_2", "Plan")], side),
+          answer("toolu_other", launch("agent-unmatched")),
+          answer("toolu_2", `Quoting a launch:\n${launch("agent-quoted")}`),
+          answer("toolu_2", launch("agent-b")),
+        ],
+        claudeTranscripts,
+      );
+      expect(facts.filter((fact) => fact.type === "usage-agent")).toEqual([
+        {
+          type: "usage-agent",
+          threadId: threadHash(SESSION_ID),
+          agent: threadHash("agent-b"),
+          agentType: "Plan",
+          parent: threadHash("agent-a"),
+        },
+      ]);
+      expect(
+        findCanary(facts, [
+          "agent-a",
+          "agent-b",
+          "agent-unmatched",
+          "agent-quoted",
+          "private-launch",
+        ]),
+      ).toEqual([]);
+    },
+  );
+
   it("prefers current sidecar metadata to cached text-derived ancestry", async () => {
     const subagents = NodePath.join(dir, ".claude", "projects", "project", SESSION_ID, "subagents");
     await NodeFSP.mkdir(subagents, { recursive: true });
@@ -409,6 +458,17 @@ describe("Codex activity", () => {
     expect((await snapshot()).activity?.find((lane) => lane.agent === b)?.id).toBe(a);
     await write("root-id", rootMeta);
     expect((await snapshot()).agentTree).toEqual(original.agentTree);
+    const old = new Date("2026-11-01T10:00:00Z");
+    const recent = new Date("2026-11-10T10:00:05Z");
+    await NodeFSP.utimes(path("root-id"), old, old);
+    await NodeFSP.utimes(path("a-id"), old, old);
+    await NodeFSP.utimes(path("b-id"), recent, recent);
+    await NodeFSP.rm(NodePath.join(dir, "cache"), { recursive: true, force: true });
+    for (const _pass of ["cold", "warm"]) {
+      const { usage } = await scan(codex, "2026-11-10T11:00:00Z", 3);
+      expect(usage?.activity?.map((lane) => [lane.id, lane.agent])).toEqual([[root, b]]);
+      expect(usage?.agentTree).toEqual(original.agentTree);
+    }
     // A rollout that names no root, or its own id as an older Codex wrote, stays on its opener.
     for (const more of [{}, { session_id: "b-id" }, { session_id: "unlisted-controller" }]) {
       await write("b-id", spawned("b-id", "a-id", 2, more));

@@ -651,7 +651,8 @@ const skip = (line: LineBytes, state: ClaudeState): boolean => {
       return (
         line.includes(TOOL_RESULT_TOKEN) &&
         (side
-          ? state.agents === undefined || !line.includes(RESUME_HINT_TOKEN)
+          ? state.agents === undefined ||
+            (!line.includes(RESUME_HINT_TOKEN) && !line.includes(ASYNC_LAUNCH_TOKEN))
           : !line.includes(AGENT_ID_TOKEN)) &&
         !line.includes(INTERRUPTED_TOKEN) &&
         !line.includes(INTERRUPTED) &&
@@ -770,11 +771,15 @@ const agentType = (
 
 /**
  * How the result of an Agent call a subagent made names the subagent it opened: a line Claude Code
- * writes after a finished answer. Only the id is read.
+ * writes after a finished answer, or the header it writes when launching in the background.
+ * Only the id is read.
  */
 const OPENED =
   /(?:^|\n)agentId: ([A-Za-z0-9_-]{1,64}) \(for resuming to continue this agent's work if needed\)\r?\n\s*<usage>\s*total_tokens: \d+\s+tool_uses: \d+\s+duration_ms: \d+\s*<\/usage>\s*$/u;
 const RESUME_HINT_TOKEN = "<usage>";
+const ASYNC_LAUNCH_TOKEN = "Async agent launched successfully.";
+const ASYNC_OPENED =
+  /^Async agent launched successfully\.(?: \(This tool result is internal metadata[^\r\n]*\))?\r?\nagentId: ([A-Za-z0-9_-]{1,64}) \(internal ID - do not mention to user\.[^\r\n]*\)(?=\r?\n|$)/u;
 
 const AGENT_SIDECAR =
   /(?:^|[/\\])([^/\\]+)[/\\]subagents[/\\]agent-([A-Za-z0-9_-]{1,64})\.jsonl(?:\.zst)?$/u;
@@ -795,7 +800,14 @@ const openedAgents = (
   const facts: Fact[] = [];
   const content = isRecord(message) && Array.isArray(message.content) ? message.content : [];
   for (const block of content) {
-    if (!isRecord(block) || typeof block.tool_use_id !== "string" || !state.agents) continue;
+    if (
+      !isRecord(block) ||
+      block.type !== "tool_result" ||
+      block.is_error === true ||
+      typeof block.tool_use_id !== "string" ||
+      !state.agents
+    )
+      continue;
     const call = idHash(block.tool_use_id);
     const asked = state.agents[call];
     if (asked === undefined) continue;
@@ -807,7 +819,8 @@ const openedAgents = (
               isRecord(each) && typeof each.text === "string" ? each.text : "",
             )
           : [];
-    const opened = OPENED.exec(texts.join("\n"))?.[1];
+    const text = texts.join("\n");
+    const opened = ASYNC_OPENED.exec(text)?.[1] ?? OPENED.exec(text)?.[1];
     if (opened === undefined) continue;
     const { [call]: _answered, ...rest } = state.agents;
     if (Object.keys(rest).length) state.agents = rest;
