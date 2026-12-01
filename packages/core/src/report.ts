@@ -133,7 +133,7 @@ const buildSheet = (
   scans: Scan[],
   keep: (cell: { day: Day; via?: string }) => boolean,
   last: Day,
-  entrypointFiltered: boolean,
+  omitPullSpend: boolean,
 ): { sheet: Sheet; rules: RuleSheet } => {
   const installs = new Map<Id, Install[]>();
   const itemsOn = new Map<string, Item[]>();
@@ -298,7 +298,7 @@ const buildSheet = (
         sumUsage(
           scans
             .filter((scan) => scan.machine === machine)
-            .map(({ usage }) => (usage && entrypointFiltered ? withoutPullSpend(usage) : usage)),
+            .map(({ usage }) => (usage && omitPullSpend ? withoutPullSpend(usage) : usage)),
           (cell) => cell.harness === harness && keep(cell),
         ),
       settingsOn: (machine) => coverage.find((row) => row.machine === machine)?.settings,
@@ -342,6 +342,10 @@ export const buildReport = ({
   const keep = ({ day, via }: { day: Day; via?: string }) =>
     inWindow(day) &&
     (via === undefined || ((include.size === 0 || include.has(via)) && !exclude.has(via)));
+  const omitPullSpend =
+    include.size > 0 ||
+    exclude.size > 0 ||
+    scans.some((scan) => scan.window[0] < first && !!scan.usage?.pullSpend?.length);
 
   // A harness gets a sheet when some machine has it installed, or has its items or sessions.
   const harnesses = new Set<string>();
@@ -370,7 +374,7 @@ export const buildReport = ({
   const built = [...harnesses]
     .filter((harness) => !wanted || wanted.has(harness))
     .sort(compare)
-    .map((harness) => buildSheet(harness, scans, keep, last, !!(include.size || exclude.size)));
+    .map((harness) => buildSheet(harness, scans, keep, last, omitPullSpend));
 
   const reportMode = mode ?? (names.length > 1 ? "fleet" : "local");
   // Every machine the report names has a Scan: one listed without, reachable or not, is unknown.

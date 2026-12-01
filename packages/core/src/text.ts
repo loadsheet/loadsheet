@@ -1,5 +1,6 @@
 import type { Finding, Fix, Grade, Line, Report, Sheet, Skipped } from "@loadsheet/schema";
 import { SIGNALS } from "@loadsheet/schema";
+import { oversizedSubagentModel } from "./rules/oversized-subagent.ts";
 import { harnessTokens, setupTokens } from "./setup.ts";
 import { tokens as short } from "./usage-view.ts";
 
@@ -297,12 +298,12 @@ const evidenceOf = (finding: Finding): string => {
       break;
     case "heavy-skill":
       if (has("chars", "loads", "maxChars"))
-        return `a body of ${num(e.chars!)} characters, over ${num(e.maxChars!)}, loaded ${times(e.loads!)}`;
+        return `up to ${num(e.chars!)} chars (>${num(e.maxChars!)}), ${plural(e.loads!, "recorded invocation")} (unverified loads)`;
       break;
     case "oversized-subagent":
       if (has("context", "requests", "maxContext")) {
-        const model = finding.id.slice(finding.id.lastIndexOf("@") + 1);
-        return `${short(e.context!)} mean context on ${model}, over ${short(e.maxContext!)}, in ${plural(e.requests!, "request")}`;
+        const model = oversizedSubagentModel(finding);
+        return `${short(e.context!)} mean context${model ? ` on ${model}` : ""}, over ${short(e.maxContext!)}, in ${plural(e.requests!, "request")}`;
       }
       break;
     case "pull-waiting":
@@ -439,7 +440,7 @@ const noFixReason = (report: Report, finding: Finding): string => {
     case "stale-memory":
       return "the command moves those memories into archive/ beside them, deleting nothing; then drop their lines from MEMORY.md.";
     case "heavy-skill":
-      return "every load puts the whole body in context; move what the agent rarely needs into files the skill points to.";
+      return "a successful load puts the whole body in context; move what the agent rarely needs into files the skill points to.";
     case "oversized-subagent":
       return "check which agent definition and model setting the runs use; give the agent a shorter brief, or choose a smaller model where you start it.";
     case "pull-waiting":

@@ -4,8 +4,9 @@ import { defineRule, type RuleSheet } from "./rule.ts";
 
 interface Heavy {
   sheet: RuleSheet;
-  machines: string[];
+  machine: string;
   chars: number;
+  loads: number;
 }
 
 const effectiveInstalls = (sheet: RuleSheet, line: RuleSheet["lines"][number]) => {
@@ -30,9 +31,9 @@ const effectiveInstalls = (sheet: RuleSheet, line: RuleSheet["lines"][number]) =
 };
 
 /**
- * A skill whose body is over maxChars characters and was loaded at least minLoads times in the
- * window: every load puts the whole body in context, so a long body loaded often costs more than
- * its listing ever does. What to cut from the body is the user's call, so no fix.
+ * A skill whose body is over maxChars characters with at least minLoads recorded invocations in
+ * the window. Invocations are a proxy for body use, not proof it loaded. What to cut is the user's
+ * call, so no fix.
  */
 export const heavySkill = defineRule({
   id: "heavy-skill",
@@ -42,24 +43,21 @@ export const heavySkill = defineRule({
     for (const sheet of sheets) {
       for (const line of sheet.lines) {
         if (line.ref.kind !== "skill") continue;
-        const installs = effectiveInstalls(sheet, line)
-          .filter(({ item }) => item.chars.body > options.maxChars)
-          .filter(({ machine }) => sheet.loadsOn(machine, line.item) > 0);
-        if (!installs.length) continue;
-        const chars = Math.max(...installs.map(({ item }) => item.chars.body));
-        const machines = [...new Set(installs.map(({ machine }) => machine))];
-        hits.set(line.item, [...(hits.get(line.item) ?? []), { sheet, machines, chars }]);
+        for (const { item, machine } of effectiveInstalls(sheet, line)) {
+          const chars = item.chars.body;
+          const loads = sheet.loadsOn(machine, line.item);
+          if (chars <= options.maxChars || loads === 0) continue;
+          const group = hits.get(line.item) ?? [];
+          group.push({ sheet, machine, chars, loads });
+          hits.set(line.item, group);
+        }
       }
     }
-    const findings: Finding[] = [];
+    const findings: { finding: Finding; weight: number }[] = [];
     for (const [item, group] of hits) {
-      const loads = group.reduce(
-        (total, { sheet, machines }) =>
-          machines.reduce((sum, machine) => sum + sheet.loadsOn(machine, item), total),
-        0,
-      );
+      const loads = group.reduce((total, hit) => total + hit.loads, 0);
       if (loads < Math.max(1, options.minLoads)) continue;
-      findings.push({
+      const finding: Finding = {
         id: `heavy-skill:${item}`,
         rule: "heavy-skill",
         level: "info",
@@ -67,9 +65,7 @@ export const heavySkill = defineRule({
         where:
           mode === "pack"
             ? []
-            : group.flatMap(({ machines, sheet }) =>
-                machines.map((machine) => ({ machine, harness: sheet.harness })),
-              ),
+            : group.map(({ machine, sheet }) => ({ machine, harness: sheet.harness })),
         evidence: {
           chars: Math.max(...group.map((hit) => hit.chars)),
           loads,
@@ -77,12 +73,16 @@ export const heavySkill = defineRule({
           minLoads: options.minLoads,
         },
         fixes: [],
-      });
+      };
+      const weight = group.reduce((total, hit) => total + hit.chars * hit.loads, 0);
+      findings.push({ finding, weight });
     }
-    // Most characters loaded first: what trimming the body would save over the window.
-    const loaded = (finding: Finding) => finding.evidence.chars! * finding.evidence.loads!;
-    return findings.sort(
-      (a, b) => loaded(b) - loaded(a) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
-    );
+    return findings
+      .sort(
+        (a, b) =>
+          b.weight - a.weight ||
+          (a.finding.id < b.finding.id ? -1 : +(a.finding.id > b.finding.id)),
+      )
+      .map(({ finding }) => finding);
   },
 });

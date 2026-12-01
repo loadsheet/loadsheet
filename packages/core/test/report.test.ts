@@ -3119,6 +3119,25 @@ describe("rules over the usage queries", () => {
     ]);
   });
 
+  it("ranks fleet skills by their per-install invocation-weighted sizes", () => {
+    const sized = (name: string, body: number) => skill(name, { chars: { listed: 120, body } });
+    const input = [
+      scan("laptop", {
+        items: [sized("shared", 50_000), sized("larger-total", 10_000)],
+        cells: [cell("shared", 1, { byModel: 1 }), cell("larger-total", 25, { byModel: 100 })],
+      }),
+      scan("server", {
+        items: [sized("shared", 6_001)],
+        cells: [cell("shared", 25, { byModel: 100 })],
+      }),
+    ];
+    expect(findingsOf(input, "heavy-skill").findings.map(({ item }) => item)).toEqual([
+      "skill:larger-total",
+      "skill:shared",
+    ]);
+    expect(renderText(report(input, only("heavy-skill")))).toContain("101 recorded invocations");
+  });
+
   it("oversized-subagent names each type and model over 100K of mean context, and is quiet under it", () => {
     expect(evidenceOf([fixture("dirty")], "oversized-subagent")).toEqual({
       "oversized-subagent:subagent:general-purpose@claude-opus-5-5": {
@@ -3184,6 +3203,22 @@ describe("rules over the usage queries", () => {
       ignore: ["subagent:general-purpose"],
     });
     expect(ignored.items).toEqual(["subagent:agent-1"]);
+  });
+
+  it("preserves distinct type/model pairs and full models containing @", () => {
+    const input = scan("laptop", {
+      usage: {
+        sessions: [],
+        tokens: [],
+        subagents: [
+          { ...subagentCell, type: "helper", model: "opus@20261130" },
+          { ...subagentCell, type: "helper@opus", model: "20261130" },
+        ],
+      },
+    });
+    const built = report([input], only("oversized-subagent"));
+    expect(new Set(built.findings.map(({ id }) => id)).size).toBe(2);
+    expect(renderText(built)).toContain("context on opus@20261130");
   });
 
   it("keeps transcript-only subagent labels out of the serialized share report", () => {
@@ -3264,6 +3299,42 @@ describe("rules over the usage queries", () => {
       expect(evidence(via)).toMatchObject({ wakes: 9 });
       expect(evidence(via)).not.toHaveProperty("tokensAfterPull");
     }
+  });
+
+  it("keeps pull wakes but omits spend when the report narrows a scan's window", () => {
+    const day = "2026-11-30";
+    const midnight = Date.parse(`${day}T00:00:00Z`) / 1000;
+    const thread = { harness: "claude-code", via: "t3-code", id: "joined", project: "owner/repo" };
+    const input = withRuleUsage(
+      scan("laptop", { window: ["2026-11-29", day] }),
+      [
+        {
+          harness: thread.harness,
+          items: [],
+          tally: {
+            sessions: [],
+            cells: [],
+            wakes: [{ ...thread, day, kind: "pull", wakes: 9 }],
+            spend: [
+              {
+                ...thread,
+                model: "unknown",
+                runs: [midnight - 1, midnight - 1, 1, 100, 100, midnight - 3],
+              },
+            ],
+          },
+        },
+      ],
+      { pulls: [{ ...thread, day, linkedAt: midnight - 2, model: "unknown", state: "open" }] },
+    );
+    const evidence = (window: number) =>
+      evidenceOf([input], "pull-waiting", {
+        window,
+        rules: { "pull-waiting": { minThreads: 1 } },
+      })["pull-waiting:claude-code"];
+    expect(evidence(2)).toMatchObject({ wakes: 9, tokensAfterPull: 100 });
+    expect(evidence(1)).toMatchObject({ wakes: 9 });
+    expect(evidence(1)).not.toHaveProperty("tokensAfterPull");
   });
 
   it("keeps the rule parts out of the Report's usage", () => {

@@ -1,3 +1,4 @@
+import { oversizedSubagentModel } from "@loadsheet/core";
 import {
   parseReport,
   type Finding,
@@ -227,9 +228,12 @@ export function evidence(f: Finding, r: Report): string {
     case "heavy-memory":
       return `${n("lines")} lines and ${n("chars")} characters on disk. Session loads are not verified.`;
     case "heavy-skill":
-      return `Its body is ${n("chars")} characters and was loaded ${n("loads")} times.`;
-    case "oversized-subagent":
-      return `${n("context")} tokens of context a request, in ${n("requests")} requests.`;
+      return `${f.item ?? "Skill"}: body up to ${n("chars")} characters; ${n("loads")} recorded invocations (loads unverified).`;
+    case "oversized-subagent": {
+      const model = oversizedSubagentModel(f);
+      const type = f.item?.replace(/^subagent:/u, "") ?? "Subagent";
+      return `${type}${model ? ` on ${model}` : ""}: ${n("context")} tokens of context a request, in ${n("requests")} requests.`;
+    }
     case "pull-waiting":
       return `${n("wakes")} pull-request wakes in ${n("threads")} threads.`;
     case "stale-memory":

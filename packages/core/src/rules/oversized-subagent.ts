@@ -9,6 +9,20 @@ interface Group {
   where: Where[];
 }
 
+const findingPrefix = (item: string) =>
+  item.includes("@")
+    ? `oversized-subagent:pair:${JSON.stringify(item)}@`
+    : `oversized-subagent:${item}@`;
+
+/** Read the full model from a finding, including from reports using the original raw prefix. */
+export const oversizedSubagentModel = ({ id, item }: Finding): string | undefined => {
+  if (!item) return undefined;
+  const prefix = findingPrefix(item);
+  if (id.startsWith(prefix)) return id.slice(prefix.length);
+  const legacy = `oversized-subagent:${item}@`;
+  return id.startsWith(legacy) ? id.slice(legacy.length) : undefined;
+};
+
 /**
  * A subagent type whose requests on one model sent over maxContext input and cache tokens on
  * average, over at least minRequests requests in the window: every request pays for that context
@@ -26,7 +40,7 @@ export const oversizedSubagent = defineRule({
       for (const machine of sheet.machines) {
         for (const cell of sheet.usageOn(machine)?.subagents ?? []) {
           if (ignored.has(`subagent:${cell.type}`)) continue;
-          const key = `${cell.type}\u0000${cell.model}`;
+          const key = JSON.stringify([cell.type, cell.model]);
           let group = groups.get(key);
           if (!group) {
             group = { type: cell.type, model: cell.model, requests: 0, context: 0, where: [] };
@@ -44,12 +58,12 @@ export const oversizedSubagent = defineRule({
       if (group.requests < Math.max(1, options.minRequests)) continue;
       const context = Math.round(group.context / group.requests);
       if (context <= options.maxContext) continue;
+      const item = `subagent:${group.type}`;
       findings.push({
-        // One finding per type and model; the id names the model, the item the type.
-        id: `oversized-subagent:subagent:${group.type}@${group.model}`,
+        id: `${findingPrefix(item)}${group.model}`,
         rule: "oversized-subagent",
         level: "info",
-        item: `subagent:${group.type}`,
+        item,
         where: group.where,
         evidence: {
           context,

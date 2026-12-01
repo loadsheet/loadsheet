@@ -34,6 +34,7 @@ export {
   type SummaryOptions,
 } from "./summary.ts";
 export { PROMPT_DOC, renderText } from "./text.ts";
+export { oversizedSubagentModel } from "./rules/oversized-subagent.ts";
 export { pullTotals, sumPullRows, type PullRow, type PullTotals } from "./pulls.ts";
 export { REPORT_THREADS, sumUsage, threadTotals, type ThreadTotal } from "./usage.ts";
 export {
