@@ -267,7 +267,7 @@ try {
 
   // `loadsheet fleet` moved to fleetrc: it names the command to run, exit 2.
   const fleet = npx("fleet", "sync");
-  if (fleet.status !== 2 || !fleet.stderr.includes("`npx fleetrc sync`"))
+  if (fleet.status !== 2 || !fleet.stderr.includes("with `npx fleetrc`"))
     problem(`npx loadsheet fleet sync exited ${fleet.status}: ${fleet.stderr}`);
 
   // The library's four entries load in plain Node, with their dependencies from npm.
