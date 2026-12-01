@@ -148,23 +148,26 @@ export const emptyState = (): State => ({ version: 1, sources: dict(), skills: d
 /**
  * Reads state.json. A file that does not parse, or has a shape this version does not know (another
  * version wrote it), reads as empty: the sync rebuilds what it can from the store, and vendored
- * copies it cannot vouch for count as edited, so nothing local is overwritten. With `warnings` (a
- * sync that will write a new state), the old file is copied to the backup folder and stays in
+ * copies it cannot vouch for count as edited, so nothing local is overwritten. With `backupInvalid`
+ * (a sync that will write a new state), the old file is copied to the backup folder and stays in
  * place until the atomic save, so other invocations still see the same state directory.
  * On Windows, a read-only original is made writable so the atomic save can replace it.
  */
-export function loadState(warnings?: string[]): State {
+export function loadState({
+  warnings,
+  backupInvalid = false,
+}: { warnings?: string[]; backupInvalid?: boolean } = {}): State {
   let raw: unknown;
   try {
     raw = readJson(paths.state());
   } catch (error) {
     if (!(error instanceof JsonFileError)) throw error;
-    if (warnings) backUp("was corrupt", warnings);
+    if (backupInvalid) backUp("was corrupt", warnings);
     return emptyState();
   }
   if (raw === undefined) return emptyState();
   if (!isRecord(raw) || raw.version !== 1 || !isRecord(raw.sources) || !isRecord(raw.skills)) {
-    if (warnings)
+    if (backupInvalid)
       backUp(
         isRecord(raw) && typeof raw.version === "number" && raw.version !== 1
           ? `is version ${raw.version}, from another fleetrc,`
@@ -258,7 +261,12 @@ function loadOwnership(
   const pending = omitEmpty(unresolved);
   if (!Object.keys(pending).length) return known;
   warnings?.push(
-    `legacy ownership paths have no recorded base directory; kept under unresolvedOwnership in ${tildify(paths.state())}. To recover them, move only verified records back to their original sections using absolute destination paths`,
+    [
+      `legacy ownership paths have no recorded base directory and are excluded from sync. A live sync saves them under unresolvedOwnership in ${tildify(paths.state())}.`,
+      "To recover only verified records, move file links to links[absoluteFile].",
+      "For MCP and hook entries, set record.file to the verified absolute destination and move the record to otherMcpEntries[absoluteFile][id] or otherHookEntries[absoluteFile][id], respectively.",
+      "Leave entries[id] intact and do not overwrite existing records.",
+    ].join(" "),
   );
   return { ...known, unresolvedOwnership: pending };
 }
@@ -450,7 +458,7 @@ function conflictRecord(record: unknown): MergeConflict | undefined {
   };
 }
 
-function backUp(problem: string, warnings: string[]) {
+function backUp(problem: string, warnings?: string[]) {
   const from = paths.state();
   const to = join(paths.backup(), `state-${new Date().toISOString().replace(/[:.]/g, "-")}.json`);
   mkdirSync(dirname(to), { recursive: true });
@@ -459,7 +467,7 @@ function backUp(problem: string, warnings: string[]) {
     const { mode } = statSync(from);
     if (!(mode & 0o200)) chmodSync(from, mode | 0o200);
   }
-  warnings.push(
+  warnings?.push(
     `${tildify(from)} ${problem} so fleetrc started a new one and kept the old one at ${tildify(to)}`,
   );
 }

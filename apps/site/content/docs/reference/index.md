@@ -7,6 +7,8 @@ navigation.title: Command line
 ```sh
 npx loadsheet [options]                         # report this machine
 npx loadsheet usage [options]                   # sessions, compactions and tokens per project
+npx loadsheet usage query [<id>] [options]      # answer a question from the scan cache
+npx loadsheet usage audit [options]             # run every named query, each with its coverage
 npx loadsheet <folder | GitHub URL> [options]   # weigh a skill pack
 npx loadsheet --ui [--port <n>] [options]       # serve the report on 127.0.0.1
 npx loadsheet wrapped [--port <n>] [options]    # serve it open at Wrapped
@@ -18,6 +20,46 @@ npx loadsheet mcp <url | file> [options]        # check an MCP server's tools
 `npx loadsheet --help` prints the same list. `loadsheet mcp` has its own options and exit codes, on [MCP servers](/docs/reference/mcp).
 
 `loadsheet usage` reads the same transcripts and takes the same options, except `--all` and `--full`. `--json` and `--scan` print the same Report and Scan as without it. A folder named `usage` is weighed as a pack with `./usage`.
+
+## usage query
+
+`loadsheet usage query` with no id lists the named queries, each with why and when to run it. `loadsheet usage query <id>` runs one:
+
+| Query                  | What it answers                                                                                                                                                                                                         |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `spend-share`          | Requests, tokens and list-price dollars by model, and by thread (main conversation or subagent).                                                                                                                        |
+| `skill-weight`         | Each skill's loads times its installed body: how much context its loads took, in tokens.                                                                                                                                |
+| `first-turn-context`   | Mean first-request input tokens by harness, subagent sessions included where recorded; the median, p90 and largest first request of every thread, by entrypoint; and the latest ones.                                   |
+| `subagent-cost`        | Subagents' requests, tokens and mean context by subagent type and model.                                                                                                                                                |
+| `wakes`                | Turns a notification started rather than the user, by kind: a pull request's update, a scheduled task, another agent's message, a background task.                                                                      |
+| `spend-after-pull`     | The tokens a thread spent after it linked a pull request, before the user prompted it again, by the pull request's state. Threads from a harness that records no prompt times are left out and counted in its coverage. |
+| `cost-per-merged-pull` | The linking threads' tokens per merged pull request, by project and model, marked partial when some pull requests have no tokens and `–` when none do.                                                                  |
+| `memory-weight`        | Each project's auto memory: the files in its folder and the lines and bytes of its `MEMORY.md`.                                                                                                                         |
+
+Every answer ends with its coverage: how much of each join found its other side, such as the skill loads that matched an installed skill or the tokens of models with a list price. A row that matched nothing shows `–`, never 0.
+
+| Option                    | What it does                                                                           |
+| ------------------------- | -------------------------------------------------------------------------------------- |
+| `--since <YYYY-MM-DD>`    | First day to read, UTC. Default 30 days ago.                                           |
+| `--until <YYYY-MM-DD>`    | Last day to read, UTC. Default today.                                                  |
+| `--split-at <YYYY-MM-DD>` | Count the days before it and from it apart, such as the day you changed a setting.     |
+| `--harness <id>`          | Only this harness, repeatable.                                                         |
+| `--sql "<select>"`        | Run one read-only SELECT over the tables below instead of a named query. Experimental. |
+| `--json`                  | Print the answer as JSON.                                                              |
+| `--no-cache`              | Read every transcript in full and write no cache.                                      |
+
+The tables come from loadsheet's scan cache and the skills installed now, and hold only what the cache holds: counters, days, model and harness names, projects and item names. They are `tokens` (requests and tokens by day, harness, entrypoint, project, thread and model, with `usd` at list prices), `conversations` (conversations started and compactions), `sessions` (recorded sessions and their first requests' tokens, including subagents where the harness counts them), `skill_calls` (skill invocations), `items` (installed items and their sizes in characters, and for a project's memory index its files, lines, bytes and stale memories), `runs` (each thread's and subagent's requests at most five minutes apart, with their tokens, mean context and the time of the user's last prompt), `first_turns` (each thread's first request), `wakes` (turns a notification started, by kind) and `pulls` (pull requests T3 Code linked, with a hash of the linking thread and when it linked). `loadsheet usage query --help` lists every column. Days are UTC: tokens count on the day of the request, sessions, skill calls and first turns on the day the session started. A project is as the transcript has it, a folder such as `~/work/site` or `owner/repo`, not resolved to its repository as `loadsheet usage` does. Runs count on the day of their first request, wakes on the day of the message. Stores that fill in gone sessions (see [usage](/docs/guide/reading)) add nothing to these tables, except T3 Code's pull requests, which fill `pulls`. A wake keeps only its kind, never the message.
+
+`--sql` requires `node:sqlite` with `setAuthorizer` (for example, Node 24.10 or later). Named queries do not have this additional requirement. SQL runs in an in-memory SQLite database that holds only these tables, with temporary query data also kept in memory. It takes one statement, and SQLite's authorizer lets it only select, read and call functions: a write, `ATTACH`, `PRAGMA` or a second statement fails with exit 2. Its tables and columns may change in any release.
+
+```sh
+npx loadsheet usage query spend-share --since 2026-11-09 --split-at 2026-11-20
+npx loadsheet usage query --sql "select model, sum(output) from tokens group by model"
+```
+
+## usage audit
+
+`loadsheet usage audit` runs every named query from one scan and prints each as `usage query` would, its coverage included, one after another. It takes the same options as `usage query` except an id and `--sql`. With `--json` it prints `{ range, queries: [{ query, sections, coverage, notes }] }`.
 
 ## Options
 

@@ -162,6 +162,54 @@ describe("claudeTranscripts", () => {
     });
   const skillCall = (skill: string) => ({ type: "tool_use", name: "Skill", input: { skill } });
 
+  it("keeps a notification's turn as its wake kind alone, and no prompt", () => {
+    const user = (content: unknown[], timestamp: string) =>
+      line({ type: "user", sessionId: "s1", timestamp, message: { role: "user", content } });
+    const said = (text: string, timestamp: string) => user([{ type: "text", text }], timestamp);
+    const usage = (timestamp: string) =>
+      line({
+        type: "assistant",
+        sessionId: "s1",
+        timestamp,
+        message: { id: timestamp, model: "m", content: [], usage: { input_tokens: 3 } },
+      });
+    const { all } = parseAll([
+      said("fix the build", "2026-03-02T10:00:00.000Z"),
+      usage("2026-03-02T10:00:05.000Z"),
+      said(
+        "Update on pull request #7 (https://github.com/acme/secret-wake-text/pull/7), which T3 Code is watching for you:\nsecret-wake-text",
+        "2026-03-02T11:00:00.000Z",
+      ),
+      usage("2026-03-02T11:00:05.000Z"),
+      said(
+        "Pull request #7 (https://github.com/acme/secret-wake-text/pull/7) was merged into main by someone as abc1234, so T3 Code stopped watching it.",
+        "2026-03-02T11:30:00.000Z",
+      ),
+      usage("2026-03-02T11:30:05.000Z"),
+      // A person's words that start the same way are a prompt.
+      said("Update on pull request #12 please", "2026-03-02T12:00:00.000Z"),
+      usage("2026-03-02T12:00:05.000Z"),
+      // So is an image alone.
+      user([{ type: "image", source: { type: "base64", data: "" } }], "2026-03-02T13:00:00.000Z"),
+      usage("2026-03-02T13:00:05.000Z"),
+    ]);
+    const wakes = all.filter((fact) => fact.type === "usage-wake");
+    expect(wakes).toEqual([
+      expect.objectContaining({ kind: "pull", day: "2026-03-02" }),
+      expect.objectContaining({ kind: "pull", day: "2026-03-02" }),
+    ]);
+    expect(JSON.stringify(all)).not.toContain("secret-wake-text");
+    // Each request dates its run from the user's latest prompt; a wake starts none.
+    const at = (time: string) => Date.parse(`2026-03-02T${time}Z`) / 1000;
+    expect(all.flatMap((fact) => (fact.type === "usage-tokens" ? [fact.since] : []))).toEqual([
+      at("10:00:00"),
+      at("10:00:00"),
+      at("10:00:00"),
+      at("12:00:00"),
+      at("13:00:00"),
+    ]);
+  });
+
   it("dates a session by its UTC start day and counts a bare listing entry", () => {
     const { facts } = parseAll([
       attachment({

@@ -796,6 +796,30 @@ describe("mergeScans", () => {
     expect(parseScan(mergeScans(a, b))).toEqual(both);
   });
 
+  it("preserves and sums rule counters from disjoint sessions", () => {
+    const scan = scanOf([]);
+    const key = { day: "2026-11-20", via: "cli", harness: "claude-code" };
+    const subagent = { ...key, type: "Explore", model: "opus", requests: 300, context: 36_000_000 };
+    const wake = { ...key, id: "thread-a", kind: "pull" as const, wakes: 5 };
+    const spend = { ...key, pulls: 3, joined: 2, tokens: 2000 };
+    const a = {
+      ...scan,
+      usage: { sessions: [], tokens: [], subagents: [subagent], wakes: [wake], pullSpend: [spend] },
+    };
+    const b = { ...scan, usage: { ...a.usage, wakes: [wake, { ...wake, id: "thread-b" }] } };
+    expect(subagent.requests).toBeLessThan(500);
+    expect(parseScan(mergeScans(a, b)).usage).toEqual({
+      sessions: [],
+      tokens: [],
+      subagents: [{ ...subagent, requests: 600, context: 72_000_000 }],
+      wakes: [
+        { ...wake, wakes: 10 },
+        { ...wake, id: "thread-b" },
+      ],
+      pullSpend: [{ ...spend, pulls: 6, joined: 4, tokens: 4000 }],
+    });
+  });
+
   it("keeps the later Scan's settings and every unread store", () => {
     const at = (scan: Scan, scannedAt: string, coverage: Partial<Scan["coverage"][number]>) => ({
       ...scan,

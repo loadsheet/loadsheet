@@ -107,6 +107,25 @@ describe("structured content", () => {
     expect(checkMcpToolResult(result)).toEqual([]);
   });
 
+  test("blank blocks do not count as hidden, but additional meaningful text does", () => {
+    const result = {
+      content: [
+        { type: "text", text: "" },
+        { type: "text", text: '{"ok":true}' },
+        { type: "text", text: " \n\t" },
+      ],
+      structuredContent: { ok: true },
+    };
+    expect(checkMcpToolResult(result, { clients: ["codex", "vscode"] })).toEqual([]);
+    result.content.push({ type: "text", text: "More results are available." });
+    expect(
+      checkMcpToolResult(result, { clients: ["codex", "vscode"] }).map((finding) => finding.rule),
+    ).toEqual([
+      "codex/structured-content-replaces-text",
+      "vscode/structured-content-replaces-text",
+    ]);
+  });
+
   test("Codex ignores a null structuredContent", () => {
     const result = { content: [{ type: "text", text: "Done." }], structuredContent: null };
     expect(hits("codex/structured-content-replaces-text", result)).toEqual([]);

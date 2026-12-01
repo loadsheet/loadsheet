@@ -5,6 +5,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, rmSync, symlinkSync } fr
 import { join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vite-plus/test";
+import type { Report } from "../src/report.ts";
 import type { State } from "../src/state.ts";
 import {
   type Machine,
@@ -258,7 +259,7 @@ describe("agents", () => {
     expect(existsSync(join(m.stateDir, "gemini-profile"))).toBe(false);
   });
 
-  it.each(["original", "different"])(
+  it.each(["original", "different", "empty"])(
     "keeps ambiguous Codex ownership out of the %s profile",
     async (target) => {
       const m = machine();
@@ -313,15 +314,40 @@ describe("agents", () => {
       const otherProfile = join(cwd, "codex-profile");
       if (target === "different") writeFiles(otherProfile, original);
       const override = { CODEX_HOME: target === "original" ? profile : otherProfile };
-      const sync = await m.runWith({ env: override, cwd }, "sync", "--copy");
+      if (target === "original") {
+        const before = read(statePath);
+        const preview = await m.runWith(
+          { env: override, cwd },
+          "sync",
+          "--copy",
+          "--dry-run",
+          "--json",
+        );
+        expect(preview.code, preview.stderr).toBe(0);
+        const report = JSON.parse(preview.stdout) as Report;
+        expect(report.files.foreign).toContain(file);
+        expect(read(statePath)).toBe(before);
+        expect(report.warnings.join("\n")).toContain(
+          "legacy ownership paths have no recorded base directory",
+        );
+      }
+      const sync = await m.runWith({ env: override, cwd }, "sync", "--copy", "--json");
       expect(sync.code, sync.stderr).toBe(0);
       for (const [name, content] of Object.entries(original)) {
         expect(read(join(profile, name)), name).toBe(content);
         if (target === "different") expect(read(join(otherProfile, name)), name).toBe(content);
       }
       const saved = JSON.parse(read(statePath)) as State;
-      expect(saved.links).toBeUndefined();
-      expect(saved.entries).toBeUndefined();
+      if (target === "empty") {
+        expect(saved.links?.[join(otherProfile, "AGENTS.md")]).toBeDefined();
+        expect(Object.keys(saved.entries ?? {}).sort()).toEqual(Object.keys(state.entries!).sort());
+        const warning = (JSON.parse(sync.stdout) as Report).warnings.join("\n");
+        expect(warning).toContain("otherMcpEntries[absoluteFile][id]");
+        expect(warning).toContain("otherHookEntries[absoluteFile][id]");
+      } else {
+        expect(saved.links).toBeUndefined();
+        expect(saved.entries).toBeUndefined();
+      }
       expect(saved.otherMcpEntries).toBeUndefined();
       expect(saved.otherHookEntries).toBeUndefined();
       expect(saved.unresolvedOwnership).toEqual({ links: state.links, entries: state.entries });
@@ -330,18 +356,34 @@ describe("agents", () => {
       expect(retry.code, retry.stderr).toBe(0);
       expect(JSON.parse(read(statePath)).unresolvedOwnership).toEqual(saved.unresolvedOwnership);
 
-      if (target !== "original") return;
+      if (target === "different") return;
       const { unresolvedOwnership, ...recovered } = saved;
-      recovered.links = { [file]: unresolvedOwnership!.links![relative(m.home, file)]! };
-      recovered.entries = unresolvedOwnership!.entries!;
-      for (const record of Object.values(recovered.entries))
+      (recovered.links ??= {})[file] = unresolvedOwnership!.links![relative(m.home, file)]!;
+      for (const [id, record] of Object.entries(unresolvedOwnership!.entries!)) {
         record.file = join(m.home, record.file);
+        const section = id.startsWith("mcp/") ? "otherMcpEntries" : "otherHookEntries";
+        ((recovered[section] ??= {})[record.file] ??= {})[id] = record;
+      }
       writeFiles(m.stateDir, { "state.json": JSON.stringify(recovered) });
-      const recoveredSync = await m.runWith({ env: override, cwd }, "sync", "--copy");
+      const recoveredSync = await m.runWith(
+        { env: { CODEX_HOME: profile }, cwd },
+        "sync",
+        "--copy",
+      );
       expect(recoveredSync.code, recoveredSync.stderr).toBe(0);
       expect(read(file)).toBe("Instructions after\n");
       expect(read(join(profile, "config.toml"))).toContain("mcp-after");
       expect(read(join(profile, "hooks.json"))).toContain("echo after");
+      if (target === "empty") {
+        write("newer");
+        const next = await m.runWith({ env: override, cwd }, "sync", "--copy");
+        expect(next.code, next.stderr).toBe(0);
+        expect(read(join(otherProfile, "AGENTS.md"))).toBe("Instructions newer\n");
+        expect(read(join(otherProfile, "config.toml"))).toContain("mcp-newer");
+        expect(read(join(otherProfile, "hooks.json"))).toContain("echo newer");
+        expect(read(join(profile, "config.toml"))).toContain("mcp-after");
+        expect(read(join(profile, "hooks.json"))).toContain("echo after");
+      }
     },
   );
 

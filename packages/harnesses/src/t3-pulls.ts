@@ -23,9 +23,17 @@
 // than 7 days old is `stale`, as is one neither has looked at, which counts as open. GitHub not
 // finding one is no look: it keeps T3's state and staleness.
 //
-// The query picks out the host, repository, number, dates and state with `json_extract`; no title,
-// branch or thread id leaves SQLite.
-import type { Place, SqliteStore, StoreFact, StoreRow } from "@loadsheet/kit";
+// The query picks out the host, repository, number, dates and state with `json_extract`; no title
+// or branch leaves SQLite, and the id of the thread that linked it leaves only to be hashed: the
+// native session id of the linking provider's thread for Claude Code and Codex, the ids their
+// transcripts are keyed by, else T3's own thread id, so pulls join to their thread's tokens.
+import {
+  threadHash,
+  type Place,
+  type SqliteStore,
+  type StoreFact,
+  type StoreRow,
+} from "@loadsheet/kit";
 import { trimSlash } from "./inventory.ts";
 import { count, instantOf, modelName } from "./store-facts.ts";
 import { T3_CODE, harnessOf } from "./t3-code.ts";
@@ -160,6 +168,7 @@ github AS MATERIALIZED (SELECT json_extract(value, '$.k') AS k, json_extract(val
   json_extract(value, '$.t') AS checked
 FROM json_each($github)),
 pulls AS (SELECT f.thread, f.provider, f.model, f.origin, f.repo, coalesce(g.c, f.linked) AS opened,
+  f.linked,
   coalesce(l.state, 'open') AS t3, l.merged AS t3merged, g.s, g.m, g.commits, g.after,
   g.s IS NOT NULL AND (l.synced IS NULL OR julianday(g.checked) >= julianday(l.synced)) AS newer,
   max(coalesce(julianday(l.synced), 0), coalesce(julianday(g.checked), 0)) AS seen,
@@ -182,7 +191,18 @@ SELECT coalesce(r.provider, p.provider) AS provider,
   CASE WHEN p.newer THEN p.m ELSE p.t3merged END AS merged,
   CASE WHEN p.newer THEN p.s ELSE p.t3 END = 'open' AND julianday('now') - p.seen > 7 AS stale,
   CASE WHEN p.newer OR p.s = p.t3 THEN p.commits END AS commits,
-  CASE WHEN p.newer OR p.s = p.t3 THEN p.after END AS after
+  CASE WHEN p.newer OR p.s = p.t3 THEN p.after END AS after,
+  p.linked, CASE WHEN coalesce(r.provider, p.provider) NOT IN ('claudeAgent', 'codex') THEN p.thread
+    WHEN json_extract(r.payload_json, '$.providerThreadId') IS NOT NULL
+    THEN (SELECT json_extract(pth.payload_json, '$.nativeThreadRef.nativeId')
+      FROM orchestration_v2_projection_provider_threads pth
+      WHERE pth.thread_id = p.thread
+        AND pth.provider_thread_id = json_extract(r.payload_json, '$.providerThreadId'))
+    ELSE (SELECT CASE WHEN count(DISTINCT n) = 1 THEN max(n) END FROM (
+      SELECT json_extract(pth.payload_json, '$.nativeThreadRef.nativeId') AS n
+      FROM orchestration_v2_projection_provider_threads pth
+      WHERE pth.thread_id = p.thread AND pth.provider = coalesce(r.provider, p.provider)
+        AND n IS NOT NULL)) END AS native
 FROM pulls p LEFT JOIN orchestration_v2_projection_runs r ON r.run_id = p.run`;
 
 /**
@@ -202,6 +222,8 @@ const rowFacts = (row: StoreRow): StoreFact[] => {
   if (state !== "open" && state !== "merged" && state !== "closed") return [];
   const merged = state === "merged" ? instantOf(row.merged) : undefined;
   const checked = row.commits !== null && row.commits !== undefined;
+  const linked = instantOf(row.linked);
+  const native = typeof row.native === "string" && row.native ? row.native : undefined;
   return [
     {
       type: "usage-pull",
@@ -214,6 +236,8 @@ const rowFacts = (row: StoreRow): StoreFact[] => {
       ...(state === "open" && count(row.stale) ? { stale: true } : {}),
       ...(merged ? { mergeSeconds: Math.max(0, Math.round((merged.ms - opened.ms) / 1000)) } : {}),
       ...(checked ? { commits: count(row.commits), commitsAfterOpen: count(row.after) } : {}),
+      ...(native ? { threadId: threadHash(native) } : {}),
+      ...(linked ? { linkedAt: Math.floor(linked.ms / 1000) } : {}),
     },
   ];
 };

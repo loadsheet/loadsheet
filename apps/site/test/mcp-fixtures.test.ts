@@ -1,3 +1,4 @@
+import { mcpReport, normalizeSession } from "@loadsheet/mcp";
 import { MCP_FIXTURE_SENTINEL, mcpFixtures } from "@loadsheet/mcp/fixtures";
 import { describe, expect, test } from "vite-plus/test";
 import { answerMcpFixture, findMcpFixture } from "../server/utils/mcp-fixtures.ts";
@@ -89,6 +90,42 @@ describe("the fixture MCP server", () => {
     const { result } = await response.json();
     expect(result.isError).toBe(true);
     expect(result.content[0].text.endsWith(MCP_FIXTURE_SENTINEL)).toBe(true);
+  });
+
+  test("the answers fixture's read-only tool answers with what the answer checks count", async () => {
+    const reply = async (message: object) => (await (await post("answers", message)).json()).result;
+    const initialize = await reply(rpc(1, "initialize"));
+    const { tools } = await reply(rpc(2, "tools/list"));
+    const search = tools.find((tool: { name: string }) => tool.name === "search_orders");
+    expect(search.annotations.readOnlyHint).toBe(true);
+    const args = { query: "demo" };
+    const answer = await reply(rpc(3, "tools/call", { name: "search_orders", arguments: args }));
+    expect(answer.isError).toBeUndefined();
+    const session = {
+      initialize,
+      tools,
+      calls: [{ name: "search_orders", arguments: args, result: answer }],
+    };
+    const [checked] = mcpReport(normalizeSession(session)).answers;
+    expect(checked!.causes.map((cause) => cause.cause).sort()).toEqual([
+      "constant-column",
+      "indent",
+      "null",
+      "uuid",
+    ]);
+  });
+
+  test("the answers fixture's other tool isn't read-only and answers with a tool error", async () => {
+    const { result: list } = await (await post("answers", rpc(1, "tools/list"))).json();
+    const cancel = list.tools.find((tool: { name: string }) => tool.name === "cancel_order");
+    expect(cancel.annotations.readOnlyHint).not.toBe(true);
+    const response = await post(
+      "answers",
+      rpc(2, "tools/call", { name: "cancel_order", arguments: { order_number: 1001 } }),
+    );
+    const { result } = await response.json();
+    expect(result.isError).toBe(true);
+    expect(result.content[0].type).toBe("text");
   });
 
   test("an unknown tool is a JSON-RPC error", async () => {

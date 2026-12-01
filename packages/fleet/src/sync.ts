@@ -537,7 +537,7 @@ export async function sync(options: SyncOptions = {}): Promise<Report> {
       if (candidate) writeConfig({ manifest: spec });
       warnings.push(`the tailnet policy now names the manifest ${spec}, not ${savedSpec}`);
     }
-    const stateFile = new StateFile(loadState(dryRun ? undefined : warnings));
+    const stateFile = new StateFile(loadState({ warnings, backupInvalid: !dryRun }));
     const state = stateFile.state;
     if (!dryRun && !options.skipTimerCheck) {
       const drift = timerDrift(loaded.root.timer, state);

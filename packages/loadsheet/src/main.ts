@@ -9,7 +9,10 @@ import {
   renderSummary,
   renderText,
   renderUsage,
+  withRuleUsage,
+  type StorePull,
   type Style,
+  type TallyPart,
 } from "@loadsheet/core";
 import { runOnFleet, type RunResult } from "@loadsheet/fleet";
 import {
@@ -39,11 +42,17 @@ Usage: loadsheet [options]                     Scan this machine's sessions: how
        loadsheet <harness> [--all] [options]   The same for one harness, item by item
        loadsheet usage [options]               Sessions, compactions and tokens per project
                                                and org, and the settings behind them
+       loadsheet usage query [<id>] [options]  Answer a question from the scan cache, such as
+                                               spend-share; \`loadsheet usage query --help\`
+       loadsheet usage audit [options]         Run every named query, each with its join coverage
        loadsheet <dir | GitHub URL> [options]  Weigh a skill pack, with no usage data
        loadsheet fleet [command] [options]     Run fleetrc, which keeps a fleet's skills in sync;
                                                \`loadsheet fleet --help\` lists its commands
        loadsheet mcp <url | file> [options]    Check an MCP server's tools/list against what each
                                                client does with it; \`loadsheet mcp --help\`
+       loadsheet mcp check-result --tool <name>
+                                               Check one tools/call result piped on stdin;
+                                               \`loadsheet mcp check-result --help\`
        loadsheet build [--out <dir>] [options] Write the report as a web page to <dir>
                                                (default ./loadsheet-report)
        loadsheet --ui [--port <n>] [options]   Serve the report as a web page on 127.0.0.1
@@ -358,6 +367,8 @@ if (positionals.length === 0) {
   }
   const fleet = values.fleet ? askFleet() : undefined;
   let scan;
+  let parts: TallyPart[] = [];
+  let pulls: { pulls: readonly StorePull[] } = { pulls: [] };
   // A fleet host's --scan runs over ssh, where no one reads stderr.
   const progress = values.scan ? { update: () => {}, stop: () => {} } : scanProgress();
   try {
@@ -377,7 +388,14 @@ if (positionals.length === 0) {
         import.meta.url,
       ),
       ...(values["no-cache"] ? { cacheDir: false as const } : {}),
+      onTallies: (read, stored) => {
+        parts = read.map(({ harness, items, tally }) => ({ harness, items, tally }));
+        pulls = stored;
+      },
     });
+    // What the rules over the named queries judge, from the same Tallies, for this machine and for
+    // a fleet host's --scan alike.
+    scan = withRuleUsage(scan, parts, pulls);
   } catch (error) {
     progress.stop();
     process.stderr.write(`Cannot scan this machine: ${(error as Error).message}\n`);

@@ -59,6 +59,15 @@
         "enabled": true,
         "maxChars": 12000
       },
+      "heavy-memory": {
+        "enabled": true,
+        "maxLines": 30,
+        "maxChars": 4000
+      },
+      "stale-memory": {
+        "enabled": true,
+        "minFiles": 1
+      },
       "idle-mcp": {
         "enabled": true,
         "minSessions": 20
@@ -79,6 +88,21 @@
       },
       "cache-off": {
         "enabled": true
+      },
+      "heavy-skill": {
+        "enabled": true,
+        "maxChars": 6000,
+        "minLoads": 20
+      },
+      "oversized-subagent": {
+        "enabled": true,
+        "maxContext": 100000,
+        "minRequests": 500
+      },
+      "pull-waiting": {
+        "enabled": true,
+        "maxWakes": 8,
+        "minThreads": 10
       }
     }
   },
@@ -341,7 +365,7 @@
           "path": "~/.claude/skills/commit-style",
           "chars": {
             "listed": 142,
-            "body": 1880
+            "body": 7292
           },
           "tokens": {
             "value": 36,
@@ -1655,6 +1679,67 @@
       "fixes": []
     },
     {
+      "id": "heavy-memory:memory:~-work-monorepo",
+      "rule": "heavy-memory",
+      "level": "fix",
+      "item": "memory:~-work-monorepo",
+      "where": [
+        {
+          "machine": "laptop",
+          "harness": "claude-code"
+        }
+      ],
+      "evidence": {
+        "lines": 48,
+        "chars": 5210,
+        "files": 19,
+        "maxLines": 30,
+        "maxChars": 4000
+      },
+      "fixes": [
+        {
+          "machine": "laptop",
+          "harnesses": ["claude-code"],
+          "action": "shorten",
+          "path": "~/.claude/projects/~-work-monorepo/memory/MEMORY.md",
+          "run": "node -e 'const fs=require(\"node:fs\"),crypto=require(\"node:crypto\"),path=require(\"node:path\");const [root,digest]=process.argv.slice(1);const folder=fs.readdirSync(root,{withFileTypes:true}).find(entry=>entry.isDirectory()&&crypto.createHash(\"sha256\").update(entry.name).digest(\"hex\")===digest);if(!folder)throw Error(\"Scanned memory folder not found\");const memory=path.resolve(root,folder.name,\"memory\"),index=path.join(memory,\"MEMORY.md\");if(!fs.lstatSync(memory).isDirectory()||!fs.lstatSync(index).isFile())throw Error(\"Scanned memory index not found\");console.log(index);' -- ~/.claude/projects 14e13cd67d357003b2bbc4863dc2b0ddb677af684019d27c444ff190ff1951a2"
+        }
+      ]
+    },
+    {
+      "id": "stale-memory:memory:~-work-monorepo",
+      "rule": "stale-memory",
+      "level": "cut",
+      "item": "memory:~-work-monorepo",
+      "where": [
+        {
+          "machine": "laptop",
+          "harness": "claude-code"
+        }
+      ],
+      "evidence": {
+        "stale": 6,
+        "files": 19,
+        "days": 30
+      },
+      "fixes": [
+        {
+          "machine": "laptop",
+          "harnesses": ["claude-code"],
+          "action": "remove",
+          "path": "~/.claude/projects/~-work-monorepo/memory",
+          "run": "memory_dir=\"$(node -e 'const fs=require(\"node:fs\"),crypto=require(\"node:crypto\"),path=require(\"node:path\");const [root,digest]=process.argv.slice(1);const folder=fs.readdirSync(root,{withFileTypes:true}).find(entry=>entry.isDirectory()&&crypto.createHash(\"sha256\").update(entry.name).digest(\"hex\")===digest);if(!folder)throw Error(\"Scanned memory folder not found\");const memory=path.resolve(root,folder.name,\"memory\"),index=path.join(memory,\"MEMORY.md\");if(!fs.lstatSync(memory).isDirectory()||!fs.lstatSync(index).isFile())throw Error(\"Scanned memory index not found\");console.log(memory);' -- ~/.claude/projects 14e13cd67d357003b2bbc4863dc2b0ddb677af684019d27c444ff190ff1951a2)\" && cd \"$memory_dir\" && node -e 'const fs=require(\"node:fs\"),{execFileSync}=require(\"node:child_process\");const cutoff=Date.now()-2592000000,dated=new RegExp(\"PR ?#?[0-9]+|pull/[0-9]+|#[0-9][0-9]+|(feat|fix|chore|refactor|docs|test|perf|ci|build|release)/[A-Za-z0-9._-]+|20[0-9][0-9]-[01][0-9]-[0-3][0-9]\",\"u\");const start=new RegExp(\"^\\\\uFEFF?---[^\\\\S\\\\r\\\\n]*\\\\r?\\\\n\",\"u\"),header=new RegExp(\"^\\\\uFEFF?---[^\\\\S\\\\r\\\\n]*\\\\r?\\\\n([\\\\s\\\\S]*?)(?<=\\\\n)---[^\\\\S\\\\r\\\\n]*(?:\\\\r?\\\\n|$)\",\"u\"),archivable=new RegExp(\"^(?:[ \\\\t]*(?:#[^\\\\r\\\\n]*)?\\\\r?\\\\n|(?:type|\\\"type\\\"|'\\''type'\\'')[ \\\\t]*:[ \\\\t]+(?:project|\\\"project\\\"|'\\''project'\\'')(?:[ \\\\t]+#[^\\\\r\\\\n]*)?[ \\\\t]*\\\\r?\\\\n|(?!(?:type|\\\"type\\\"|'\\''type'\\'')[ \\\\t]*:)(?:[a-z][\\\\w-]*|\\\"[a-z][\\\\w-]*\\\"|'\\''[a-z][\\\\w-]*'\\'')[ \\\\t]*:[^\\\\r\\\\n]*\\\\r?\\\\n)*$\",\"iu\");const exists=file=>fs.lstatSync(file,{throwIfNoEntry:false})!==undefined;const skipped=name=>{console.error(\"Not archived (destination exists): \"+JSON.stringify(name));process.exitCode=1;};for(const name of fs.readdirSync(\".\")){if(name===\"MEMORY.md\"||!name.endsWith(\".md\"))continue;const info=fs.lstatSync(name);if(!info.isFile()||info.size>1048576||info.mtimeMs>=cutoff)continue;const text=fs.readFileSync(name,\"utf8\"),frontmatter=header.exec(text);if(frontmatter?!archivable.test(frontmatter[1]):start.test(text))continue;if(!dated.test(frontmatter?text.slice(frontmatter[0].length):text))continue;fs.mkdirSync(\"archive\",{recursive:true});if(!fs.lstatSync(\"archive\").isDirectory())throw Error(\"Archive is not a direct directory\");if(exists(\"archive/\"+name)){skipped(name);continue;}execFileSync(\"mv\",[\"-n\",\"./\"+name,\"archive/\"],{stdio:\"inherit\"});if(exists(name))skipped(name);else console.log(\"Archived: \"+JSON.stringify(name));}'"
+        },
+        {
+          "machine": "laptop",
+          "harnesses": ["claude-code"],
+          "action": "shorten",
+          "path": "~/.claude/projects/~-work-monorepo/memory/MEMORY.md",
+          "run": "node -e 'const fs=require(\"node:fs\"),crypto=require(\"node:crypto\"),path=require(\"node:path\");const [root,digest]=process.argv.slice(1);const folder=fs.readdirSync(root,{withFileTypes:true}).find(entry=>entry.isDirectory()&&crypto.createHash(\"sha256\").update(entry.name).digest(\"hex\")===digest);if(!folder)throw Error(\"Scanned memory folder not found\");const memory=path.resolve(root,folder.name,\"memory\"),index=path.join(memory,\"MEMORY.md\");if(!fs.lstatSync(memory).isDirectory()||!fs.lstatSync(index).isFile())throw Error(\"Scanned memory index not found\");console.log(index);' -- ~/.claude/projects 14e13cd67d357003b2bbc4863dc2b0ddb677af684019d27c444ff190ff1951a2"
+        }
+      ]
+    },
+    {
       "id": "idle-mcp:mcp:linear",
       "rule": "idle-mcp",
       "level": "info",
@@ -1782,6 +1867,69 @@
         "days": 18,
         "sessions": 64,
         "minDays": 30
+      },
+      "fixes": []
+    },
+    {
+      "id": "heavy-skill:skill:commit-style",
+      "rule": "heavy-skill",
+      "level": "info",
+      "item": "skill:commit-style",
+      "where": [
+        {
+          "machine": "laptop",
+          "harness": "claude-code"
+        },
+        {
+          "machine": "server",
+          "harness": "claude-code"
+        }
+      ],
+      "evidence": {
+        "chars": 7292,
+        "loads": 273,
+        "maxChars": 6000,
+        "minLoads": 20
+      },
+      "fixes": []
+    },
+    {
+      "id": "oversized-subagent:subagent:db-migrator@claude-opus-5-5",
+      "rule": "oversized-subagent",
+      "level": "info",
+      "item": "subagent:db-migrator",
+      "where": [
+        {
+          "machine": "laptop",
+          "harness": "claude-code"
+        }
+      ],
+      "evidence": {
+        "context": 142300,
+        "requests": 1840,
+        "maxContext": 100000,
+        "minRequests": 500
+      },
+      "fixes": []
+    },
+    {
+      "id": "pull-waiting:claude-code",
+      "rule": "pull-waiting",
+      "level": "info",
+      "where": [
+        {
+          "machine": "laptop",
+          "harness": "claude-code"
+        }
+      ],
+      "evidence": {
+        "wakes": 412,
+        "threads": 31,
+        "maxWakes": 8,
+        "minThreads": 10,
+        "pulls": 58,
+        "joined": 35,
+        "tokensAfterPull": 96400000
       },
       "fixes": []
     }

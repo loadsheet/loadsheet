@@ -48,8 +48,8 @@ export interface RuleInput {
  * Runs every enabled rule once over the sheets that can answer it. A sheet whose harness grades a
  * needed signal none is skipped as missing-signal, one with too little history as not-enough-data;
  * a disabled rule is left out. A fix-level finding whose every machine and harness a cut finding
- * for the same item holds for is dropped, and an item finding whose every place a cut finding for
- * its pack holds for.
+ * for the same item holds for is dropped, but for a project's memory, and an item finding whose
+ * every place a cut finding for its pack holds for.
  */
 export const runRules = ({ mode, sheets, config, unfiltered = NOTHING_UNFILTERED }: RuleInput) => {
   const findings: Finding[] = [];
@@ -81,9 +81,16 @@ export const runRules = ({ mode, sheets, config, unfiltered = NOTHING_UNFILTERED
     findings.push(...rule.run({ mode, sheets: ready, options, config, unfiltered }));
   }
   const place = (item: Id, { machine, harness }: Where) => JSON.stringify([item, machine, harness]);
+  // A cut on a project's memory archives some of its memories and leaves the index that loads, so
+  // it covers nothing a heavy-memory finding asks.
   const cut = new Set(
     findings
-      .filter((finding) => finding.level === "cut" && finding.item !== undefined)
+      .filter(
+        (finding) =>
+          finding.level === "cut" &&
+          finding.item !== undefined &&
+          !finding.item.startsWith("memory:"),
+      )
       .flatMap((finding) => finding.where.map((where) => place(finding.item!, where))),
   );
   // A cut for a pack holds for each of its skills where it holds and that machine's install of

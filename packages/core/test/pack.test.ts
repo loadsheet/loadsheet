@@ -135,6 +135,24 @@ describe("packReport", () => {
         reason: "missing-signal",
         missing: ["usage", "cacheTtl"],
       },
+      {
+        rule: "heavy-skill",
+        harness: "claude-code",
+        reason: "missing-signal",
+        missing: ["modelUse"],
+      },
+      {
+        rule: "oversized-subagent",
+        harness: "claude-code",
+        reason: "missing-signal",
+        missing: ["usage"],
+      },
+      {
+        rule: "pull-waiting",
+        harness: "claude-code",
+        reason: "missing-signal",
+        missing: ["usage"],
+      },
     ]);
   });
 
