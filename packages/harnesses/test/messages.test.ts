@@ -29,9 +29,15 @@ const PLACE: Place = { home: "/home/user", env: { CLAUDE_CONFIG_DIR: CONFIG } };
 const SINCE = Date.parse("2026-01-10T00:00:00.000Z");
 const UNTIL = Date.parse("2026-01-11T00:00:00.000Z");
 
-const walk = async (since = SINCE, until = UNTIL, place = PLACE) => {
+const walk = async (since = SINCE, until = UNTIL, place = PLACE, maxLineBytes?: number) => {
   const sessions: SessionMessages[] = [];
-  for await (const session of readMessages({ place, formats: [claudeMessages], since, until })) {
+  for await (const session of readMessages({
+    place,
+    formats: [claudeMessages],
+    since,
+    until,
+    ...(maxLineBytes === undefined ? {} : { maxLineBytes }),
+  })) {
     sessions.push(session);
   }
   return sessions;
@@ -53,8 +59,12 @@ const written = (files: Record<string, readonly object[]>) => {
     NodeFS.writeFileSync(path, records.map((record) => `${JSON.stringify(record)}\n`).join(""));
   }
   const place: Place = { home: "/home/user", env: { CLAUDE_CONFIG_DIR: config } };
-  return async (since: number | string = SINCE, until: number | string = UNTIL) =>
-    (await walk(Number(new Date(since)), Number(new Date(until)), place)).flatMap(
+  return async (
+    since: number | string = SINCE,
+    until: number | string = UNTIL,
+    maxLineBytes?: number,
+  ) =>
+    (await walk(Number(new Date(since)), Number(new Date(until)), place, maxLineBytes)).flatMap(
       (session) => session.messages,
     );
 };
@@ -72,12 +82,18 @@ const parse = (record: object, path = FILES[0]!) =>
   claudeMessages.parse(JSON.stringify(record), claudeMessages.initial(), {
     place: PLACE,
     source: claudeMessages.fromPath!(path),
+    lineIndex: 0,
   });
 /** Parses one line after another of the same file, as the walk does. */
 const reader = (path = FILES[0]!) => {
   const state = claudeMessages.initial();
   const context = { place: PLACE, source: claudeMessages.fromPath!(path) };
-  return (record: object) => claudeMessages.parse(JSON.stringify(record), state, context);
+  let lineIndex = 0;
+  return (record: object) =>
+    claudeMessages.parse(JSON.stringify(record), state, {
+      ...context,
+      lineIndex: lineIndex++,
+    });
 };
 const USER = { by: "user", kind: "prompt" } as const;
 const HARNESS_KEYS = ["at", "by", "id", "reason"];
@@ -366,8 +382,8 @@ describe("claudeMessages", () => {
     const state = claudeMessages.initial();
     for (const path of [...FILES, QUEUE_FILE]) {
       const context = { place: PLACE, source: claudeMessages.fromPath!(path) };
-      for (const line of NodeFS.readFileSync(path, "utf8").split("\n")) {
-        if (line) claudeMessages.parse(line, state, context);
+      for (const [lineIndex, line] of NodeFS.readFileSync(path, "utf8").split("\n").entries()) {
+        if (line) claudeMessages.parse(line, state, { ...context, lineIndex });
         expect(JSON.stringify(state)).not.toContain(CANARY);
       }
     }
@@ -599,6 +615,38 @@ describe("a prompt in Claude Code's queue", () => {
     ]) {
       expect(remove({ content, reason: "cleared_on_cancel" }), content).toEqual([]);
     }
+  });
+
+  it("recovers a background handoff without a delivery and prefers a matching delivery", async () => {
+    const handoff = queue("2026-01-10T11:02:00.000Z", "remove", {
+      reason: "carried_to_background",
+      content: "keep working",
+      commandUuid: ONE,
+    });
+    const attachment = delivery("2026-01-10T11:00:10.000Z", "keep working", ONE);
+    const since = "2026-01-10T11:00:05.000Z";
+    const [recovered] = await written({ [FILE]: [START, handoff] })(since);
+    expect(recovered).toMatchObject({ ...QUEUED_BY_USER, text: "keep working" });
+    const both = await written({ [FILE]: [START, handoff, attachment] })(since);
+    expect(both).toEqual([{ ...recovered, at: AT }]);
+  });
+
+  it("keeps UUID-less removal IDs stable after recovering an oversized row", async () => {
+    const stamp = "2026-01-10T11:00:10.000Z";
+    const read = written({
+      [FILE]: [
+        START,
+        queue(stamp, "remove", { content: "x".repeat(1024) }),
+        queue(stamp, "remove", { content: "keep working" }),
+      ],
+    });
+    const since = "2026-01-10T11:00:05.000Z";
+    const limited = await read(since, UNTIL, 512);
+    const complete = await read(since, UNTIL, 2048);
+    expect(limited.map(textOf)).toEqual(["keep working"]);
+    expect(complete).toHaveLength(2);
+    expect(complete[1]).toEqual(limited[0]);
+    expect(complete[0]!.id).not.toBe(limited[0]!.id);
   });
 
   it("reads no enqueue and no dequeue, and no queue record in a subagent's file", () => {

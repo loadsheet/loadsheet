@@ -136,10 +136,17 @@ describe("readMessages", () => {
       },
     };
     await NodeFSP.writeFile(file(), `${row({ n: 1 })}\n`);
-    await NodeFSP.writeFile(file("b.jsonl"), `${row({ n: 2 })}\n`);
+    const anotherRoot = NodePath.join(root, "another");
+    await NodeFSP.mkdir(anotherRoot);
+    await NodeFSP.writeFile(NodePath.join(anotherRoot, "a.jsonl"), `${row({ n: 1 })}\n`);
+    naming.roots = () => [sessions, anotherRoot];
     await walk({ since: t0, format: naming });
     await walk({ since: t0, format: naming });
-    expect(seen).toEqual([threadHash("a.jsonl"), threadHash("b.jsonl"), seen[0], seen[1]]);
+    expect(seen).toHaveLength(4);
+    expect(seen[0]).toMatch(/^[a-f0-9]{16}$/u);
+    expect(seen[1]).toMatch(/^[a-f0-9]{16}$/u);
+    expect(seen[0]).not.toBe(seen[1]);
+    expect(seen.slice(2)).toEqual(seen.slice(0, 2));
   });
 
   it("ends the window when the walk starts, unless told", async () => {

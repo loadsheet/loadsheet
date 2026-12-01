@@ -62,7 +62,8 @@ interface Said {
    * (`threadHash`) of the line's own id, and of the block's index where one line yields several.
    * It names nothing and holds no text. A caller whose windows overlap drops the messages whose
    * `id` it has seen. Two records of one file share an `id` only where the harness's own identity
-   * says they are the same message, written twice; a walk hands out the first one in its window.
+   * says they are the same message, written twice; a walk hands out the first one in its window,
+   * preferring a confirmed delivery over a fallback.
    */
   readonly id: string;
   /** When the line says it was written, in epoch milliseconds. */
@@ -110,6 +111,8 @@ export interface MessageLine {
   /** A child's own conversation, as `threadHash` gives it. */
   readonly agent?: string;
   readonly message?: Message;
+  /** Use this message only if no non-fallback message with its ID is in the file and window. */
+  readonly fallback?: true;
   readonly reply?: Reply;
 }
 
@@ -135,11 +138,13 @@ export interface MessageContext {
   readonly place: Place;
   readonly source?: MessageSource;
   /**
-   * The file among its format's files: a hash (`threadHash`) of its path under its root. A reader
+   * The file among its format's files: a hash (`threadHash`) of its absolute path. A reader
    * puts it in the `id` of a line that has no id of its own, so two files of one thread cannot
    * give two such lines the same `id`.
    */
   readonly file?: string;
+  /** The zero-based physical line index in the file, including skipped lines. */
+  readonly lineIndex: number;
 }
 
 /**

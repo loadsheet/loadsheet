@@ -20,10 +20,8 @@ export interface ClaudeMessagesState {
   via?: string;
   folder?: string;
   calls?: string[];
-  /** How many dated lines with no `uuid` came before the next one. */
-  bare?: number;
   /** A hash of the command the line just before was, when that line was its plain wrapper. */
-  command?: string;
+  command?: { hash: string; lineIndex: number };
 }
 
 type Json = Record<string, unknown>;
@@ -52,17 +50,16 @@ const READ = ["user", "assistant", "attachment", "system"];
 const QUEUE = "queue-operation";
 /**
  * The reasons a `remove` gives for a message that was delivered: the ones Claude Code's queue is
- * consumed with. Its attachment or its line holds the message then. Any other reason, or none, is
- * a message dropped from the queue, which no later line holds.
+ * consumed with, except a background handoff, which can fail before delivery is recorded.
  */
 const DELIVERED = [
   "absorbed_mid_turn",
   "delivered_to_agent",
   "delivered_as_tool_result",
-  "carried_to_background",
   "stored_at_idle",
   "written_at_exit",
 ];
+const BACKGROUND_HANDOFF = "carried_to_background";
 /**
  * The status of an `Agent` or `Task` tool result whose subagent ran to its end. Claude Code 2.1
  * writes it on every such result; the others say the subagent started and tell the agent how to
@@ -156,6 +153,7 @@ const author = (
   last: string | undefined,
   child: boolean,
   driven: boolean,
+  lineIndex: number,
 ): Written => {
   const result = agentResult(record, state);
   if (result !== undefined) return result;
@@ -171,7 +169,7 @@ const author = (
         ? undefined
         : typed(first ?? "", reason === "meta");
     if (command === undefined) return { by: "harness", reason };
-    if (reason === "wrapper") state.command = threadHash(command);
+    if (reason === "wrapper") state.command = { hash: threadHash(command), lineIndex };
     return reason === "meta" && threadHash(command) === last
       ? { by: "harness", reason }
       : [{ by: "user", kind: "command" }, command];
@@ -190,9 +188,9 @@ const author = (
  * one that was dropped (`prompt` alone). It is told as a user line is: a notification in the main
  * conversation is a wake, text Claude Code wrapped or a peer sent is the harness's, with
  * `notPrompt`'s reason, a slash command or shell line is the command the user typed, and what is
- * left is the user's, `kind: "queued"`. What the attachment says comes before how the text reads:
- * a background task's notification (`commandMode: "task-notification"`) is a wake whatever its
- * text, and one that names an `origin` or is marked meta is the harness's.
+ * left is the user's, `kind: "queued"`. As on user lines, notification text takes precedence.
+ * `commandMode: "task-notification"` also identifies a wake without its text tag. Otherwise an
+ * attachment that names an `origin` or is marked meta is the harness's.
  */
 const queued = (prompt: unknown, said: Json, child: boolean, driven: boolean): Written => {
   const text = textOf(prompt);
@@ -219,9 +217,8 @@ const queued = (prompt: unknown, said: Json, child: boolean, driven: boolean): W
 };
 
 /**
- * The message a `remove` record holds, when it is one that was dropped from the queue and a
- * person or an agent wrote it; undefined for any other queue record. A message that was delivered
- * is read where it was delivered, and a notification that was dropped woke no one.
+ * A person or agent's text from a dropped message or an unconfirmed background handoff;
+ * undefined for any other queue record. A notification that was dropped woke no one.
  */
 const dropped = (record: Json, driven: boolean): Authored | undefined => {
   if (record.operation !== "remove" || typeof record.content !== "string") return undefined;
@@ -253,7 +250,8 @@ const queueId = (name: string) => threadHash(`queued|${name}`);
  * `remove` record that holds its text, at the time it was dropped. Its `id` hashes its name in
  * the queue (`commandUuid`), and an attachment's hashes the same name (`source_uuid`), so a
  * message that is in the file both ways has one `id`, and a walk whose window holds both hands
- * out one.
+ * out one. A background handoff removal is a fallback: its reason records an attempt, not a
+ * confirmed delivery, so it is read unless the window contains the matching delivery.
  *
  * What is not returned: a message still in the queue when the session ended, and one the user
  * took back from the queue to edit, since only the `enqueue` holds either. A `remove` written
@@ -270,9 +268,8 @@ const queueId = (name: string) => threadHash(`queued|${name}`);
  *
  * An `id` hashes the line's `uuid`, with the block's index for a brief, since one assistant line
  * can start several subagents, or the queue's name for a queued message. A line that has neither
- * hashes its file (`MessageContext.file`), session, time and type with its place among the file's
- * dated lines that have none, so two written in one millisecond differ, two files of one thread
- * differ, and each keeps its id while the lines before it stay.
+ * hashes its file (`MessageContext.file`), session, time, type and physical line index, so two
+ * written in one millisecond differ and skipping an earlier line does not change the id.
  *
  * @experimental
  */
@@ -289,9 +286,9 @@ export const claudeMessages: MessageFormat<ClaudeMessagesState> = {
   // The usage reader's own gate, so both read the same lines, and the queue's records beside.
   markers: ['"entrypoint"', `"${QUEUE}"`],
   initial: () => ({}),
-  parse(line, state, { place, source, file }) {
+  parse(line, state, { place, source, file, lineIndex }) {
     // Whatever this line is, it is the line after the last one.
-    const last = state.command;
+    const last = state.command?.lineIndex === lineIndex - 1 ? state.command.hash : undefined;
     delete state.command;
     let record: unknown;
     try {
@@ -345,17 +342,21 @@ export const claudeMessages: MessageFormat<ClaudeMessagesState> = {
     const name = queue ? record.commandUuid : attachment?.source_uuid;
     let key = typeof record.uuid === "string" ? record.uuid : "";
     if (!key && (typeof name !== "string" || !name)) {
-      state.bare = (state.bare ?? 0) + 1;
       // The file, and the resolved thread and agent, so two files of one thread differ.
-      key = `${file ?? ""}|${thread ?? ""}|${agent ?? ""}|${stamp}|${record.type}|${state.bare}`;
+      key = `${file ?? ""}|${thread ?? ""}|${agent ?? ""}|${stamp}|${record.type}|${lineIndex}`;
     }
     const id = typeof name === "string" && name ? queueId(name) : threadHash(key);
-    if (written !== undefined) return [said(written, id)];
+    if (written !== undefined) {
+      const line = said(written, id);
+      return [record.reason === BACKGROUND_HANDOFF ? { ...line, fallback: true } : line];
+    }
     if (attachment !== undefined) {
       return [said(queued(attachment.prompt, attachment, child, driven), id)];
     }
     const message = isRecord(record.message) ? record.message : undefined;
-    if (record.type === "user") return [said(author(record, state, last, child, driven), id)];
+    if (record.type === "user") {
+      return [said(author(record, state, last, child, driven, lineIndex), id)];
+    }
     if (message === undefined) return [];
     const lines: MessageLine[] = [];
     const text = textOf(message.content);
