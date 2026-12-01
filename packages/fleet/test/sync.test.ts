@@ -54,6 +54,29 @@ async function threeSources() {
 }
 
 describe("sync", () => {
+  it("keeps Gemini's skill until it can migrate to the shared folder", async () => {
+    const m = machine();
+    const source = join(m.root, "mine");
+    mkdirSync(join(source, "skills", "note"), { recursive: true });
+    writeFileSync(join(source, "skills", "note", "SKILL.md"), skillMd("note"));
+    const config = { sources: [{ id: "mine", local: source, skills: "skills/*" }] };
+    const manifest = m.manifest({ ...config, agents: ["gemini-cli"] });
+    const former = m.at(".gemini/skills/note");
+    const next = m.at(".agents/skills/note");
+    expect((await m.run("init", manifest, "--no-hooks")).code).toBe(0);
+    expect(read(join(former, "SKILL.md"))).toBe(skillMd("note"));
+
+    m.manifest({ ...config, agents: ["gemini-cli", "codex"] });
+    mkdirSync(next, { recursive: true });
+    await m.json("sync");
+    expect(read(join(former, "SKILL.md"))).toBe(skillMd("note"));
+
+    rmSync(next, { recursive: true });
+    expect((await m.json("sync")).ok).toBe(true);
+    expect(read(join(next, "SKILL.md"))).toBe(skillMd("note"));
+    expect(existsSync(former)).toBe(false);
+  });
+
   it("1. links skills from three sources into every agent folder, with the same names everywhere", async () => {
     const { m, work, manifest } = await threeSources();
     const init = await m.run("init", manifest, "--no-hooks");
