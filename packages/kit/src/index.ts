@@ -12,6 +12,15 @@ export interface Files {
   readonly paths: readonly string[];
   /** A file's text; undefined when it is not in the set or is too large to read. */
   text(path: string): Promise<string | undefined>;
+  /** On-disk size, including for files too large to read. */
+  size?(path: string): Promise<number | undefined>;
+  /**
+   * When a file last changed, in epoch milliseconds; undefined when it is not in the set or its
+   * time is unknown. Absent for files with no times, such as a downloaded pack.
+   */
+  modified?(path: string): Promise<number | undefined>;
+  /** Whether a globbed source path can be reached without links below the glob's fixed root. */
+  isDirect?(path: string): Promise<boolean | undefined>;
 }
 
 /** Files held in memory, for tests and for files already downloaded. */
@@ -49,6 +58,13 @@ export interface SessionFact extends FactOfSession {
 export interface TokensFact extends FactOfSession {
   readonly type: "tokens";
   readonly tokens: number;
+  /**
+   * The thread, as `threadHash` gives it, the project and when the request was made, in whole
+   * seconds since the epoch. With all three, the request is the thread's first turn: Tally-only.
+   */
+  readonly threadId?: string;
+  readonly project?: string;
+  readonly at?: number;
 }
 
 /** The context window, in tokens, of the model the session ran. At most once per session. */
@@ -136,6 +152,12 @@ export interface UsageTokensFact extends FactOfThread {
    * requests to the thread's activity runs.
    */
   readonly at?: number;
+  /**
+   * When the user's prompt that started the turn was written, in whole seconds since the epoch;
+   * 0 before the first one. Only the main conversation of a harness that records its prompts
+   * says it; a main conversation without it has unknown turns. Runs join only within one turn.
+   */
+  readonly since?: number;
 }
 
 /** A subagent's type, as the conversation that started it names it. The latest one read wins. */
@@ -352,7 +374,65 @@ export interface UsagePullFact {
   readonly mergeSeconds?: number;
   readonly commits?: number;
   readonly commitsAfterOpen?: number;
+  /**
+   * The thread that linked it, as `threadHash` gives it, and when, in seconds since the epoch:
+   * the thread's native session for a Claude Code or Codex thread, T3 Code's own otherwise.
+   * Tally-only, so pulls join to the thread's tokens.
+   */
+  readonly threadId?: string;
+  readonly linkedAt?: number;
 }
+
+/** One turn that a notification its harness wrote started, not the user. Once per such turn. */
+export interface UsageWakeFact extends FactOfThread {
+  readonly type: "usage-wake";
+  readonly kind: WakeKind;
+  /** The thread, as `threadHash` gives it. */
+  readonly threadId: string;
+}
+
+/**
+ * What wrote a turn's first message when the user did not: `pull` a pull request's update that
+ * T3 Code watches, `schedule` a scheduled task, `agent` a message from another agent's thread,
+ * `relay` a message sent through T3 Code's tools, `delegate` a delegated task's result, `task` a
+ * background task's notification, `cancelled` background work cancelled by a restart.
+ */
+export const WAKE_KINDS = [
+  "pull",
+  "schedule",
+  "agent",
+  "relay",
+  "delegate",
+  "task",
+  "cancelled",
+] as const;
+export type WakeKind = (typeof WAKE_KINDS)[number];
+
+const WAKE_PREFIXES: readonly (readonly [RegExp, WakeKind])[] = [
+  // Match T3 Code's watch wording so an ordinary request for a pull update stays a prompt.
+  [/^Update on pull request #\d+ \(\S+\), which T3 Code is watching for you:/u, "pull"],
+  [
+    /^Pull request #\d+ \(\S+\) (?:was merged into [^\n]*|was closed without merging), so T3 Code stopped watching it\./u,
+    "pull",
+  ],
+  [/^T3 Code stopped watching pull request #\d+ \(\S+\) because /u, "pull"],
+  [/^\[T3 Code: scheduled task /u, "schedule"],
+  [/^\[T3 Code: the agent in /u, "agent"],
+  [/^\[T3 Code: this message came through T3 Code's tools/u, "relay"],
+  [/^Delegated task node:/u, "delegate"],
+  [/^<task-notification>/u, "task"],
+  [
+    /^Note: the (?:T3 server restarted|agent runtime process exited), and this background work was cancelled/u,
+    "cancelled",
+  ],
+];
+
+/** The kind of notification a message's text starts with, by its prefix alone; undefined for any other text. */
+export const wakeKind = (text: string): WakeKind | undefined => {
+  const start = text.trimStart();
+  for (const [prefix, kind] of WAKE_PREFIXES) if (prefix.test(start)) return kind;
+  return undefined;
+};
 
 /** A tool's name as usage keeps it: letters, digits, `_`, `.`, `:` and `-`, at most 64. */
 const TOOL = /^[A-Za-z0-9_.:-]{1,64}$/u;
@@ -390,7 +470,8 @@ export type Fact =
   | UsageLimitFact
   | UsageTitleFact
   | UsagePullFact
-  | UsageAgentFact;
+  | UsageAgentFact
+  | UsageWakeFact;
 
 /**
  * One transcript line's bytes, before they are decoded: a view the reader points at each line in
@@ -456,6 +537,8 @@ export interface Place {
   readonly cwd?: string;
   /** Path syntax for agent locations, to distinguish a Windows `//server/share` from a POSIX `//` path. */
   readonly pathStyle?: "win32" | "posix";
+  readonly gitWorktree?: string;
+  readonly gitMainWorktree?: string;
 }
 
 /**
@@ -677,7 +760,7 @@ export interface MachineReader<State> {
    * The model's context window in tokens as the harness's settings in those files give it, for
    * when no session in the window reported one; undefined when they do not say.
    */
-  contextWindow?(files: Files): Promise<number | undefined>;
+  contextWindow?(files: Files, place?: Place): Promise<number | undefined>;
   /**
    * What the harness's settings in those files and `place.env` set, as derived values: never a
    * setting's text or a variable's value. Undefined when it reads none.

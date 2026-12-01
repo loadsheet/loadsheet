@@ -16,6 +16,7 @@ import {
   sessionDrivers,
   sessionStores,
   t3Code,
+  t3Pulls,
 } from "../src/index.ts";
 import { noTokens, tokensOf } from "../src/store-facts.ts";
 
@@ -430,6 +431,7 @@ const makeT3 = async () => {
     requested: string,
     model: string,
     started: string | null = requested,
+    providerThreadId?: string,
   ) => {
     runs += 1;
     runRow.run(
@@ -443,6 +445,7 @@ const makeT3 = async () => {
         requestedAt: requested,
         startedAt: started,
         modelSelection: { instanceId: provider, model },
+        ...(providerThreadId ? { providerThreadId } : {}),
       }),
     );
   };
@@ -1528,6 +1531,71 @@ describe("T3 Code's database", () => {
       })),
     ]);
     expect(findCanary(result, [tmp, SECRET, "id-canary"])).toEqual([]);
+  });
+
+  it("hashes the provider thread the linking run used, and no thread when T3 never said which", async () => {
+    const { db, add, addProviderThread, run } = await makeT3();
+    const link = (number: number) => ({
+      host: "github.com",
+      repository: "acme/app",
+      number,
+      title: SECRET,
+      source: "agent",
+      linkedAt: "2026-11-20T10:00:00.000Z",
+      snapshot: { state: "open", syncedAt: new Date().toISOString(), title: SECRET },
+    });
+    const ref = (nativeId: string, createdAt: string) => ({
+      nativeThreadRef: { driver: "claudeAgent", nativeId },
+      createdAt,
+    });
+    // Two Claude sessions under each thread: the newer one is not the one that ran at the link.
+    for (const [thread, number] of [
+      ["id-canary-known", 51],
+      ["id-canary-legacy", 52],
+    ] as const) {
+      add(
+        thread,
+        "claudeAgent",
+        "2026-11-20T08:00:00.000Z",
+        { modelSelection: { model: "claude-x" }, pullRequests: [link(number)] },
+        null,
+        [],
+      );
+      addProviderThread(
+        thread,
+        `${thread}-a`,
+        "claudeAgent",
+        ref(`${thread}-a-native`, "2026-11-20T08:00:00.000Z"),
+        [],
+      );
+      addProviderThread(
+        thread,
+        `${thread}-b`,
+        "claudeAgent",
+        ref(`${thread}-b-native`, "2026-11-20T09:00:00.000Z"),
+        [],
+      );
+    }
+    run(
+      "id-canary-known",
+      "claudeAgent",
+      "2026-11-20T09:30:00.000Z",
+      "claude-x",
+      undefined,
+      "id-canary-known-a",
+    );
+    run("id-canary-legacy", "claudeAgent", "2026-11-20T09:30:00.000Z", "claude-x");
+    try {
+      const rows = db
+        .prepare(t3Pulls.query)
+        .all({ $since: "2026-11-18T00:00:00.000Z", $github: "[]" }) as Record<string, unknown>[];
+      const facts = t3Pulls.facts(rows as never, { home, env: {} });
+      expect(facts.map((fact) => ("threadId" in fact ? fact.threadId : undefined)).sort()).toEqual(
+        [threadHash("id-canary-known-a-native"), undefined].sort(),
+      );
+    } finally {
+      db.close();
+    }
   });
 
   it("credits neither a queued run nor a resumed import's later run with an earlier link", async () => {

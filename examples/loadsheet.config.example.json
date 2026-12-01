@@ -12,6 +12,12 @@
     "expensive-description": {
       "maxChars": 400
     },
+    "heavy-memory": {
+      "maxLines": 40
+    },
+    "oversized-subagent": {
+      "maxContext": 150000
+    },
     "short-history": false
   }
 }

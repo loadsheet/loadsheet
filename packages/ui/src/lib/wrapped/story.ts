@@ -837,11 +837,9 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
           },
         ];
         // the rest, as compact labels right of the column, bottom-aligned
-        const rows = [
-          ...others.map(
-            (m) => `${logo(provider(m.model))}${nm(modelName(m.model))}<b>${fUsd(m.usd!)}</b>`,
-          ),
-        ];
+        const rows = others.map(
+          (m) => `${logo(provider(m.model))}${nm(modelName(m.model))}<b>${fUsd(m.usd!)}</b>`,
+        );
         if (restN > 0 && rest >= 0.5)
           rows.push(`${esc(fill(COPY.more, { n: restN }))}<b>${fUsd(rest)}</b>`);
         const lx = cx + cw + 0.3,

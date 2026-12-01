@@ -34,6 +34,56 @@ describe("state.json", () => {
     expect("toString" in loaded.skills).toBe(false);
     expect("constructor" in loaded.sources).toBe(false);
   });
+
+  it("keeps records whose path has no known base out of the sync, and saves them aside", () => {
+    const at = places();
+    const link = {
+      source: "s",
+      kind: "instructions",
+      item: "AGENTS.md",
+      agent: "codex",
+      target: "t",
+    };
+    const entry = (file: string) => ({ file, key: "mcpServers.docs", hash: "h" });
+    const known = join(scratch(), "AGENTS.md");
+    const state = JSON.parse(
+      JSON.stringify({
+        version: 1,
+        sources: {},
+        skills: {},
+        links: { "profile/AGENTS.md": link, [known]: link },
+        entries: { "mcp/docs": entry("profile/config.toml"), "mcp/here": entry(known) },
+      }),
+    ) as State;
+    saveState(at, state);
+
+    const warnings: string[] = [];
+    const loaded = loadState(at, { warnings });
+    expect(Object.keys(loaded.links ?? {})).toEqual([known]);
+    expect(Object.keys(loaded.entries ?? {})).toEqual(["mcp/here"]);
+    expect(loaded.unresolvedOwnership).toEqual({
+      links: { "profile/AGENTS.md": { ...link, link: "symlink" } },
+      entries: { "mcp/docs": entry("profile/config.toml") },
+    });
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("unresolvedOwnership");
+
+    saveState(at, loaded);
+    expect(loadState(at).unresolvedOwnership).toEqual(loaded.unresolvedOwnership);
+  });
+
+  it("copies a state file it cannot read to the backup folder only when asked to", () => {
+    const at = places();
+    saveState(at, { version: 1, sources: {}, skills: {} } as State);
+    const file = join(at.state, "state.json");
+    writeFileSync(file, "{");
+    const warnings: string[] = [];
+    expect(loadState(at, { warnings }).skills).toEqual({});
+    expect(warnings).toEqual([]);
+    loadState(at, { warnings, backupInvalid: true });
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("kept the old one at");
+  });
 });
 
 describe("temporary files of state.json on a HOME other machines share", () => {

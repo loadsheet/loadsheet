@@ -20,14 +20,24 @@ import {
   Signing in to an MCP server from the visitor's own browser, for the MCP check page. Every request here goes from the
   tab straight to the MCP server and its authorization server; none goes to loadsheet.dev. sessionStorage holds only
   the pending sign-in (the PKCE verifier, never a token) while the browser is away at the authorization server, and the
-  access token lives in one local variable for one read. The page loads this module only when a server asks for a
-  sign-in, so it stays out of the main bundle.
+  access token lives in this module's memory for the page's life, so sample calls can reuse it: never in storage, a
+  cookie or the URL, and gone on reload. The page loads this module only when a server asks for a sign-in, so it stays
+  out of the main bundle.
 */
 
 /** The only origin whose client metadata document the authorization server can fetch and match. */
 export const SITE_ORIGIN = "https://loadsheet.dev";
 export const WEB_CLIENT_URL = `${SITE_ORIGIN}/oauth/web-client.json`;
 const CLIENT_INFO = { name: "loadsheet.dev", version: "1" };
+
+/** Each signed-in server's access token, by the URL it was read at. Only `signedInHeaders` hands one out. */
+const tokens = new Map<string, string>();
+
+/** The `authorization` header for a server this tab signed in to, for sample calls; undefined when it didn't. */
+export function signedInHeaders(url: string): Record<string, string> | undefined {
+  const token = tokens.get(url);
+  return token ? { authorization: `Bearer ${token}` } : undefined;
+}
 
 export interface SignInEnv {
   /** The page's `location.origin`. */
@@ -119,8 +129,9 @@ export type SignInOutcome =
   | { state: "blocked"; message?: string };
 
 /**
-  Exchanges the callback's code for a token, reads the server with it, and checks the tools here in the tab. A refused,
-  stale or mismatched sign-in goes back to `ready` to try again; a request the network or CORS blocks is `blocked`.
+  Exchanges the callback's code for a token, reads the server with it, checks the tools here in the tab, and keeps the
+  token for `signedInHeaders`. A refused, stale or mismatched sign-in goes back to `ready` to try again; a request the
+  network or CORS blocks is `blocked`.
 */
 export async function finishSignIn(
   stored: StoredSignIn,
@@ -137,6 +148,7 @@ export async function finishSignIn(
       headers: { authorization: `Bearer ${token.accessToken}` },
       ...fetch,
     });
+    tokens.set(stored.url, token.accessToken);
     return { state: "done", report: { ...mcpReport(list, { url: stored.url }), signedIn: true } };
   } catch (error) {
     if (error instanceof McpAuthError) {

@@ -25,7 +25,7 @@ npx loadsheet --json   # the Report as JSON
 npx loadsheet usage    # sessions, tokens and pull requests per project and model
 ```
 
-`npx loadsheet mcp <url>` checks what each MCP client does with a server's tools: the ones it leaves out, cuts or rewrites. [loadsheet.dev/mcp](https://loadsheet.dev/mcp) does the same for a public server.
+`npx loadsheet mcp <url>` checks what each MCP client does with a server's tools: the ones it leaves out, cuts or rewrites. [loadsheet.dev/mcp](https://loadsheet.dev/mcp) does the same for a public server. To check what its answers cost the model, paste your agent the prompt in [`docs/mcp-session-prompt.md`](docs/mcp-session-prompt.md).
 
 To have your agent apply the fixes you accept, paste it the prompt in [`docs/agent-prompt.md`](docs/agent-prompt.md).
 
