@@ -850,16 +850,26 @@ async function runSync(
       return process.platform === "win32" ? path.toLowerCase() : path;
     };
     const current = new Set(targets.map((target) => real(target.dir)));
-    const formerDirs = host
-      .formerTargets(targets)
-      .filter(
-        (dir) =>
-          lstat(dir)?.isDirectory() &&
-          !current.has(real(dir)) &&
-          existsSync(join(dir, recordFile(places))),
-      );
-    const former = new Set(formerDirs.map(real));
-    const replacements = host.replacementTargets?.(targets) ?? new Map<string, Set<string>>();
+    // Two spellings of one folder (a link in a parent folder) are one former folder, pruned once
+    // with every replacement either spelling has.
+    const formerDirs = new Map<string, string>();
+    for (const dir of host.formerTargets(targets)) {
+      const key = real(dir);
+      if (
+        lstat(dir)?.isDirectory() &&
+        !current.has(key) &&
+        !formerDirs.has(key) &&
+        existsSync(join(dir, recordFile(places)))
+      )
+        formerDirs.set(key, dir);
+    }
+    const former = new Set(formerDirs.keys());
+    const replacements = new Map<string, Set<string>>();
+    for (const [dir, next] of host.replacementTargets?.(targets) ?? []) {
+      const known = replacements.get(real(dir));
+      if (known) for (const target of next) known.add(target);
+      else replacements.set(real(dir), new Set(next));
+    }
     const previewLinks = new Map(
       dryRun
         ? targetReports.map(({ dir, created, replaced }) => [
@@ -875,8 +885,8 @@ async function runSync(
         return false;
       }
     };
-    for (const dir of formerDirs) {
-      const next = replacements.get(dir);
+    for (const [key, dir] of formerDirs) {
+      const next = replacements.get(key);
       // A skill stays in its former folder while a folder that replaces it has no usable copy.
       const keep = (name: string) => {
         const wanted = byKey.get(nameKey(name));

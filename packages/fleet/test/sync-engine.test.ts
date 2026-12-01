@@ -272,6 +272,40 @@ describe("the sync engine under another program's name", () => {
     expect(existsSync(join(former, ".toolkit-manifest.json"))).toBe(false);
   });
 
+  it.each(["first", "second"])(
+    "keeps a skill in a former folder named twice, with its replacement under the %s name",
+    async (mapped) => {
+      const folder = join(root, "mine");
+      write(join(folder, "skills", "blocked", "SKILL.md"), skillMd("blocked", "blocked body"));
+      const current = plan([local("mine", folder)]);
+      const former = join(root, "old", "skills");
+      const before: SyncHost = {
+        ...host(() => current),
+        targets: async () => [{ dir: former, agents: ["fake"] }],
+      };
+      expect((await sync(places, before)).ok).toBe(true);
+      // A link in a parent folder gives the former folder a second path.
+      symlinkSync(join(root, "old"), join(root, "linked"), "junction");
+      const names = [former, join(root, "linked", "skills")];
+
+      mkdirSync(join(target, "blocked"), { recursive: true });
+      const after: SyncHost = {
+        ...host(() => current),
+        formerTargets: () => names,
+        replacementTargets: () =>
+          new Map([[names[mapped === "first" ? 0 : 1]!, new Set([target])]]),
+      };
+      await sync(places, after);
+      expect(existsSync(join(former, "blocked", "SKILL.md"))).toBe(true);
+
+      rmSync(join(target, "blocked"), { recursive: true });
+      const retried = await sync(places, after);
+      expect(retried.ok, JSON.stringify(retried.errors)).toBe(true);
+      expect(existsSync(join(target, "blocked", "SKILL.md"))).toBe(true);
+      expect(existsSync(join(former, "blocked"))).toBe(false);
+    },
+  );
+
   it.each(["dependent link", "interrupted rename"])(
     "keeps a former skill with a %s",
     async (scenario) => {
