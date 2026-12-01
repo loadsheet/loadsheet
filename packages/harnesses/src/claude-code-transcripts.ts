@@ -283,8 +283,9 @@ export type NotPrompt =
   | "interrupt";
 
 /**
- * Why a user line (`type: "user"`) is not a prompt the user wrote; undefined when it is one. Only
- * the reason comes out, never the line's text.
+ * Why a `type: "user"` record is rejected, or undefined if it passes the record filter. Passing
+ * does not establish who wrote it: use `writtenBy` on its text to distinguish user prompts, agent
+ * messages, and wakes. Only the rejection reason comes out, never the line's text.
  */
 export const notPrompt = (record: Record<string, unknown>): NotPrompt | undefined => {
   if (record.isCompactSummary === true) return "compaction";

@@ -120,6 +120,17 @@ describe("byAgent", () => {
 });
 
 describe("writtenBy", () => {
+  it("keeps later classifications independent of changes to a returned label", () => {
+    const options = { driven: false };
+    for (const [text, by, replacement] of [
+      ["fix the build", "user", "agent"],
+      ["Delegated task (from the parent thread): fix the build", "agent", "user"],
+    ] as const) {
+      Reflect.set(writtenBy(text, options), "by", replacement);
+      expect(writtenBy(text, options)).toEqual({ by });
+    }
+  });
+
   const user = { by: "user" };
   const agent = { by: "agent" };
 

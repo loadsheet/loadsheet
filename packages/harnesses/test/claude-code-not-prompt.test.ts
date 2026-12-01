@@ -8,10 +8,11 @@ const said = (content: unknown, rest: Record<string, unknown> = {}) => ({
 });
 
 describe("notPrompt", () => {
-  it("has no reason for a prompt the user wrote", () => {
+  it("passes prompt records without deciding who wrote them", () => {
     for (const record of [
       said("fix the build"),
       said("<div> does not centre in the sidebar"),
+      said("Delegated task (from the parent thread): fix the build"),
       said([{ type: "text", text: "rename the helper" }]),
       said([{ type: "image", source: {} }]),
     ]) {

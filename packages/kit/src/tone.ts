@@ -154,9 +154,6 @@ export type PromptAuthor =
   | { readonly by: "agent" }
   | { readonly by: "wake"; readonly kind: WakeKind };
 
-const USER: PromptAuthor = { by: "user" };
-const AGENT: PromptAuthor = { by: "agent" };
-
 /**
  * Who wrote a prompt, from its text alone. A notification is a wake in any session, and wins over
  * `byAgent` where both know the prefix, so a delegated task's result is not the user's in either
@@ -166,7 +163,7 @@ const AGENT: PromptAuthor = { by: "agent" };
 export const writtenBy = (text: string, { driven }: { readonly driven: boolean }): PromptAuthor => {
   const kind = wakeKind(text);
   if (kind !== undefined) return { by: "wake", kind };
-  return byAgent(text, driven) ? AGENT : USER;
+  return { by: byAgent(text, driven) ? "agent" : "user" };
 };
 
 /** How a prompt the user wrote reads: whether they yelled, shouted in capitals, swore, or said please or thanks. */
