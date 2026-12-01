@@ -211,6 +211,11 @@ const NOUN: Record<string, (n: number, report: Report, brief?: boolean) => strin
   "heavy-memory": (n, report) =>
     `${plural(n, "memory index", "memory indexes")} over ${report.config.rules["heavy-memory"].maxLines} lines or ${report.config.rules["heavy-memory"].maxChars.toLocaleString("en-US")} characters`,
   "stale-memory": (n) => `${plural(n, "memory folder")} with stale memories`,
+  "heavy-skill": (n, report) =>
+    `${plural(n, "skill")} with a body over ${num(report.config.rules["heavy-skill"].maxChars)} chars`,
+  "oversized-subagent": (n, report) =>
+    `${plural(n, "subagent type")} over ${num(report.config.rules["oversized-subagent"].maxContext)} tokens a request`,
+  "pull-waiting": () => "threads pull-request updates keep waking",
   duplicate: (n) => plural(n, "duplicate copy", "duplicate copies"),
   "harness-mismatch": (n) => `${plural(n, "item")} for a harness you do not use`,
   "invisible-skill": (n) => `${plural(n, "skill")} listed without a description`,
@@ -228,6 +233,9 @@ const VERB: Record<string, string> = {
   "heavy-instructions": "trim",
   "heavy-memory": "shorten",
   "stale-memory": "archive",
+  "heavy-skill": "trim",
+  "oversized-subagent": "downsize",
+  "pull-waiting": "quiet",
   duplicate: "remove",
   "harness-mismatch": "remove",
   "invisible-skill": "make room for",

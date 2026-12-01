@@ -1,3 +1,4 @@
+import { oversizedSubagentModel } from "@loadsheet/core";
 import {
   parseReport,
   type Finding,
@@ -194,6 +195,9 @@ export const RULE: Record<string, string> = {
   "heavy-instructions": "Long instructions",
   "heavy-memory": "Long memory index",
   "stale-memory": "Stale memories",
+  "heavy-skill": "Long skill loaded often",
+  "oversized-subagent": "Large subagent context",
+  "pull-waiting": "Woken by pull requests",
   "idle-mcp": "MCP never called",
   "harness-mismatch": "Unused harness",
   drift: "Differs between machines",
@@ -225,6 +229,15 @@ export function evidence(f: Finding, r: Report): string {
       if (e.oversizedBytes !== undefined)
         return `Up to ${n("oversizedBytes")} bytes on disk. Lines and characters were not measured for indexes over the read cap. Session loads are not verified.`;
       return `${n("lines")} lines and ${n("chars")} characters on disk. Session loads are not verified.`;
+    case "heavy-skill":
+      return `${f.item ?? "Skill"}: body up to ${n("chars")} characters; ${n("loads")} recorded invocations (loads unverified).`;
+    case "oversized-subagent": {
+      const model = oversizedSubagentModel(f);
+      const type = f.item?.replace(/^subagent:/u, "") ?? "Subagent";
+      return `${type}${model ? ` on ${model}` : ""}: ${n("context")} tokens of context a request, in ${n("requests")} requests.`;
+    }
+    case "pull-waiting":
+      return `${n("wakes")} pull-request wakes in ${n("threads")} threads.`;
     case "stale-memory":
       return `${n("stale")} of its ${n("files")} files name a pull request, branch or date and haven't changed in ${n("days")} days.`;
     case "expensive-description":

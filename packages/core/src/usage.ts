@@ -9,13 +9,16 @@ import type {
   UsageHourCell,
   UsageLimitCell,
   UsagePullCell,
+  UsagePullSpendCell,
   UsageSessionCell,
   UsageSkillCell,
+  UsageSubagentCell,
   UsageThreadCell,
   UsageTitle,
   UsageTokenCell,
   UsageToolCell,
   UsageTurnCell,
+  UsageWakeCell,
 } from "@loadsheet/schema";
 
 const SEP = "\u0000";
@@ -44,6 +47,12 @@ const limitKey = (cell: UsageLimitCell) =>
 
 const pullKey = (cell: UsagePullCell) =>
   [cell.day, cell.harness, cell.via, cell.project, cell.model].join(SEP);
+
+const subagentKey = (cell: UsageSubagentCell) =>
+  [cell.day, cell.harness, cell.via, cell.type, cell.model].join(SEP);
+const wakeKey = (cell: UsageWakeCell) =>
+  [cell.day, cell.harness, cell.via, cell.id, cell.kind].join(SEP);
+const pullSpendKey = (cell: UsagePullSpendCell) => [cell.day, cell.harness, cell.via].join(SEP);
 
 const SESSION_COUNTS = ["sessions", "compacted", "compactions", "manualCompactions"] as const;
 const TOKEN_COUNTS = [
@@ -144,6 +153,9 @@ export const sumUsage = (
   const pulls = new Map<string, UsagePullCell>();
   const activity = new Map<string, UsageActivityCell>();
   const agents = new Map<string, UsageAgent>();
+  const subagents = new Map<string, UsageSubagentCell>();
+  const wakes = new Map<string, UsageWakeCell>();
+  const pullSpend = new Map<string, UsagePullSpendCell>();
   for (const usage of usages) {
     if (!usage) continue;
     sumInto(sessions, usage.sessions, sessionKey, SESSION_COUNTS, keep, ["spoke", "yelled"]);
@@ -198,13 +210,30 @@ export const sumUsage = (
       activity.set(id, { ...cell, runs: known ? joinRuns(known.runs, runs) : runs });
     }
     for (const agent of usage.agents ?? []) agents.set(agentKey(agent), { ...agent });
+    sumInto(subagents, usage.subagents, subagentKey, ["requests", "context"], keep);
+    sumInto(wakes, usage.wakes, wakeKey, ["wakes"], keep);
+    sumInto(pullSpend, usage.pullSpend, pullSpendKey, ["pulls", "joined", "tokens"], keep);
   }
   // A title stays with its thread, and a subagent's type with its runs: what `keep` dropped goes.
   const counted = new Set([...threads.values(), ...activity.values()].map(titleKey));
   for (const key of titles.keys()) if (!counted.has(key)) titles.delete(key);
   const ran = new Set([...activity.values()].map(agentKey));
   for (const key of agents.keys()) if (!ran.has(key)) agents.delete(key);
-  const parts = [sessions, tokens, turns, hours, tools, skills, limits, threads, pulls, activity];
+  const parts = [
+    sessions,
+    tokens,
+    turns,
+    hours,
+    tools,
+    skills,
+    limits,
+    threads,
+    pulls,
+    activity,
+    subagents,
+    wakes,
+    pullSpend,
+  ];
   if (parts.every((part) => part.size === 0)) return undefined;
   return {
     sessions: sorted(sessions),
@@ -219,8 +248,14 @@ export const sumUsage = (
     ...(titles.size ? { titles: sorted(titles) } : {}),
     ...(activity.size ? { activity: sorted(activity) } : {}),
     ...(agents.size ? { agents: sorted(agents) } : {}),
+    ...(subagents.size ? { subagents: sorted(subagents) } : {}),
+    ...(wakes.size ? { wakes: sorted(wakes) } : {}),
+    ...(pullSpend.size ? { pullSpend: sorted(pullSpend) } : {}),
   };
 };
+
+/** Pull spend is keyed by the link's via, not the vias of the runs that contribute to it. */
+export const withoutPullSpend = ({ pullSpend: _pullSpend, ...usage }: Usage): Usage => usage;
 
 /** One thread's cells summed over its days: what the Threads tables list. */
 export interface ThreadTotal {
@@ -299,3 +334,15 @@ export const heaviestThreads = (usage: Usage, limit = REPORT_THREADS): Usage => 
     ...(keptTitles.length ? { titles: keptTitles } : {}),
   };
 };
+
+/**
+ * `usage` without the parts a Scan carries for the rules alone: subagents by type, wakes by thread
+ * and the spend after each pull request's link. A Report's usage is the history view's, and the
+ * rules read these through `sheet.usageOn`.
+ */
+export const withoutRuleParts = ({
+  subagents: _subagents,
+  wakes: _wakes,
+  pullSpend: _pullSpend,
+  ...usage
+}: Usage): Usage => usage;

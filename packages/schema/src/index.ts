@@ -224,6 +224,9 @@ const DEFAULT_RULES: ResolvedConfig["rules"] = {
   "cache-off": { enabled: true },
   "heavy-memory": { enabled: true, maxLines: 30, maxChars: 4000 },
   "stale-memory": { enabled: true, minFiles: 1 },
+  "heavy-skill": { enabled: true, maxChars: 6000, minLoads: 20 },
+  "oversized-subagent": { enabled: true, maxContext: 100000, minRequests: 500 },
+  "pull-waiting": { enabled: true, maxWakes: 8, minThreads: 10 },
 };
 
 /** Applies every default to a config. The result shares no objects with its input or the defaults. */
@@ -259,7 +262,9 @@ const isCustomSettingsPath = (path: string) =>
  * The Report as it may leave the user's machines in a link through loadsheet.dev: a copy without
  * line descriptions, usage and backfill metadata, custom settings paths and their exact edits, or
  * auto memory lines, their findings and the config's ignores of them, whose names are the user's
- * project folders.
+ * project folders. Oversized-subagent findings stay local because their type labels come from
+ * transcripts and may not name installed agents.
+ * Subagent ignores stay local for the same reason.
  */
 export const shareableReport = (report: Report): Report => {
   const { usage: _usage, ...rest } = report;
@@ -267,7 +272,9 @@ export const shareableReport = (report: Report): Report => {
     ...rest,
     config: {
       ...report.config,
-      ignore: report.config.ignore.filter((id) => !id.startsWith("memory:")),
+      ignore: report.config.ignore.filter(
+        (id) => !id.startsWith("memory:") && !id.startsWith("subagent:"),
+      ),
     },
     coverage: report.coverage.map(({ backfill: _backfill, ...row }) => {
       if (!row.settings || row.settings.settingsPath === DEFAULT_CLAUDE_SETTINGS_PATH) return row;
@@ -281,7 +288,9 @@ export const shareableReport = (report: Report): Report => {
         .map(({ description: _description, ...line }) => line),
     })),
     findings: report.findings
-      .filter((finding) => !finding.item?.startsWith("memory:"))
+      .filter(
+        (finding) => finding.rule !== "oversized-subagent" && !finding.item?.startsWith("memory:"),
+      )
       .map((finding) => {
         const fixes = finding.fixes.filter((fix) => !isCustomSettingsPath(fix.path));
         return fixes.length === finding.fixes.length

@@ -3,7 +3,7 @@ import { parseReport, parseScan, resolveConfig, RULES } from "@loadsheet/schema"
 import { describe, expect, it } from "vite-plus/test";
 import example from "../../../examples/report.example.json";
 import scanExample from "../../../examples/scan.example.json";
-import { shareLink } from "../src/lib/report";
+import { coverage, shareLink } from "../src/lib/report";
 import { fromShareCode, shareCode } from "../src/lib/share";
 
 describe("a shared link", () => {
@@ -31,6 +31,29 @@ describe("a shared link", () => {
     const opened = await fromShareCode(await shareCode(local));
     expect(opened.config.ignore).toEqual(["skill:ignored"]);
     expect(local.config.ignore).toEqual(["memory:~-private-project", "skill:ignored"]);
+  });
+
+  it("keeps transcript-only subagent finding identifiers and ignores out of the share link", async () => {
+    const local = structuredClone(report);
+    const finding = local.findings.find((candidate) => candidate.rule === "oversized-subagent")!;
+    finding.id = "oversized-subagent:subagent:unlisted-canary@claude-opus-5-5@20261130";
+    finding.item = "subagent:unlisted-canary";
+    local.config.ignore = [finding.item, "skill:ignored"];
+
+    expect(coverage(local).join("\n")).toContain("unlisted-canary on claude-opus-5-5@20261130");
+    const heavy = local.findings.find((candidate) => candidate.rule === "heavy-skill")!;
+    expect(coverage(local).join("\n")).toContain(`${heavy.item}:`);
+    expect(coverage(local).join("\n")).toContain("recorded invocations");
+    const opened = await fromShareCode(await shareCode(local));
+    expect(JSON.stringify(opened)).not.toContain("unlisted-canary");
+    expect(coverage(opened).join("\n")).not.toContain("claude-opus-5-5@20261130");
+    expect(opened.config.ignore).toEqual(["skill:ignored"]);
+    expect(local.config.ignore).toEqual(["subagent:unlisted-canary", "skill:ignored"]);
+    expect(opened.findings).toEqual(
+      local.findings.filter(
+        (candidate) => candidate !== finding && !candidate.item?.startsWith("memory:"),
+      ),
+    );
   });
 
   it("omits custom settings paths and their edits without retargeting them", async () => {
