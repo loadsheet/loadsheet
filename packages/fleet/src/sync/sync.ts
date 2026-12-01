@@ -86,10 +86,6 @@ class PartialPruneError extends Error {
   }
 }
 
-/** Whether every file under `dir` is one the record holds, unchanged. Files may be missing. */
-const nothingButRecorded = (places: Places, dir: string, hashes: Hashes) =>
-  Object.entries(hashDir(places, dir)).every(([file, hash]) => hashes[file] === hash);
-
 /**
  * Deletes the copy at `path` while it still hashes to `hashes`, and says whether it did. The copy
  * is renamed aside whole first, so a folder that refuses leaves it as it was, and a copy that
@@ -145,6 +141,17 @@ function removeFormerCopy(
 /** Throws what a removal in `dir` would: a dry run removes nothing, so it asks the folder instead. */
 const wouldWrite = (dir: string) => accessSync(dir, constants.W_OK);
 
+/** Throws what removing the folder `tree` would: each folder in it has to let its entries go. */
+function wouldRemove(tree: string) {
+  wouldWrite(dirname(tree));
+  const walk = (dir: string) => {
+    wouldWrite(dir);
+    for (const entry of readdirSync(dir, { withFileTypes: true }))
+      if (entry.isDirectory()) walk(join(dir, entry.name));
+  };
+  walk(tree);
+}
+
 /**
  * Removes the links the program made in a folder it no longer links into, except the ones `keep`
  * names, and leaves whatever changed since it made them.
@@ -173,28 +180,49 @@ async function pruneFormerTarget(
       `${tildify(path)} changed since ${places.program} made it, so it is not removed`;
     let forgot = false;
     for (const [name, record] of Object.entries(manifest.links)) {
-      if (await keep(name)) continue;
       const path = join(dir, name);
       let stagedNow = false;
       try {
+        const kept = await keep(name);
+        if (kept && !record.pruneAside) continue;
         // A removal an earlier run started: the record names the folder the copy moved into.
-        let finished = false;
         if (record.pruneAside) {
           const work = join(dir, record.pruneAside);
           const aside = join(work, "copy");
           if (lstat(aside)) {
-            if (record.hashes && nothingButRecorded(places, aside, record.hashes)) {
-              // Only files the program made are left, so the removal is finished.
-              if (dryRun) wouldWrite(work);
-              else rmSync(aside, { recursive: true, force: true });
-              finished = true;
-            } else if (lstat(path)) {
+            const left = hashDir(places, aside);
+            const hashes = record.hashes ?? {};
+            const onlyRecorded = Object.entries(left).every(([f, hash]) => hashes[f] === hash);
+            const whole = Object.keys(hashes).every((f) => f in left);
+            if (kept && (!whole || lstat(path))) {
+              // The copy is what the agent falls back on, and it cannot go back as it was.
+              report.errors.push(
+                `${tildify(aside)}: incomplete cleanup, and ${name} is still needed in ${tildify(dir)}; ${whole ? `move it back to ${tildify(path)}` : "check the remaining files"}`,
+              );
+              continue;
+            }
+            if (!kept && onlyRecorded) {
+              // Only files the program made are left, so the removal is finished. Whatever has
+              // the name by now was put there since, and stays.
+              if (dryRun) wouldRemove(aside);
+              else {
+                rmSync(aside, { recursive: true, force: true });
+                try {
+                  rmdirSync(work);
+                } catch {}
+                delete manifest.links[name];
+                forgot = true;
+              }
+              report.removed.push(name);
+              continue;
+            }
+            if (lstat(path)) {
               report.errors.push(
                 `${tildify(aside)}: incomplete cleanup, and ${tildify(path)} is in the way of putting it back; check and remove the remaining files`,
               );
               continue;
             } else if (dryRun) {
-              report.warnings.push(changed(aside));
+              if (!kept) report.warnings.push(changed(aside));
               continue;
             } else renameSync(aside, path);
           }
@@ -206,6 +234,7 @@ async function pruneFormerTarget(
             forgot = true;
           }
         }
+        if (kept) continue;
         const current = lstat(path);
         if (current?.isSymbolicLink() && samePath(linkTarget(path), record.target)) {
           if (dryRun) wouldWrite(dir);
@@ -232,7 +261,7 @@ async function pruneFormerTarget(
             record.pruneAside = folder;
             stagedNow = true;
           };
-          if (dryRun) wouldWrite(dir);
+          if (dryRun) wouldRemove(path);
           else if (!removeFormerCopy(places, path, record.hashes, staging)) {
             report.warnings.push(changed(path));
             delete manifest.links[name];
@@ -242,7 +271,7 @@ async function pruneFormerTarget(
           report.removed.push(name);
         } else if (current) {
           report.warnings.push(changed(path));
-        } else if (finished) report.removed.push(name);
+        }
         delete manifest.links[name];
         forgot = true;
       } catch (error) {
