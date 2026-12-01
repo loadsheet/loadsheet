@@ -183,9 +183,9 @@ jobs:
           fetch-depth: 0
           path: fleetrc
           persist-credentials: false
-      - name: Select the fleetrc candidate with report-time host recording
+      - name: Select the fleetrc candidate that ships the core's notices
         working-directory: fleetrc
-        run: git checkout --detach "$(git rev-parse --verify '08e6498^{commit}')"
+        run: git checkout --detach "$(git rev-parse --verify '52cdb44^{commit}')"
       - name: Point fleetrc's @loadsheet/* dependencies at the tarballs
         run: node scripts/fleetrc-overrides.ts fleetrc "$RUNNER_TEMP/tarballs"
       # The overrides change fleetrc's lockfile, so it installs without --frozen-lockfile.
