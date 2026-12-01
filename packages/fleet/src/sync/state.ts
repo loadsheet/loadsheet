@@ -1,5 +1,5 @@
 import { chmodSync, copyFileSync, mkdirSync, statSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import {
   dict,
   type EntryRecord,
@@ -201,24 +201,50 @@ export function loadState(places: Places, warnings?: string[]): State {
     ...(isRecord(raw.skillChanges)
       ? { skillChanges: records(raw.skillChanges, skillChanges) }
       : {}),
-    ...(isRecord(raw.links) ? { links: records(raw.links, fileLink) } : {}),
+    ...(isRecord(raw.links) ? { links: destinationRecords(raw.links, fileLink) } : {}),
     ...(isRecord(raw.entries) ? { entries: records(raw.entries, ownedEntry) } : {}),
     ...(isRecord(raw.otherMcpEntries)
       ? {
-          otherMcpEntries: records(raw.otherMcpEntries, (value) =>
-            isRecord(value) ? records(value, ownedEntry) : undefined,
-          ),
+          otherMcpEntries: profileEntries(raw.otherMcpEntries),
         }
       : {}),
     ...(isRecord(raw.otherHookEntries)
       ? {
-          otherHookEntries: records(raw.otherHookEntries, (value) =>
-            isRecord(value) ? records(value, ownedEntry) : undefined,
-          ),
+          otherHookEntries: profileEntries(raw.otherHookEntries),
         }
       : {}),
   };
 }
+
+/** Old profile paths were used relative to the CLI's cwd. Keep ownership of that same destination. */
+const destination = (path: string) => (path ? resolve(path) : path);
+
+function destinationRecords<T>(
+  value: unknown,
+  read: (record: unknown) => T | undefined,
+  combine: (older: T, canonical: T) => T = (_older, canonical) => canonical,
+) {
+  const parsed = records(value, read);
+  const normalized = dict<T>();
+  for (const [path, record] of Object.entries(parsed)) {
+    const file = destination(path);
+    const previous = normalized[file];
+    normalized[file] =
+      previous === undefined
+        ? record
+        : path === file
+          ? combine(previous, record)
+          : combine(record, previous);
+  }
+  return normalized;
+}
+
+const profileEntries = (value: unknown) =>
+  destinationRecords(
+    value,
+    (group) => (isRecord(group) ? records(group, ownedEntry) : undefined),
+    (older, canonical) => Object.assign(dict<OwnedEntry>(), older, canonical),
+  );
 
 function ownedEntry(record: unknown): OwnedEntry | undefined {
   if (!isRecord(record)) return undefined;
@@ -229,7 +255,7 @@ function ownedEntry(record: unknown): OwnedEntry | undefined {
     ? record.sources.filter((source): source is string => typeof source === "string")
     : undefined;
   return {
-    file,
+    file: destination(file),
     key,
     hash,
     ...strings(record, "source", "configTarget"),

@@ -145,7 +145,7 @@ export function staleBecause(places: Places, holder: LockHolder): string | undef
     !sameBoot
   )
     return `the machine restarted since its sync (pid ${pid}) took it`;
-  if (!(pid > 0) || pid === process.pid) return `it names no running sync`;
+  if (!(pid > 0)) return `it names no running sync`;
   try {
     process.kill(pid, 0);
   } catch (error) {

@@ -103,6 +103,25 @@ const loginShells = isWindows
     });
 
 describe.skipIf(isWindows)("running a command on hosts", () => {
+  it("recognizes the wire protocol with punctuation in the program name", async () => {
+    const m = machine();
+    vi.stubEnv("DESK_TOOLS_SSH", fakeSsh(m).FLEETRC_SSH);
+    try {
+      const result = await runOnHosts(
+        { ...places(), program: "desk+tools" },
+        [{ host: "box" }],
+        ["printf", "hello"],
+        5_000,
+        { here: false },
+      );
+      expect(result).toEqual([
+        { host: "box", reachable: true, exitCode: 0, stdout: "hello", stderr: "" },
+      ]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("kills a command on a host that ignores being told to stop, and what it started", async () => {
     const m = machine();
     vi.stubEnv("FLEETRC_SSH", fakeSsh(m).FLEETRC_SSH);

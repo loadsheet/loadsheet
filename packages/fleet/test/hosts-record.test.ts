@@ -2,7 +2,13 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vite-plus/test";
-import { type Places, recordedHosts, recordHosts } from "../src/hosts/index.ts";
+import {
+  configuredManifestHosts,
+  type Places,
+  recordedHosts,
+  recordHosts,
+} from "../src/hosts/index.ts";
+import { cloneKey } from "../src/io/index.ts";
 
 const made: string[] = [];
 afterEach(() => {
@@ -21,7 +27,7 @@ describe("recorded hosts", () => {
     const at = places();
     expect(recordedHosts(at)).toBeUndefined();
     recordHosts(at, ["vps", "maxi@100.105.98.81", "tag:servers"]);
-    expect(JSON.parse(readFileSync(join(at.state, "hosts.json"), "utf8"))).toEqual({
+    expect(JSON.parse(readFileSync(join(at.state, "hosts.json"), "utf8"))).toMatchObject({
       version: 1,
       hosts: ["vps", "maxi@100.105.98.81", "tag:servers"],
     });
@@ -29,6 +35,35 @@ describe("recorded hosts", () => {
     // An empty fleet is a fleet: no host to run on, which is not the same as no record.
     recordHosts(at, []);
     expect(recordedHosts(at)).toEqual([]);
+  });
+
+  it("rejects a record written by another config profile sharing the state directory", () => {
+    const at = places();
+    recordHosts(at, ["work-box"]);
+    expect(recordedHosts({ ...at, config: join(at.config, "personal") })).toBeUndefined();
+    expect(recordedHosts(at)).toEqual(["work-box"]);
+  });
+
+  it("falls back to the configured cached revision without using an equivalent override's checkout", async () => {
+    const at = places();
+    const selected = "https://github.com/example/team";
+    const path = "team.json";
+    const cache = join(at.state, "cache", "manifests");
+    mkdirSync(at.config, { recursive: true });
+    writeFileSync(
+      join(at.config, "config.json"),
+      JSON.stringify({ manifest: `${selected}//${path}` }),
+    );
+    for (const [url, host] of [
+      [selected, "current-box"],
+      [`${selected}.git`, "earlier-box"],
+    ] as const) {
+      const checkout = join(cache, cloneKey(url));
+      mkdirSync(checkout, { recursive: true });
+      writeFileSync(`${checkout}.json`, JSON.stringify({ commit: "cached", collisions: [] }));
+      writeFileSync(join(checkout, path), JSON.stringify({ fleet: [host] }));
+    }
+    expect(await configuredManifestHosts(at, ["default.json"])).toEqual(["current-box"]);
   });
 
   it("replace the file whole, leaving no temporary file", () => {

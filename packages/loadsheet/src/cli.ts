@@ -7,12 +7,8 @@ const [first, ...rest] = argv;
 const options = argv.includes("--") ? argv.slice(0, argv.indexOf("--")) : argv;
 
 if (first === "fleet") {
-  // The same words, quoted for a POSIX shell where they need it.
-  const words = rest.map((word) =>
-    /^[\w@%+=:,./-]+$/u.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`,
-  );
   process.stderr.write(
-    `loadsheet fleet moved to fleetrc: run \`${["npx fleetrc", ...words].join(" ")}\`\n`,
+    "loadsheet fleet moved to fleetrc: replace `loadsheet fleet` with `npx fleetrc` and keep your original arguments as typed.\n",
   );
   process.exitCode = 2;
 } else if (first === "mcp") await import("./mcp.ts").then(({ run }) => run(rest));

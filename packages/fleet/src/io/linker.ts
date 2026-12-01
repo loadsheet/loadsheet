@@ -51,6 +51,7 @@ export interface LinkRecord {
   hashes?: Hashes;
   /** For copies: the folder links in the skill were followed into (see `DesiredLink`). */
   root?: string;
+  pruneAside?: string;
 }
 
 export interface TargetManifest {
@@ -121,6 +122,10 @@ export function readTargetManifest(
       target: record.target,
       kind,
       source: record.source,
+      ...(typeof record.pruneAside === "string" &&
+      /^\.pruning-[a-zA-Z0-9]+$/.test(record.pruneAside)
+        ? { pruneAside: record.pruneAside }
+        : {}),
       ...(typeof record.root === "string" ? { root: record.root } : {}),
       ...(isRecord(record.hashes)
         ? {

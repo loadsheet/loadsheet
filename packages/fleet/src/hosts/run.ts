@@ -91,7 +91,7 @@ export async function runOnHosts(
   const own = here !== false ? await mkdtemp(join(tmpdir(), `${places.program}-run-`)) : undefined;
   // What this run tells fleet on stderr carries a random word, so nothing the command or what it
   // left running writes there can pass for it.
-  const note = `${places.program}-fleet: ${randomBytes(8).toString("hex")}`;
+  const note = `fleet-run: ${randomBytes(8).toString("hex")}`;
   // A temp folder shared between machines shows the folder to both, so the name has to match too.
   const self =
     own === undefined

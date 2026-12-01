@@ -14,8 +14,9 @@ import {
   unlinkSync,
 } from "node:fs";
 import { hostname, tmpdir } from "node:os";
-import { dirname, join, parse, resolve } from "node:path";
+import { basename, dirname, join, parse, resolve } from "node:path";
 import { setImmediate as yieldToWatchdog } from "node:timers/promises";
+import { resolveSource } from "skills";
 import {
   changedFiles,
   type DesiredLink,
@@ -73,26 +74,55 @@ import {
   sourceFiles,
   syncSource,
 } from "./sources.ts";
-import { loadState, sourceState, type State, StateFile } from "./state.ts";
+import { type FileLink, loadState, sourceState, type State, StateFile } from "./state.ts";
 
 /**
  * Deletes the copy at `path` while it still hashes to `hashes`, and says whether it did. The copy
  * is renamed aside whole first, so a folder that refuses leaves it as it was, and a copy that
  * cannot be deleted goes back under its name, where its record still finds it.
  */
+class PartialPruneError extends Error {
+  constructor(
+    readonly folder: string,
+    aside: string,
+    cause: unknown,
+  ) {
+    super(
+      `incomplete cleanup: remove ${tildify(aside)} after checking the remaining files (${errorText(cause)})`,
+    );
+  }
+}
+
 function removeFormerCopy(places: Places, path: string, hashes: Hashes): boolean {
   // A new folder of its own beside the copy: its name is short, whatever the copy's is, and
   // nothing else can be in it.
   const work = mkdtempSync(join(dirname(path), ".pruning-"));
   const aside = join(work, "copy");
+  let intactEntries: string[] | undefined;
   try {
     renameSync(path, aside);
-    const same = sameTree(hashDir(places, aside), hashes);
-    if (same) rmSync(aside, { recursive: true, force: true });
-    else renameSync(aside, path);
+    const entries = new Map();
+    const same = sameTree(hashDir(places, aside, entries), hashes);
+    if (same) {
+      intactEntries = [...entries.keys()];
+      rmSync(aside, { recursive: true, force: true });
+    } else renameSync(aside, path);
     return same;
   } catch (error) {
-    if (lstat(aside) && !lstat(path)) renameSync(aside, path);
+    if (lstat(aside)) {
+      try {
+        const entries = new Map();
+        const intact =
+          intactEntries === undefined ||
+          (sameTree(hashDir(places, aside, entries), hashes) &&
+            entries.size === intactEntries.length &&
+            intactEntries.every((entry) => entries.has(entry)));
+        if (!intact || lstat(path)) throw error;
+        renameSync(aside, path);
+      } catch {
+        throw new PartialPruneError(basename(work), aside, error);
+      }
+    }
     throw error;
   } finally {
     // Only while it is empty: a copy that could not go back stays in it.
@@ -106,12 +136,12 @@ function removeFormerCopy(places: Places, path: string, hashes: Hashes): boolean
  * Removes the links the program made in a folder it no longer links into, except the ones `keep`
  * names, and leaves whatever changed since it made them.
  */
-function pruneFormerTarget(
+async function pruneFormerTarget(
   places: Places,
   dir: string,
-  keep: (name: string) => boolean,
+  keep: (name: string) => Promise<boolean>,
   dryRun: boolean,
-): TargetReport {
+): Promise<TargetReport> {
   const report: TargetReport = {
     dir,
     former: true,
@@ -130,7 +160,19 @@ function pruneFormerTarget(
       `${tildify(path)} changed since ${places.program} made it, so it is not removed`;
     let forgot = false;
     for (const [name, record] of Object.entries(manifest.links)) {
-      if (keep(name)) continue;
+      if (record.pruneAside) {
+        const aside = join(dir, record.pruneAside, "copy");
+        if (lstat(aside)) {
+          report.errors.push(
+            `${tildify(aside)}: incomplete cleanup; check and remove the remaining files`,
+          );
+          continue;
+        }
+        delete manifest.links[name];
+        forgot = true;
+        continue;
+      }
+      if (await keep(name)) continue;
       const path = join(dir, name);
       try {
         const current = lstat(path);
@@ -160,6 +202,10 @@ function pruneFormerTarget(
         delete manifest.links[name];
         forgot = true;
       } catch (error) {
+        if (error instanceof PartialPruneError) {
+          record.pruneAside = error.folder;
+          forgot = true;
+        }
         report.errors.push(`${tildify(path)}: ${errorText(error)}`);
       }
     }
@@ -223,7 +269,11 @@ export interface SyncOptions {
     inspectConfirmed?: (links: readonly DesiredLink[], pendingCopyEdits: boolean) => void;
   };
   /** Apply init's deferred backups against live discovery; returns whether any directory moved. */
-  initBackups?: (results: readonly SourceResult[]) => boolean;
+  initBackups?: (
+    results: readonly SourceResult[],
+    carriedFiles: readonly [path: string, link: FileLink][],
+    agents: readonly string[],
+  ) => boolean;
 }
 
 /** Agents that skip a skill whose SKILL.md is a symlink, found by running them. */
@@ -657,6 +707,7 @@ async function runSync(
     if (!dryRun) warnings.push(...(host.notes?.(loaded, state) ?? []));
     const targets = await host.targets(loaded.root.agents, signal);
     signal.throwIfAborted();
+    const agents = targets.flatMap((target) => target.agents);
     const adoptionErrors: string[] = [];
     // Before the sources look for local edits, so they find the ones made in a copy.
     const previewLimitations: string[] = [];
@@ -779,7 +830,16 @@ async function runSync(
     const retainedRemovals = new Set<DesiredLink>();
     const shadowed: Report["shadowed"] = [];
     const preview = dryRun ? options.previewSkills : undefined;
-    const moved = !dryRun && options.initBackups?.(results);
+    const moved =
+      !dryRun &&
+      options.initBackups?.(
+        results,
+        Object.entries(state.links ?? {}).filter(
+          ([, { source }]) =>
+            keepFiles.has(source) || results.some((r) => r.id === source && r.error),
+        ),
+        agents,
+      );
     if (moved) {
       for (const result of results) {
         result.skills = result.skills.filter(({ dir }) => existsSync(join(dir, "SKILL.md")));
@@ -881,6 +941,16 @@ async function runSync(
       return process.platform === "win32" ? path.toLowerCase() : path;
     };
     const current = new Set(targets.map((target) => real(target.dir)));
+    const directoryIdentity = (dir: string) => {
+      try {
+        const stat = statSync(dir, { bigint: true, throwIfNoEntry: false });
+        if (stat?.isDirectory() && stat.ino !== 0n) return `${stat.dev}:${stat.ino}`;
+      } catch {
+        return undefined;
+      }
+    };
+    const currentIdentities = new Set(targets.map(({ dir }) => directoryIdentity(dir)));
+    currentIdentities.delete(undefined);
     // Two spellings of one folder (a link in a parent folder) are one former folder, pruned once
     // with every replacement either spelling has.
     const formerDirs = new Map<string, string>();
@@ -889,6 +959,7 @@ async function runSync(
       if (
         lstat(dir)?.isDirectory() &&
         !current.has(key) &&
+        !currentIdentities.has(directoryIdentity(dir)) &&
         !formerDirs.has(key) &&
         existsSync(join(dir, recordFile(places)))
       )
@@ -901,17 +972,47 @@ async function runSync(
       if (known) for (const target of next) known.add(target);
       else replacements.set(real(dir), new Set(next));
     }
-    const previewLinks = new Map(
-      dryRun
-        ? targetReports.map(({ dir, created, replaced }) => [
-            dir,
-            new Set([...created, ...replaced]),
-          ])
-        : [],
-    );
-    const usable = (dir: string, name: string) => {
+    const reportsByDir = new Map(targetReports.map((report) => [real(report.dir), report]));
+    const agentsByDir = new Map<string, Set<string>>();
+    for (const { dir, agents } of targets) {
+      const key = real(dir);
+      const readers = agentsByDir.get(key) ?? new Set<string>();
+      for (const agent of agents) readers.add(agent);
+      agentsByDir.set(key, readers);
+    }
+    const usable = async (dir: string, wanted: DesiredLink) => {
       try {
-        return statSync(join(dir, name, "SKILL.md"), { throwIfNoEntry: false })?.isFile() === true;
+        const key = real(dir);
+        const report = reportsByDir.get(key);
+        if (
+          !report ||
+          report.skipped ||
+          report.errors.length ||
+          report.foreign.includes(wanted.name)
+        )
+          return false;
+        const planned =
+          dryRun && (report.created.includes(wanted.name) || report.replaced.includes(wanted.name));
+        const file = join(planned ? wanted.target : resolve(dir, wanted.name), "SKILL.md");
+        const readers = agentsByDir.get(key) ?? [];
+        const plannedCopy = planned && options.copy;
+        if (plannedCopy) {
+          if (!resolvedHashes(places, wanted.target, wanted.root)["SKILL.md"]) return false;
+        } else {
+          if (!independentSkill(file, former)) return false;
+          if (
+            [...readers].some((agent) => Object.hasOwn(SKIP_LINKED_SKILL_MD, agent)) &&
+            lstat(file)?.isSymbolicLink()
+          )
+            return false;
+        }
+        if (!agentsByDir.get(key)?.has("gemini-cli")) return true;
+        const found = await resolveSource(dirname(file));
+        try {
+          return found.skills.some((skill) => skill.path === ".");
+        } finally {
+          await found.dispose();
+        }
       } catch {
         return false;
       }
@@ -919,31 +1020,21 @@ async function runSync(
     for (const [key, dir] of formerDirs) {
       const next = replacements.get(key);
       // A skill stays in its former folder while a folder that replaces it has no usable copy.
-      const keep = (name: string) => {
+      const keep = async (name: string) => {
         const wanted = byKey.get(nameKey(name));
-        return (
-          next !== undefined &&
-          wanted !== undefined &&
-          usable(dir, name) &&
-          [...next].some(
-            (target) =>
-              !previewLinks.get(target)?.has(wanted.name) &&
-              !independentSkill(join(resolve(target), wanted.name, "SKILL.md"), former),
-          )
-        );
+        if (!next || !wanted) return false;
+        for (const target of next) if (!(await usable(target, wanted))) return true;
+        return false;
       };
-      targetReports.push(pruneFormerTarget(places, dir, keep, dryRun));
+      targetReports.push(await pruneFormerTarget(places, dir, keep, dryRun));
     }
 
     doing = "linking files into agent folders";
-    const fileLinks = linkFiles(
-      places,
-      host.kinds,
-      results,
-      targets.flatMap((target) => target.agents),
-      state,
-      { copy: options.copy, dryRun, keep: keepFiles },
-    );
+    const fileLinks = linkFiles(places, host.kinds, results, agents, state, {
+      copy: options.copy,
+      dryRun,
+      keep: keepFiles,
+    });
     doing = "merging MCP servers and hooks into agent configs";
     const rootSources = new Set(loaded.root.sources.map((source) => source.id));
     const entries = syncEntries(

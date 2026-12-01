@@ -18,6 +18,7 @@ import fsPromises from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
+import { Worker } from "node:worker_threads";
 import type { Places } from "@loadsheet/fleet/io";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import {
@@ -353,6 +354,33 @@ describe("the sync engine under another program's name", () => {
     },
   );
 
+  it("keeps Cursor's working copy until the replacement has a regular SKILL.md", async () => {
+    const folder = join(root, "mine");
+    const source = join(folder, "skills", "note");
+    const file = join(source, "SKILL.md");
+    write(join(source, "body.md"), skillMd("note", "note body"));
+    symlinkSync("body.md", file);
+    const current = plan([local("mine", folder)]);
+    const former = join(root, "former-skills");
+    const before = {
+      ...host(() => current),
+      targets: async () => [{ dir: former, agents: ["cursor"] }],
+    };
+    await sync(places, before, { copy: true });
+    const after = {
+      ...host(() => current),
+      targets: async () => [{ dir: target, agents: ["cursor", "codex"] }],
+      formerTargets: () => [former],
+      replacementTargets: () => new Map([[former, new Set([target])]]),
+    };
+    const preview = await sync(places, after, { dryRun: true });
+    expect(preview.targets.find(({ dir }) => dir === former)?.removed).toEqual([]);
+    await sync(places, after);
+    expect(readFileSync(join(former, "note", "SKILL.md"), "utf8")).toContain("note body");
+    await sync(places, after, { copy: true });
+    expect(existsSync(join(former, "note"))).toBe(false);
+  });
+
   it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     "leaves a copy in a former folder it cannot write to, and removes it once it can",
     async () => {
@@ -421,9 +449,10 @@ describe("the sync engine under another program's name", () => {
     },
   );
 
-  it("puts a former copy it cannot delete back under its name", async () => {
+  it.each([false, true])("handles former copy deletion failure (partial: %s)", async (partial) => {
     const folder = join(root, "mine");
     write(join(folder, "skills", "note", "SKILL.md"), skillMd("note", "note body"));
+    write(join(folder, "skills", "note", "keep.txt"), "remainder");
     const current = plan([local("mine", folder)]);
     const former = join(root, "former-skills");
     const record = join(former, ".toolkit-manifest.json");
@@ -441,6 +470,7 @@ describe("the sync engine under another program's name", () => {
     vi.spyOn(fs, "rmSync").mockImplementation((path, options) => {
       if (!failed && typeof path === "string" && path.endsWith(join("", "copy"))) {
         failed = true;
+        if (partial) remove(join(path, "SKILL.md"));
         throw Object.assign(new Error("EACCES: permission denied, rm"), { code: "EACCES" });
       }
       remove(path, options);
@@ -450,14 +480,28 @@ describe("the sync engine under another program's name", () => {
       const denied = await sync(places, after);
       expect(failed).toBe(true);
       expect(denied.ok).toBe(false);
-      expect(readdirSync(former).sort()).toEqual([".toolkit-manifest.json", "note"]);
-      expect(readFileSync(join(former, "note", "SKILL.md"), "utf8")).toContain("note body");
-      expect(readFileSync(record, "utf8")).toBe(recorded);
+      if (partial) {
+        const work = readdirSync(former).find((name) => name.startsWith(".pruning-"))!;
+        expect(existsSync(join(former, "note"))).toBe(false);
+        expect(readFileSync(join(former, work, "copy", "keep.txt"), "utf8")).toBe("remainder");
+        expect(JSON.stringify(denied.errors)).toContain(work);
+      } else {
+        expect(readdirSync(former).sort()).toEqual([".toolkit-manifest.json", "note"]);
+        expect(readFileSync(join(former, "note", "SKILL.md"), "utf8")).toContain("note body");
+        expect(readFileSync(record, "utf8")).toBe(recorded);
+      }
     } finally {
       vi.restoreAllMocks();
       syncBuiltinESMExports();
     }
 
+    if (partial) {
+      const work = readdirSync(former).find((name) => name.startsWith(".pruning-"))!;
+      const incomplete = await sync(places, after);
+      expect(JSON.stringify(incomplete.errors)).toContain("incomplete cleanup");
+      expect(existsSync(record)).toBe(true);
+      rmSync(join(former, work), { recursive: true });
+    }
     const retried = await sync(places, after);
     expect(retried.ok, JSON.stringify(retried.errors)).toBe(true);
     expect(readdirSync(former)).toEqual([]);
@@ -639,6 +683,50 @@ it("only reuses the lock of an enclosing command for the same state directory", 
   } finally {
     leave.resolve();
     await command;
+  }
+});
+
+it("keeps the live sync lock when a worker with the same PID contends", async () => {
+  const engine = host(() => plan([]));
+  const entered = Promise.withResolvers<void>();
+  const leave = Promise.withResolvers<void>();
+  const running = sync(places, {
+    ...engine,
+    async load(ctx) {
+      entered.resolve();
+      await leave.promise;
+      return engine.load(ctx);
+    },
+  });
+  await Promise.race([entered.promise, running]);
+  const worker = new Worker(
+    `
+    const { parentPort, workerData } = require('node:worker_threads');
+    import(workerData.entry).then(({ sync }) => sync(workerData.places, {
+      load: async () => workerData.plan,
+      targets: async () => [], formerTargets: () => [], kinds: {},
+      command: 'toolkit', version: '1.0.0',
+    })).then(() => parentPort.postMessage('acquired'), (error) => parentPort.postMessage(error.message));
+  `,
+    {
+      eval: true,
+      workerData: {
+        entry: new URL("../dist/sync.mjs", import.meta.url).href,
+        places,
+        plan: { plan: plan([]), name: planFile },
+      },
+    },
+  );
+  try {
+    const outcome = await new Promise<string>((done, fail) =>
+      worker.once("message", done).once("error", fail),
+    );
+    expect(outcome).toMatch(/another toolkit sync is running/);
+    expect(existsSync(join(places.state, "sync.lock"))).toBe(true);
+  } finally {
+    leave.resolve();
+    await running;
+    await worker.terminate();
   }
 });
 

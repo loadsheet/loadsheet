@@ -31,6 +31,7 @@ import {
   executables,
   fetchClone,
   findName,
+  nameKey,
   git,
   GitError,
   gitUrl,
@@ -149,19 +150,41 @@ function kept(
   return { records, key, store: storePaths(storeDir, key), label };
 }
 
-async function locate(places: Places, loaded: Plan, typed: string): Promise<Located> {
+async function locate(
+  places: Places,
+  loaded: Plan,
+  typed: string,
+  { recover = false } = {},
+): Promise<Located> {
   const state = loadState(places);
   const item = locateItem(places, loaded, state, typed);
   if (item) return item;
+  const recovering = new Map<string, Source>();
+  if (recover) {
+    const key = nameKey(typed);
+    for (const source of loaded.sources) {
+      const saved = state.sources[source.id];
+      if (!saved || !isVendored(source)) continue;
+      for (const name of [...Object.keys(saved.skills), ...Object.keys(saved.pending)]) {
+        if (nameKey(name) !== key || recovering.has(name)) continue;
+        const { live } = storePaths(placePaths(places).store(source.id), name);
+        if (existsSync(live) && activeMergeRecovery(places, realpathSync(live)) !== undefined)
+          recovering.set(name, source);
+      }
+    }
+  }
   // A linked skill, or one a review-mode source is holding back.
   const name =
     findName(
       [
         ...Object.keys(state.skills),
         ...Object.values(state.sources).flatMap((source) => Object.keys(source.pending)),
+        ...recovering.keys(),
       ],
       typed,
     ) ?? typed;
+  const recoverySource = recovering.get(name);
+  if (recoverySource) return { loaded, state, name, source: recoverySource };
   const owner =
     state.skills[name]?.source ??
     Object.entries(state.sources).find(([, source]) => source.pending[name])?.[0];
@@ -1299,7 +1322,9 @@ export async function mergeSkill(
   typed: string,
   { dryRun = false, editForks }: { dryRun?: boolean; editForks: (change: ForkChange) => PlanEdit },
 ): Promise<MergeResult & { into: string; manifest?: { file: string; push: boolean } }> {
-  const { loaded, state, source, name, fork, item } = await locate(places, plan, typed);
+  const { loaded, state, source, name, fork, item } = await locate(places, plan, typed, {
+    recover: true,
+  });
   // An earlier merge's conflicts: resolved by hand now, or still in the way.
   const earlier = state.conflicts?.[name];
   let resolved = false;
