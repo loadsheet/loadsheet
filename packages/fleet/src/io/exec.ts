@@ -155,7 +155,22 @@ function procfsProcesses(): [pid: number, parent: number][] {
   return processes;
 }
 
+function procfsUsesLocalPids(): boolean {
+  try {
+    const status = readFileSync("/proc/self/status", "utf8");
+    return /^NStgid:[\t ]*(\d+)[\t ]*$/m.exec(status)?.[1] === String(process.pid);
+  } catch {
+    return false;
+  }
+}
+
 function processTable(): [pid: number, parent: number][] | undefined {
+  if (process.platform === "linux" && !procfsUsesLocalPids()) {
+    process.emitWarning(
+      "Could not enumerate foreground Git helpers for cancellation (cannot verify the /proc PID namespace)",
+    );
+    return;
+  }
   const failures: string[] = [];
   for (const command of ["/bin/ps", "ps", "/usr/bin/ps"]) {
     const result = spawnSync(command, ["-A", "-o", "pid=", "-o", "ppid="], {
@@ -170,7 +185,7 @@ function processTable(): [pid: number, parent: number][] | undefined {
         .split("\n")
         .flatMap((line): [number, number][] => {
           const [pid, parent] = line.trim().split(/\s+/).map(Number);
-          return pid && Number.isInteger(parent) ? [[pid, parent]] : [];
+          return pid && parent !== undefined && Number.isInteger(parent) ? [[pid, parent]] : [];
         });
     }
     failures.push(
