@@ -88,17 +88,13 @@ const isLink = (path: string) => {
 };
 
 /**
- * Agent folders (every supported agent's, and Codex's old one) that are links to another agent
+ * Agent folders (including legacy locations) that are links to another agent
  * folder, mapped to that folder as fleetrc names it. `~/.codex/skills -> ~/.agents/skills` or
  * `~/.claude/skills -> ~/.agents/skills` make two agents read one folder; a link to a folder no
  * agent owns (a dotfiles repository) is not in the map.
  */
 export function agentFolders(): Map<string, string> {
-  const all = new Set([sharedSkillsDir(), resolve(codexLegacyDir())]);
-  for (const agent of getSupportedAgents()) {
-    const dir = skillDir(agent);
-    if (dir) all.add(dir);
-  }
+  const all = new Set([sharedSkillsDir(), codexLegacyDir(), ...knownSkillDirs()]);
   const realFolders = new Map<string, string>();
   for (const dir of all) {
     if (isLink(dir)) continue;
@@ -118,20 +114,20 @@ export function agentFolders(): Map<string, string> {
 /** The agent folder `dir` links to, when it is a link to another agent folder. */
 export const aliasOf = (dir: string): string | undefined => agentFolders().get(resolve(dir));
 
-/**
- * Global skills folders of supported agents that are not targets now. fleetrc may have linked
- * skills there before (an agent that left the manifest, or a universal agent's own folder before
- * ~/.agents/skills replaced it), so sync removes the links it recorded there.
- */
-export function formerTargets(targets: readonly AgentTarget[]): string[] {
-  const current = new Set(targets.map((target) => target.dir));
+function knownSkillDirs(): Set<string> {
   const dirs = new Set<string>();
   for (const agent of getSupportedAgents()) {
     const dir = skillDir(agent);
     if (dir) dirs.add(dir);
     if (agent.globalSkillsDir) dirs.add(resolve(agent.globalSkillsDir));
   }
-  return [...dirs].filter((dir) => !current.has(dir)).sort();
+  return dirs;
+}
+
+/** Global skills folders where earlier syncs may have published links, excluding active targets. */
+export function formerTargets(targets: readonly AgentTarget[]): string[] {
+  const current = new Set(targets.map((target) => target.dir));
+  return [...knownSkillDirs()].filter((dir) => !current.has(dir)).sort();
 }
 
 /** Codex's deprecated folder, which fleetrc empties during `init` instead of writing to. */

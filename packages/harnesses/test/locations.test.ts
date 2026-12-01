@@ -108,6 +108,19 @@ describe("home overrides", () => {
     },
   );
 
+  it.each(["/Profiles/Copilot", String.raw`\Profiles\Copilot`])(
+    "resolves rooted Windows override %s against the cwd drive, not the home folder",
+    (override) => {
+      const place = {
+        home: "D:/Users/jo",
+        cwd: "C:/work/project",
+        pathStyle: "win32",
+        env: { COPILOT_HOME: override },
+      } satisfies Place;
+      expect(agentLocations("github-copilot", place).home).toBe("C:/Profiles/Copilot");
+    },
+  );
+
   it("keeps explicit POSIX overrides with two leading slashes on the local root", () => {
     const place = {
       home: "//corp/homes/jo",

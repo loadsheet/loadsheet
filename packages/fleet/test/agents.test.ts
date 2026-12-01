@@ -2,8 +2,10 @@
 // Goose, Amp) against the folders fleetrc links. Each case states what a user should get; they
 // fail until the matching fix lands.
 import { existsSync, lstatSync, mkdirSync, readdirSync, rmSync, symlinkSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
+import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vite-plus/test";
+import type { State } from "../src/state.ts";
 import {
   type Machine,
   isLink,
@@ -255,4 +257,134 @@ describe("agents", () => {
     expect(existsSync(join(m.root, "claude-profile"))).toBe(false);
     expect(existsSync(join(m.stateDir, "gemini-profile"))).toBe(false);
   });
+
+  it("updates legacy Codex ownership records on the first sync with changed sources", async () => {
+    const m = machine();
+    const folder = join(m.root, "source");
+    const profile = m.at("codex-profile");
+    const env = { CODEX_HOME: "codex-profile" };
+    const write = (value: string) =>
+      writeFiles(folder, {
+        "skills/one/SKILL.md": skillMd("one"),
+        "AGENTS.md": `Instructions ${value}\n`,
+        "mcp.json": JSON.stringify({ mcpServers: { docs: { command: `mcp-${value}` } } }),
+        "hooks.json": JSON.stringify({
+          hooks: { PreToolUse: [{ hooks: [{ type: "command", command: `echo ${value}` }] }] },
+        }),
+      });
+    write("before");
+    const manifest = m.manifest({
+      agents: ["codex"],
+      sources: [
+        {
+          id: "local",
+          local: folder,
+          skills: "skills/*",
+          instructions: { codex: "AGENTS.md" },
+          mcp: "mcp.json",
+          agentHooks: { codex: "hooks.json" },
+        },
+      ],
+    });
+    const init = await m.runWith({ env }, "init", manifest, "--copy", "--no-hooks");
+    expect(init.code, init.stderr).toBe(0);
+    const statePath = join(m.stateDir, "state.json");
+    const state = JSON.parse(read(statePath)) as State;
+    const file = join(profile, "AGENTS.md");
+    expect(state.links![file]).toBeDefined();
+    state.links![relative(m.home, file)] = state.links![file]!;
+    delete state.links![file];
+    expect(Object.keys(state.entries!).sort()).toEqual([
+      "agentHooks/codex/local/PreToolUse/0",
+      "mcp/codex/docs",
+    ]);
+    for (const record of Object.values(state.entries!)) record.file = relative(m.home, record.file);
+    writeFiles(m.stateDir, { "state.json": JSON.stringify(state) });
+
+    const original = Object.fromEntries(
+      ["AGENTS.md", "config.toml", "hooks.json"].map((name) => [name, read(join(profile, name))]),
+    );
+    write("after");
+    writeFiles(m.at("different-profile"), original);
+    const other = await m.runWith({ env: { CODEX_HOME: "different-profile" } }, "sync", "--copy");
+    expect(other.code, other.stderr).toBe(0);
+    for (const [name, content] of Object.entries(original))
+      expect(read(m.at("different-profile", name))).toBe(content);
+    writeFiles(m.stateDir, { "state.json": JSON.stringify(state) });
+    writeFiles(profile, original);
+
+    const sync = await m.runWith({ env }, "sync", "--copy");
+    expect(sync.code, sync.stderr).toBe(0);
+    expect(read(file)).toBe("Instructions after\n");
+    expect(read(join(profile, "config.toml"))).toContain("mcp-after");
+    expect(read(join(profile, "hooks.json"))).toContain("echo after");
+    const saved = JSON.parse(read(statePath)) as State;
+    expect(Object.keys(saved.links!)).toEqual([file]);
+    expect(saved.entries!["mcp/codex/docs"]?.file).toBe(join(profile, "config.toml"));
+  });
+
+  it.skipIf(isWindows)(
+    "updates a managed copy through a relocated Copilot skills symlink",
+    async () => {
+      const m = machine();
+      const folder = join(m.root, "source");
+      const skill = "skills/one/SKILL.md";
+      writeFiles(folder, { [skill]: skillMd("one") });
+      const manifest = m.manifest({
+        agents: ["github-copilot"],
+        sources: [{ id: "local", local: folder, skills: "skills/*" }],
+      });
+      const init = await m.run("init", manifest, "--copy", "--no-hooks");
+      expect(init.code, init.stderr).toBe(0);
+      const legacy = m.at(".copilot", "skills");
+      expect(read(m.at(".copilot", skill))).toBe(skillMd("one"));
+      const profile = m.at("copilot-profile");
+      mkdirSync(profile);
+      symlinkSync(legacy, join(profile, "skills"), "dir");
+      writeFiles(folder, { [skill]: skillMd("one", "Updated through the alias.") });
+      const sync = await m.runWith({ env: { COPILOT_HOME: profile } }, "sync", "--copy");
+      expect(sync.code, sync.stderr).toBe(0);
+      expect(read(m.at(".copilot", skill))).toContain("Updated through the alias.");
+    },
+  );
+
+  it.skipIf(isWindows)(
+    "does not prune the active Copilot directory through a second mount path",
+    async () => {
+      const m = machine();
+      const folder = join(m.root, "source");
+      const skill = "skills/one/SKILL.md";
+      writeFiles(folder, { [skill]: skillMd("one") });
+      const manifest = m.manifest({
+        agents: ["github-copilot"],
+        sources: [{ id: "local", local: folder, skills: "skills/*" }],
+      });
+      const init = await m.run("init", manifest, "--copy", "--no-hooks");
+      expect(init.code, init.stderr).toBe(0);
+      const profile = m.at("copilot-profile");
+      symlinkSync(m.at(".copilot"), profile, "dir");
+      const preload = join(m.root, "mount-path.mjs");
+      writeFiles(m.root, {
+        "mount-path.mjs": `
+      import { realpathSync } from 'node:fs';
+      const real = realpathSync.native;
+      realpathSync.native = (path, ...args) => path === ${JSON.stringify(join(profile, "skills"))}
+        ? path : real(path, ...args);
+    `,
+      });
+      writeFiles(folder, { [skill]: skillMd("one", "Updated through the mount.") });
+      const sync = await m.runWith(
+        {
+          env: {
+            COPILOT_HOME: profile,
+            NODE_OPTIONS: `${m.env.NODE_OPTIONS} --import=${pathToFileURL(preload).href}`,
+          },
+        },
+        "sync",
+        "--copy",
+      );
+      expect(sync.code, sync.stderr).toBe(0);
+      expect(read(m.at(".copilot", skill))).toContain("Updated through the mount.");
+    },
+  );
 });

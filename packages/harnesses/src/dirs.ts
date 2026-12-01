@@ -7,16 +7,16 @@ export const trimSlash = (path: string) => (path.length > 1 ? path.replace(/\/+$
 const drive = /^[A-Za-z]:[\\/]/u;
 const unc = /^[\\/]{2}[^\\/]+[\\/]+[^\\/]+(?=[\\/]|$)/u;
 
-/** Whether `path` starts at a POSIX or Windows drive root, or a UNC root in Windows mode. */
+/** Whether `path` is rooted, including backslash-prefixed paths in Windows mode. */
 export const isAbsolute = (path: string, windows = false) =>
-  path.startsWith("/") || drive.test(path) || (windows && unc.test(path));
+  path.startsWith("/") || drive.test(path) || (windows && path.startsWith("\\"));
 
 /**
  * `path` by its spelling alone: repeated `/`, `.` segments and a trailing `/` dropped, and each `..`
  * taking back the segment before it without crossing a drive or Windows network share root.
  */
 export const normalPath = (path: string, windows = false): string => {
-  if (drive.test(path) || (windows && unc.test(path))) path = path.replaceAll("\\", "/");
+  if (windows || drive.test(path)) path = path.replaceAll("\\", "/");
   const share = windows ? unc.exec(path)?.[0] : undefined;
   const root = share ?? drive.exec(path)?.[0] ?? (path.startsWith("/") ? "/" : "");
   const parts: string[] = [];
@@ -38,9 +38,19 @@ const windowsPlace = (place: PathPlace) =>
     ? windowsRoot(place.home) || windowsRoot(place.cwd ?? "")
     : place.pathStyle === "win32";
 
+const windowsDevice = (path: string) => {
+  const root = path.replaceAll("\\", "/");
+  return unc.exec(root)?.[0] ?? drive.exec(root)?.[0].slice(0, 2);
+};
+
 /** Forward-slash UNC roots are meaningful for Windows locations, not POSIX scan keys. */
 export const resolveLocation = (place: PathPlace, path: string, base = place.home): string => {
   const windows = windowsPlace(place);
+  if (windows && /^[\\/]/u.test(path) && !unc.test(path)) {
+    const device =
+      windowsDevice(place.cwd ?? "") ?? windowsDevice(base) ?? windowsDevice(place.home);
+    return normalPath(`${device ?? ""}/${path.replace(/^[\\/]+/u, "")}`, windows);
+  }
   return normalPath(isAbsolute(path, windows) ? path : `${trimSlash(base)}/${path}`, windows);
 };
 

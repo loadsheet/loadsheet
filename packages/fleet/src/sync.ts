@@ -6,6 +6,7 @@ import {
   readdirSync,
   realpathSync,
   rmSync,
+  statSync,
 } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -767,8 +768,23 @@ export async function sync(options: SyncOptions = {}): Promise<Report> {
       return process.platform === "win32" ? path.toLowerCase() : path;
     };
     const current = new Set(targets.map((target) => real(target.dir)));
+    const directoryIdentity = (dir: string) => {
+      try {
+        const stat = statSync(dir, { bigint: true, throwIfNoEntry: false });
+        if (stat?.isDirectory() && stat.ino !== 0n) return `${stat.dev}:${stat.ino}`;
+      } catch {
+        return undefined;
+      }
+    };
+    const currentIdentities = new Set(targets.map(({ dir }) => directoryIdentity(dir)));
+    currentIdentities.delete(undefined);
     for (const dir of formerTargets(targets)) {
-      if (!lstat(dir)?.isDirectory() || current.has(real(dir))) continue;
+      if (
+        !lstat(dir)?.isDirectory() ||
+        current.has(real(dir)) ||
+        currentIdentities.has(directoryIdentity(dir))
+      )
+        continue;
       if (!existsSync(join(dir, MANIFEST_FILE))) continue;
       const former = linkInto(dir, []);
       former.former = true;
