@@ -50,4 +50,11 @@ export { type AgentInfo, detectAgents, getSupportedAgents, listSkills } from "./
 export { cloneAt, confirmCloneSkills, select, type SourceResult } from "./sources.ts";
 export { loadState, saveState, type State } from "./state.ts";
 export { sweepJsonTemps, sync, type SyncOptions, withSyncLock } from "./sync.ts";
-export { isRemoteGit, rewriteUrl, teamGitProblem, teamUrlProblem } from "./teamurl.ts";
+export {
+  isRemoteGit,
+  rewriteUrl,
+  teamGitProblem,
+  teamUrlProblem,
+  type UrlRewrite,
+  urlRewrites,
+} from "./teamurl.ts";
