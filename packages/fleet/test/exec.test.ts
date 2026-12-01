@@ -1,10 +1,49 @@
 import { spawnSync } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, readlinkSync } from "node:fs";
 import { expect, it, vi } from "vite-plus/test";
 import { exec } from "../src/io/exec.ts";
 
 vi.mock("node:child_process", { spy: true });
 vi.mock("node:fs", { spy: true });
+
+it.skipIf(process.platform !== "linux").each([
+  { initNamespace: "pid:[52]", local: true },
+  { initNamespace: "pid:[51]", local: false },
+  { initNamespace: undefined, local: false },
+])(
+  "checks namespace identity without NStgid (init namespace: $initNamespace)",
+  async ({ initNamespace, local }) => {
+    vi.mocked(readFileSync).mockReturnValue(`Pid:\t${process.pid}\n`);
+    vi.mocked(readlinkSync).mockImplementation((path) => {
+      if (path === "/proc/self/ns/pid") return "pid:[52]";
+      if (path === "/proc/1/ns/pid" && initNamespace) return initNamespace;
+      throw new Error("PID namespace link unavailable");
+    });
+    vi.mocked(spawnSync).mockReturnValue({
+      pid: 0,
+      output: [],
+      stdout: "1 0\n",
+      stderr: "",
+      status: 0,
+      signal: null,
+    });
+    const warn = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
+    try {
+      const controller = new AbortController();
+      const running = exec(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+        signal: controller.signal,
+        keepTerminal: true,
+      });
+      controller.abort();
+      await expect(running).rejects.toBe(controller.signal.reason);
+      expect(spawnSync).toHaveBeenCalledTimes(local ? 1 : 0);
+      expect(warn).toHaveBeenCalledTimes(local ? 0 : 1);
+    } finally {
+      vi.resetAllMocks();
+      warn.mockRestore();
+    }
+  },
+);
 
 it.skipIf(process.platform !== "linux")(
   "does not enumerate helpers when procfs reports PIDs from an ancestor namespace",

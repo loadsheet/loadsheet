@@ -6,7 +6,10 @@ import {
   mkdtempSync,
   readdirSync,
   realpathSync,
+  rmdirSync,
   rmSync,
+  statSync,
+  unlinkSync,
 } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -21,10 +24,12 @@ import {
   GlobWorkLimitError,
   hashDir,
   inside,
+  isErrno,
   isRecord,
   isRunning,
   jsonTempWriter,
   linkOnPath,
+  linkTarget,
   linkTargetDir,
   LOCK_MAX_AGE_MS,
   LockHeldError,
@@ -37,6 +42,7 @@ import {
   readLock,
   readTargetManifest,
   resolvedHashes,
+  samePath,
   sameTree,
   splitHookPattern,
   withExecSignal,
@@ -64,6 +70,74 @@ import {
   syncSource,
 } from "./sources.ts";
 import { loadState, sourceState, type State, StateFile } from "./state.ts";
+
+/**
+ * Removes the links the program made in a folder it no longer links into, except the ones `keep`
+ * names, and leaves whatever changed since it made them.
+ */
+function pruneFormerTarget(
+  places: Places,
+  dir: string,
+  keep: (name: string) => boolean,
+  dryRun: boolean,
+): TargetReport {
+  const report: TargetReport = {
+    dir,
+    former: true,
+    created: [],
+    replaced: [],
+    removed: [],
+    foreign: [],
+    warnings: [],
+    errors: [],
+  };
+  const file = join(dir, recordFile(places));
+  try {
+    const manifest = readTargetManifest(places, dir, report.warnings);
+    let changed = false;
+    for (const [name, record] of Object.entries(manifest.links)) {
+      if (keep(name)) continue;
+      const path = join(dir, name);
+      try {
+        const current = lstat(path);
+        if (current?.isSymbolicLink() && samePath(linkTarget(path), record.target)) {
+          if (!dryRun) {
+            try {
+              unlinkSync(path);
+            } catch (error) {
+              if (!isErrno(error, "EPERM", "EISDIR")) throw error;
+              rmdirSync(path);
+            }
+          }
+          report.removed.push(name);
+        } else if (
+          current?.isDirectory() &&
+          record.kind === "copy" &&
+          record.hashes &&
+          sameTree(hashDir(places, path), record.hashes)
+        ) {
+          if (!dryRun) rmSync(path, { recursive: true, force: true });
+          report.removed.push(name);
+        } else if (current) {
+          report.warnings.push(
+            `${tildify(path)} changed since ${places.program} made it, so it is not removed`,
+          );
+        }
+        delete manifest.links[name];
+        changed = true;
+      } catch (error) {
+        report.errors.push(`${tildify(path)}: ${errorText(error)}`);
+      }
+    }
+    if (!dryRun) {
+      if (Object.keys(manifest.links).length === 0) rmSync(file, { force: true });
+      else if (changed) writeJson(file, manifest);
+    }
+  } catch (error) {
+    report.errors.push(`${tildify(file)}: ${errorText(error)}`);
+  }
+  return report;
+}
 
 export interface SyncOptions {
   /** Fetch only this source; the others are linked from what is already on disk. */
@@ -736,14 +810,38 @@ async function runSync(
       return process.platform === "win32" ? path.toLowerCase() : path;
     };
     const current = new Set(targets.map((target) => real(target.dir)));
+    const replacements = host.replacementTargets?.(targets) ?? new Map<string, Set<string>>();
+    const previewLinks = new Map(
+      dryRun
+        ? targetReports.map(({ dir, created, replaced }) => [
+            dir,
+            new Set([...created, ...replaced]),
+          ])
+        : [],
+    );
+    const usable = (dir: string, name: string) => {
+      if (previewLinks.get(dir)?.has(name)) return true;
+      try {
+        return statSync(join(dir, name, "SKILL.md"), { throwIfNoEntry: false })?.isFile() === true;
+      } catch {
+        return false;
+      }
+    };
     for (const dir of host.formerTargets(targets)) {
       if (!lstat(dir)?.isDirectory() || current.has(real(dir))) continue;
       if (!existsSync(join(dir, recordFile(places)))) continue;
-      const former = linkInto(dir, []);
-      former.former = true;
-      targetReports.push(former);
-      if (!dryRun && Object.keys(readTargetManifest(places, dir).links).length === 0)
-        rmSync(join(dir, recordFile(places)), { force: true });
+      const next = replacements.get(dir);
+      // A skill stays in its former folder while a folder that replaces it has no usable copy.
+      const keep = (name: string) => {
+        const wanted = byKey.get(nameKey(name));
+        return (
+          next !== undefined &&
+          wanted !== undefined &&
+          usable(dir, name) &&
+          [...next].some((target) => !usable(target, wanted.name))
+        );
+      };
+      targetReports.push(pruneFormerTarget(places, dir, keep, dryRun));
     }
 
     doing = "linking files into agent folders";

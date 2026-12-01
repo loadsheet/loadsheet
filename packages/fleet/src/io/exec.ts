@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn, spawnSync, type ChildProcess, type SpawnOptions } from "node:child_process";
-import { closeSync, openSync, readdirSync, readFileSync } from "node:fs";
+import { closeSync, openSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
 
 const execScope = new AsyncLocalStorage<{ signal: AbortSignal; pending: Set<Promise<void>> }>();
 
@@ -158,7 +158,11 @@ function procfsProcesses(): [pid: number, parent: number][] {
 function procfsUsesLocalPids(): boolean {
   try {
     const status = readFileSync("/proc/self/status", "utf8");
-    return /^NStgid:[\t ]*(\d+)[\t ]*$/m.exec(status)?.[1] === String(process.pid);
+    const namespacePids = /^NStgid:([^\r\n]*)/m.exec(status);
+    if (namespacePids) return namespacePids[1]?.trim() === String(process.pid);
+
+    const namespace = readlinkSync("/proc/self/ns/pid");
+    return /^pid:\[\d+\]$/.test(namespace) && readlinkSync("/proc/1/ns/pid") === namespace;
   } catch {
     return false;
   }
