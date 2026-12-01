@@ -61,7 +61,8 @@ interface Said {
    * The same for the same transcript line in every walk, and no other line's in its file: a hash
    * (`threadHash`) of the line's own id, and of the block's index where one line yields several.
    * It names nothing and holds no text. A caller whose windows overlap drops the messages whose
-   * `id` it has seen.
+   * `id` it has seen. Two records of one file share an `id` only where the harness's own identity
+   * says they are the same message, written twice; a walk hands out the first one in its window.
    */
   readonly id: string;
   /** When the line says it was written, in epoch milliseconds. */
@@ -125,14 +126,20 @@ export interface MessageSource {
 }
 
 /**
- * What `parse` is given beside the line: the machine being read, and what `fromPath` said of the
- * file the line is in.
+ * What `parse` is given beside the line: the machine being read, what `fromPath` said of the
+ * file the line is in, and a name for that file.
  *
  * @experimental
  */
 export interface MessageContext {
   readonly place: Place;
   readonly source?: MessageSource;
+  /**
+   * The file among its format's files: a hash (`threadHash`) of its path under its root. A reader
+   * puts it in the `id` of a line that has no id of its own, so two files of one thread cannot
+   * give two such lines the same `id`.
+   */
+  readonly file?: string;
 }
 
 /**

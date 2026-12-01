@@ -4,7 +4,7 @@
 // `vp lint` refuses the import there. It reads on this thread, through no cache, and writes no file.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
-import type { Place } from "../index.ts";
+import { threadHash, type Place } from "../index.ts";
 import type {
   Message,
   MessageContext,
@@ -45,10 +45,15 @@ const isGone = (error: unknown): boolean =>
 
 /**
  * The `.jsonl` and `.jsonl.zst` files under `dir` last written at or after `since`, less the
- * margin. A folder or a file that is gone holds nothing; one that cannot be listed or stat'd
- * throws, naming its path.
+ * margin, each with its path under `root`. A folder or a file that is gone holds nothing; one that
+ * cannot be listed or stat'd throws, naming its path.
  */
-const listFiles = async (dir: string, since: number, found: Set<string>): Promise<void> => {
+const listFiles = async (
+  dir: string,
+  since: number,
+  found: Map<string, string>,
+  root = dir,
+): Promise<void> => {
   let entries;
   try {
     entries = await NodeFSP.readdir(dir, { withFileTypes: true });
@@ -58,7 +63,7 @@ const listFiles = async (dir: string, since: number, found: Set<string>): Promis
   }
   for (const entry of entries) {
     const path = NodePath.join(dir, entry.name);
-    if (entry.isDirectory()) await listFiles(path, since, found);
+    if (entry.isDirectory()) await listFiles(path, since, found, root);
     else if (entry.name.endsWith(".jsonl") || entry.name.endsWith(".jsonl.zst")) {
       let stats;
       try {
@@ -69,7 +74,9 @@ const listFiles = async (dir: string, since: number, found: Set<string>): Promis
       }
       // A harness stamps a line as it writes it, so a file's mtime can sit just before its last
       // line's time; a file last written a whole margin before the window holds nothing in it.
-      if (stats.mtimeMs >= since - MTIME_MARGIN_MS) found.add(path);
+      if (stats.mtimeMs >= since - MTIME_MARGIN_MS && !found.has(path)) {
+        found.set(path, NodePath.relative(root, path).split(NodePath.sep).join("/"));
+      }
     }
   }
 };
@@ -106,7 +113,9 @@ const exists = async (path: string): Promise<boolean> => {
  * So a caller that must not lose a message overlaps its windows: it starts each walk some time
  * before its mark, by as much as it judges a harness may write late, and drops the messages whose
  * `id` it has already seen. Every message and reply has an `id` that is the same in every walk.
- * A line with no timestamp is in no window, however the windows are laid.
+ * A line with no timestamp is in no window, however the windows are laid. Whether a message is in
+ * the window is decided on its own timestamp alone, after the reader has said what each line is,
+ * and nothing a walk returns depends on what an earlier walk read.
  *
  * **Which files are read.** Those last written since an hour before `since`, each from its start;
  * every line is then kept or left by its own timestamp. The hour is a margin: a file's mtime can
@@ -146,13 +155,14 @@ export async function* readMessages(
   let skippedLines = 0;
   const skipped: SkippedLines[] = [];
   for (const format of options.formats) {
-    const paths = new Set<string>();
+    const paths = new Map<string, string>();
     for (const root of format.roots(options.place)) await listFiles(root, since, paths);
-    for (const path of [...paths].sort()) {
+    for (const path of [...paths.keys()].sort()) {
       const source = format.fromPath?.(path);
       const context: MessageContext = {
         place: options.place,
         ...(source === undefined ? {} : { source }),
+        file: threadHash(paths.get(path)!),
       };
       const lineFormat: LineFormat<unknown, MessageLine> = {
         markers: format.markers,
@@ -180,10 +190,17 @@ export async function* readMessages(
         string,
         { -readonly [K in keyof SessionMessages]: SessionMessages[K] } & { messages: Message[] }
       >();
+      // The ids of the messages of this file that are in the window. A reader gives two records
+      // one id where the harness says they are one message; the first in the window is the one.
+      const handed = new Set<string>();
       // An unterminated last line that parses is whole; one that does not gives no record.
       for (const line of [...read.records, ...read.tail]) {
         const said = line.message ?? line.reply;
         if (said === undefined || !(said.at >= since && said.at < until)) continue;
+        if (line.message !== undefined) {
+          if (handed.has(line.message.id)) continue;
+          handed.add(line.message.id);
+        }
         const { child } = line;
         const thread = line.thread ?? UNKNOWN;
         const agent = child ? line.agent : undefined;

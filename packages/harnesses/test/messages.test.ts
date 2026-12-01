@@ -1,11 +1,12 @@
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { CANARY } from "@loadsheet/fixtures";
 import type { Place } from "@loadsheet/kit";
 import { threadHash } from "@loadsheet/kit";
 import { readMessages, type Message, type SessionMessages } from "@loadsheet/kit/messages";
 import { readTranscript } from "@loadsheet/kit/node";
-import { describe, expect, it } from "vite-plus/test";
+import { afterAll, describe, expect, it } from "vite-plus/test";
 import { claudeTranscripts } from "../src/index.ts";
 import { claudeMessages } from "../src/messages.ts";
 
@@ -28,17 +29,34 @@ const PLACE: Place = { home: "/home/user", env: { CLAUDE_CONFIG_DIR: CONFIG } };
 const SINCE = Date.parse("2026-01-10T00:00:00.000Z");
 const UNTIL = Date.parse("2026-01-11T00:00:00.000Z");
 
-const walk = async (since = SINCE, until = UNTIL) => {
+const walk = async (since = SINCE, until = UNTIL, place = PLACE) => {
   const sessions: SessionMessages[] = [];
-  for await (const session of readMessages({
-    place: PLACE,
-    formats: [claudeMessages],
-    since,
-    until,
-  })) {
+  for await (const session of readMessages({ place, formats: [claudeMessages], since, until })) {
     sessions.push(session);
   }
   return sessions;
+};
+/**
+ * Writes invented transcripts, a file per name under `projects/`, and returns a walk over them
+ * that gives every message of every session, in the order the walk yields them.
+ */
+const scratch: string[] = [];
+afterAll(() => {
+  for (const dir of scratch) NodeFS.rmSync(dir, { recursive: true, force: true });
+});
+const written = (files: Record<string, readonly object[]>) => {
+  const config = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "loadsheet-messages-"));
+  scratch.push(config);
+  for (const [name, records] of Object.entries(files)) {
+    const path = NodePath.join(config, "projects", name);
+    NodeFS.mkdirSync(NodePath.dirname(path), { recursive: true });
+    NodeFS.writeFileSync(path, records.map((record) => `${JSON.stringify(record)}\n`).join(""));
+  }
+  const place: Place = { home: "/home/user", env: { CLAUDE_CONFIG_DIR: config } };
+  return async (since: number | string = SINCE, until: number | string = UNTIL) =>
+    (await walk(Number(new Date(since)), Number(new Date(until)), place)).flatMap(
+      (session) => session.messages,
+    );
 };
 const textOf = (message: Message) => (message.by === "harness" ? undefined : message.text);
 /** Who wrote a message, and its text: all of it for what the user typed, else how it starts. */
@@ -196,8 +214,8 @@ describe("claudeMessages", () => {
       ]);
     const first = ids(await walk());
     // 31 messages and a reply in the main conversation, 2 and 1 in its subagent's, 3 and 1 in the
-    // driven one, 5 and 1 in the one with queue records.
-    expect(first).toHaveLength(45);
+    // driven one, 4 and 1 in the one with queue records.
+    expect(first).toHaveLength(44);
     expect(new Set(first).size).toBe(first.length);
     expect(ids(await walk())).toEqual(first);
     for (const id of first) expect(id).toMatch(/^[0-9a-f]{16}$/u);
@@ -326,8 +344,7 @@ describe("claudeMessages", () => {
       }
     }
     const written = (await walk())
-      // Where a prompt has a queue record the walk reads that, delivered or not; usage counts
-      // user lines alone. Those sessions are compared below, with the queue's.
+      // The session with queue records is not among the files usage read above.
       .filter((session) => session.thread !== threadHash(QUEUED))
       .flatMap((session) => session.messages)
       // An image alone is the user's too, and usage counts no prompt with no text as written. A
@@ -354,31 +371,73 @@ describe("claudeMessages", () => {
         expect(JSON.stringify(state)).not.toContain(CANARY);
       }
     }
-    // Of the prompt no line delivered it keeps a hash, and how many lines had no id of their own.
-    expect(state).toEqual({
-      via: "cli",
-      folder: "~/site",
-      bare: 5,
-      queue: [threadHash(`${CANARY}-queued add a test for the parser`)],
-    });
+    // Of a prompt it keeps nothing, not a hash: no line is matched to another by its text.
+    expect(state).toEqual({ via: "cli", folder: "~/site" });
   });
 });
 
 describe("a prompt in Claude Code's queue", () => {
   const AT = Date.parse("2026-01-10T11:00:10.000Z");
-  const queued = async (since?: number) => find(await walk(since), QUEUED, false).messages;
+  const queued = async (since?: number, until?: number) =>
+    find(await walk(since, until), QUEUED, false)?.messages ?? [];
+  const S = "5e55e000-0000-4000-8000-00000000000e";
+  const FILE = `-home-user-site/${S}.jsonl`;
+  const base = { sessionId: S, entrypoint: "cli", cwd: "/home/user/site" };
+  let lines = 0;
+  const user = (timestamp: string, content: unknown, more: object = {}) => ({
+    ...base,
+    type: "user",
+    uuid: `1e000000-0000-4000-8000-${String((lines += 1)).padStart(12, "0")}`,
+    timestamp,
+    message: { role: "user", content },
+    ...more,
+  });
+  const reply = (timestamp: string) => ({
+    ...base,
+    type: "assistant",
+    uuid: `1e000000-0000-4000-8000-${String((lines += 1)).padStart(12, "0")}`,
+    timestamp,
+    message: {
+      role: "assistant",
+      model: "claude-opus-5-5",
+      content: [{ type: "text", text: "On it." }],
+    },
+  });
+  const queue = (timestamp: string, operation: string, more: object = {}) => ({
+    type: "queue-operation",
+    operation,
+    timestamp,
+    sessionId: S,
+    ...more,
+  });
+  const delivery = (timestamp: string, prompt: unknown, name: string, more: object = {}) => ({
+    ...base,
+    type: "attachment",
+    uuid: `1e000000-0000-4000-8000-${String((lines += 1)).padStart(12, "0")}`,
+    timestamp,
+    attachment: {
+      type: "queued_command",
+      prompt,
+      commandMode: "prompt",
+      source_uuid: name,
+      delivery_id: `${name}-delivery`,
+      ...more,
+    },
+  });
+  const START = user("2026-01-10T11:00:00.000Z", "start");
+  const ONE = "5e55f000-0000-4000-8000-000000000001";
+  const TWO = "5e55f000-0000-4000-8000-000000000002";
+  const QUEUED_BY_USER = { by: "user", kind: "queued" } as const;
 
-  it("comes out once, from its queue record, delivered or not", async () => {
+  it("comes out where it is delivered: its user line, or the attachment", async () => {
     expect((await queued()).map((message) => [message.by, textOf(message), message.at])).toEqual([
-      // The file's first prompt, from its user line: nothing before its enqueue says how the session started.
       ["user", `${CANARY}-prompt write the parser`, Date.parse("2026-01-10T11:00:00.020Z")],
-      // Typed while the agent worked and never delivered.
-      ["user", `${CANARY}-queued add a test for the parser`, AT],
-      // Typed in the same millisecond and delivered four minutes later by an attachment: one message.
+      // Typed while the agent worked, and delivered four minutes later by an attachment that
+      // carries the time it was queued. The one queued beside it was never delivered: only its
+      // enqueue holds it, which names nothing, and it does not come out.
       ["user", `${CANARY}-queued and update the changelog`, AT],
-      // Sent while the agent was idle, and delivered at once by a user line: one message.
-      ["user", `${CANARY}-prompt now run the build`, Date.parse("2026-01-10T11:05:00.000Z")],
-      // A notification stays a wake, read where it was delivered.
+      ["user", `${CANARY}-prompt now run the build`, Date.parse("2026-01-10T11:05:00.020Z")],
+      // A notification is a wake.
       [
         "wake",
         `<task-notification>${CANARY}-wake the build finished</task-notification>`,
@@ -387,22 +446,240 @@ describe("a prompt in Claude Code's queue", () => {
     ]);
     expect((await queued()).map(({ id: _id, at: _at, ...by }) => by)).toMatchObject([
       USER,
-      USER,
-      USER,
+      QUEUED_BY_USER,
       USER,
       { by: "wake", kind: "task" },
     ]);
   });
 
-  it("gives two prompts with no id of their own, written in one millisecond, an id each, the same in every walk", async () => {
-    const pair = (messages: readonly Message[]) =>
-      messages.filter((message) => message.at === AT).map((message) => message.id);
-    const first = pair(await queued());
-    expect(first).toHaveLength(2);
-    expect(first[0]).not.toBe(first[1]);
-    expect(pair(await queued())).toEqual(first);
-    // A window that starts at their own time finds them under the same ids.
-    expect(pair(await queued(AT))).toEqual(first);
+  it("gives a delivery the same id in every window that holds it", async () => {
+    const all = await queued();
+    const late = await queued(AT, Date.parse("2026-01-10T11:05:00.000Z"));
+    expect(late.map(textOf)).toEqual([`${CANARY}-queued and update the changelog`]);
+    expect(all.map((message) => message.id)).toContain(late[0]!.id);
+    // The attachment reached the disk at 11:04 with the time the prompt was queued, 11:00:10: a
+    // window that starts between the two does not hold it, so a caller overlaps its windows.
+    expect(await queued(Date.parse("2026-01-10T11:03:00.000Z"), AT + 4 * 60_000)).toEqual([]);
+  });
+
+  it("does not let a prompt that left the queue swallow a later one with the same text (1a)", async () => {
+    const read = written({
+      [FILE]: [
+        START,
+        reply("2026-01-10T11:00:05.000Z"),
+        // Queued, then dropped from the queue undelivered.
+        queue("2026-01-10T11:00:10.000Z", "enqueue", { content: "run checks" }),
+        queue("2026-01-10T11:00:20.000Z", "remove", {
+          content: "run checks",
+          reason: "cleared_on_cancel",
+          commandUuid: ONE,
+        }),
+        // A screenshot with the same caption: its enqueue holds blocks, and an attachment delivers it.
+        queue("2026-01-10T11:01:00.000Z", "enqueue", {
+          content: [{ type: "image" }, { type: "text", text: "run checks" }],
+        }),
+        queue("2026-01-10T11:02:00.000Z", "remove", {
+          content: "run checks",
+          reason: "absorbed_mid_turn",
+          commandUuid: TWO,
+          deliveryId: `${TWO}-delivery`,
+        }),
+        delivery(
+          "2026-01-10T11:01:00.000Z",
+          [{ type: "image" }, { type: "text", text: "run checks" }],
+          TWO,
+        ),
+      ],
+    });
+    const messages = await read();
+    expect(messages.map(told)).toEqual([
+      [USER, "start"],
+      [QUEUED_BY_USER, "run checks"],
+      [QUEUED_BY_USER, "run checks"],
+    ]);
+    expect(messages.map((message) => message.at).slice(1)).toEqual([
+      Date.parse("2026-01-10T11:00:20.000Z"),
+      Date.parse("2026-01-10T11:01:00.000Z"),
+    ]);
+    expect(messages[1]!.id).not.toBe(messages[2]!.id);
+  });
+
+  it("hands out a delivery whose enqueue is stamped before the window (1b)", async () => {
+    const read = written({
+      [FILE]: [
+        user("2026-01-10T10:00:00.000Z", "start"),
+        queue("2026-01-10T10:59:59.990Z", "enqueue", { content: "ship it" }),
+        queue("2026-01-10T10:59:59.991Z", "dequeue"),
+        user("2026-01-10T11:00:00.010Z", "ship it"),
+      ],
+    });
+    // Two walks back to back: the mark falls between the enqueue and its delivery.
+    expect(await read("2026-01-10T10:30:00.000Z", "2026-01-10T11:00:00.000Z")).toEqual([]);
+    const second = await read("2026-01-10T11:00:00.000Z", "2026-01-10T12:00:00.000Z");
+    expect(second.map(told)).toEqual([[USER, "ship"]]);
+    // Two that overlap: the prompt is in both, under one id.
+    const early = await read("2026-01-10T10:30:00.000Z", "2026-01-10T11:00:00.020Z");
+    const late = await read("2026-01-10T10:59:00.000Z", "2026-01-10T12:00:00.000Z");
+    expect(early.map(told)).toEqual([[USER, "ship"]]);
+    expect(late.map((message) => message.id)).toEqual([second[0]!.id]);
+    expect(early[0]!.id).toBe(second[0]!.id);
+  });
+
+  it("loses no prompt whose enqueue is the file's first dated line (1c)", async () => {
+    const read = written({
+      [FILE]: [
+        queue("2026-01-10T11:00:00.000Z", "enqueue", { content: "write the parser" }),
+        queue("2026-01-10T11:00:00.001Z", "dequeue"),
+        user("2026-01-10T11:00:00.020Z", "write the parser"),
+      ],
+    });
+    // A window that holds the enqueue and ends before the delivery has nothing, and the next has it.
+    expect(await read("2026-01-10T10:00:00.000Z", "2026-01-10T11:00:00.010Z")).toEqual([]);
+    const next = await read("2026-01-10T11:00:00.010Z", "2026-01-10T12:00:00.000Z");
+    expect(next.map((message) => [message.by, textOf(message)])).toEqual([
+      ["user", "write the parser"],
+    ]);
+  });
+
+  it("hands out once a prompt the queue names both where it was dropped and where it was delivered", async () => {
+    const read = written({
+      [FILE]: [
+        START,
+        queue("2026-01-10T11:00:10.000Z", "enqueue", { content: "also fix the typo" }),
+        // Dropped at 11:02, under the name its attachment carries, which is stamped 11:00:10.
+        queue("2026-01-10T11:02:00.000Z", "remove", {
+          content: "also fix the typo",
+          reason: "not_carried_to_background",
+          commandUuid: ONE,
+        }),
+        delivery("2026-01-10T11:00:10.000Z", "also fix the typo", ONE),
+      ],
+    });
+    const both = await read("2026-01-10T11:00:05.000Z", "2026-01-10T12:00:00.000Z");
+    expect(both.map(told)).toEqual([[QUEUED_BY_USER, "also fix the typo"]]);
+    // Split across two windows, each hands it out, under the same id.
+    const first = await read("2026-01-10T11:00:05.000Z", "2026-01-10T11:01:00.000Z");
+    const second = await read("2026-01-10T11:01:00.000Z", "2026-01-10T12:00:00.000Z");
+    expect(first.map(told)).toEqual([[QUEUED_BY_USER, "also fix the typo"]]);
+    expect(second.map(told)).toEqual([[QUEUED_BY_USER, "also fix the typo"]]);
+    expect(first[0]!.at).toBe(Date.parse("2026-01-10T11:00:10.000Z"));
+    expect(second[0]!.at).toBe(Date.parse("2026-01-10T11:02:00.000Z"));
+    expect(new Set([both[0]!.id, first[0]!.id, second[0]!.id]).size).toBe(1);
+  });
+
+  it("hands out a prompt dropped from the queue, from the record that says so", () => {
+    const read = reader();
+    read(START);
+    const remove = (more: object) =>
+      read(queue("2026-01-10T11:00:20.000Z", "remove", { commandUuid: ONE, ...more }));
+    const [dropped] = remove({ content: "never mind this", reason: "cleared_on_cancel" });
+    expect(dropped!.message).toMatchObject({ ...QUEUED_BY_USER, text: "never mind this" });
+    expect(dropped!.message!.at).toBe(Date.parse("2026-01-10T11:00:20.000Z"));
+    // Its id is its name in the queue, the one an attachment for it would have.
+    expect(read(delivery("2026-01-10T11:00:10.000Z", "never mind this", ONE))[0]!.message!.id).toBe(
+      dropped!.message!.id,
+    );
+    // With no reason it was dropped too, and with no name it still has an id, the same each time.
+    const bare = queue("2026-01-10T11:00:21.000Z", "remove", { content: "nor this" });
+    const again = reader();
+    again(START);
+    expect(read(bare)[0]!.message).toMatchObject({ ...QUEUED_BY_USER, text: "nor this" });
+    expect(again(bare)[0]!.message!.id).toMatch(/^[0-9a-f]{16}$/u);
+    // One that was delivered is read where it was delivered, and one a hook dropped holds no text.
+    for (const reason of ["absorbed_mid_turn", "delivered_to_agent", "stored_at_idle"]) {
+      expect(remove({ content: "keep going", reason }), reason).toEqual([]);
+    }
+    expect(remove({ reason: "dropped_by_hook" })).toEqual([]);
+    // A notification or a wrapped line that was dropped is no one's message.
+    for (const content of [
+      "<task-notification>done</task-notification>",
+      "<local-command-stdout>ok</local-command-stdout>",
+      '<teammate-message teammate_id="a">hello</teammate-message>',
+      "",
+    ]) {
+      expect(remove({ content, reason: "cleared_on_cancel" }), content).toEqual([]);
+    }
+  });
+
+  it("reads no enqueue and no dequeue, and no queue record in a subagent's file", () => {
+    const main = reader();
+    main(START);
+    for (const content of [
+      "keep going",
+      "<task-notification>done</task-notification>",
+      undefined,
+    ]) {
+      expect(main(queue("2026-01-10T11:00:10.000Z", "enqueue", { content }))).toEqual([]);
+    }
+    expect(main(queue("2026-01-10T11:00:11.000Z", "dequeue"))).toEqual([]);
+    const sub = reader(NodePath.join(PROJECT, SESSION, "subagents", `agent-${AGENT}.jsonl`));
+    sub(START);
+    expect(
+      sub(queue("2026-01-10T11:00:20.000Z", "remove", { content: "keep going", commandUuid: ONE })),
+    ).toEqual([]);
+  });
+
+  it("tells an attachment as it tells a user line (2)", () => {
+    const read = reader();
+    read(START);
+    // A command's output that was queued: its enqueue is not read, and its attachment is the harness's.
+    const stdout = "<local-command-stdout>12 files changed</local-command-stdout>";
+    expect(read(queue("2026-01-10T11:00:10.000Z", "enqueue", { content: stdout }))).toEqual([]);
+    const [output] = read(delivery("2026-01-10T11:00:10.000Z", stdout, ONE));
+    expect(output!.message).toMatchObject({ by: "harness", reason: "wrapper" });
+    expect(Object.keys(output!.message!).sort()).toEqual(HARNESS_KEYS);
+    // A notification with no tag around it: what the attachment says it is decides.
+    const plain = "The build finished with exit code 0";
+    expect(read(queue("2026-01-10T11:01:00.000Z", "enqueue", { content: plain }))).toEqual([]);
+    const [notice] = read(
+      delivery("2026-01-10T11:01:00.000Z", plain, TWO, {
+        commandMode: "task-notification",
+        origin: { kind: "task-notification" },
+      }),
+    );
+    expect(notice!.message).toMatchObject({ by: "wake", kind: "task", text: plain });
+    // A peer's message, one that names where it came from, and a slash command typed meanwhile.
+    const told = (prompt: unknown, more: object = {}) =>
+      read(delivery("2026-01-10T11:02:00.000Z", prompt, ONE, more))[0]!.message;
+    expect(told('<teammate-message teammate_id="a">hello</teammate-message>')).toMatchObject({
+      by: "harness",
+      reason: "peer",
+    });
+    expect(told("hello", { origin: { kind: "peer" }, isMeta: true })).toMatchObject({
+      by: "harness",
+      reason: "meta",
+    });
+    expect(told("hello", { origin: { kind: "peer" } })).toMatchObject({
+      by: "harness",
+      reason: "origin",
+    });
+    expect(told("<command-name>/compact</command-name>")).toMatchObject({
+      by: "user",
+      kind: "command",
+      text: "/compact",
+    });
+    expect(told("keep going")).toMatchObject({ ...QUEUED_BY_USER, text: "keep going" });
+  });
+
+  it("gives two lines with no id of their own, in two files of one thread, an id each (3)", async () => {
+    // Neither line names its session, so both files' thread is the one their name gives.
+    const bare = {
+      type: "user",
+      entrypoint: "cli",
+      timestamp: "2026-01-10T11:00:00.000Z",
+      message: { role: "user", content: "start" },
+    };
+    const read = written({
+      [`-home-user-site/${S}.jsonl`]: [bare],
+      [`-home-user-docs/${S}.jsonl`]: [bare],
+    });
+    const sessions = await read();
+    expect(sessions.map(told)).toEqual([
+      [USER, "start"],
+      [USER, "start"],
+    ]);
+    expect(sessions[0]!.id).not.toBe(sessions[1]!.id);
+    expect((await read()).map((message) => message.id)).toEqual(sessions.map(({ id }) => id));
   });
 
   it("tells apart two files that name their session only by path", () => {
@@ -420,71 +697,6 @@ describe("a prompt in Claude Code's queue", () => {
     expect(reader(NodePath.join(PROJECT, `${SESSION}.jsonl`))(bare)[0]!.message!.id).toBe(
       one!.message!.id,
     );
-  });
-
-  it("leaves a window that holds only the delivery empty of the prompt", async () => {
-    // The attachment reached the disk at 11:04 with the enqueue's time, 11:00:10.
-    const late = await queued(Date.parse("2026-01-10T11:03:00.000Z"));
-    expect(late.map(textOf)).not.toContain(`${CANARY}-queued and update the changelog`);
-  });
-
-  it("falls back to the attachment when the file has no queue record for it", () => {
-    const read = reader();
-    const line = {
-      type: "attachment",
-      entrypoint: "cli",
-      sessionId: SESSION,
-      timestamp: "2026-01-10T10:00:00.000Z",
-      attachment: { type: "queued_command", prompt: "keep going", commandMode: "prompt" },
-    };
-    expect(read(line)[0]!.message).toMatchObject({
-      by: "user",
-      kind: "queued",
-      text: "keep going",
-    });
-    // With its enqueue before it, the enqueue is the message and the attachment adds none.
-    const enqueue = {
-      type: "queue-operation",
-      operation: "enqueue",
-      sessionId: SESSION,
-      timestamp: "2026-01-10T10:01:00.000Z",
-      content: "keep going",
-    };
-    expect(read(enqueue)[0]!.message).toMatchObject({ ...USER, text: "keep going" });
-    expect(read({ ...line, timestamp: "2026-01-10T10:01:00.000Z" })).toEqual([]);
-    // Each enqueue answers for one delivery.
-    expect(read({ ...line, timestamp: "2026-01-10T10:02:00.000Z" })).toHaveLength(1);
-  });
-
-  it("reads no queue record in a subagent's file, and none that is not a prompt", () => {
-    const enqueue = {
-      type: "queue-operation",
-      operation: "enqueue",
-      sessionId: SESSION,
-      timestamp: "2026-01-10T10:01:00.000Z",
-    };
-    const first = {
-      type: "user",
-      entrypoint: "cli",
-      sessionId: SESSION,
-      timestamp: "2026-01-10T10:00:00.000Z",
-      message: { role: "user", content: "start" },
-    };
-    const sub = reader(NodePath.join(PROJECT, SESSION, "subagents", `agent-${AGENT}.jsonl`));
-    sub(first);
-    expect(sub({ ...enqueue, content: "keep going" })).toEqual([]);
-    const main = reader();
-    main(first);
-    for (const content of [
-      "<task-notification>done</task-notification>",
-      "<command-name>/clear</command-name>",
-      '<teammate-message teammate_id="a">hello</teammate-message>',
-      "",
-      undefined,
-    ]) {
-      expect(main({ ...enqueue, content }), String(content)).toEqual([]);
-    }
-    expect(main({ ...enqueue, operation: "remove", content: "keep going" })).toEqual([]);
   });
 });
 
@@ -569,6 +781,39 @@ describe("a command Claude Code marked meta", () => {
     // Typed again after another line, it is a command again.
     read(line("<local-command-stdout>done</local-command-stdout>", false));
     expect(read(line(WRAPPER, true))[0]!.message).toMatchObject(COMMAND);
+  });
+
+  it("is two commands when it is typed twice, with a reply between or with none (4)", () => {
+    const REVIEW = "<command-name>/review</command-name>";
+    const meta = (uuid: string) => ({ ...line(REVIEW, true), uuid });
+    const answer = {
+      type: "assistant",
+      uuid: "0f000000-0000-4000-8000-000000000002",
+      sessionId: SESSION,
+      entrypoint: "cli",
+      timestamp: "2026-01-10T10:00:01.000Z",
+      message: {
+        role: "assistant",
+        model: "claude-opus-5-5",
+        content: [{ type: "text", text: "Reviewed." }],
+      },
+    };
+    const read = reader();
+    const [first] = read(meta("0f000000-0000-4000-8000-000000000001"));
+    read(answer);
+    const [second] = read(meta("0f000000-0000-4000-8000-000000000003"));
+    const [third] = read(meta("0f000000-0000-4000-8000-000000000004"));
+    for (const said of [first, second, third]) {
+      expect(said!.message).toMatchObject({ by: "user", kind: "command", text: "/review" });
+    }
+    expect(new Set([first, second, third].map((said) => said!.message!.id)).size).toBe(3);
+    // A plain line, a reply, then the meta line: the line before it is not its twin.
+    read(line(REVIEW, false));
+    read(answer);
+    expect(read(meta("0f000000-0000-4000-8000-000000000005"))[0]!.message).toMatchObject({
+      by: "user",
+      kind: "command",
+    });
   });
 
   it("leaves a skill's body, and a shell line marked meta, the harness's", () => {
