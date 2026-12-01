@@ -139,6 +139,34 @@ describe("named queries", () => {
     expect(answer.coverage[0]).toMatchObject({ matched: 3, total: 4 });
   });
 
+  it("memory-weight counts each project's memory files, index lines and bytes", () => {
+    const index = (name: string, lines: number, bytes: number, files: number): Item => ({
+      ...skill(name, 0),
+      id: `memory:${name}`,
+      ref: { kind: "memory", name },
+      scope: "project",
+      path: `~/.claude/projects/${name}/memory/MEMORY.md`,
+      chars: { listed: bytes, body: 0 },
+      memory: { lines, bytes, files, stale: files - 1 },
+    });
+    const memoryTables = queryTables(
+      [{ ...part, items: [index("~-site", 12, 900, 3), index("~-big", 240, 30_000, 2)] }],
+      { since: "2026-11-09", until: "2026-11-30" },
+    );
+    const query = findQuery("memory-weight")!;
+    const answer = query.run(memoryTables, {});
+    expect(answer.sections[0]!.rows).toEqual([
+      { project: "~-big", files: 2, lines: 240, bytes: 30_000, stale: 1 },
+      { project: "~-site", files: 3, lines: 12, bytes: 900, stale: 2 },
+    ]);
+    expect(answer.sections[1]!.rows).toEqual([
+      { indexes: "2 indexes", files: 5, lines: 252, bytes: 30_900, stale: 3 },
+    ]);
+    expect(answer.coverage[0]).toMatchObject({ matched: 1, total: 2, unit: "indexes" });
+    const text = renderQuery(query, answer, { tool: "loadsheet 0.0.0", range: "" });
+    expect(text).toContain("1 of 2 indexes (50.0%)");
+  });
+
   it("first-turn-context is a mean over the sessions that reported one", () => {
     const query = findQuery("first-turn-context")!;
     const answer = query.run(tables, {});

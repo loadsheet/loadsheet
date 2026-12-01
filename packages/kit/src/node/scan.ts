@@ -1,6 +1,8 @@
-import { readFile, stat } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { lstat, readdir, readFile, stat } from "node:fs/promises";
 import { availableParallelism, homedir, hostname } from "node:os";
 import { posix } from "node:path";
+import { promisify } from "node:util";
 import {
   ACTIVITY_SECONDS,
   SIGNALS,
@@ -155,28 +157,72 @@ const homeKey = (path: string, home: string) => {
 /** A source file a harness names, such as `~/.claude.json`, which grows with use past MAX_FILE_BYTES. */
 const MAX_SOURCE_FILE_BYTES = 64 * 1024 * 1024;
 
-/** A harness's sources as one Files; a source that is missing or unreadable is left out. */
+interface SourceFile {
+  text: () => Promise<string | undefined>;
+  modified: () => Promise<number | undefined>;
+  isDirect?: () => Promise<boolean>;
+}
+
+/**
+ * The paths a source names: itself, or with a `*` segment, such as Claude Code's
+ * `projects/*` + `/memory`, every folder at that level that holds the rest of the path.
+ */
+const expandSource = async (source: string): Promise<{ source: string; globRoot?: string }[]> => {
+  const star = source.indexOf("/*/");
+  if (star === -1) return [{ source }];
+  const parent = source.slice(0, star);
+  const rest = source.slice(star + 2);
+  const names = await readdir(parent).catch(() => [] as string[]);
+  return names.sort().map((name) => ({ source: `${parent}/${name}${rest}`, globRoot: parent }));
+};
+
+const directFrom = async (root: string, file: string): Promise<boolean> => {
+  const segments = file.slice(root.length + 1).split("/");
+  let at = root;
+  for (const [index, segment] of segments.entries()) {
+    at += `/${segment}`;
+    const info = await lstat(at).catch(() => undefined);
+    if (!(index === segments.length - 1 ? info?.isFile() : info?.isDirectory())) return false;
+  }
+  return true;
+};
+
+/**
+ * A harness's sources as one Files; a source that is missing or unreadable is left out. A source
+ * may hold one `*` folder segment, which matches every folder at that level.
+ */
 const sourceFiles = async (sources: readonly string[], home: string): Promise<Files> => {
   // Every source is looked at once, and their files are keyed in the sources' order.
+  const expanded = (await Promise.all(sources.map(expandSource))).flat();
   const found = await Promise.all(
-    sources.map(async (source): Promise<[string, () => Promise<string | undefined>][]> => {
+    expanded.map(async ({ source, globRoot }): Promise<[string, SourceFile][]> => {
       const info = await stat(source).catch(() => undefined);
       const key = homeKey(source, home);
       if (info?.isDirectory()) {
         const files = await dirFiles(source).catch(() => undefined);
         return (files?.paths ?? []).map((path) => [
           `${key}/${path}`,
-          () => files!.text(path).catch(() => undefined),
+          {
+            text: () => files!.text(path).catch(() => undefined),
+            modified: () => files!.modified!(path).catch(() => undefined),
+            ...(globRoot === undefined
+              ? {}
+              : { isDirect: () => directFrom(globRoot, `${source}/${path}`) }),
+          },
         ]);
       }
       if (info?.isFile()) {
         return [
           [
             key,
-            async () =>
-              info.size > MAX_SOURCE_FILE_BYTES
-                ? undefined
-                : readFile(source, "utf8").catch(() => undefined),
+            {
+              text: async () =>
+                info.size > MAX_SOURCE_FILE_BYTES
+                  ? undefined
+                  : readFile(source, "utf8").catch(() => undefined),
+              modified: async () => info.mtimeMs,
+              ...(globRoot === undefined ? {} : { isDirect: () => directFrom(globRoot, source) }),
+            },
           ],
         ];
       }
@@ -184,7 +230,12 @@ const sourceFiles = async (sources: readonly string[], home: string): Promise<Fi
     }),
   );
   const readers = new Map(found.flat());
-  return { paths: [...readers.keys()].sort(), text: async (path) => readers.get(path)?.() };
+  return {
+    paths: [...readers.keys()].sort(),
+    text: async (path) => readers.get(path)?.text(),
+    modified: async (path) => readers.get(path)?.modified(),
+    isDirect: async (path) => readers.get(path)?.isDirect?.(),
+  };
 };
 
 /** Runs `task` on every item, at most `limit` at a time. */
@@ -510,6 +561,25 @@ const readPlans = async (
 
 const herePlace = (): Place => ({ home: homedir(), env: process.env, cwd: process.cwd() });
 
+const git = promisify(execFile);
+
+const withGitRoots = async (place: Place): Promise<Place> => {
+  if (!place.cwd || place.gitWorktree) return place;
+  try {
+    const { stdout } = await git(
+      "git",
+      ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"],
+      { cwd: place.cwd, timeout: 2000, windowsHide: true },
+    );
+    const [gitWorktree, common] = stdout.trimEnd().split(/\r?\n/u);
+    if (!gitWorktree || !common) return place;
+    const gitMainWorktree = common.endsWith("/.git") ? posix.dirname(common) : gitWorktree;
+    return { ...place, gitWorktree, gitMainWorktree };
+  } catch {
+    return place;
+  }
+};
+
 /**
  * Whether a harness is installed here, and the files of its sources. A harness with explicit
  * install roots must have one before it can claim shared files. Without explicit roots, only
@@ -535,11 +605,12 @@ export const machineItems = async (
   harnesses: readonly Harness[],
   place: Place = herePlace(),
 ): Promise<Item[]> => {
+  const projectPlace = await withGitRoots(place);
   const lists = await Promise.all(
     harnesses.map(async ({ machine }) => {
       if (!machine) return [];
-      const { files } = await harnessFiles(machine, place);
-      return files ? machine.inventory(files, place) : [];
+      const { files } = await harnessFiles(machine, projectPlace);
+      return files ? machine.inventory(files, projectPlace) : [];
     }),
   );
   return lists.flat();
@@ -553,7 +624,7 @@ export const machineItems = async (
  */
 export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> => {
   const now = options.now ?? new Date();
-  const place = options.place ?? herePlace();
+  const place = await withGitRoots(options.place ?? herePlace());
   const cacheDir = options.cacheDir ?? defaultCacheDir(place);
   const maxWorkers = options.workers ?? availableParallelism() - 1;
   const { window, sinceMs } = scanWindow(now, options.days);
@@ -594,7 +665,7 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
         const [items, contextWindow, settings, projects] = files
           ? await Promise.all([
               machine.inventory(files, place),
-              machine.contextWindow?.(files),
+              machine.contextWindow?.(files, place),
               machine.settings?.(files, place),
               machine.projects?.(files, place),
             ])

@@ -1,7 +1,8 @@
 import { findCanary } from "@loadsheet/fixtures";
-import { memoryFiles, sha256 } from "@loadsheet/kit";
+import { memoryFiles, sha256, type Files } from "@loadsheet/kit";
 import { describe, expect, it } from "vite-plus/test";
 import { claudeCode } from "../src/index.ts";
+import { looksDated } from "../src/claude-code-memory.ts";
 
 const machine = claudeCode.machine!;
 const SECRETS = ["sekrit", "jo@example.com", "/home/jo"];
@@ -400,6 +401,7 @@ describe("Claude Code machine places", () => {
       "/home/jo/.claude/settings.json",
       "/home/jo/.claude/plugins/installed_plugins.json",
       "/home/jo/.claude/plugins/cache",
+      "/home/jo/.claude/projects/*/memory",
       "/home/jo/.claude.json",
       "/home/jo/.agents/.skill-lock.json",
     ]);
@@ -464,4 +466,202 @@ describe("Claude Code's session ids", () => {
     );
     expect(machine.sessionId!(`${projects}/${session}/notes.txt`)).toBeUndefined();
   });
+});
+
+describe("Claude Code auto memory", () => {
+  const DAY = 86_400_000;
+  const place = (env: Record<string, string | undefined> = {}) => ({ home: "/home/jo", env });
+  const memory = "~/.claude/projects/-home-jo-work-app/memory";
+  const note = (body: string) =>
+    `---\nname: a note\nmetadata:\n  modified: 2026-01-02\n---\n${body}\n`;
+  /** Files with modification times, `age` days ago for each path it names and now for the rest. */
+  const withTimes = (record: Record<string, string>, age: Record<string, number>): Files => ({
+    ...memoryFiles(record),
+    modified: async (path) => (path in record ? Date.now() - (age[path] ?? 0) * DAY : undefined),
+  });
+  const home = {
+    "~/.claude/settings.json": "{}",
+    [`${memory}/MEMORY.md`]:
+      "- [Waiting](old-pr.md)\n- [Tabs](old-plain.md)\n- [Open](fresh-pr.md)\n",
+    [`${memory}/old-pr.md`]: note("sekrit: waiting on PR #41 for the release"),
+    [`${memory}/old-plain.md`]: note("sekrit: likes tabs over spaces"),
+    [`${memory}/fresh-pr.md`]: note("sekrit: pull/9 is open"),
+    [`${memory}/archive/older.md`]: note("sekrit: PR #3"),
+    "~/.claude/projects/-home-jo-no-index/memory/lost.md": note("sekrit: PR #7"),
+    "~/.claude/projects/-srv-repo/memory/MEMORY.md": "- one\n",
+  };
+  const ages = { [`${memory}/old-pr.md`]: 40, [`${memory}/old-plain.md`]: 40 };
+  const memories = async (record: Record<string, string>, env?: Record<string, string>) =>
+    (await machine.inventory(withTimes(record, ages), place(env))).filter(
+      (item) => item.ref.kind === "memory",
+    );
+
+  it("makes one item per project memory folder with an index, from counts alone", async () => {
+    const items = await memories(home);
+    expect(items.map((item) => [item.id, item.path, item.memory])).toEqual([
+      [
+        "memory:~-work-app",
+        "~/.claude/projects/~-work-app/memory/MEMORY.md",
+        {
+          lines: 3,
+          bytes: 68,
+          files: 4,
+          stale: 1,
+          folderDigest: await sha256("-home-jo-work-app"),
+          modified: new Date().toISOString().slice(0, 10),
+        },
+      ],
+      [
+        "memory:-srv-repo",
+        "~/.claude/projects/-srv-repo/memory/MEMORY.md",
+        {
+          lines: 1,
+          bytes: 6,
+          files: 1,
+          stale: 0,
+          folderDigest: await sha256("-srv-repo"),
+          modified: new Date().toISOString().slice(0, 10),
+        },
+      ],
+    ]);
+    expect(items[0]!.chars).toEqual({ listed: 68, body: 68 });
+    expect(findCanary(items, ["sekrit", "/home/jo", "-home-jo"])).toEqual([]);
+  });
+
+  it.each([
+    ["Always create a branch before editing", false],
+    ["Work happens on the release branch, never main", false],
+    ["Waiting on feat/usage-memory to land", true],
+    ["Blocked on PR 41", true],
+    ["Shipped 2026-01-02", true],
+  ])("reads %j as dated: %s", (text, dated) => {
+    expect(looksDated(note(text))).toBe(dated);
+  });
+
+  it("judges a memory by its text after the frontmatter, whose date every memory has", async () => {
+    const record = { ...home, [`${memory}/old-pr.md`]: note("likes tabs") };
+    expect((await memories(record))[0]!.memory!.stale).toBe(0);
+  });
+
+  it.each([
+    [
+      "autoMemoryEnabled is false",
+      { "~/.claude/settings.json": '{"autoMemoryEnabled":false}' },
+      {},
+    ],
+    [
+      "the settings' env turns it off",
+      { "~/.claude/settings.json": '{"env":{"CLAUDE_CODE_DISABLE_AUTO_MEMORY":"1"}}' },
+      {},
+    ],
+    ["the environment turns it off", {}, { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "true" }],
+    [
+      "settings clear the environment override",
+      {
+        "~/.claude/settings.json":
+          '{"autoMemoryEnabled":false,"env":{"CLAUDE_CODE_DISABLE_AUTO_MEMORY":""}}',
+      },
+      { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "0" },
+    ],
+    [
+      "autoMemoryDirectory moves it",
+      { "~/.claude/settings.json": '{"autoMemoryDirectory":"~/m"}' },
+      {},
+    ],
+  ])("reads no memory when %s", async (_, extra, env) => {
+    expect(await memories({ ...home, ...extra }, env)).toEqual([]);
+  });
+
+  it.each([
+    ["the environment", {}, { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "0" }],
+    [
+      "the settings' env",
+      {
+        "~/.claude/settings.json":
+          '{"autoMemoryEnabled":false,"env":{"CLAUDE_CODE_DISABLE_AUTO_MEMORY":"0"}}',
+      },
+      {},
+    ],
+  ])("reads memory that %s forces on over autoMemoryEnabled", async (_, extra, env) => {
+    const record = { ...home, "~/.claude/settings.json": '{"autoMemoryEnabled":false}', ...extra };
+    expect((await memories(record, env)).map((item) => item.id)).toEqual([
+      "memory:~-work-app",
+      "memory:-srv-repo",
+    ]);
+  });
+
+  it.each([
+    ["settings.json", '{"autoMemoryEnabled":false}'],
+    ["settings.local.json", '{"autoMemoryDirectory":"~/custom"}'],
+  ])(
+    "skips only the memory of the project it runs in when its %s turns it off",
+    async (file, json) => {
+      const here = { ...place(), cwd: "/home/jo/work/app" };
+      expect(machine.sources(here)).toContain(`${here.cwd}/.claude/${file}`);
+      const items = await machine.inventory(
+        withTimes({ ...home, [`~/work/app/.claude/${file}`]: json }, ages),
+        here,
+      );
+      expect(items.filter((item) => item.memory).map((item) => item.id)).toEqual([
+        "memory:-srv-repo",
+      ]);
+    },
+  );
+
+  it("writes a Windows home as ~ in names and paths, in any letter case", async () => {
+    const record = {
+      "~/.claude/settings.json": "{}",
+      "~/.claude/projects/C--Users-Jo-work-app/memory/MEMORY.md": "- one\n",
+      "~/.claude/projects/c--users-jo/memory/MEMORY.md": "- two\n",
+      "~/.claude/projects/D--srv-repo/memory/MEMORY.md": "- three\n",
+    };
+    const items = (
+      await machine.inventory(withTimes(record, {}), { home: "C:\\Users\\Jo\\", env: {} })
+    ).filter((item) => item.ref.kind === "memory");
+    expect(items.map((item) => [item.id, item.path])).toEqual([
+      ["memory:~-work-app", "~/.claude/projects/~-work-app/memory/MEMORY.md"],
+      ["memory:D--srv-repo", "~/.claude/projects/D--srv-repo/memory/MEMORY.md"],
+      ["memory:~", "~/.claude/projects/~/memory/MEMORY.md"],
+    ]);
+    expect(findCanary(items, ["Users", "Jo", "users-jo"])).toEqual([]);
+  });
+
+  it("keeps copied homes distinct, redacted and inventory-only", async () => {
+    const items = await memories({
+      ...home,
+      "~/.claude/projects/-home-old-user-work-app/memory/MEMORY.md": "copied\n",
+    });
+    const copied = items.find((item) => item.ref.name.startsWith("~unknown-"));
+    expect(copied?.memory?.bytes).toBe(7);
+    expect(copied?.memory?.folderDigest).toBeUndefined();
+    expect(JSON.stringify(items)).not.toContain("old-user");
+  });
+
+  it.each([
+    ["custom", "work", "work"],
+    ["custom", "../work", "-home-jo-work-app"],
+    [undefined, "work", "-home-jo-work-app"],
+  ])(
+    "matches the project setting with config %s and override %s",
+    async (config, override, target) => {
+      const root = config ? `~/${config}` : "~/.claude";
+      const items = await machine.inventory(
+        memoryFiles({
+          [`${root}/projects/work/memory/MEMORY.md`]: "one\n",
+          [`${root}/projects/-home-jo-work-app/memory/MEMORY.md`]: "two\n",
+          "~/work/app/.claude/settings.json": '{"autoMemoryEnabled":false}',
+        }),
+        {
+          ...place({
+            CLAUDE_CODE_PROJECT_DIR_NAME: override,
+            ...(config ? { CLAUDE_CONFIG_DIR: config } : {}),
+          }),
+          cwd: "/home/jo/work/app",
+        },
+      );
+      expect(items.filter((item) => item.memory).map((item) => item.ref.name)).toEqual([
+        target === "work" ? "~-work-app" : "work",
+      ]);
+    },
+  );
 });

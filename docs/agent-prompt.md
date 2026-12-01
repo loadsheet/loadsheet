@@ -22,8 +22,9 @@ Change nothing until I accept a fix.
      the machines read; a local Report holds one, this machine. In a fleet Report, yours is the
      one named like `hostname`; if none is, ask me. List fixes for other machines for me to run
      there. A fix with no `machine` (a pack's Report) goes to the pack's own files.
-   - `path`: `~/` is my home directory. Any other path is absolute, or, in a pack's Report,
-     relative to the pack's folder.
+   - `path`: A memory path is a display label, not a target. On the named machine, `shorten`'s
+     `run` prints the real path without editing it; `remove` resolves it before moving anything.
+     Other paths are absolute, home-relative, or relative to the pack's folder in a pack Report.
    - `harnesses` lists which harnesses this edit applies to. If omitted (as in older or pack
      Reports), identify the applicable harness from the target and installation when needed.
    - `run`: show me the exact command first, then run it. Never alter it.
@@ -44,16 +45,15 @@ Change nothing until I accept a fix.
      the lines you changed, and nothing else from a file that holds keys or tokens.
    - `hide-from-model` carries a `set` (apply it as above): the model stops invoking the
      skill on its own, and I can still call it by name.
-   - `shorten`: say when to use the skill in fewer characters in its SKILL.md `description`
-     (limit: `evidence.maxChars` or `config.rules`). Before proposing text, check `managedBy`
-     in `sheet[].lines` for the same item, exact file or containing skill folder, machine,
-     and applicable harness. If ownership is unclear, verify locally or ask me. For a copy
-     not managed by `hand`, name its installer (`pack` if present) and suggest asking its author
-     instead. Skip the installer check when `mode` is `pack`: those are the pack's source files.
-     Show me the new text and wait for my approval before editing.
-   - `remove` with a `run`: before running it, look for links that point into `path` and for
-     work in it that exists nowhere else (`git status`, unpushed commits). If you find either,
-     stop and ask me.
+   - `shorten`: say when to use the skill in fewer characters in its SKILL.md `description`, or
+     keep one short line per memory outside `archive/` in a `MEMORY.md` (limits: `evidence` or
+     `config.rules`). First check `managedBy` in `sheet[].lines` for the same item, exact file
+     or containing skill folder, machine, and harness. If ownership is unclear, verify locally
+     or ask me. For a copy not managed by `hand`, name its installer (`pack` if present) and
+     suggest asking its author instead. Skip the installer check when `mode` is `pack`: those
+     are the pack's source files. Show me the new text and wait for my approval before editing.
+   - `remove` with a `run`: before running it, look for links into `path` and for work in it
+     that exists nowhere else (`git status`, unpushed commits); if any, stop and ask me.
    - `remove` with no `run`: ask me how to remove it; never guess a command.
    - `dedupe`: a second copy of a skill, which the harness does not load; its `run` removes
      only the copy at `path`. Apply it as `run` above.

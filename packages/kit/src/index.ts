@@ -12,6 +12,13 @@ export interface Files {
   readonly paths: readonly string[];
   /** A file's text; undefined when it is not in the set or is too large to read. */
   text(path: string): Promise<string | undefined>;
+  /**
+   * When a file last changed, in epoch milliseconds; undefined when it is not in the set or its
+   * time is unknown. Absent for files with no times, such as a downloaded pack.
+   */
+  modified?(path: string): Promise<number | undefined>;
+  /** Whether a globbed source path can be reached without links below the glob's fixed root. */
+  isDirect?(path: string): Promise<boolean | undefined>;
 }
 
 /** Files held in memory, for tests and for files already downloaded. */
@@ -526,6 +533,8 @@ export interface Place {
   readonly env: Readonly<Record<string, string | undefined>>;
   /** The working directory, absolute, for a harness that takes a relative variable under it; home when absent. */
   readonly cwd?: string;
+  readonly gitWorktree?: string;
+  readonly gitMainWorktree?: string;
 }
 
 /**
@@ -747,7 +756,7 @@ export interface MachineReader<State> {
    * The model's context window in tokens as the harness's settings in those files give it, for
    * when no session in the window reported one; undefined when they do not say.
    */
-  contextWindow?(files: Files): Promise<number | undefined>;
+  contextWindow?(files: Files, place?: Place): Promise<number | undefined>;
   /**
    * What the harness's settings in those files and `place.env` set, as derived values: never a
    * setting's text or a variable's value. Undefined when it reads none.

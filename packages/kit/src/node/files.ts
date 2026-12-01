@@ -1,9 +1,9 @@
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
+import { MAX_FILE_BYTES } from "@loadsheet/schema";
 import type { Files } from "../index.ts";
 
-/** Files larger than this many bytes are listed but read as undefined. */
-export const MAX_FILE_BYTES = 1024 * 1024;
+export { MAX_FILE_BYTES };
 
 const SKIPPED_DIRS = new Set([".git", "node_modules"]);
 
@@ -55,5 +55,7 @@ export const dirFiles = async (
       if ((await stat(absolute)).size > maxBytes) return undefined;
       return readFile(absolute, "utf8");
     },
+    modified: async (path) =>
+      known.has(path) ? (await stat(join(root, path))).mtimeMs : undefined,
   };
 };

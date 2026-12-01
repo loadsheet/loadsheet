@@ -1,10 +1,12 @@
 import { spawn, spawnSync } from "node:child_process";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -51,6 +53,9 @@ const C = {
   agentLine: "CANARY-LS-agent-line",
   agentBody: "CANARY-LS-agent-body",
   wakeText: "CANARY-LS-wake-text",
+  memoryIndex: "CANARY-LS-memory-index",
+  memoryFile: "CANARY-LS-memory-file",
+  memoryBody: "CANARY-LS-memory-body",
 } as const;
 /** Every canary. The cache and a shared Report hold none of them. */
 const all = Object.values(C);
@@ -76,7 +81,7 @@ const run = (...args: string[]) =>
 
 beforeAll(() => {
   root = mkdtempSync(join(tmpdir(), "loadsheet-canary-"));
-  home = join(root, C.home);
+  home = join(root, `${C.home}-josé`);
   // Under the home, as by default, so the box a text report ends with writes its page's path with ~.
   cache = join(home, ".cache");
   env = {
@@ -103,6 +108,21 @@ beforeAll(() => {
     `---\nname: dock-hand\ndescription: Use when a boat ties up.\n---\n\n${C.agentBody}\n`,
   );
   write(join(home, ".claude", "CLAUDE.md"), `# House rules\n\n${C.instructionBody}\n`);
+  // A project's auto memory: an index and a memory that names a pull request, untouched for 40 days.
+  const memory = join(
+    home,
+    ".claude",
+    "projects",
+    `${home.replace(/[^A-Za-z0-9]/gu, "-")}-site`,
+    "memory",
+  );
+  write(join(memory, "MEMORY.md"), `- [${C.memoryIndex}](${C.memoryFile}.md)\n`);
+  write(
+    join(memory, `${C.memoryFile}.md`),
+    `---\nname: x\n---\nWaiting on PR #41. ${C.memoryBody}\n`,
+  );
+  const old = new Date(Date.now() - 40 * 86_400_000);
+  utimesSync(join(memory, `${C.memoryFile}.md`), old, old);
   write(
     join(home, ".claude", "settings.json"),
     JSON.stringify({
@@ -430,6 +450,7 @@ describe("no canary leaves the machine", () => {
     "wakes",
     "spend-after-pull",
     "cost-per-merged-pull",
+    "memory-weight",
   ])("usage query %s, as text and --json", (id) => {
     for (const args of [[], ["--json"]]) {
       const result = run("usage", "query", id, ...since, ...args);
@@ -442,6 +463,296 @@ describe("no canary leaves the machine", () => {
     expect(answer.coverage.length).toBeGreaterThan(0);
     expect(findCanary(answer, canaries)).toEqual([]);
   });
+
+  it("usage query memory-weight counts the project's memory, and names it by ~", () => {
+    const answer = JSON.parse(run("usage", "query", "memory-weight", "--json").stdout);
+    expect(answer.sections[0].rows).toEqual([
+      { project: "~-site", files: 2, lines: 1, bytes: expect.any(Number), stale: 1 },
+    ]);
+  });
+
+  it.skipIf(process.platform === "win32").each(["project", "memory", "index"])(
+    "inventories a symlinked %s without offering memory fixes",
+    (part) => {
+      const project = join(home, ".claude", "projects", "linked-memory");
+      const memory = join(project, "memory");
+      const index = join(memory, "MEMORY.md");
+      const link = part === "project" ? project : part === "memory" ? memory : index;
+      const target = join(root, `linked-memory-${part}`);
+      const text = "entry\n".repeat(40);
+      const targetIndex =
+        part === "project"
+          ? join(target, "memory", "MEMORY.md")
+          : part === "memory"
+            ? join(target, "MEMORY.md")
+            : target;
+      write(targetIndex, text);
+      mkdirSync(dirname(link), { recursive: true });
+      symlinkSync(target, link);
+      const old = new Date(Date.now() - 40 * 86_400_000);
+      const note = join(memory, "old.md");
+      write(note, "See PR #123\n");
+      utimesSync(note, old, old);
+      try {
+        const query = JSON.parse(run("usage", "query", "memory-weight", "--json").stdout);
+        expect(query.sections[0].rows).toContainEqual(
+          expect.objectContaining({ project: "linked-memory", lines: 40, stale: 1 }),
+        );
+        const report = parseReport(JSON.parse(run("--json").stdout));
+        expect(
+          report.findings.filter((finding) => finding.item === "memory:linked-memory"),
+        ).toEqual([]);
+      } finally {
+        rmSync(project, { recursive: true, force: true });
+        rmSync(target, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("usage audit runs every named query from one scan, as text and --json", () => {
+    const text = run("usage", "audit", ...since);
+    expect(text.status).toBe(0);
+    for (const title of ["Spend by model and thread", "Skill weight", "Memory weight"])
+      expect(text.stdout).toContain(title);
+    expect(text.stdout).toContain("Coverage");
+    const json = run("usage", "audit", ...since, "--json");
+    expect(json.status).toBe(0);
+    for (const result of [text, json]) {
+      expect(leaks(result.stdout + result.stderr)).toEqual([]);
+      expect(result.stdout).not.toContain(root);
+    }
+    const answer = JSON.parse(json.stdout);
+    expect(answer.queries.map((each: { query: string }) => each.query)).toEqual([
+      "spend-share",
+      "skill-weight",
+      "first-turn-context",
+      "subagent-cost",
+      "wakes",
+      "spend-after-pull",
+      "cost-per-merged-pull",
+      "memory-weight",
+    ]);
+    for (const each of answer.queries) expect(each.coverage.length).toBeGreaterThan(0);
+    expect(findCanary(answer, canaries)).toEqual([]);
+    expect(run("usage", "audit", "spend-share").status).toBe(2);
+  });
+
+  it("stale-memory archives the memory with a command that holds no home path", () => {
+    const report = parseReport(JSON.parse(run("--json").stdout));
+    const finding = report.findings.find((each) => each.rule === "stale-memory");
+    expect(finding).toMatchObject({ item: "memory:~-site", evidence: { stale: 1, files: 2 } });
+    expect(finding!.fixes[0]!.run).toContain('cd "$memory_dir"');
+    expect(JSON.stringify(finding)).not.toContain(C.home);
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "opens both shorten targets from $HOME as the agent prompt says, and archives only dated notes",
+    () => {
+      const folder = `${home.replace(/[^A-Za-z0-9]/gu, "-")}-site`;
+      const memory = join(home, ".claude", "projects", folder, "memory");
+      const index = join(memory, "MEMORY.md");
+      const original = readFileSync(index, "utf8");
+      const dated = join(memory, `${C.memoryFile}.md`);
+      const archived = join(memory, "archive", `${C.memoryFile}.md`);
+      const retained = join(memory, "standing-guidance.md");
+      const oversized = join(memory, "oversized.md");
+      const linked = join(memory, "linked.md");
+      const newlineNote = "dated\nnote.md";
+      const old = new Date(Date.now() - 40 * 86_400_000);
+      write(index, `${original}${"one line of memory\n".repeat(40)}`);
+      write(retained, "---\ntype: feedback\n---\nAlways create a branch before editing.\n");
+      utimesSync(retained, old, old);
+      write(oversized, `Waiting on PR #12\n${"a".repeat(1024 * 1024)}`);
+      utimesSync(oversized, old, old);
+      symlinkSync(dated, linked);
+      write(join(memory, newlineNote), "Waiting on PR #13\n");
+      utimesSync(join(memory, newlineNote), old, old);
+      try {
+        const report = parseReport(JSON.parse(run("--json").stdout));
+        const shorten = report.findings
+          .filter((finding) => finding.item === "memory:~-site")
+          .flatMap((finding) => finding.fixes.filter((fix) => fix.action === "shorten"));
+        expect(shorten.map((fix) => fix.path)).toEqual([
+          "~/.claude/projects/~-site/memory/MEMORY.md",
+          "~/.claude/projects/~-site/memory/MEMORY.md",
+        ]);
+        for (const fix of shorten) {
+          const target = spawnSync("sh", ["-c", fix.run!], { env, encoding: "utf8" });
+          expect(target.status).toBe(0);
+          expect(target.stdout.trimEnd()).toBe(index);
+        }
+        const stale = report.findings.find((finding) => finding.rule === "stale-memory")!;
+        expect(stale.evidence.stale).toBe(2);
+        expect(spawnSync("sh", ["-c", stale.fixes[0]!.run!], { env }).status).toBe(0);
+        expect(readdirSync(join(memory, "archive")).sort()).toEqual([
+          `${C.memoryFile}.md`,
+          newlineNote,
+        ]);
+        expect(readdirSync(memory)).toContain("linked.md");
+        expect(existsSync(oversized)).toBe(true);
+        expect(readFileSync(archived, "utf8")).toContain(C.memoryBody);
+        expect(readFileSync(retained, "utf8")).toContain("Always create a branch");
+      } finally {
+        write(index, original);
+        rmSync(retained, { force: true });
+        rmSync(oversized, { force: true });
+        rmSync(linked, { force: true });
+        rmSync(join(memory, newlineNote), { force: true });
+        if (existsSync(archived)) {
+          write(dated, readFileSync(archived, "utf8"));
+          utimesSync(dated, old, old);
+        }
+        rmSync(join(memory, "archive"), { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("keeps copied memories with a matching suffix in inventory without offering edits", () => {
+    const copied = join(home, ".claude", "projects", "-home-old-user-site", "memory");
+    const live = join(
+      home,
+      ".claude",
+      "projects",
+      `${home.replace(/[^A-Za-z0-9]/gu, "-")}-site`,
+      "memory",
+    );
+    write(join(copied, "MEMORY.md"), "notebook\n".repeat(40));
+    const old = new Date(Date.now() - 40 * 86_400_000);
+    const note = join(copied, "old.md");
+    write(note, "Waiting on PR #41\n");
+    utimesSync(note, old, old);
+    try {
+      const { sections } = JSON.parse(run("usage", "query", "memory-weight", "--json").stdout);
+      expect(sections[0].rows).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ project: expect.stringMatching(/^~unknown-/u), stale: 1 }),
+          expect.objectContaining({ project: "~-site", stale: 1 }),
+        ]),
+      );
+      const { findings } = parseReport(JSON.parse(run("--json").stdout));
+      expect(
+        findings
+          .filter((finding) => /^(?:heavy|stale)-memory$/u.test(finding.rule))
+          .map((finding) => finding.item),
+      ).toEqual(["memory:~-site"]);
+      expect(existsSync(join(live, `${C.memoryFile}.md`))).toBe(true);
+    } finally {
+      rmSync(copied, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "uses launch-local settings in a home Git repository",
+    () => {
+      const repoHome = mkdtempSync(join(root, "repo-home-"));
+      const cwd = join(repoHome, "src");
+      const repoEnv = { ...env, HOME: repoHome, XDG_CACHE_HOME: join(repoHome, ".cache") };
+      try {
+        write(join(repoHome, ".claude", "settings.local.json"), '{"autoMemoryEnabled":true}');
+        const local = join(cwd, ".claude", "settings.local.json");
+        write(local, '{"autoMemoryEnabled":false}');
+        const project = repoHome.replace(/[^A-Za-z0-9]/gu, "-");
+        write(join(repoHome, ".claude", "projects", project, "memory", "MEMORY.md"), "one\n");
+        const git = spawnSync("git", ["init"], { cwd: repoHome, env: repoEnv, encoding: "utf8" });
+        expect(git.status, git.stderr).toBe(0);
+        const rows = () => {
+          const result = spawnSync(
+            process.execPath,
+            [cli, "usage", "query", "memory-weight", "--json"],
+            {
+              cwd,
+              env: repoEnv,
+              encoding: "utf8",
+            },
+          );
+          expect(result.error).toBeUndefined();
+          expect(result.status, result.stderr).toBe(0);
+          return JSON.parse(result.stdout).sections[0].rows;
+        };
+        expect(rows()).toEqual([]);
+        write(local, '{"autoMemoryEnabled":true}');
+        expect(rows()).toContainEqual(expect.objectContaining({ project: "~" }));
+      } finally {
+        rmSync(repoHome, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "uses the main checkout's local memory setting from subdirectories and worktrees",
+    () => {
+      const main = join(home, "main-checkout");
+      const linked = join(home, "linked-checkout");
+      const subdir = join(main, "src");
+      mkdirSync(subdir, { recursive: true });
+      const git = (...args: string[]) => {
+        const result = spawnSync("git", args, { cwd: main, env, encoding: "utf8" });
+        expect(result.status, result.stderr).toBe(0);
+      };
+      git("init");
+      git(
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "seed",
+      );
+      git("worktree", "add", "--detach", linked);
+      write(join(main, ".claude", "settings.local.json"), '{"autoMemoryEnabled":false}');
+      const memory = join(
+        home,
+        ".claude",
+        "projects",
+        main.replace(/[^A-Za-z0-9]/gu, "-"),
+        "memory",
+      );
+      write(join(memory, "MEMORY.md"), "one\n");
+      const query = (cwd: string) => {
+        const result = spawnSync(
+          process.execPath,
+          [cli, "usage", "query", "memory-weight", "--json"],
+          {
+            cwd,
+            env,
+            encoding: "utf8",
+          },
+        );
+        expect(result.error).toBeUndefined();
+        expect(result.status, result.stderr).toBe(0);
+        expect(result.stdout).toContain("~-site");
+        return result.stdout;
+      };
+      try {
+        for (const cwd of [main, subdir, linked])
+          expect(query(cwd)).not.toContain("~-main-checkout");
+
+        const launchLocal = join(subdir, ".claude", "settings.local.json");
+        write(launchLocal, '{"autoMemoryEnabled":true}');
+        expect(query(subdir)).not.toContain("~-main-checkout");
+        rmSync(join(main, ".claude", "settings.local.json"));
+        write(launchLocal, '{"autoMemoryEnabled":false}');
+        expect(query(subdir)).not.toContain("~-main-checkout");
+        rmSync(launchLocal);
+        for (const enabled of [true, false]) {
+          write(
+            join(main, ".claude", "settings.json"),
+            JSON.stringify({ autoMemoryEnabled: !enabled }),
+          );
+          write(
+            join(subdir, ".claude", "settings.json"),
+            JSON.stringify({ autoMemoryEnabled: enabled }),
+          );
+          const output = query(subdir);
+          expect(output.includes("~-main-checkout")).toBe(enabled);
+        }
+      } finally {
+        rmSync(memory, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("usage query skill-weight counts the skills the sessions loaded", () => {
     const answer = JSON.parse(run("usage", "query", "skill-weight", ...since, "--json").stdout);

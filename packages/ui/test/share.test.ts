@@ -25,6 +25,14 @@ describe("a shared link", () => {
     expect(lines(opened)).toEqual(lines(report));
   });
 
+  it("drops ignored memory ids, which name project folders, even with no finding", async () => {
+    const local = structuredClone(report);
+    local.config.ignore = ["memory:~-private-project", "skill:ignored"];
+    const opened = await fromShareCode(await shareCode(local));
+    expect(opened.config.ignore).toEqual(["skill:ignored"]);
+    expect(local.config.ignore).toEqual(["memory:~-private-project", "skill:ignored"]);
+  });
+
   it("omits custom settings paths and their edits without retargeting them", async () => {
     const local = structuredClone(report);
     const settingsPath = "~/workspaces/private-project/settings.json";

@@ -156,7 +156,7 @@ describe("renderText on the fleet example", () => {
       ...fleet.findings.flatMap(({ fixes }) => fixes.map(({ path }) => text.lastIndexOf(path))),
     );
     expect(summary).toBeGreaterThan(lastFix);
-    expect(text.slice(summary).split("\n").length).toBeLessThan(20);
+    expect(text.slice(summary).split("\n").length).toBeLessThan(22);
   });
 
   it("says why a finding has no fix, in the rule's own words", () => {
@@ -171,9 +171,21 @@ describe("renderText on the fleet example", () => {
     );
   });
 
-  it("fits 100 columns", () => {
-    const wide = text.split("\n").filter((row) => row.length > 100);
+  it("identifies a memory index without a fix as on-disk inventory", () => {
+    const finding = fleet.findings.find(({ rule }) => rule === "heavy-memory")!;
+    expect(renderText({ ...fleet, findings: [{ ...finding, fixes: [] }] })).toContain(
+      "No fix: this is the index on disk, not a confirmed session load.",
+    );
+  });
+
+  it("fits 100 columns except for memory commands, which are copied whole", () => {
+    const commands = fleet.findings
+      .find((finding) => finding.rule === "stale-memory")!
+      .fixes.map((fix) => `$ ${fix.run}`);
+    const rows = text.split("\n");
+    const wide = rows.filter((row) => row.length > 100 && !commands.includes(row.trimStart()));
     expect(wide).toEqual([]);
+    expect(rows.map((row) => row.trimStart())).toEqual(expect.arrayContaining(commands));
   });
 });
 
