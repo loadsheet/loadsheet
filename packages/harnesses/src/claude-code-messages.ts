@@ -298,7 +298,8 @@ export const claudeMessages: MessageFormat<ClaudeMessagesState> = {
     let key = typeof record.uuid === "string" ? record.uuid : "";
     if (!key) {
       state.bare = (state.bare ?? 0) + 1;
-      key = `${session}|${own}|${stamp}|${record.type}|${state.bare}`;
+      // The resolved thread and agent, so two files that name their session only by path differ.
+      key = `${thread ?? ""}|${agent ?? ""}|${stamp}|${record.type}|${state.bare}`;
     }
     const said = (written: Written, id = threadHash(key)): MessageLine => {
       const message: Message = Array.isArray(written)

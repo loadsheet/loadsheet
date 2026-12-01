@@ -405,6 +405,23 @@ describe("a prompt in Claude Code's queue", () => {
     expect(pair(await queued(AT))).toEqual(first);
   });
 
+  it("tells apart two files that name their session only by path", () => {
+    const bare = {
+      type: "user",
+      entrypoint: "cli",
+      timestamp: "2026-01-10T10:00:00.000Z",
+      message: { role: "user", content: "start" },
+    };
+    const [one] = reader(NodePath.join(PROJECT, `${SESSION}.jsonl`))(bare);
+    const [two] = reader(NodePath.join(PROJECT, `${DRIVEN}.jsonl`))(bare);
+    expect(one!.thread).not.toBe(two!.thread);
+    expect(one!.message!.id).not.toBe(two!.message!.id);
+    // The same file read again gives the same id.
+    expect(reader(NodePath.join(PROJECT, `${SESSION}.jsonl`))(bare)[0]!.message!.id).toBe(
+      one!.message!.id,
+    );
+  });
+
   it("leaves a window that holds only the delivery empty of the prompt", async () => {
     // The attachment reached the disk at 11:04 with the enqueue's time, 11:00:10.
     const late = await queued(Date.parse("2026-01-10T11:03:00.000Z"));
