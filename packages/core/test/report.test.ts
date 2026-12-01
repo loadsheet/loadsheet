@@ -14,7 +14,15 @@ import {
 } from "@loadsheet/schema";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
@@ -1286,6 +1294,9 @@ describe("stale-memory", () => {
       write("waiting.md", "---\nmodified: 2026-01-02\n---\nWaiting on PR #41\n", true);
       write("standing.md", "---\nmodified: 2026-01-02\n---\nAlways create a branch first\n", true);
       write("guidance.md", "---\ntype:\n  feedback\n---\nStanding policy from PR #41\n", true);
+      const ambiguous =
+        "---\nname: Branch policy\ndescription: Keep a branch for edits\n  type: feedback\n---\nStanding policy from PR #41\n";
+      write("ambiguous.md", ambiguous, true);
       write("open.md", "---\nmodified: 2026-01-02\n---\nfix/login is open\n", false);
       write("unclosed.md", "---\nmodified: 2026-01-02\nPR #9\n", true);
       const item = memoryIndex("~-app", 3, 90, 1);
@@ -1298,6 +1309,7 @@ describe("stale-memory", () => {
       execFileSync("sh", ["-c", archive!.run!], { env, stdio: "inherit" });
       expect(readdirSync(folder).sort()).toEqual([
         "MEMORY.md",
+        "ambiguous.md",
         "archive",
         "guidance.md",
         "open.md",
@@ -1305,6 +1317,7 @@ describe("stale-memory", () => {
         "unclosed.md",
       ]);
       expect(readdirSync(join(folder, "archive"))).toEqual(["waiting.md"]);
+      expect(readFileSync(join(folder, "ambiguous.md"), "utf8")).toBe(ambiguous);
       const index = execFileSync("sh", ["-c", shorten!.run!], {
         env,
         encoding: "utf8",
