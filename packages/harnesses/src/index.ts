@@ -57,6 +57,7 @@ export { kiro } from "./kiro.ts";
 export { windsurf } from "./windsurf.ts";
 export { opencode } from "./opencode.ts";
 export { pi } from "./pi.ts";
+export { piSessionId, piTranscripts } from "./pi-transcripts.ts";
 export { CODEX_INSTRUCTIONS, codexTranscripts, type CodexState } from "./codex-transcripts.ts";
 export { packInventory, type PackListing } from "./pack.ts";
 export { readSkillMd, type SkillMd } from "./skill-md.ts";

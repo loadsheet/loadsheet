@@ -3,13 +3,14 @@
 // record names the provider that ran it and that provider's own session id, so the sessions it
 // drove are credited `via: "paseo"` wherever loadsheet reads them: Claude Code's transcripts (the
 // session id names the file, and its subagents' files sit under it), Codex's rollouts (the thread
-// id), and OpenCode's database (the `session` row's id). Paseo keeps no tokens, so a provider
-// loadsheet has no reader for, such as Copilot or Pi, counts one session per record, on the day it
-// was created, in its working directory's project. Paseo's `claude` provider is `claude-code`. A
-// custom provider in `$PASEO_HOME/config.json` (`agents.providers.<id>.extends`) runs on the one it
-// extends, through a chain of custom ones as Paseo resolves it: one that ends at `claude`, `codex`
-// or `opencode` is that harness, so its session counts once, from the harness's own files. Any
-// other provider id, an ACP agent's too, is its harness id. Of the config only `extends` is read.
+// id), OpenCode's database (the `session` row's id) and Pi's session files (the id in the file's
+// name). Paseo keeps no tokens, so a provider loadsheet has no reader for counts one session per
+// record, on the day it was created, in its working directory's project. Paseo's `claude` provider
+// is `claude-code`. A custom provider in `$PASEO_HOME/config.json` (`agents.providers.<id>.extends`)
+// runs on the one it extends, through a chain of custom ones as Paseo resolves it: one that ends at
+// `claude`, `codex`, `opencode` or `pi` is that harness, so its session counts once, from the
+// harness's own files. Any other provider id, an ACP agent's too, is its harness id. Of the config
+// only `extends` is read.
 //
 // Paseo resolves `PASEO_HOME` as Node's `path.resolve` does after expanding `~`: a relative one
 // under the working directory. Records Paseo marks `internal` are never written, so every record
@@ -23,7 +24,7 @@ import { harnessOf, projectOfCwd, utcDay } from "./store-facts.ts";
 /** Paseo's provider ids that are loadsheet harnesses by another name. */
 const HARNESS_OF: Readonly<Record<string, string>> = { claude: "claude-code" };
 /** Paseo's providers whose sessions loadsheet reads from the harness's own files. */
-const READ_PROVIDERS: ReadonlySet<string> = new Set(["claude", "codex", "opencode"]);
+const READ_PROVIDERS: ReadonlySet<string> = new Set(["claude", "codex", "opencode", "pi"]);
 
 /** Paseo's home: `PASEO_HOME` when set, a relative one under the working directory. */
 const paseoHome = (place: Place): string => {

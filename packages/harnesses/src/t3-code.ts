@@ -1,7 +1,7 @@
 // T3 Code (`~/.t3/userdata/statev2.sqlite`): the threads of the agents it drives, for the agents
 // loadsheet has no reader of its own for, such as Antigravity, and for Claude Code sessions whose
-// transcripts are gone. Codex, Grok, Copilot CLI and OpenCode keep their own sessions, which their adapters
-// read, so T3's copies of theirs are left out rather than counted twice.
+// transcripts are gone. Codex, Grok, Copilot CLI, OpenCode and Pi keep their own sessions, which
+// their adapters read, so T3's copies of theirs are left out rather than counted twice.
 //
 // Claude Code deletes old transcripts, and T3 keeps two copies of what they held. Its usage cache
 // (`t3-scan-cache.ts`, bound as `$scanCache`) keeps every request of each transcript file it read,
@@ -48,6 +48,7 @@ import {
   type StoreRow,
 } from "@loadsheet/kit";
 import { trimSlash } from "./inventory.ts";
+import { piSessionId } from "./pi-transcripts.ts";
 import {
   count,
   harnessOf as providerHarness,
@@ -84,7 +85,7 @@ const HARNESS_OF: Readonly<Record<string, string>> = {
 };
 
 /** The providers whose sessions loadsheet reads from the harness's own files. */
-const NATIVE = ["claudeAgent", "codex", "grok", "copilot", "opencode"];
+const NATIVE = ["claudeAgent", "codex", "grok", "copilot", "opencode", "pi"];
 /** T3's provider for Claude Code, whose sessions it keeps after their transcripts are gone. */
 const CLAUDE = "claudeAgent";
 const NATIVE_LIST = NATIVE.map((provider) => `'${provider}'`).join(", ");
@@ -378,13 +379,13 @@ export const t3Code: SqliteStore & { readonly harness: string } = {
 };
 
 // Each T3 thread's title, for the thread its harness keeps: a Claude Code or Codex provider thread
-// by the session id its transcript names, any other by T3's own thread id, as the usage above
-// keys it. A T3 thread holds several provider threads after a provider switch; each gets the
+// by the session id its transcript names, a Pi one by the id in the name of the session file T3
+// records, any other by T3's own thread id, as the usage above keys it. A T3 thread holds several provider threads after a provider switch; each gets the
 // title. The latest thread updated wins where two name the same session.
 const TITLES = `SELECT pth.provider AS provider, ${NATIVE_ID} AS id, t.title AS title, t.updated_at AS at
 FROM orchestration_v2_projection_provider_threads pth
 JOIN orchestration_v2_projection_threads t ON t.thread_id = pth.thread_id
-WHERE pth.provider IN ('${CLAUDE}', 'codex') AND ${NATIVE_ID} IS NOT NULL AND t.title IS NOT NULL
+WHERE pth.provider IN ('${CLAUDE}', 'codex', 'pi') AND ${NATIVE_ID} IS NOT NULL AND t.title IS NOT NULL
 UNION ALL
 SELECT t.default_provider, t.thread_id, t.title, t.updated_at
 FROM orchestration_v2_projection_threads t
@@ -405,8 +406,10 @@ export const t3Titles: SqliteStore & { readonly harness: string } = {
     rows.flatMap((row): StoreFact[] => {
       const harness = harnessOf(row.provider);
       const title = threadTitle(row.title);
-      return harness && title && typeof row.id === "string" && row.id
-        ? [{ type: "usage-title", harness, threadId: threadHash(row.id), title }]
+      const id =
+        typeof row.id !== "string" ? undefined : harness === "pi" ? piSessionId(row.id) : row.id;
+      return harness && title && id
+        ? [{ type: "usage-title", harness, threadId: threadHash(id), title }]
         : [];
     }),
 };
