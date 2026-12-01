@@ -227,6 +227,8 @@ const RULE_TITLE: Record<string, string> = {
   "dead-pack": "a pack none of whose skills is used",
   duplicate: "installed more than once",
   "heavy-instructions": "an instruction file larger than it should be",
+  "heavy-memory": "a memory index larger than an index needs to be",
+  "stale-memory": "memories that look like dated state and have not changed in a month",
   "idle-mcp": "an MCP server listed and never called",
   "harness-mismatch": "installed for a harness you do not use",
   drift: "differs between machines",
@@ -280,6 +282,16 @@ const evidenceOf = (finding: Finding): string => {
         const head = `${num(e.chars!)} characters, over ${num(e.maxChars!)}`;
         return has("sessions") ? `${head}; loaded in ${plural(e.sessions!, "session")}` : head;
       }
+      break;
+    case "heavy-memory":
+      if (has("oversizedBytes"))
+        return `up to ${num(e.oversizedBytes!)} bytes on disk; lines and characters not measured for indexes over the read cap`;
+      if (has("lines", "chars", "maxLines", "maxChars"))
+        return `${plural(e.lines!, "line")} and ${num(e.chars!)} characters, over ${num(e.maxLines!)} lines or ${num(e.maxChars!)} characters`;
+      break;
+    case "stale-memory":
+      if (has("stale", "files"))
+        return `${num(e.stale!)} of ${plural(e.files!, "file")} name a PR, branch or date, unchanged ${plural(e.days ?? 30, "day")}`;
       break;
     case "idle-mcp":
       if (has("sessions"))
@@ -401,6 +413,10 @@ const noFixReason = (report: Report, finding: Finding): string => {
       return "no setting loadsheet reads turns caching off. A gateway or proxy between the harness and the API may drop it; ask its provider whether it passes prompt caching through.";
     case "heavy-instructions":
       return "every session that loads the file pays for all of it; trim what the agent does not need.";
+    case "heavy-memory":
+      return "this is the index on disk, not a confirmed session load. Keep one line per memory there and move details into each memory's own file.";
+    case "stale-memory":
+      return "the command moves eligible memories into archive/ without overwriting existing files. Drop only the lines for notes the command reports as archived.";
     case "idle-mcp":
       return "the sessions that listed the server never called it; turn it off where you do not need it.";
     case "duplicate":

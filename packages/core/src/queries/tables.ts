@@ -136,6 +136,14 @@ export interface ItemRow {
   /** Characters only a session that invokes it pays. */
   bodyChars: number;
   modelInvocable: number;
+  /** For a project's memory index: the files in its memory folder, the index among them; else null. */
+  memoryFiles: number | null;
+  /** For a measured memory index: its lines; else null. */
+  memoryLines: number | null;
+  /** For a memory index: its bytes; else null. */
+  memoryBytes: number | null;
+  /** For a memory index: its folder's memories that look like dated state a month old; else null. */
+  memoryStale: number | null;
 }
 
 /**
@@ -286,6 +294,10 @@ const ITEM_COLUMNS = {
   listedChars: "integer",
   bodyChars: "integer",
   modelInvocable: "integer",
+  memoryFiles: "integer",
+  memoryLines: "integer",
+  memoryBytes: "integer",
+  memoryStale: "integer",
 } as const satisfies Record<keyof ItemRow, ColumnType>;
 
 const RUN_COLUMNS = {
@@ -413,6 +425,10 @@ export const queryTables = (
         listedChars: item.chars.listed,
         bodyChars: item.chars.body,
         modelInvocable: item.modelInvocable ? 1 : 0,
+        memoryFiles: item.memory?.files ?? null,
+        memoryLines: item.memory?.lines ?? null,
+        memoryBytes: item.memory?.bytes ?? null,
+        memoryStale: item.memory?.stale ?? null,
       });
     }
     for (const cell of tally.sessions) {

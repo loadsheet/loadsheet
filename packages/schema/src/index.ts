@@ -26,6 +26,27 @@ export const RUN_GAP_SECONDS = 300;
 /** How far back a Scan keeps activity, in seconds: three days. */
 export const ACTIVITY_SECONDS = 3 * 24 * 60 * 60;
 
+/** Days a memory that looks like dated state goes unchanged before it counts as stale. */
+export const STALE_MEMORY_DAYS = 30;
+
+/**
+ * Text that marks a memory as dated state: a pull request (`PR #12`, `pull/12`, `#123`), a branch
+ * named by its prefix (`feat/...` and the like; the bare word is a standing instruction as often),
+ * or a date. Used by both the scan and the stale-memory fix.
+ */
+export const DATED_STATE =
+  "PR ?#?[0-9]+|pull/[0-9]+|#[0-9][0-9]+|(feat|fix|chore|refactor|docs|test|perf|ci|build|release)/[A-Za-z0-9._-]+|20[0-9][0-9]-[01][0-9]-[0-3][0-9]";
+
+export const MEMORY_FRONTMATTER_START = String.raw`^\uFEFF?---[^\S\r\n]*\r?\n`;
+export const MEMORY_FRONTMATTER = String.raw`${MEMORY_FRONTMATTER_START}([\s\S]*?)(?<=\n)---[^\S\r\n]*(?:\r?\n|$)`;
+const memoryTypeKey = String.raw`(?:type|"type"|'type')[ \t]*:`;
+const simpleProjectType = String.raw`${memoryTypeKey}[ \t]+(?:project|"project"|'project')(?:[ \t]+#[^\r\n]*)?[ \t]*\r?\n`;
+const otherMemoryField = String.raw`(?!${memoryTypeKey})(?:[a-z][\w-]*|"[a-z][\w-]*"|'[a-z][\w-]*')[ \t]*:[^\r\n]*\r?\n`;
+export const MEMORY_ARCHIVABLE_FRONTMATTER = String.raw`^(?:[ \t]*(?:#[^\r\n]*)?\r?\n|${simpleProjectType}|${otherMemoryField})*$`;
+
+/** Maximum bytes read by the standard file inventory and the stale-memory fix. */
+export const MAX_FILE_BYTES = 1024 * 1024;
+
 /**
  * Lists of runs, flattened as an activity cell's `runs`, joined into the fewest runs, oldest
  * first: runs that overlap or are at most `RUN_GAP_SECONDS` apart become one, their requests
@@ -156,7 +177,13 @@ export const parseConfig: (input: unknown) => Config = parser(ConfigSchema, "con
 /** A piece of context's id, `${kind}:${name}`. */
 export const refId = (ref: Ref): Id => `${ref.kind}:${ref.name}`;
 
-const KINDS: readonly string[] = ["skill", "instructions", "mcp", "subagent"] satisfies Kind[];
+const KINDS: readonly string[] = [
+  "skill",
+  "instructions",
+  "mcp",
+  "subagent",
+  "memory",
+] satisfies Kind[];
 
 /** Splits an id into its kind and name; throws when the kind is unknown or the name is empty. */
 export const parseId = (id: Id): Ref => {
@@ -195,6 +222,8 @@ const DEFAULT_RULES: ResolvedConfig["rules"] = {
   "short-history": { enabled: true, minDays: 30 },
   "cache-ttl": { enabled: true },
   "cache-off": { enabled: true },
+  "heavy-memory": { enabled: true, maxLines: 30, maxChars: 4000 },
+  "stale-memory": { enabled: true, minFiles: 1 },
 };
 
 /** Applies every default to a config. The result shares no objects with its input or the defaults. */
@@ -228,12 +257,18 @@ const isCustomSettingsPath = (path: string) =>
 
 /**
  * The Report as it may leave the user's machines in a link through loadsheet.dev: a copy without
- * line descriptions, usage and backfill metadata, or custom settings paths and their exact edits.
+ * line descriptions, usage and backfill metadata, custom settings paths and their exact edits, or
+ * auto memory lines, their findings and the config's ignores of them, whose names are the user's
+ * project folders.
  */
 export const shareableReport = (report: Report): Report => {
   const { usage: _usage, ...rest } = report;
   return {
     ...rest,
+    config: {
+      ...report.config,
+      ignore: report.config.ignore.filter((id) => !id.startsWith("memory:")),
+    },
     coverage: report.coverage.map(({ backfill: _backfill, ...row }) => {
       if (!row.settings || row.settings.settingsPath === DEFAULT_CLAUDE_SETTINGS_PATH) return row;
       const { settingsPath: _settingsPath, ...settings } = row.settings;
@@ -241,13 +276,17 @@ export const shareableReport = (report: Report): Report => {
     }),
     sheet: report.sheet.map((sheet) => ({
       ...sheet,
-      lines: sheet.lines.map(({ description: _description, ...line }) => line),
+      lines: sheet.lines
+        .filter((line) => line.ref.kind !== "memory")
+        .map(({ description: _description, ...line }) => line),
     })),
-    findings: report.findings.map((finding) => {
-      const fixes = finding.fixes.filter((fix) => !isCustomSettingsPath(fix.path));
-      return fixes.length === finding.fixes.length
-        ? finding
-        : { ...finding, level: fixes.length ? finding.level : "info", fixes };
-    }),
+    findings: report.findings
+      .filter((finding) => !finding.item?.startsWith("memory:"))
+      .map((finding) => {
+        const fixes = finding.fixes.filter((fix) => !isCustomSettingsPath(fix.path));
+        return fixes.length === finding.fixes.length
+          ? finding
+          : { ...finding, level: fixes.length ? finding.level : "info", fixes };
+      }),
   };
 };

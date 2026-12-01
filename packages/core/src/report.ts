@@ -204,7 +204,11 @@ const buildSheet = (
     }
   }
 
-  const ids = new Set([...installs.keys(), ...usage.keys()]);
+  // A project's auto memory loads only in that project's sessions, which the sheet does not split
+  // by, so it is no line of the setup: the memory rules read it from `itemsOn`.
+  const ids = new Set(
+    [...installs.keys(), ...usage.keys()].filter((id) => !id.startsWith("memory:")),
+  );
   const lines: Line[] = [];
   for (const id of ids) {
     const install = installs.get(id)?.[0]?.item;

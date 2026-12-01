@@ -22,8 +22,8 @@ export type Signal =
 /** How well a harness provides a signal: read directly, inferred from indirect evidence, or not at all. */
 export type Grade = "exact" | "inferred" | "none";
 
-/** What a piece of context is: a skill, an instruction file, an MCP server or a subagent. */
-export type Kind = "skill" | "instructions" | "mcp" | "subagent";
+/** What a piece of context is: a skill, an instruction file, an MCP server, a subagent, or a project's auto memory index. */
+export type Kind = "skill" | "instructions" | "mcp" | "subagent" | "memory";
 
 /** Names one piece of context. */
 export interface Ref {
@@ -68,7 +68,7 @@ export interface Item {
   path: string;
   /** The paths of the other Items of this machine that removing this one would take or break, worked out on the machine's disk; absent when that is not known. */
   reaches?: string[];
-  /** The sha256 of its file content, as lowercase hex. */
+  /** The sha256 of its file content (or metadata for an oversized memory index), as lowercase hex. */
   digest: string;
   /** Its size in characters: listed is paid by every session that lists or loads it, body only by a session that invokes it. */
   chars: Chars;
@@ -76,6 +76,24 @@ export interface Item {
   modelInvocable: boolean;
   /** A skill's or subagent's description, the text the harness lists for it; absent for other kinds. */
   description?: string;
+  /** A memory index's size and its folder's, as counts; absent for other kinds. */
+  memory?: MemoryStats;
+}
+
+/** An auto memory folder as counts, read on the machine: never a memory's text or file name. */
+export interface MemoryStats {
+  /** Digest of the exact on-disk project folder name for resolving local fixes; absent for inventory-only folders. */
+  folderDigest?: string;
+  /** Lines in the index; null when it exceeds the inventory read cap. */
+  lines: number | null;
+  /** The index's size in bytes. */
+  bytes: number;
+  /** Files in the memory folder, the index among them and `archive/` left out. */
+  files: number;
+  /** The UTC day the index or a file beside it last changed; absent when the files carry no times. */
+  modified?: Day;
+  /** Of those files, non-durable notes whose body names a pull request, a branch or a date, unchanged for over 30 days. */
+  stale: number;
 }
 
 /** A size in characters, split into what every session pays and what only a session that invokes it pays. */
@@ -529,7 +547,9 @@ export type RuleId =
   | "drift"
   | "short-history"
   | "cache-ttl"
-  | "cache-off";
+  | "cache-off"
+  | "heavy-memory"
+  | "stale-memory";
 
 /** How strongly a finding asks for action: cut it, fix it, or know it. */
 export type Level = "cut" | "fix" | "info";
@@ -614,6 +634,18 @@ export interface RuleOptions {
   "cache-ttl": {};
   /** No request read the prompt cache. */
   "cache-off": {};
+  /** An auto memory index longer than it should be. */
+  "heavy-memory": {
+    /** Most lines, default 30. */
+    maxLines: number;
+    /** Most characters, default 4000. */
+    maxChars: number;
+  };
+  /** Memories that look like dated state and have not changed in 30 days. */
+  "stale-memory": {
+    /** Least stale memories in one folder, default 1. */
+    minFiles: number;
+  };
 }
 
 /** Config with every default applied; this is what a Report carries. */

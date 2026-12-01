@@ -12,6 +12,9 @@
     "expensive-description": {
       "maxChars": 400
     },
+    "heavy-memory": {
+      "maxLines": 40
+    },
     "short-history": false
   }
 }

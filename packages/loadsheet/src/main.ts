@@ -41,6 +41,7 @@ Usage: loadsheet [options]                     Scan this machine's sessions: how
                                                and org, and the settings behind them
        loadsheet usage query [<id>] [options]  Answer a question from the scan cache, such as
                                                spend-share; \`loadsheet usage query --help\`
+       loadsheet usage audit [options]         Run every named query, each with its join coverage
        loadsheet <dir | GitHub URL> [options]  Weigh a skill pack, with no usage data
        loadsheet fleet [command] [options]     Run fleetrc, which keeps a fleet's skills in sync;
                                                \`loadsheet fleet --help\` lists its commands

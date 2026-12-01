@@ -10,6 +10,7 @@ import {
   claudeCodeEntryChars,
   claudeCodeListedChars,
 } from "./claude-code-listing.ts";
+import { claudeMemoryItems, claudeProjectFolder } from "./claude-code-memory.ts";
 import { readManagers, skillsLockPath, type Manager } from "./managed.ts";
 import { packInventory } from "./pack.ts";
 import { filesKey, isAbsolute, normalPath } from "./path.ts";
@@ -35,6 +36,38 @@ const mcpConfigPath = (place: Place) =>
     ? `${claudeConfigDir(place)}/.claude.json`
     : `${trimSlash(place.home)}/.claude.json`;
 
+/** The settings of the project loadsheet runs in, which can turn its auto memory off. */
+const projectSettingsPaths = ({ cwd, gitWorktree, gitMainWorktree, home }: Place) => {
+  const primary = cwd ?? gitWorktree;
+  if (!primary) return [];
+  const launch = `${trimSlash(primary)}/.claude`;
+  const gitRoot = gitMainWorktree ?? gitWorktree;
+  const root =
+    gitRoot && !/^[A-Za-z]:|^[/\\]{2}/u.test(home) && trimSlash(gitRoot) !== trimSlash(home)
+      ? gitRoot
+      : primary;
+  return [
+    ...new Set([
+      `${launch}/settings.json`,
+      `${launch}/settings.local.json`,
+      `${trimSlash(root)}/.claude/settings.local.json`,
+    ]),
+  ];
+};
+
+const currentMemoryFolder = ({ cwd, gitMainWorktree, gitWorktree, env }: Place) => {
+  const explicit = env.CLAUDE_CODE_PROJECT_DIR_NAME;
+  if (
+    env.CLAUDE_CONFIG_DIR?.trim() &&
+    explicit &&
+    /^[A-Za-z0-9_-]{1,64}$/u.test(explicit) &&
+    !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/iu.test(explicit)
+  )
+    return explicit;
+  const project = gitMainWorktree ?? gitWorktree ?? cwd;
+  return project ? claudeProjectFolder(normalPath(project.replaceAll("\\", "/"))) : undefined;
+};
+
 export const claudeSources = (place: Place): string[] => {
   const config = claudeConfigDir(place);
   return [
@@ -46,6 +79,9 @@ export const claudeSources = (place: Place): string[] => {
     `${config}/settings.json`,
     `${config}/plugins/installed_plugins.json`,
     `${config}/plugins/cache`,
+    // Each project's auto memory folder, a `*` that kit expands to every project.
+    `${config}/projects/*/memory`,
+    ...projectSettingsPaths(place),
     mcpConfigPath(place),
     skillsLockPath(trimSlash(place.home), place.env),
   ];
@@ -267,9 +303,33 @@ const pluginItems = async (files: Files, key: string, root: string): Promise<Ite
   return items;
 };
 
+/**
+ * Whether Claude Code loads each project's auto memory from its folder under `projects/`, as far as
+ * the user settings and the environment tell: `CLAUDE_CODE_DISABLE_AUTO_MEMORY` set to `1` turns it
+ * off and `0` turns it on whatever `autoMemoryEnabled` says, the settings' `env` block before the
+ * shell's, as Claude Code applies it; and not when `autoMemoryDirectory` moves it somewhere loadsheet
+ * does not read. A project's own settings may turn it off too; loadsheet reads those of the
+ * project it runs in alone.
+ */
+const autoMemoryHere = (settings: Record<string, unknown>, place: Place | undefined) => {
+  if (settings.autoMemoryDirectory !== undefined) return false;
+  const block = isRecord(settings.env) ? settings.env : {};
+  const configured = block.CLAUDE_CODE_DISABLE_AUTO_MEMORY;
+  const variable = (
+    typeof configured === "string" ? configured : place?.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY
+  )
+    ?.trim()
+    .toLowerCase();
+  if (variable !== undefined && ["1", "true", "yes", "on"].includes(variable)) return false;
+  if (variable !== undefined && ["0", "false", "no", "off"].includes(variable)) return true;
+  return settings.autoMemoryEnabled !== false;
+};
+
 /** Every piece of context Claude Code loads for the user, from the files `claudeSources` names. */
-export const claudeInventory = async (files: Files): Promise<Item[]> => {
-  const config = findConfigDir(files.paths);
+export const claudeInventory = async (files: Files, place?: Place): Promise<Item[]> => {
+  // With a Place, the config directory is where it says: a project's .claude/settings.json, read
+  // for its auto memory, would otherwise pass for one.
+  const config = place ? filesKey(claudeConfigDir(place), place.home) : findConfigDir(files.paths);
   const items: Item[] = [];
   if (config !== undefined) {
     const settings = await readJson(files, `${config}/settings.json`);
@@ -336,6 +396,35 @@ export const claudeInventory = async (files: Files): Promise<Item[]> => {
     for (const { key, root } of await enabledPlugins(files, config, settings)) {
       items.push(...(await pluginItems(files, key, root)));
     }
+
+    // The project loadsheet runs in may turn its own memory off; another project's settings are
+    // not read, so its index counts as on disk.
+    let projectSettings = settings;
+    if (place) {
+      for (const path of projectSettingsPaths(place)) {
+        const key = filesKey(path, place.home);
+        if (key === `${config}/settings.json`) continue;
+        const next = await readJson(files, key);
+        projectSettings = {
+          ...projectSettings,
+          ...next,
+          env: {
+            ...(isRecord(projectSettings.env) ? projectSettings.env : {}),
+            ...(isRecord(next.env) ? next.env : {}),
+          },
+        };
+      }
+    }
+    const here = place ? currentMemoryFolder(place) : undefined;
+    const everywhere = autoMemoryHere(settings, place);
+    const inHere = autoMemoryHere(projectSettings, place);
+    const windows = place !== undefined && /^[A-Za-z]:/u.test(place.home);
+    items.push(
+      ...(await claudeMemoryItems(files, config, place, (folder) => {
+        const current = windows ? folder.toLowerCase() === here?.toLowerCase() : folder === here;
+        return current ? inHere : everywhere;
+      })),
+    );
   }
 
   // User MCP servers: names and a digest only, since the file also holds their secrets.
@@ -465,9 +554,13 @@ export const claudeProjects = async (files: Files, place: Place): Promise<Projec
  * Claude Code's context window: 1M tokens when settings.json's `model` asks for it with a `[1m]`
  * suffix, as in `opus[1m]`, and 200k otherwise. Undefined when there is no config directory.
  */
-export const claudeContextWindow = async (files: Files): Promise<number | undefined> => {
-  const config = findConfigDir(files.paths);
+export const claudeContextWindow = async (
+  files: Files,
+  place?: Place,
+): Promise<number | undefined> => {
+  const config = place ? filesKey(claudeConfigDir(place), place.home) : findConfigDir(files.paths);
   if (config === undefined) return undefined;
+  if (place && !files.paths.some((path) => path.startsWith(`${config}/`))) return undefined;
   const { model } = await readJson(files, `${config}/settings.json`);
   return typeof model === "string" && /\[1m\]$/iu.test(model.trim()) ? 1_000_000 : 200_000;
 };

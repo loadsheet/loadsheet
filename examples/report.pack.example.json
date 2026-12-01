@@ -44,6 +44,15 @@
         "enabled": true,
         "maxChars": 12000
       },
+      "heavy-memory": {
+        "enabled": true,
+        "maxLines": 30,
+        "maxChars": 4000
+      },
+      "stale-memory": {
+        "enabled": true,
+        "minFiles": 1
+      },
       "idle-mcp": {
         "enabled": true,
         "minSessions": 20

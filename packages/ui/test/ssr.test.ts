@@ -129,6 +129,40 @@ const escape = (s: string) =>
     .replace(/'/g, "&#39;");
 
 describe("the views on a server", () => {
+  it("prefers populated Setup over a memory-only harness when neither has sessions", async () => {
+    const report = {
+      ...exampleReport,
+      coverage: exampleReport.coverage
+        .filter((entry) => entry.harness === "claude-code" || entry.harness === "codex")
+        .map((entry) => ({ ...entry, sessions: 0 })),
+      sheet: exampleReport.sheet
+        .filter((sheet) => sheet.harness === "codex")
+        .map((sheet) => ({ ...sheet, sessions: 0 })),
+      usage: undefined,
+      findings: exampleReport.findings.filter((finding) => finding.rule === "heavy-memory"),
+    };
+    expect(await render("/report?view=table", undefined, report)).toContain("Find a skill or file");
+    expect(await render("/report/fixes?h=claude-code", undefined, report)).toContain(
+      "Shorten the memory index",
+    );
+  });
+
+  it("links to and renders memory fixes without startup-context data", async () => {
+    const memoryOnly = {
+      ...exampleReport,
+      coverage: [],
+      sheet: [],
+      usage: undefined,
+      findings: exampleReport.findings.filter((finding) => finding.rule === "heavy-memory"),
+    };
+    const setup = await render("/report", undefined, memoryOnly);
+    expect(setup).toContain("No startup-context data");
+    expect(setup).toContain('href="/report/fixes"');
+    expect(setup).toContain("View fixes");
+    const fixes = await render("/report/fixes", undefined, memoryOnly);
+    expect(fixes).toContain("Shorten the memory index");
+    expect(fixes).not.toContain("No sessions found");
+  });
   it("renders usage and its navigation when there are no setup sheets", async () => {
     const report = {
       ...exampleReport,

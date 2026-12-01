@@ -7,11 +7,13 @@ import { duplicate } from "./duplicate.ts";
 import { expensiveDescription } from "./expensive-description.ts";
 import { harnessMismatch } from "./harness-mismatch.ts";
 import { heavyInstructions } from "./heavy-instructions.ts";
+import { heavyMemory } from "./heavy-memory.ts";
 import { idleMcp } from "./idle-mcp.ts";
 import { invisibleSkill } from "./invisible-skill.ts";
 import { manualOnly } from "./manual-only.ts";
 import type { Rule } from "./rule.ts";
 import { shortHistory } from "./short-history.ts";
+import { staleMemory } from "./stale-memory.ts";
 
 /** The rules that run. Adding one is a file in this folder and a line here. */
 export const rules: Rule[] = [
@@ -22,6 +24,8 @@ export const rules: Rule[] = [
   deadPack as Rule,
   duplicate as Rule,
   heavyInstructions as Rule,
+  heavyMemory as Rule,
+  staleMemory as Rule,
   idleMcp as Rule,
   harnessMismatch as Rule,
   drift as Rule,
