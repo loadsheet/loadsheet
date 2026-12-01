@@ -254,13 +254,14 @@ describe("loadsheet mcp with recorded calls", () => {
   const { calls: _calls, ...listOnly } = session;
   const errors = checkMcpToolList(session as never).filter((d) => d.severity === "error").length;
 
-  it("checks each recorded answer in a session file, and the exit code ignores them", async () => {
+  it("checks each recorded answer in a session file, and a client warning on one fails the run", async () => {
     const file = await writeList("session", session);
     const result = await run(file);
     expect(result.stderr).toBe("");
-    expect(result.status).toBe(errors ? 1 : 0);
-    expect(result.status).toBe((await run(await writeList("session-list", listOnly))).status);
-    expect((await run(file, "--max-warnings", "100")).status).toBe(result.status);
+    // search_orders' answer has its paging keys only in structuredContent, which Codex drops.
+    expect(result.status).toBe(1);
+    expect((await run(await writeList("session-list", listOnly))).status).toBe(errors ? 1 : 0);
+    expect((await run(file, "--max-warnings", "100")).status).toBe(1);
     const out = result.stdout;
     expect(out).toMatch(
       /\nbudget: 205 Claude tokens for the tools list at 2\.4 characters a token, plus 22 for the instructions\n/u,
@@ -278,7 +279,9 @@ describe("loadsheet mcp with recorded calls", () => {
       /  search_orders \(call 1\): 281 tokens, 92 removable \(33%\)\n    causes: indent 61 \(22%\); null 16 \(6%\) in note; constant-column 15 \(5%\) in status\n/u,
     );
     expect(out).toContain("    answer/text-structured-mismatch: The text leaves out paging keys");
-    expect(out).toContain("    clients: warn codex/structured-content-replaces-text");
+    expect(out).toMatch(
+      /\n    warn codex\/structured-content-replaces-text search_orders at \/structuredContent\n      When Codex [^\n]+\n      fix: [^\n]+\n      source: https:\/\//u,
+    );
     expect(out).toContain("  get_order (call 2), an error: 37 tokens");
     expect(out).toContain("    answer/raw-http-error: ");
     expect(out).not.toContain(S);
@@ -287,7 +290,7 @@ describe("loadsheet mcp with recorded calls", () => {
 
   it("--json carries the budget, the list advice and every answer", async () => {
     const result = await run(await writeList("session-json", session), "--json");
-    expect(result.status).toBe(errors ? 1 : 0);
+    expect(result.status).toBe(1);
     const report = JSON.parse(result.stdout);
     const expected = mcpReport(normalizeSession(session));
     expect(Object.keys(report)).toEqual(["source", ...Object.keys(expected)]);
@@ -504,6 +507,34 @@ describe("loadsheet mcp check-result", () => {
       expect.arrayContaining(["uuid", "indent"]),
     );
     expect(json.stdout).not.toContain(S);
+  });
+
+  it("does not fail when blank blocks accompany matching JSON text", async () => {
+    const paged = {
+      content: [
+        { type: "text", text: '{"hasMore":true}' },
+        { type: "text", text: " \n\t" },
+      ],
+      structuredContent: { hasMore: true },
+    };
+    const out = await runWithStdin(
+      ["check-result", "--tool", "lookup", "--json"],
+      JSON.stringify(paged),
+    );
+    expect(out.stderr).toBe("");
+    expect(out.status).toBe(0);
+    expect(JSON.parse(out.stdout).clientFindings).toEqual([]);
+  });
+
+  it("exits 1 when a client check warns on the result, and prints it in full", async () => {
+    const paged = { content: [{ type: "text", text: "{}" }], structuredContent: { hasMore: true } };
+    const out = await runWithStdin(["check-result", "--tool", "lookup"], JSON.stringify(paged));
+    expect(out.stderr).toBe("");
+    expect(out.status).toBe(1);
+    expect(out.stdout).toMatch(
+      /\n  warn codex\/structured-content-replaces-text lookup at \/structuredContent\n    When Codex /u,
+    );
+    expect(out.stdout).toContain("    fix: ");
   });
 
   it("says when --tools doesn't list the tool", async () => {
