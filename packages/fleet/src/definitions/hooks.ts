@@ -1,16 +1,17 @@
-// Hook definitions: a source's `agentHooks` files, each in its agent's own hooks format, checked
-// here and turned into what each agent reads. Pure: sync.ts reads and writes the files.
-//   - Claude Code: a plugin folder fleetrc owns, `~/.claude/skills/fleetrc/`, which Claude Code
-//     loads in place as `fleetrc@skills-dir` with no install step and no edit to settings.json.
-//   - Codex: matcher groups appended to `$CODEX_HOME/hooks.json`, marked as fleetrc's, without
+// Hook definitions: hooks files, each in its agent's own hooks format, checked here and turned
+// into what each agent reads. Pure: the caller reads and writes the files. Every name written comes
+// from the caller's `Places`, `<program>` below:
+//   - Claude Code: a plugin folder the program owns, `~/.claude/skills/<program>/`, which Claude
+//     Code loads in place as `<program>@skills-dir` with no install step and no edit to settings.json.
+//   - Codex: matcher groups appended to `$CODEX_HOME/hooks.json`, marked as the program's, without
 //     moving any other group, since Codex keys each hook's approval by its position.
-//   - Grok: one owned file per definition, `~/.grok/hooks/fleetrc-<name>.json`.
+//   - Grok: one owned file per definition, `~/.grok/hooks/<program>-<name>.json`.
 //   - Gemini CLI: matcher groups under `hooks` in ~/.gemini/settings.json, and Cursor: scripts under
-//     `hooks` in ~/.cursor/hooks.json, each marked as fleetrc's (entrysync.ts).
+//     `hooks` in ~/.cursor/hooks.json, each marked as the program's.
 // No hook is trusted on the user's behalf: Codex asks for each new or changed one in /hooks.
-import { dict, isRecord, jsonErrorAt, segmentProblem } from "./io/index.ts";
+import { dict, isRecord, jsonErrorAt, type Places, segmentProblem } from "../io/index.ts";
 
-/** Agents whose hooks fleetrc syncs. */
+/** Agents whose hooks are synced. */
 export const HOOK_DEF_AGENTS = ["claude-code", "codex", "grok", "gemini-cli", "cursor"] as const;
 export type HookDefAgent = (typeof HOOK_DEF_AGENTS)[number];
 
@@ -483,12 +484,12 @@ function merged(definitions: Record<string, HookEvents>): HookEvents {
 
 const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
 
-/** The plugin's name, and so the folder under `~/.claude/skills/` and `fleetrc@skills-dir`. */
-export const CLAUDE_PLUGIN_NAME = "fleetrc";
+/** The plugin's name, and so the folder under `~/.claude/skills/` and `<program>@skills-dir`. */
+export const claudePluginName = (places: Places) => places.program;
 
 /**
  * The files of the Claude Code plugin that carries every Claude Code hook definition, by path inside
- * `~/.claude/skills/fleetrc/`. Claude Code loads a folder under `~/.claude/skills/` that holds
+ * `~/.claude/skills/<program>/`. Claude Code loads a folder under `~/.claude/skills/` that holds
  * `.claude-plugin/plugin.json` in place, as `<name>@skills-dir`, enabled unless settings say
  * otherwise (`defaultEnabled` defaults to true): https://code.claude.com/docs/en/skills.md and
  * https://code.claude.com/docs/en/plugins/loading.md. `name` is the manifest's only required
@@ -496,56 +497,70 @@ export const CLAUDE_PLUGIN_NAME = "fleetrc";
  * https://code.claude.com/docs/en/plugins/manifest-reference.md. An empty `definitions` gives no
  * files: the folder should go.
  */
-export function claudePluginFiles(definitions: Record<string, HookEvents>): Record<string, string> {
+export function claudePluginFiles(
+  places: Places,
+  definitions: Record<string, HookEvents>,
+): Record<string, string> {
   if (Object.keys(definitions).length === 0) return {};
+  const { program } = places;
   return {
     ".claude-plugin/plugin.json": json({
-      name: CLAUDE_PLUGIN_NAME,
+      name: claudePluginName(places),
       version: "1.0.0",
-      description: "Hooks that fleetrc syncs from your manifest. fleetrc rewrites this folder.",
-      author: { name: "fleetrc" },
+      description: `Hooks that ${program} syncs from your manifest. ${program} rewrites this folder.`,
+      author: { name: program },
       license: "MIT",
     }),
     "hooks/hooks.json": json({
-      description: `fleetrc: ${Object.keys(definitions).sort().join(", ")}`,
+      description: `${program}: ${Object.keys(definitions).sort().join(", ")}`,
       hooks: merged(definitions),
     }),
   };
 }
 
 /** The file Grok reads a definition from, in `~/.grok/hooks/`. */
-export const grokHookFileName = (name: string) => `fleetrc-${name}.json`;
+export const grokHookFileName = (places: Places, name: string) => `${places.program}-${name}.json`;
 
-/** The definition a file in `~/.grok/hooks/` holds, when fleetrc owns it. */
-export const grokHookName = (fileName: string): string | undefined =>
-  /^fleetrc-(.+)\.json$/.exec(fileName)?.[1];
+/** The definition a file in `~/.grok/hooks/` holds, when the program owns it. */
+export const grokHookName = (places: Places, fileName: string): string | undefined => {
+  const prefix = `${places.program}-`;
+  return fileName.startsWith(prefix) &&
+    fileName.endsWith(".json") &&
+    fileName.length > prefix.length + 5
+    ? fileName.slice(prefix.length, -".json".length)
+    : undefined;
+};
 
 /**
  * Grok's owned hook files, by file name in `~/.grok/hooks/` (Grok reads `~/.grok/hooks/*.json`,
  * each `{"hooks": {…}}`). Files in that folder whose `grokHookName` is not in the result are
- * fleetrc's to remove.
+ * the program's to remove.
  */
-export function grokHookFiles(definitions: Record<string, HookEvents>): Record<string, string> {
+export function grokHookFiles(
+  places: Places,
+  definitions: Record<string, HookEvents>,
+): Record<string, string> {
   const files = dict<string>();
   for (const name of Object.keys(definitions).sort()) {
     const problem = hookNameProblem(name);
     if (problem) throw new HookFileError(`Hook definition "${name}" ${problem}`);
-    files[grokHookFileName(name)] = json({ hooks: definitions[name] });
+    files[grokHookFileName(places, name)] = json({ hooks: definitions[name] });
   }
   return files;
 }
 
 /**
- * The key that marks a hook entry as fleetrc's, holding the definition's name: a matcher group in
+ * The key that marks a hook entry as the program's, holding the definition's name: a matcher group in
  * Codex's hooks.json or Gemini CLI's settings.json, a script in Cursor's hooks.json. Each ignores
  * keys it doesn't know there: Codex inside a group (codex 0.171.0 ran a marked group's hook) though
  * not at the file's top level, Gemini CLI in a group (hookRegistry.ts reads only `matcher`,
  * `sequential` and `hooks`), Cursor in a script (validators/hooksConfig.js checks known fields
  * only).
  */
-export const HOOK_MARK = "fleetrc";
+export const hookMark = (places: Places) =>
+  places.legacyHookMark ?? `x-hook-owner:${places.program}`;
 
-/** Where a group fleetrc owns sits in Codex's hooks.json. */
+/** Where a group the program owns sits in Codex's hooks.json. */
 export interface CodexSlot {
   name: string;
   event: string;
@@ -553,36 +568,36 @@ export interface CodexSlot {
 }
 
 export interface CodexHooks {
-  /** The whole hooks.json to write, with everything that isn't fleetrc's as it was. */
+  /** The whole hooks.json to write, with everything that isn't the program's as it was. */
   file: Record<string, unknown>;
   changed: boolean;
-  /** Every group fleetrc owns after the change. */
+  /** Every group the program owns after the change. */
   slots: CodexSlot[];
   /** Groups written new or changed, which Codex skips until approved in /hooks. */
   review: CodexSlot[];
 }
 
-/** A slot fleetrc has given up: no hooks, so Codex runs nothing there, and later groups stay put. */
-const placeholder = () => ({ [HOOK_MARK]: "", hooks: [] });
+/** A slot the program has given up: no hooks, so Codex runs nothing there, and later groups stay put. */
+const placeholder = (mark: string) => ({ [mark]: "", hooks: [] });
 
-const isPlaceholder = (group: unknown) =>
+const isPlaceholder = (mark: string, group: unknown) =>
   isRecord(group) &&
-  group[HOOK_MARK] === "" &&
+  group[mark] === "" &&
   Array.isArray(group.hooks) &&
   group.hooks.length === 0 &&
   Object.keys(group).length === 2;
 
-const ownerOf = (group: unknown) =>
-  isRecord(group) && typeof group[HOOK_MARK] === "string" && group[HOOK_MARK] !== ""
-    ? group[HOOK_MARK]
+const ownerOf = (mark: string, group: unknown) =>
+  isRecord(group) && typeof group[mark] === "string" && group[mark] !== ""
+    ? group[mark]
     : undefined;
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 /**
- * Codex's hooks.json with fleetrc's groups set to `desired` (definitions by name). Codex records
+ * Codex's hooks.json with the program's groups set to `desired` (definitions by name). Codex records
  * each hook's approval under `<file>:<event>:<group index>:<handler index>` with a hash of the hook
- * (openai/codex codex-rs/hooks/src/lib.rs `hook_key`), so no group that isn't fleetrc's ever moves:
+ * (openai/codex codex-rs/hooks/src/lib.rs `hook_key`), so no group that isn't the program's ever moves:
  * - a group of a definition is replaced where it stands, by its place among that definition's
  *   groups for the event;
  * - one no longer wanted becomes an empty placeholder, unless only placeholders follow it, and
@@ -594,6 +609,7 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
  * isn't a hooks file.
  */
 export function codexHooksWith(
+  places: Places,
   current: unknown,
   desired: Record<string, HookEvents>,
   ordinals?: ReadonlyMap<string, ReadonlyMap<number, number>>,
@@ -603,6 +619,7 @@ export function codexHooksWith(
     (!isRecord(current) || (current.hooks !== undefined && !isRecord(current.hooks)))
   )
     throw new HookFileError(`Codex's hooks.json must be an object with a "hooks" object`);
+  const mark = hookMark(places);
   const file = dict<unknown>(Object.entries(current ?? {}));
   const before = dict<unknown>(Object.entries((current?.hooks as Record<string, unknown>) ?? {}));
   const hooks = dict<unknown>(Object.entries(before));
@@ -619,19 +636,19 @@ export function codexHooksWith(
     const wanted = new Map(
       names.map((name) => [
         name,
-        (desired[name]![event] ?? []).map((group) => ({ [HOOK_MARK]: name, ...group })),
+        (desired[name]![event] ?? []).map((group) => ({ [mark]: name, ...group })),
       ]),
     );
     const seen = new Map<string, Set<number>>();
     groups.forEach((group, index) => {
-      const owner = ownerOf(group);
+      const owner = ownerOf(mark, group);
       if (owner === undefined) return;
       if (!seen.has(owner)) seen.set(owner, new Set());
       const used = seen.get(owner)!;
       const nth = ordinals?.get(event)?.get(index) ?? used.size;
       used.add(nth);
       const next = wanted.get(owner)?.[nth];
-      if (next === undefined) groups[index] = placeholder();
+      if (next === undefined) groups[index] = placeholder(mark);
       else if (!same(group, next)) {
         groups[index] = next;
         review.push({ name: owner, event, index });
@@ -639,19 +656,19 @@ export function codexHooksWith(
     });
     for (const [name, list] of wanted) {
       // A new group goes after the definition's last one, so its groups keep their order.
-      let after = groups.findLastIndex((group) => ownerOf(group) === name);
+      let after = groups.findLastIndex((group) => ownerOf(mark, group) === name);
       for (const [nth, group] of list.entries()) {
         if (!group || seen.get(name)?.has(nth)) continue;
-        let index = groups.findIndex((slot, i) => i > after && isPlaceholder(slot));
+        let index = groups.findIndex((slot, i) => i > after && isPlaceholder(mark, slot));
         if (index === -1) index = groups.push(group) - 1;
         else groups[index] = group;
         review.push({ name, event, index });
         after = index;
       }
     }
-    while (groups.length > 0 && isPlaceholder(groups.at(-1))) groups.pop();
+    while (groups.length > 0 && isPlaceholder(mark, groups.at(-1))) groups.pop();
     groups.forEach((group, index) => {
-      const owner = ownerOf(group);
+      const owner = ownerOf(mark, group);
       if (owner !== undefined) slots.push({ name: owner, event, index });
     });
     // An event left with no groups goes, unless the file had it empty.

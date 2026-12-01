@@ -50,18 +50,20 @@ import {
   commandLine,
   fleet,
   type FleetAction,
-  fleetRun,
-  fleetEntryProblem,
-  fleetSuggestions,
   formatFleet,
   initArgs,
   type InitSetup,
-  isTag,
   notInFleet,
   resolveFleet,
-  tagProblem,
   unpublished,
 } from "./fleet.ts";
+import {
+  fleetEntryProblem,
+  fleetSuggestions,
+  isTag,
+  runOnHosts,
+  tagProblem,
+} from "./hosts/index.ts";
 import { HOOK_AGENTS, type HookAgent, runHook } from "./hook.ts";
 import { applyPlan, applySkillBackups, cloneBeforeAdopt, formatPlan, planInit } from "./init.ts";
 import { skillList } from "./list.ts";
@@ -75,6 +77,7 @@ import {
   type Manifest,
   ManifestError,
   readConfig,
+  recordConfiguredFleet,
   hostManifestSpec,
   sameManifest,
   sharedManifestProblem,
@@ -83,7 +86,7 @@ import {
   webPage,
 } from "./manifest.ts";
 import { migrationNeeded } from "./legacy.ts";
-import { paths, stateDir } from "./paths.ts";
+import { paths, places, stateDir } from "./paths.ts";
 import { formatReport, type Report } from "./report.ts";
 import { diffEntry, isMcpEntryId } from "./entrysync.ts";
 import {
@@ -1169,11 +1172,12 @@ const commandAfterDashes = () => {
 
 async function fleetCommand(action: "sync" | "status" | "upgrade" | "init" | "add" | "run") {
   if (action === "init") copyMode();
-  const loaded = await loadManifest(manifestSpec(values.manifest), { offline: true });
+  const spec = manifestSpec(values.manifest);
+  const loaded = await loadManifest(spec, { offline: true });
   if (action === "add") {
     const hosts = rest.slice(1);
     if (hosts.length === 0) {
-      const { named, taggable } = await fleetSuggestions();
+      const { named, taggable } = await fleetSuggestions(places());
       const known = new Set(loaded.root.fleet.map((entry) => entry.toLowerCase()));
       const suggestions = named
         .filter((peer) => !known.has(peer.host.toLowerCase()) && !known.has(peer.dns.toLowerCase()))
@@ -1209,18 +1213,18 @@ async function fleetCommand(action: "sync" | "status" | "upgrade" | "init" | "ad
     }
     const problems = hosts.flatMap((host) => fleetEntryProblem(host) ?? []);
     if (problems.length > 0) throw new UserError(problems.join("\n"));
-    const target = manifestToEdit(
-      loaded,
-      manifestSpec(values.manifest),
-      `Add ${JSON.stringify(hosts)} to "fleet"`,
-    );
+    const target = manifestToEdit(loaded, spec, `Add ${JSON.stringify(hosts)} to "fleet"`);
+    let edited: unknown[] = [];
     editManifest(
       target.file,
       (raw) => {
-        raw.fleet = [...new Set([...(Array.isArray(raw.fleet) ? raw.fleet : []), ...hosts])];
+        raw.fleet = edited = [
+          ...new Set([...(Array.isArray(raw.fleet) ? raw.fleet : []), ...hosts]),
+        ];
       },
       { dryRun },
     );
+    if (!dryRun) await recordFleet(spec, loaded.root.file, edited);
     say(
       `${dryRun ? "would add" : "added"} ${hosts.join(", ")} to the fleet in ${tildify(target.file)}${target.push && !dryRun ? "; commit and push it" : ""}`,
     );
@@ -1268,7 +1272,7 @@ async function fleetRunCommand(loaded: Awaited<ReturnType<typeof loadManifest>>)
   // Hosts named on the command line narrow the run to them, as for fleet sync, and a tag named
   // there takes in this machine when Tailscale gives it that tag.
   const tagged = (tag: string) => self?.tags.some((own) => own.toLowerCase() === tag.toLowerCase());
-  const results = await fleetRun(targets, words, timeout, {
+  const results = await runOnHosts(places(), targets, words, timeout, {
     here: named.length === 0 || named.some((entry) => isTag(entry) && tagged(entry)),
   });
   const lines = (host: string, text: string) =>
@@ -1409,17 +1413,14 @@ async function addToFleet(
   entries: readonly string[],
   { dryRun, timeout, setup }: { dryRun: boolean; timeout: number; setup: InitSetup },
 ): Promise<string[]> {
+  const spec = manifestSpec(values.manifest);
   const already = entries.length > 0 ? ["the fleet already has them"] : [];
   const invocation = { action: "init" as const, version, dryRun, setup };
   let missing = await notInFleet(loaded.root.fleet, entries, timeout, invocation);
   if (missing.length === 0) return already;
   let target: ManifestTarget;
   try {
-    target = manifestToEdit(
-      loaded,
-      manifestSpec(values.manifest),
-      `Add ${JSON.stringify(missing)} to "fleet"`,
-    );
+    target = manifestToEdit(loaded, spec, `Add ${JSON.stringify(missing)} to "fleet"`);
   } catch (error) {
     if (error instanceof UserError) return [error.message];
     throw error;
@@ -1434,17 +1435,29 @@ async function addToFleet(
       invocation,
     );
   if (missing.length === 0) return already;
+  let fleetNow: unknown[] = [];
   editManifest(
     target.file,
     (raw) => {
-      raw.fleet = [...new Set([...(Array.isArray(raw.fleet) ? raw.fleet : []), ...missing])];
+      raw.fleet = fleetNow = [
+        ...new Set([...(Array.isArray(raw.fleet) ? raw.fleet : []), ...missing]),
+      ];
     },
     { dryRun },
   );
+  if (!dryRun) await recordFleet(spec, loaded.root.file, fleetNow);
   return [
     `${dryRun ? "would add" : "added"} ${missing.join(", ")} to the fleet in ${tildify(target.file)}${dryRun ? " if setup succeeds" : target.push ? "; commit and push it" : ""}`,
   ];
 }
+
+/** Keeps a manifest's fleet just edited in hosts.json, as a sync does, for programs that run on its hosts. */
+const recordFleet = (spec: string, file: string, fleet: readonly unknown[]) =>
+  recordConfiguredFleet(
+    spec,
+    file,
+    fleet.filter((entry): entry is string => typeof entry === "string"),
+  );
 
 /**
  * Runs a command that changes state.json, the store or the manifest under the sync lock, so it

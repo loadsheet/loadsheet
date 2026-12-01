@@ -20,9 +20,10 @@ import {
   markBehind,
   remoteScript,
   resolveFleet,
-  shCommand,
   unpublished,
 } from "../src/fleet.ts";
+import { shCommand } from "../src/hosts/index.ts";
+import { places } from "../src/paths.ts";
 import { hostManifestSpec, loadManifest, sameManifest } from "../src/manifest.ts";
 import { launchers } from "../src/selfinstall.ts";
 import {
@@ -216,6 +217,30 @@ describe("fleet", () => {
       "slimbook",
       "maxi@100.105.98.81",
     ]);
+    // hosts.json keeps the fleet just edited, for programs that run on its hosts; a dry run leaves it.
+    const recorded = { version: 1, hosts: ["slimbook", "maxi@100.105.98.81"] };
+    expect(JSON.parse(readFileSync(join(m.stateDir, "hosts.json"), "utf8"))).toEqual(recorded);
+    expect((await m.run("fleet", "add", "vps", "--dry-run")).code).toBe(0);
+    expect(JSON.parse(readFileSync(join(m.stateDir, "hosts.json"), "utf8"))).toEqual(recorded);
+  });
+
+  it("a sync keeps the manifest's fleet in hosts.json, and a dry run leaves it", async () => {
+    const m = machine();
+    const manifest = m.manifest({
+      agents: ["claude-code"],
+      sources: [],
+      fleet: ["vps", "tag:servers"],
+    });
+    expect((await m.run("init", manifest, "--no-hooks")).code).toBe(0);
+    const recorded = () => JSON.parse(readFileSync(join(m.stateDir, "hosts.json"), "utf8"));
+    expect(recorded()).toEqual({ version: 1, hosts: ["vps", "tag:servers"] });
+    m.manifest({ agents: ["claude-code"], sources: [], fleet: ["box"] });
+    const dry = await m.run("sync", "--dry-run");
+    expect(dry.code, dry.stderr).toBe(0);
+    expect(recorded()).toEqual({ version: 1, hosts: ["vps", "tag:servers"] });
+    const synced = await m.run("sync");
+    expect(synced.code, synced.stderr).toBe(0);
+    expect(recorded()).toEqual({ version: 1, hosts: ["box"] });
   });
 
   it("fleet add takes the host forms ssh reads, including ssh:// with a port", async () => {
@@ -249,7 +274,7 @@ describe("fleet", () => {
       const bin = join(m.root, "ssh-bin");
       mkdirSync(bin);
       for (const tool of ["sed", "sh", "base64"]) symlinkSync(which(tool), join(bin, tool));
-      const run = spawnSync(shell, ["-c", shCommand(remoteScript("upgrade", "1.2.3"))], {
+      const run = spawnSync(shell, ["-c", shCommand(places(), remoteScript("upgrade", "1.2.3"))], {
         env: { HOME: m.home, XDG_STATE_HOME: state, PATH: bin },
         encoding: "utf8",
       });
@@ -1117,6 +1142,10 @@ describe.skipIf(isWindows)("fleet init", () => {
       "added vps2 to the fleet in ~/code/manifests/.fleetrc/manifest.json; commit and push it",
     );
     expect(fleetIn()).toEqual(["vps2"]);
+    expect(JSON.parse(readFileSync(join(m.stateDir, "hosts.json"), "utf8"))).toEqual({
+      version: 1,
+      hosts: ["vps2"],
+    });
 
     // Again: the host has the manifest, so it only syncs, and the fleet already has it.
     const again = await m.runWith({ env }, "fleet", "init", "vps2");
@@ -1903,7 +1932,7 @@ describe.skipIf(isWindows)("the command ssh hands the login shell", () => {
   it.each(loginShells)("reaches sh byte for byte from a %s login shell", (_, shell) => {
     const m = machine();
     // A script that prints itself, so what sh read is what it prints.
-    const run = spawnSync(shell, ["-c", shCommand(`cat <<'EOF'\n${script}\nEOF`)], {
+    const run = spawnSync(shell, ["-c", shCommand(places(), `cat <<'EOF'\n${script}\nEOF`)], {
       cwd: m.root,
       encoding: "utf8",
     });
@@ -1929,7 +1958,7 @@ describe.skipIf(isWindows)("the command ssh hands the login shell", () => {
         );
         chmodSync(decoder, 0o755);
       }
-      const run = spawnSync(shell, ["-c", shCommand("printf complete")], {
+      const run = spawnSync(shell, ["-c", shCommand(places(), "printf complete")], {
         env: { PATH: bin },
         encoding: "utf8",
       });

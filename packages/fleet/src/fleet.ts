@@ -1,21 +1,15 @@
-import { randomBytes } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
-import { isIP } from "node:net";
-import { homedir, hostname, tmpdir } from "node:os";
-import { join } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 import {
-  dict,
-  exec,
-  type ExecResult,
-  isRecord,
-  notInstalled,
-  program,
-  readJsonOrNothing,
-  writeJson,
-} from "./io/index.ts";
-import { paths } from "./paths.ts";
-import { tailscaleStatus } from "./tailscale.ts";
+  type FleetTarget,
+  isTag,
+  notInFleet as notInHosts,
+  resolveHosts,
+  shCommand,
+  sshRoute,
+  sshRun,
+  stableCacheKey,
+} from "./hosts/index.ts";
+import { dict, isRecord, readJsonOrNothing, writeJson } from "./io/index.ts";
+import { paths, places } from "./paths.ts";
 import type { Report } from "./report.ts";
 import { LEGACY_FLEET, reportVersion } from "./legacy.ts";
 
@@ -26,6 +20,7 @@ type FleetInvocation = {
   version: string;
   dryRun?: boolean;
   setup?: InitSetup;
+  remoteCommand?: string;
 };
 
 export interface HostResult {
@@ -95,15 +90,6 @@ const NOW = `echo "${NOTE} now $("$l" --version </dev/null 2>/dev/null)" >&2`;
  */
 const watched = (command: string) =>
   `{ exec 3<&0; ${command} </dev/null 3<&- & p=$!; { read -r _ && { while read -r _; do :; done; kill $p; }; } <&3 >/dev/null 2>&1 & w=$!; exec 3<&-; wait $p; s=$?; kill $w 2>/dev/null; exit $s; }`;
-
-/**
- * `watched` for `fleet run`, whose command can be anything: one that ignores SIGTERM, or leaves
- * children running. When the connection drops the command is told to stop and killed two seconds
- * later. It runs in a process group of its own, which `setsid` gives it, or `perl` where there is
- * none, as on macOS, and the whole group is stopped; a host with neither stops only the command.
- */
-const stoppable = (words: string) =>
-  `{ exec 3<&0; g=-; if command -v setsid >/dev/null 2>&1; then setsid sh -c ${quote(words)} </dev/null 3<&- & elif command -v perl >/dev/null 2>&1; then perl -e 'setpgrp(0, 0); exec @ARGV' sh -c ${quote(words)} </dev/null 3<&- & else g=; ${words} </dev/null 3<&- & fi; p=$!; { read -r _ && { while read -r _; do :; done; { sleep 2; kill -s KILL -- $g$p; } & kill -s TERM -- $g$p; }; } <&3 >/dev/null 2>&1 & w=$!; exec 3<&-; wait $p; s=$?; kill $w 2>/dev/null; exit $s; }`;
 
 /** Finds fleetrc on the host: the installed launcher, else a `fleetrc` on PATH. */
 const FIND = `f=${STATE}/bin/fleetrc; [ -x "$f" ] || f=${OLD_STATE}/${LEGACY_FLEET.launcher}; [ -x "$f" ] || f=$(command -v fleetrc) || f=`;
@@ -228,29 +214,6 @@ export function remoteScript(
   }
 }
 
-const USER = "[A-Za-z0-9._-]+";
-/** A hostname, an ssh_config alias, an IPv4 address, or an IPv6 address with an optional zone. */
-const NAME = "(?:[A-Za-z0-9_][A-Za-z0-9._-]*|[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*(?:%[A-Za-z0-9._-]+)?)";
-const BRACKETED = "\\[[0-9A-Fa-f:.]+(?:%[A-Za-z0-9._-]+)?\\]";
-const PLAIN_HOST = new RegExp(`^(?:${USER}@)?${NAME}$`);
-const SSH_URL = new RegExp(
-  `^ssh://(?:${USER}@)?(?:[A-Za-z0-9_][A-Za-z0-9._-]*|${BRACKETED})(?::[0-9]{1,5})?$`,
-);
-
-/**
- * Why `host` cannot be handed to ssh, or undefined when it can: `host`, `user@host`, an IP address,
- * an ssh_config alias, or `ssh://user@host:port`. Nothing that ssh would read as an option or a
- * shell would split.
- */
-export function hostProblem(host: string): string | undefined {
-  const invalid = `"${host}" is not a host name, user@host, an IP address or ssh://user@host:port`;
-  if (host.startsWith("ssh://")) return SSH_URL.test(host) ? undefined : invalid;
-  if (host.startsWith("-")) return `"${host}" starts with "-", so ssh would read it as an option`;
-  if (/^(?:[^@]+@)?[A-Za-z0-9_][A-Za-z0-9._-]*:[0-9]+$/.test(host))
-    return `"${host}" has a port; write it as ssh://${host}`;
-  return PLAIN_HOST.test(host) ? undefined : invalid;
-}
-
 /**
  * Why hosts cannot install this version with npx, or undefined when they can or the registry
  * cannot be asked. 0.0.0 is the version in the repository, which development and preview builds
@@ -358,64 +321,54 @@ function readCache(): Record<string, CachedRun> {
   return cache;
 }
 
-const sshOptions = (timeoutMs: number) => [
-  "-o",
-  "BatchMode=yes",
-  "-o",
-  `ConnectTimeout=${Math.ceil(timeoutMs / 1000)}`,
-];
-
-function sshDestination(entry: string): string[] {
-  if (!entry.startsWith("ssh://") || !entry.includes("[")) return ["--", entry];
-  const { machine, user, port } = sshTarget(entry);
-  return [...(user ? ["-l", user] : []), ...(port ? ["-p", port] : []), "--", machine];
-}
-
 const sshRemoteCommand = (
   action: FleetAction,
   version: string,
   dryRun: boolean,
   setup?: InitSetup,
-) => shCommand(remoteScript(action, version, { dryRun, setup }));
+) => shCommand(places(), remoteScript(action, version, { dryRun, setup }));
 
 /**
- * The command that runs `script` with sh on a host. sshd hands it to the user's login shell, which
- * may be fish, where `\\` in single quotes is an escape, or tcsh, which refuses a newline in them,
- * so the script goes as base64. Older macOS decodes with -D.
+ * fleetrc's `resolveHosts`: each host is checked with the command `action` runs there, and against
+ * the Tailscale peers fleet.json remembers.
  */
-export const shCommand = (script: string) =>
-  `sh -c 'e=${Buffer.from(script).toString("base64")}; if decoded=$(printf %s "$e" | base64 -d 2>/dev/null) || decoded=$(printf %s "$e" | base64 -D); then eval "$decoded"; else echo "fleetrc: could not decode the remote script with base64" >&2; exit 1; fi'`;
-
-/**
- * Runs `remoteCommand` on `host` over ssh, or says why ssh could not try: the name is not one ssh
- * takes, or ssh is not installed.
- */
-async function ssh(
-  host: string,
-  remoteCommand: string,
-  timeoutMs: number,
-): Promise<{ run: ExecResult } | { error: string }> {
-  const problem = hostProblem(host);
-  if (problem) return { error: problem };
-  const { command, prefix } = program("FLEETRC_SSH", "ssh");
-  const args = [
-    ...prefix,
-    ...sshOptions(timeoutMs),
-    // hostProblem already refuses a leading "-"; this keeps ssh from reading any host as an option.
-    ...sshDestination(host),
-    remoteCommand,
-  ];
-  // Output is read whole, so it is not cut to the default tail. stdin stays open for `watched`.
-  // stderr keeps its start too, where the host's `answered` line is, however much follows it.
-  const run = await exec(command, args, {
+export function resolveFleet(
+  entries: readonly string[],
+  addresses?: (name: string) => Promise<string[]>,
+  timeoutMs = 30_000,
+  { action, version, dryRun = false, setup, remoteCommand }: FleetInvocation = {
+    action: "status",
+    version: "0.0.0",
+  },
+  coveredByTags?: Set<string>,
+) {
+  return resolveHosts(places(), entries, {
+    remoteCommand: remoteCommand ?? sshRemoteCommand(action, version, dryRun, setup),
+    // Only a named host can be one of a remembered peer's destinations.
+    cached: entries.some((entry) => !isTag(entry)) ? readCache() : {},
+    addresses,
     timeoutMs,
-    maxOutput: 64 * 1024 * 1024,
-    stderrHead: 64 * 1024,
-    input: "fleet\n",
-    holdStdin: true,
+    retryRoutes: action === "init",
+    dryRun,
+    coveredByTags,
   });
-  if (run.spawnError === "ENOENT") return { error: notInstalled(command, "ssh", "FLEETRC_SSH") };
-  return { run };
+}
+
+/** fleetrc's `notInFleet` from hosts, with the command `invocation` runs and fleet.json's peers. */
+export function notInFleet(
+  entries: readonly string[],
+  wanted: readonly string[],
+  timeoutMs = 30_000,
+  { action, version, dryRun = false, setup }: FleetInvocation = {
+    action: "status",
+    version: "0.0.0",
+  },
+): Promise<string[]> {
+  return notInHosts(places(), entries, wanted, {
+    remoteCommand: sshRemoteCommand(action, version, dryRun, setup),
+    cached: readCache(),
+    timeoutMs,
+  });
 }
 
 async function runOnHost(
@@ -425,7 +378,7 @@ async function runOnHost(
   timeoutMs: number,
   requireTimer = false,
 ) {
-  const tried = await ssh(host, remoteCommand, timeoutMs);
+  const tried = await sshRun(places(), host, remoteCommand, timeoutMs);
   if ("error" in tried) return { error: tried.error, reached: false, checked: false };
   const { run } = tried;
   const answered = new RegExp(`^${NOTE} answered\r?$`, "m").test(run.stderr);
@@ -582,14 +535,13 @@ export async function fleet(
           expectedConfig: answer.has,
         });
         if (initRetryRoute || refreshPeer) {
-          const retryTarget = await effectiveDestination(
+          const { endpoint: retryEndpoint, route: retryRoute } = await sshRoute(
+            places(),
             host,
             retryCommand,
             timeoutMs,
             Math.min(750, timeoutMs),
           );
-          const retryEndpoint = retryTarget && endpointKey(retryTarget);
-          const retryRoute = retryTarget && retryRouteKey(retryTarget);
           if (initRetryRoute && (!retryRoute || retryRoute !== initRetryRoute.key))
             return {
               host,
@@ -719,154 +671,6 @@ export async function fleet(
   return results;
 }
 
-/** What `fleet run` got from one machine. */
-export interface RunResult {
-  host: string;
-  /** The host answered over ssh, or it is this machine. */
-  reachable: boolean;
-  /** How the command exited; absent when the host was not reached or the command did not finish. */
-  exitCode?: number;
-  stdout: string;
-  /** Not in `fleet run --json`, which leaves stderr on stderr. */
-  stderr: string;
-  /** Why there is no exit code. */
-  error?: string;
-  /** The output went past what is kept, so `stdout` and `stderr` hold only its end. */
-  truncated?: true;
-}
-
-/**
- * Runs `argv` over ssh on every target and, unless `here` is false, directly on this machine, from
- * the home folder where ssh starts a command; all at once. This machine comes first. No name says
- * for certain that a target is this machine (an ssh alias, its MagicDNS name and an address all can
- * be), so when the command runs here each host is asked instead: one that has this machine's name
- * and the folder made for this run, which only this user here can own, is left out. A host that is
- * offline, does not answer or cannot be tried is unreachable, with no exit code; a command still
- * running after `timeoutMs` has none either. Here it is stopped then, with what it started; over
- * ssh see `stoppable`. A command that exited keeps its code, even when something it left running
- * held its output open until then. With `here` "leave out" the command runs on no host that is this
- * machine, here or over ssh.
- */
-export async function fleetRun(
-  targets: readonly FleetTarget[],
-  argv: readonly [string, ...string[]],
-  timeoutMs = 30_000,
-  { here = true }: { here?: boolean | "leave out" } = {},
-): Promise<RunResult[]> {
-  const after = `${Math.round(timeoutMs / 1000)} s`;
-  const cut = (run: ExecResult) => (run.truncated ? { truncated: true as const } : {});
-  const finished = (host: string, run: ExecResult): RunResult => ({
-    host,
-    reachable: true,
-    // The deadline kills a command that is still running, so one with a code exited by itself.
-    ...(run.code !== null
-      ? { exitCode: run.code }
-      : run.timedOut
-        ? { error: `timed out after ${after}, so the command was stopped` }
-        : { error: "the command ended on a signal" }),
-    stdout: run.stdout,
-    stderr: run.stderr,
-    ...cut(run),
-  });
-  const local = async (): Promise<RunResult> => {
-    const [command, ...args] = argv;
-    const run = await exec(command, args, {
-      cwd: homedir(),
-      timeoutMs,
-      maxOutput: 64 * 1024 * 1024,
-      // A signal gives the command a process group of its own, so the deadline stops what it started too.
-      signal: new AbortController().signal,
-    });
-    // As sh says it, for a command it can't find or start.
-    if (run.spawnError !== undefined)
-      return {
-        host: hostname(),
-        reachable: true,
-        exitCode: run.spawnError === "ENOENT" ? 127 : 126,
-        stdout: "",
-        stderr: `${command}: ${run.spawnError === "ENOENT" ? "command not found" : run.spawnError}\n`,
-      };
-    return finished(hostname(), run);
-  };
-  const words = argv.map(quote).join(" ");
-  const own = here !== false ? await mkdtemp(join(tmpdir(), "fleetrc-run-")) : undefined;
-  // What this run tells fleet on stderr carries a random word, so nothing the command or what it
-  // left running writes there can pass for it.
-  const note = `${NOTE} ${randomBytes(8).toString("hex")}`;
-  // A temp folder shared between machines shows the folder to both, so the name has to match too.
-  const self =
-    own === undefined
-      ? ""
-      : `if [ -O ${quote(own)} ] && [ "$(uname -n)" = ${quote(hostname())} ]; then echo "${note} self" >&2; exit 0; fi; `;
-  // The command's own exit status goes to stderr too, since ssh exits 255 when the connection drops.
-  const remoteCommand = shCommand(
-    `echo "${note} answered" >&2; ${self}(${stoppable(words)}); s=$?; echo "${note} exit $s" >&2; exit $s`,
-  );
-  const remote = async ({ host, offline, error }: FleetTarget): Promise<RunResult | undefined> => {
-    const unreachable = (why: string): RunResult => ({
-      host,
-      reachable: false,
-      stdout: "",
-      stderr: "",
-      error: why,
-    });
-    if (error !== undefined) return unreachable(error);
-    if (offline) return unreachable("offline in Tailscale");
-    const tried = await ssh(host, remoteCommand, timeoutMs);
-    if ("error" in tried) return unreachable(tried.error);
-    const { run } = tried;
-    const told = (what: string) => new RegExp(`^${note} ${what}\r?\n?`, "m");
-    if (told("self").test(run.stderr)) return undefined;
-    const answered = told("answered").test(run.stderr);
-    // The exit line follows stderr that may not end in a newline, and something the command left
-    // running may write after it.
-    const exited = new RegExp(`${note} exit (\\d+)\r?\n`).exec(run.stderr);
-    const exit = exited?.[1];
-    const before = run.stderr.slice(0, exited?.index);
-    const later = exited === null ? "" : run.stderr.slice(exited.index + exited[0].length);
-    const stderr =
-      `${before}${later === "" || /(?:^|\n)$/.test(before) ? "" : "\n"}${later}`.replace(
-        told("answered"),
-        "",
-      );
-    if (!answered)
-      return unreachable(
-        run.timedOut
-          ? `no answer within ${after}`
-          : stderr.trim().split("\n").slice(-3).join(" ") || `ssh exited ${run.code}`,
-      );
-    // An exit line that got here is the command's, whatever kept the connection open after it.
-    if (exit !== undefined)
-      return {
-        host,
-        reachable: true,
-        exitCode: Number(exit),
-        stdout: run.stdout,
-        stderr,
-        ...cut(run),
-      };
-    return {
-      host,
-      reachable: true,
-      error: run.timedOut
-        ? `timed out after ${after}, so the command was told to stop`
-        : "the connection dropped before the command finished",
-      stdout: run.stdout,
-      stderr,
-      ...cut(run),
-    };
-  };
-  try {
-    const results = await Promise.all([
-      ...(here === true ? [local()] : []),
-      ...targets.map(remote),
-    ]);
-    return results.filter((result) => result !== undefined);
-  } finally {
-    if (own !== undefined) await rm(own, { recursive: true, force: true });
-  }
-}
-
 function heldSource(run: NonNullable<HostResult["lastRun"]>, source: string): boolean {
   const status = run.sourceStatuses?.[source];
   return status === undefined ? run.held.includes(source) : status === "held";
@@ -944,607 +748,4 @@ export function formatFleet(results: readonly HostResult[]): string {
 function upgraded({ from, to }: NonNullable<HostResult["upgrade"]>): string {
   if (!from) return `now on ${to}`;
   return from === to ? `already on ${to}` : `${from} → ${to}`;
-}
-
-/** A `tag:<name>` fleet entry: Tailscale's rule for a tag name, a letter and then letters, digits or dashes. */
-const TAG = /^tag:[A-Za-z][A-Za-z0-9-]*$/;
-
-export const isTag = (entry: string) => entry.startsWith("tag:");
-
-/** Why `entry`, which starts with `tag:`, is not a Tailscale tag, or undefined when it is one. */
-export function tagProblem(entry: string): string | undefined {
-  if (TAG.test(entry)) return undefined;
-  return `"${entry}" is not a Tailscale tag: write tag: and then a letter followed by letters, digits or dashes, such as "tag:servers"`;
-}
-
-/** Why a fleet entry, a host or a `tag:`, cannot be used, or undefined when it can. */
-export const fleetEntryProblem = (entry: string) =>
-  isTag(entry) ? tagProblem(entry) : hostProblem(entry);
-
-/** A host to run on: named in the fleet, or a machine a `tag:` entry expanded to. */
-export interface FleetTarget {
-  host: string;
-  cacheKey?: string;
-  endpoint?: string;
-  initRetryRoute?: { key?: string };
-  refreshPeer?: { key: string; endpoint: string; taggedHost?: string };
-  /** The tag the host came from. */
-  via?: string;
-  /** Tailscale says the machine is offline, so ssh is not tried. */
-  offline?: boolean;
-  /** Set on a `tag:` entry that could not be expanded: why. */
-  error?: string;
-}
-
-export interface TailscalePeer {
-  id?: string;
-  /** The first label of its MagicDNS name, which ssh and `fleet add` take on the tailnet. */
-  host: string;
-  /** Its MagicDNS name without the trailing dot, or "" when it has none. */
-  dns: string;
-  ips: string[];
-  tags: string[];
-  online: boolean;
-}
-
-/** What `tailscale status --json` says: the peers, and whether MagicDNS names reach them. */
-export interface Tailnet {
-  peers: TailscalePeer[];
-  /** False when the tailnet has MagicDNS off, so only a peer's Tailscale IP reaches it. */
-  magicDNS: boolean;
-  /** This machine, which Tailscale lists under Self: its MagicDNS name, or "", and its tags. */
-  self?: { dns: string; tags: string[] };
-}
-
-/** The machines on the tailnet other than this one, or why Tailscale could not list them. */
-export async function tailnet(timeoutMs = 10_000): Promise<Tailnet | { error: string }> {
-  const found = await tailscaleStatus([], timeoutMs);
-  if ("error" in found) return found;
-  const parsed = found.status;
-  const self = isRecord(parsed.Self) ? parsed.Self : {};
-  const peers = Object.values(isRecord(parsed.Peer) ? parsed.Peer : {}).flatMap((peer) => {
-    if (!isRecord(peer)) return [];
-    // Tailscale lists this machine under Self, not Peer; a Peer entry that is Self is skipped all the same.
-    if (peer.PublicKey !== undefined && peer.PublicKey === self.PublicKey) return [];
-    const dns = typeof peer.DNSName === "string" ? peer.DNSName.replace(/\.$/, "") : "";
-    // HostName is the machine's own name, which can have spaces ("Maxi's MacBook Pro").
-    const host = dns.split(".")[0] || (typeof peer.HostName === "string" ? peer.HostName : "");
-    const strings = (value: unknown) =>
-      Array.isArray(value)
-        ? value.filter((item): item is string => typeof item === "string" && item !== "")
-        : [];
-    return [
-      {
-        id: typeof peer.ID === "string" && peer.ID ? peer.ID : undefined,
-        host,
-        dns,
-        ips: strings(peer.TailscaleIPs),
-        tags: strings(peer.Tags),
-        online: peer.Online === true,
-      },
-    ];
-  });
-  // Older Tailscale versions leave CurrentTailnet out; MagicDNS is on unless it says otherwise.
-  const current = isRecord(parsed.CurrentTailnet) ? parsed.CurrentTailnet : {};
-  return {
-    peers,
-    magicDNS: current.MagicDNSEnabled !== false,
-    self: {
-      dns: typeof self.DNSName === "string" ? self.DNSName.replace(/\.$/, "") : "",
-      tags: Array.isArray(self.Tags)
-        ? self.Tags.filter((tag): tag is string => typeof tag === "string")
-        : [],
-    },
-  };
-}
-
-/**
- * Whether a name or address `tailscale status` gave is one to hand ssh: a DNS name or an IP
- * address, nothing ssh reads as an option or a user (`-oProxyCommand=x`, `user@x`).
- */
-const tailnetHost = (host: string) =>
-  !hostProblem(host) &&
-  (isIP(host) !== 0 ||
-    /^[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?)*$/.test(
-      host,
-    ));
-
-function peerDestinations(peer: TailscalePeer, magicDNS: boolean) {
-  return {
-    dns: magicDNS && tailnetHost(peer.dns) ? peer.dns : undefined,
-    ips: peer.ips.filter((ip) => !hostProblem(ip) && isIP(ip) !== 0),
-  };
-}
-
-/** Named host suggestions and all peers with a possible tag destination, from one status query. */
-export async function fleetSuggestions() {
-  const answer = await tailnet();
-  if ("error" in answer) return { named: [], taggable: [] };
-  return {
-    named: answer.peers.filter((peer) => peer.host && tailnetHost(peer.host)),
-    taggable: answer.peers.filter((peer) => {
-      const { dns, ips } = peerDestinations(peer, answer.magicDNS);
-      return dns || ips.length > 0;
-    }),
-  };
-}
-
-/**
- * A host name or address, normalised for comparing: lower case, no trailing dot, an IPv6 address
- * in its shortest form (`fd7a:0::9` is `fd7a::9`). A short name and a MagicDNS name are one
- * machine only when Tailscale says so: two tailnets can each have a `vps`.
- */
-function hostKey(host: string): string {
-  const name = host.replace(/\.$/, "").toLowerCase();
-  if (name.includes(":")) {
-    const [address = "", zone] = name.split("%", 2);
-    let canonical = address;
-    try {
-      canonical = new URL(`http://[${address}]/`).hostname.slice(1, -1);
-    } catch {}
-    return zone === undefined ? canonical : `${canonical}%${zone}`;
-  }
-  return name;
-}
-
-function sshHostKey(host: string): string {
-  const zone = host.indexOf("%");
-  if (zone >= 0 && isIP(host) === 6) return hostKey(host.slice(0, zone)) + host.slice(zone);
-  return isIP(host) ? hostKey(host) : host;
-}
-
-const LOOKUP_ADDRESSES = `
-  const { lookup } = require('node:dns');
-  const { readFileSync } = require('node:fs');
-  const names = JSON.parse(readFileSync(0, 'utf8'));
-  for (const name of names) lookup(name, { all: true }, (error, answers) => {
-    if (!error) console.log(JSON.stringify([name, answers.map(({ address }) => address)]));
-  });
-`;
-
-/** Use the OS resolver (including split DNS), in a process we can stop on timeout. */
-async function localAddresses(names: string[], timeoutMs: number) {
-  const found = new Map<string, string[]>();
-  if (!names.length || timeoutMs <= 0) return found;
-  const run = await exec(process.execPath, ["-e", LOOKUP_ADDRESSES], {
-    input: JSON.stringify(names),
-    timeoutMs,
-  });
-  for (const line of run.stdout.split("\n")) {
-    if (!line) continue;
-    try {
-      const [name, ips] = JSON.parse(line) as [string, string[]];
-      found.set(name, ips);
-    } catch {}
-  }
-  return found;
-}
-
-async function verifyAddresses(
-  names: string[],
-  budget: number,
-  addresses?: (name: string) => Promise<string[]>,
-) {
-  if (!addresses) return localAddresses(names, budget);
-  const found = new Map<string, string[]>();
-  if (budget <= 0 || !names.length) return found;
-  const timer = new AbortController();
-  try {
-    await Promise.race([
-      delay(budget, undefined, { signal: timer.signal }),
-      Promise.all(
-        names.map(async (name) => {
-          try {
-            const ips = await addresses(name);
-            if (!timer.signal.aborted) found.set(name, ips);
-          } catch {}
-        }),
-      ),
-    ]);
-  } finally {
-    timer.abort();
-  }
-  return found;
-}
-
-async function effectiveDestination(
-  entry: string,
-  remoteCommand: string,
-  timeoutMs: number,
-  budget: number,
-) {
-  if (hostProblem(entry) || budget <= 0) return undefined;
-  const { command, prefix } = program("FLEETRC_SSH", "ssh");
-  const run = await exec(
-    command,
-    [...prefix, "-G", ...sshOptions(timeoutMs), ...sshDestination(entry), remoteCommand],
-    {
-      timeoutMs: budget,
-    },
-  );
-  if (run.code !== 0 || run.timedOut || run.truncated) return undefined;
-  if (/^proxy(?:command|jump) (?!none\r?$)/im.test(run.stdout)) return undefined;
-  const name = /^hostname (\S+)\r?$/m.exec(run.stdout)?.[1];
-  if (!name || !tailnetHost(name.replace(/\.$/, ""))) return undefined;
-  return {
-    name,
-    user: /^user (\S+)\r?$/m.exec(run.stdout)?.[1],
-    port: /^port (\d+)\r?$/m.exec(run.stdout)?.[1],
-    family: /^addressfamily (inet6?)\r?$/m.exec(run.stdout)?.[1],
-  };
-}
-
-type EffectiveDestination = NonNullable<Awaited<ReturnType<typeof effectiveDestination>>>;
-
-function endpointKey({ name, user, port }: EffectiveDestination) {
-  return user && port ? JSON.stringify([sshHostKey(name), user, port]) : undefined;
-}
-
-function retryRouteKey(target: EffectiveDestination) {
-  const endpoint = endpointKey(target);
-  return endpoint && JSON.stringify([endpoint, target.family]);
-}
-
-const stablePeerKey = (peer: TailscalePeer) => (peer.id ? `tag-peer:id:${peer.id}` : undefined);
-const stableCacheKey = (key: string) => key.startsWith("tag-peer:id:");
-
-/**
- * The machine, user and port a fleet entry names: `host`, `user@host`, a bare IP address (IPv6
- * has no port there, so its last group stays), or `ssh://[user@]host[:port]` with the host in
- * brackets for IPv6. A port is kept as written, since `~/.ssh/config` may give the bare name
- * another one.
- */
-function sshTarget(entry: string): { machine: string; user: string; port: string } {
-  const url = entry.startsWith("ssh://");
-  let rest = url ? entry.slice("ssh://".length) : entry;
-  const at = rest.lastIndexOf("@");
-  const user = at >= 0 ? rest.slice(0, at) : "";
-  rest = rest.slice(at + 1);
-  let port = "";
-  if (url) {
-    const parts = rest.match(/^(?:\[([^\]]*)\]|([^:]*))(?::([0-9]+))?$/);
-    if (parts) {
-      rest = parts[1] ?? parts[2] ?? rest;
-      port = parts[3] ?? "";
-    }
-  }
-  return { machine: rest, user, port };
-}
-
-/**
- * The hosts to run on: the explicit ones as they are, and each `tag:` entry as every tailnet
- * machine with that tag, preferring MagicDNS and falling back to a Tailscale IP. Online tag
- * destinations must resolve to the peer after OpenSSH configuration is applied. Tailscale is
- * asked once for tags or to verify a cached tagged destination. Explicit SSH names retain their
- * spelling unless verified to reach the same peer with the same user and port. Numeric IPv6
- * spellings are normalized separately. An explicit host wins over a tag's match for its machine,
- * whatever its user or port, and the first tag wins over later ones. An empty tag or a peer with
- * no usable name or address gets a warning; failures to expand or verify get an `error`.
- */
-export async function resolveFleet(
-  entries: readonly string[],
-  addresses?: (name: string) => Promise<string[]>,
-  timeoutMs = 30_000,
-  { action, version, dryRun = false, setup }: FleetInvocation = {
-    action: "status",
-    version: "0.0.0",
-  },
-  coveredByTags?: Set<string>,
-): Promise<{
-  targets: FleetTarget[];
-  warnings: string[];
-  enrollment: Map<string, FleetTarget[] | null>;
-  /** This machine as Tailscale lists it, when Tailscale was asked. */
-  self?: Tailnet["self"];
-}> {
-  const warnings: string[] = [];
-  const tagNames = new Set(entries.filter(isTag).map((entry) => entry.toLowerCase()));
-  const explicit = [...new Set(entries.filter((entry) => !isTag(entry)))];
-  const variants = new Map<string, Set<string>>();
-  for (const entry of explicit) {
-    const { machine } = sshTarget(entry);
-    const folded = hostKey(machine);
-    const names = variants.get(folded) ?? new Set<string>();
-    names.add(sshHostKey(machine));
-    variants.set(folded, names);
-  }
-  const cachedDestinations = new Set(
-    explicit.length
-      ? Object.entries(readCache()).flatMap(([key, record]) =>
-          stableCacheKey(key) && record.endpoint ? (record.destinations ?? []) : [],
-        )
-      : [],
-  );
-  const probes = explicit.filter((entry) => cachedDestinations.has(entry));
-  const answer: Tailnet | { error: string } = tagNames.size
-    ? await tailnet()
-    : probes.length
-      ? await tailnet(Math.min(1500, timeoutMs))
-      : { peers: [], magicDNS: true };
-  const peerOf = new Map<
-    string,
-    { peer: TailscalePeer; index: number; target: EffectiveDestination }
-  >();
-  const destination = new Map<TailscalePeer, FleetTarget>();
-  const refresh = new Map<string, NonNullable<FleetTarget["refreshPeer"]>>();
-  const aliases = new Map<string, string>();
-  if ("peers" in answer) {
-    const peers = answer.peers.map((peer, index) => ({
-      peer,
-      index,
-      ...peerDestinations(peer, answer.magicDNS),
-    }));
-    const tagged = peers.filter(({ peer }) =>
-      peer.tags.some((tag) => tagNames.has(tag.toLowerCase())),
-    );
-    const budget = Math.min(1500, timeoutMs);
-    const probeTimeout = budget / 2;
-    const deadline = performance.now() + budget;
-    const remoteCommand = sshRemoteCommand(action, version, dryRun, setup);
-    const entriesToProbe = new Set([
-      ...(tagged.length ? explicit : probes),
-      ...explicit.filter(
-        (entry) => (variants.get(hostKey(sshTarget(entry).machine))?.size ?? 0) > 1,
-      ),
-      ...tagged.flatMap(({ peer, dns, ips }) =>
-        peer.online ? [...(dns ? [dns] : []), ...ips] : [],
-      ),
-    ]);
-    const pending = entriesToProbe.values();
-    const effective = new Map<string, EffectiveDestination>();
-    await Promise.all(
-      Array.from({ length: Math.min(12, entriesToProbe.size) }, async () => {
-        for (const entry of pending) {
-          const target = await effectiveDestination(entry, remoteCommand, timeoutMs, probeTimeout);
-          if (target) effective.set(entry, target);
-        }
-      }),
-    );
-    const names = new Set<string>();
-    for (const { name } of effective.values()) if (!isIP(name)) names.add(name);
-    const found = await verifyAddresses(
-      [...names],
-      Math.max(probeTimeout, deadline - performance.now()),
-      addresses,
-    );
-    const matches = ({ name, family }: EffectiveDestination, { ips }: (typeof peers)[number]) => {
-      const resolved = (isIP(name) ? [name] : (found.get(name) ?? [])).filter(
-        (ip) => !family || isIP(ip) === (family === "inet" ? 4 : 6),
-      );
-      const keys = ips.map(hostKey);
-      return resolved.length > 0 && resolved.every((ip) => keys.includes(hostKey(ip)));
-    };
-    for (const entry of explicit) {
-      const target = effective.get(entry);
-      if (!target) continue;
-      const endpoint = endpointKey(target);
-      if (endpoint) aliases.set(entry, endpoint);
-      const candidates = peers.filter((candidate) => matches(target, candidate));
-      const candidate = candidates.length === 1 ? candidates[0] : undefined;
-      if (!candidate) continue;
-      if (tagged.length) peerOf.set(entry, { ...candidate, target });
-      const key = stablePeerKey(candidate.peer);
-      if (cachedDestinations.has(entry) && candidate.ips.length && key && endpoint)
-        refresh.set(entry, { key, endpoint });
-    }
-    for (const candidate of tagged) {
-      const { peer, dns, ips } = candidate;
-      const preferred = dns ?? ips[0];
-      if (!preferred) continue;
-      const cacheKey = stablePeerKey(peer) ?? `tag-peer:address:${hostKey(ips[0] ?? preferred)}`;
-      if (!peer.online) {
-        destination.set(peer, { host: preferred, cacheKey, offline: true });
-        continue;
-      }
-      const candidates = dns ? [dns, ...ips] : ips;
-      destination.set(peer, {
-        host: preferred,
-        cacheKey,
-        error: "could not verify an SSH route to the Tailscale peer",
-      });
-      for (const host of candidates) {
-        const target = effective.get(host);
-        if (!target || !matches(target, candidate)) continue;
-        const endpoint = stableCacheKey(cacheKey) ? endpointKey(target) : undefined;
-        const initRetryRoute = action === "init" ? { key: retryRouteKey(target) } : undefined;
-        destination.set(peer, {
-          host,
-          cacheKey,
-          endpoint,
-          ...(initRetryRoute && { initRetryRoute }),
-        });
-        break;
-      }
-    }
-    if (!dryRun || coveredByTags) {
-      for (const entry of explicit) {
-        const candidate = peerOf.get(entry);
-        const selected = candidate && destination.get(candidate.peer);
-        const target = effective.get(entry);
-        if (!selected?.cacheKey || selected.error || selected.offline || !target) continue;
-        const taggedTarget = effective.get(selected.host);
-        const { user, port } = sshTarget(entry);
-        if (
-          !user &&
-          !port &&
-          taggedTarget &&
-          endpointKey(taggedTarget) &&
-          target.user === taggedTarget.user &&
-          target.port === taggedTarget.port
-        )
-          coveredByTags?.add(entry);
-        const canRefresh = !dryRun && stableCacheKey(selected.cacheKey);
-        if (canRefresh && selected.endpoint && aliases.get(entry) === selected.endpoint)
-          refresh.set(entry, {
-            key: selected.cacheKey,
-            endpoint: selected.endpoint,
-            taggedHost: selected.host,
-          });
-      }
-    }
-  }
-  const explicitPeers = new Map<TailscalePeer, string>();
-  for (const [entry, { peer }] of peerOf) {
-    if (!explicitPeers.has(peer)) explicitPeers.set(peer, entry);
-  }
-  const seen = new Map<string, FleetTarget>();
-  const namedTargets = new Map<string, FleetTarget>();
-  for (const entry of explicit) {
-    const target = sshTarget(entry);
-    const peer = peerOf.get(entry);
-    const endpoint = aliases.get(entry);
-    const machine = peer
-      ? `peer:${peer.index}`
-      : endpoint
-        ? `endpoint:${endpoint}`
-        : `host:${sshHostKey(target.machine)}`;
-    const key = [machine, target.user, target.port, peer?.target.user, peer?.target.port].join(
-      "\0",
-    );
-    let dispatch = seen.get(key);
-    if (!dispatch) {
-      const refreshPeer = refresh.get(entry);
-      const initRetryRoute =
-        action === "init" &&
-        peer &&
-        explicitPeers.get(peer.peer) === entry &&
-        destination.has(peer.peer)
-          ? { key: retryRouteKey(peer.target) }
-          : undefined;
-      dispatch = {
-        host: entry,
-        ...(refreshPeer && { refreshPeer }),
-        ...(initRetryRoute && { initRetryRoute }),
-      };
-      seen.set(key, dispatch);
-    }
-    namedTargets.set(entry, dispatch);
-  }
-  const taggedTargets = new Map<TailscalePeer, FleetTarget>();
-  const enrollment = new Map<string, FleetTarget[] | null>();
-  const targets = new Set<FleetTarget>();
-  for (const entry of entries) {
-    const named = namedTargets.get(entry);
-    if (named) {
-      targets.add(named);
-      enrollment.set(entry, [named]);
-      continue;
-    }
-    if ("error" in answer) {
-      targets.add({ host: entry, via: entry, error: answer.error });
-      continue;
-    }
-    const tag = entry.toLowerCase();
-    const matches = answer.peers.filter((peer) => peer.tags.some((t) => t.toLowerCase() === tag));
-    if (matches.length === 0)
-      warnings.push(`${entry} matches no machine on your tailnet besides this one`);
-    const requiredTargets: FleetTarget[] = [];
-    for (const peer of matches) {
-      const selected = destination.get(peer);
-      if (!selected) {
-        warnings.push(
-          `${entry}: skipped a machine Tailscale calls ${JSON.stringify(peer.dns || peer.host)}, which has no name or address ssh takes`,
-        );
-        continue;
-      }
-      const explicitPeer = explicitPeers.get(peer);
-      let dispatch = explicitPeer ? namedTargets.get(explicitPeer) : taggedTargets.get(peer);
-      if (!dispatch) {
-        dispatch = { ...selected, via: entry };
-        taggedTargets.set(peer, dispatch);
-        targets.add(dispatch);
-      }
-      requiredTargets.push(dispatch);
-    }
-    if (matches.length > 0)
-      enrollment.set(entry, requiredTargets.length === matches.length ? requiredTargets : null);
-  }
-  return {
-    targets: [...targets],
-    warnings,
-    enrollment,
-    ...("peers" in answer && answer.self && { self: answer.self }),
-  };
-}
-
-/**
- * The entries of `wanted` that `entries`, a manifest's fleet, does not cover yet: a host not named
- * there and, unless it names a user or a port, not on the tailnet under one of its tags; and a tag
- * not there. Tailscale is asked only when it could matter; when it can't say, a tag covers nothing.
- */
-export async function notInFleet(
-  entries: readonly string[],
-  wanted: readonly string[],
-  timeoutMs = 30_000,
-  invocation: FleetInvocation = { action: "status", version: "0.0.0" },
-): Promise<string[]> {
-  const key = (entry: string) => {
-    const { machine, user, port } = sshTarget(entry);
-    return [sshHostKey(machine), user, port].join("\0");
-  };
-  const bare = (entry: string) => {
-    const { user, port } = sshTarget(entry);
-    return !user && !port;
-  };
-  const names = entries.filter((entry) => !isTag(entry));
-  const named = new Set(names.map(key));
-  const selectors = entries.filter(isTag);
-  const tags = new Set(selectors.map((tag) => tag.toLowerCase()));
-  const candidates = wanted.filter((entry) => !isTag(entry) && !named.has(key(entry)));
-  const tagged = new Set<string>();
-  if (selectors.length && candidates.some(bare))
-    await resolveFleet(
-      [...selectors, ...candidates.filter(bare)],
-      undefined,
-      timeoutMs,
-      { ...invocation, dryRun: true },
-      tagged,
-    );
-  const endpoints = new Map<string, Promise<string | undefined>>();
-  const endpoint = (entry: string) => {
-    let pending = endpoints.get(entry);
-    if (!pending) {
-      const remoteCommand = sshRemoteCommand(
-        invocation.action,
-        invocation.version,
-        invocation.dryRun ?? false,
-        invocation.setup,
-      );
-      pending = effectiveDestination(
-        entry,
-        remoteCommand,
-        timeoutMs,
-        Math.min(750, timeoutMs),
-      ).then((target) => (target ? endpointKey(target) : undefined));
-      endpoints.set(entry, pending);
-    }
-    return pending;
-  };
-  const compare = async (entry: string, others: string[]) => {
-    if (!others.length) return false;
-    const actual = await endpoint(entry);
-    return actual !== undefined && (await Promise.all(others.map(endpoint))).includes(actual);
-  };
-  const missing: string[] = [];
-  for (const entry of wanted) {
-    if (isTag(entry)) {
-      const tag = entry.toLowerCase();
-      if (!tags.has(tag)) missing.push(entry);
-      tags.add(tag);
-      continue;
-    }
-    if (named.has(key(entry)) || tagged.has(entry)) continue;
-    const { machine, user, port } = sshTarget(entry);
-    const variants = names.filter((name) => {
-      const other = sshTarget(name);
-      return (
-        user === other.user && port === other.port && hostKey(machine) === hostKey(other.machine)
-      );
-    });
-    if (await compare(entry, variants)) continue;
-    missing.push(entry);
-    names.push(entry);
-    named.add(key(entry));
-  }
-  return missing;
 }

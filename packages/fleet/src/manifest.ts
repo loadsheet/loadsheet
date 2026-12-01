@@ -37,12 +37,12 @@ import {
   expandPath,
   tildify,
 } from "./io/index.ts";
-import { isTag, tagProblem } from "./fleet.ts";
+import { isTag, recordHosts, tagProblem } from "./hosts/index.ts";
 import { paths, places } from "./paths.ts";
 import { tailscaleManifest } from "./tailscale.ts";
 import { cronProblem, timeZoneProblem } from "./timer.ts";
 import { LEGACY_MANIFEST_DIR, legacyWarning } from "./legacy.ts";
-import { HOOK_DEF_AGENTS } from "./hookdefs.ts";
+import { HOOK_DEF_AGENTS } from "./definitions/index.ts";
 import { agentsWith, defaultAgents, FILE_KINDS, ITEM_KINDS, type ItemKind } from "./kinds.ts";
 
 export type UpdateMode = "auto" | "review";
@@ -577,6 +577,26 @@ export function readConfig(): Config | undefined {
     ...(raw.timer === undefined ? {} : { timer: raw.timer as boolean }),
     ...(raw.tailscale === undefined ? {} : { tailscale: raw.tailscale as boolean }),
   };
+}
+
+/** Record only the configured fleet, not the fleet of a one-off manifest override. */
+export async function recordConfiguredFleet(spec: string, file: string, fleet: readonly string[]) {
+  let configured: string | undefined;
+  try {
+    configured = readConfig()?.manifest;
+  } catch {
+    return;
+  }
+  if (configured === undefined) return;
+  if (
+    sameManifest(spec, configured) ||
+    (!remoteManifest(spec) &&
+      !remoteManifest(configured) &&
+      (await locateManifest(configured, { offline: true, readOnly: true })
+        .then((configuredFile) => realpathSync.native(file) === realpathSync.native(configuredFile))
+        .catch(() => false)))
+  )
+    recordHosts(places(), fleet);
 }
 
 /** Changes config.json, keeping the settings `change` does not name. */

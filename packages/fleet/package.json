@@ -32,6 +32,8 @@
   "type": "module",
   "exports": {
     ".": "./dist/index.mjs",
+    "./definitions": "./dist/definitions.mjs",
+    "./hosts": "./dist/hosts.mjs",
     "./io": "./dist/io.mjs",
     "./package.json": "./package.json"
   },

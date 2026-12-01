@@ -84,6 +84,16 @@ const mcpImports = {
   patterns: [{ group: ["node:*", "@loadsheet/*", "loadsheet/*", "ajv/*"], message: mcpMessage }],
 };
 
+// The loadsheet CLI runs on a fleet through fleet's hosts entry, and through its root for the
+// fleetrc CLI and the fallback that reads fleetrc's manifest; the rest of fleet is fleetrc's.
+const loadsheetMessage =
+  "loadsheet imports @loadsheet/fleet/hosts and @loadsheet/fleet, no other @loadsheet/fleet entry.";
+const loadsheetImports = {
+  patterns: [
+    { group: ["@loadsheet/fleet/*", "!@loadsheet/fleet/hosts"], message: loadsheetMessage },
+  ],
+};
+
 // Written by packages/mcp/scripts/generate.ts.
 const generated = ["packages/mcp/src/generated/**"];
 
@@ -168,6 +178,10 @@ export default defineConfig({
       {
         files: ["packages/resolve/src/**"],
         rules: { "no-restricted-imports": ["error", workerImports] },
+      },
+      {
+        files: ["packages/loadsheet/src/**"],
+        rules: { "no-restricted-imports": ["error", loadsheetImports] },
       },
       {
         files: ["packages/mcp/src/**"],

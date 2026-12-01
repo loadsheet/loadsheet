@@ -19,6 +19,8 @@ export interface Places {
   /** Per-user config: where `config.json` lives. */
   readonly config: string;
   readonly formerProgram?: string;
+  /** Keep an existing hook ownership key instead of using the default namespaced key. */
+  readonly legacyHookMark?: string;
 }
 
 /** The environment variable `name` of the program: `<PROGRAM>_<name>`. */
@@ -89,6 +91,8 @@ export function placePaths(source: Places | (() => Places)) {
     lastRun: () => join(state(), "last-run.json"),
     initPending: () => join(state(), "init-pending"),
     fleet: () => join(state(), "fleet.json"),
+    /** The hosts of the last fleet a sync or a fleet edit saw (hosts/record.ts). */
+    hosts: () => join(state(), "hosts.json"),
     /** Claude Code sessions, one record each. */
     sessions: () => join(state(), "sessions"),
     lock: () => join(state(), "sync.lock"),

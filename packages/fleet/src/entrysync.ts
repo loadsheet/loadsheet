@@ -49,9 +49,9 @@ import {
   treeLister,
 } from "./files.ts";
 import {
-  CLAUDE_PLUGIN_NAME,
   claudePluginFiles,
-  HOOK_MARK,
+  claudePluginName,
+  hookMark,
   codexHooksWith,
   grokHookFiles,
   HOOK_DEF_AGENTS,
@@ -59,10 +59,6 @@ import {
   type HookEvents,
   HookFileError,
   parseHookFile,
-} from "./hookdefs.ts";
-import { AGENT_KINDS, type McpCell } from "./kinds.ts";
-import { isVendored, loadManifest, type Source } from "./manifest.ts";
-import {
   MCP_AGENTS,
   type McpAgent,
   type McpEntry,
@@ -70,7 +66,9 @@ import {
   McpFileError,
   type McpServer,
   parseMcpFile,
-} from "./mcp.ts";
+} from "./definitions/index.ts";
+import { AGENT_KINDS, type McpCell } from "./kinds.ts";
+import { isVendored, loadManifest, type Source } from "./manifest.ts";
 import { claudeHome, paths, places } from "./paths.ts";
 import { loadState, type OwnedEntry, type State } from "./state.ts";
 
@@ -179,7 +177,7 @@ function collect(
         }
         let parsed;
         try {
-          parsed = parseMcpFile(entry.text, at);
+          parsed = parseMcpFile(places(), entry.text, at);
         } catch (error) {
           if (!(error instanceof McpFileError)) throw error;
           defs.warnings.push(`${error.message}; its MCP servers stay as last synced`);
@@ -390,7 +388,7 @@ function syncHookProfile(
   const prefix = `agentHooks/${agent}/`;
   const dir =
     agent === "claude-code"
-      ? join(claudeHome(), "skills", CLAUDE_PLUGIN_NAME)
+      ? join(claudeHome(), "skills", claudePluginName(places()))
       : cell?.style === "files"
         ? cell.dir()
         : undefined;
@@ -683,7 +681,7 @@ const PLUGIN_MANIFEST = ".claude-plugin/plugin.json";
  * definition is left.
  */
 function claudePlugin(chosen: boolean, defs: Definitions, ledger: Ledger, dryRun: boolean) {
-  const dir = join(claudeHome(), "skills", CLAUDE_PLUGIN_NAME);
+  const dir = join(claudeHome(), "skills", claudePluginName(places()));
   const prefix = "agentHooks/claude-code/";
   const recorded = ledger.ids(prefix);
   // The plugin is one folder for every source: when one of its sources did not sync, it stays.
@@ -694,7 +692,7 @@ function claudePlugin(chosen: boolean, defs: Definitions, ledger: Ledger, dryRun
   )
     return;
   const definitions = hookDefinitions("claude-code", chosen, defs);
-  const files = claudePluginFiles(definitions);
+  const files = claudePluginFiles(places(), definitions);
   const sources = Object.keys(definitions).sort();
   const rels = [
     ...new Set([...Object.keys(files), ...recorded.map((id) => id.slice(prefix.length))]),
@@ -788,7 +786,7 @@ function ownedGroups(root: Record<string, unknown> | undefined) {
   for (const [event, groups] of Object.entries(hooks)) {
     if (!Array.isArray(groups)) continue;
     for (const [index, group] of groups.entries()) {
-      const owner = isRecord(group) ? group[HOOK_MARK] : undefined;
+      const owner = isRecord(group) ? group[hookMark(places())] : undefined;
       if (typeof owner !== "string" || owner === "") continue;
       const key = `${owner}/${event}`;
       if (!owned.has(key)) owned.set(key, []);
@@ -848,7 +846,7 @@ function matchCodexGroups(
 
 /**
  * Codex's hooks: matcher groups in `$CODEX_HOME/hooks.json`, each marked with its definition's
- * name (hookdefs.ts). Codex keys each hook's approval by its place in the file, so no group moves;
+ * name (definitions/hooks.ts). Codex keys each hook's approval by its place in the file, so no group moves;
  * a group written new or changed waits for approval in /hooks.
  */
 function codexHooks(chosen: boolean, defs: Definitions, ledger: Ledger, dryRun: boolean) {
@@ -900,7 +898,7 @@ function codexHooks(chosen: boolean, defs: Definitions, ledger: Ledger, dryRun: 
           continue;
         }
         const want = (definitions[name]?.[event] ?? []).map((group) => ({
-          [HOOK_MARK]: name,
+          [hookMark(places())]: name,
           ...group,
         }));
         const list: unknown[] = [];
@@ -924,7 +922,7 @@ function codexHooks(chosen: boolean, defs: Definitions, ledger: Ledger, dryRun: 
       }
       let next;
       try {
-        next = codexHooksWith(root, desired, ordinals);
+        next = codexHooksWith(places(), root, desired, ordinals);
       } catch (error) {
         if (!(error instanceof HookFileError)) throw error;
         refused = `${tildify(file)}: ${error.message}`;
@@ -1037,7 +1035,7 @@ function markedHooks(
         if (!Array.isArray(items)) continue;
         lists[event] = items;
         items.forEach((item, index) => {
-          const owner = isRecord(item) ? item[HOOK_MARK] : undefined;
+          const owner = isRecord(item) ? item[hookMark(places())] : undefined;
           if (typeof owner !== "string" || owner === "") return;
           const key = `${owner}/${event}`;
           owned.set(key, [...(owned.get(key) ?? []), index]);
@@ -1068,7 +1066,7 @@ function markedHooks(
         const list = lists[event] ?? [];
         const have = owned.get(key) ?? [];
         const want = (definitions[name]?.[event] ?? []).map((item) => ({
-          [HOOK_MARK]: name,
+          [hookMark(places())]: name,
           ...item,
         }));
         const entryId = (slot: number) => `${prefix}${key}/${slot}`;
@@ -1160,7 +1158,7 @@ function grokHooks(chosen: boolean, defs: Definitions, ledger: Ledger, dryRun: b
   const files = new Map<string, { source: string; text: string }>();
   for (const [name, events] of Object.entries(definitions))
     try {
-      for (const [file, text] of Object.entries(grokHookFiles({ [name]: events })))
+      for (const [file, text] of Object.entries(grokHookFiles(places(), { [name]: events })))
         files.set(file, { source: name, text });
     } catch (error) {
       if (!(error instanceof HookFileError)) throw error;

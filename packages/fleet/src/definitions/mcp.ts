@@ -1,12 +1,12 @@
 // MCP server definitions: a source's `mcp` file, in the standard `{"mcpServers": {…}}` form, parsed
-// and translated into each agent's own config shape. Pure: sync.ts reads the file and writes each
-// agent's config through configfile.ts (JSON) and tomledit.ts (TOML).
+// and translated into each agent's own config shape. Pure: the caller reads the file and writes each
+// agent's config, with io's JSON and TOML editors.
 //
 // Secrets are never distributed: a value that may hold one is written as `${VAR}`, and each agent
 // gets the reference in its own syntax, so it reads the variable from its environment.
-import { dict, isRecord, jsonErrorAt } from "./io/index.ts";
+import { dict, isRecord, jsonErrorAt, type Places } from "../io/index.ts";
 
-/** Agents fleetrc writes MCP servers for. */
+/** Agents that MCP servers are written for. */
 export const MCP_AGENTS = [
   "claude-code",
   "codex",
@@ -119,25 +119,25 @@ const templates = (map: Record<string, string>, field: string) =>
     ),
   );
 
-function parseAgents(value: unknown): McpAgent[] | undefined {
+function parseAgents(places: Places, value: unknown): McpAgent[] | undefined {
   if (value === undefined) return undefined;
   if (!Array.isArray(value) || value.length === 0)
     throw new Error(`"agents" must be a non-empty list of agent ids`);
   for (const agent of value)
     if (!MCP_AGENTS.includes(agent as McpAgent))
       throw new Error(
-        `"agents" names ${JSON.stringify(agent)}, which fleetrc writes no MCP servers for; use ${MCP_AGENTS.join(", ")}`,
+        `"agents" names ${JSON.stringify(agent)}, which ${places.program} writes no MCP servers for; use ${MCP_AGENTS.join(", ")}`,
       );
   return [...new Set(value as McpAgent[])];
 }
 
 /** One server from the file, or an error that says what to fix. */
-function parseServer(value: unknown): McpServer {
+function parseServer(places: Places, value: unknown): McpServer {
   if (!isRecord(value)) throw new Error("must be an object");
   const type = value.type;
   if (type !== undefined && type !== "stdio" && type !== "http" && type !== "sse")
     throw new Error(`"type" must be "stdio", "http" or "sse", not ${JSON.stringify(type)}`);
-  const agents = parseAgents(value.agents);
+  const agents = parseAgents(places, value.agents);
   if (value.command !== undefined && value.url !== undefined)
     throw new Error(`has both "command" and "url"; a server is local or remote`);
   if (value.command !== undefined || type === "stdio") {
@@ -146,7 +146,7 @@ function parseServer(value: unknown): McpServer {
     const unknown = Object.keys(value).filter((key) => !STDIO_KEYS.has(key));
     if (unknown.length > 0)
       throw new Error(
-        `has ${unknown.map((key) => `"${key}"`).join(", ")}, which fleetrc can't translate`,
+        `has ${unknown.map((key) => `"${key}"`).join(", ")}, which ${places.program} can't translate`,
       );
     if (typeof value.command !== "string" || value.command.trim() === "")
       throw new Error(`"command" must be a non-empty string`);
@@ -178,7 +178,7 @@ function parseServer(value: unknown): McpServer {
   const unknown = Object.keys(value).filter((key) => !REMOTE_KEYS.has(key));
   if (unknown.length > 0)
     throw new Error(
-      `has ${unknown.map((key) => `"${key}"`).join(", ")}, which fleetrc can't translate`,
+      `has ${unknown.map((key) => `"${key}"`).join(", ")}, which ${places.program} can't translate`,
     );
   if (typeof value.url !== "string" || value.url.trim() === "")
     throw new Error(`"url" must be a non-empty string`);
@@ -200,7 +200,7 @@ function parseServer(value: unknown): McpServer {
  * Parses an MCP definition file. A server with a mistake is left out and reported in `problems`;
  * a file that isn't a JSON object with an `mcpServers` object throws `McpFileError`.
  */
-export function parseMcpFile(text: string, file = "the MCP file"): McpDefinitions {
+export function parseMcpFile(places: Places, text: string, file = "the MCP file"): McpDefinitions {
   let json: unknown;
   try {
     json = JSON.parse(text.replace(/^﻿/, ""));
@@ -218,7 +218,7 @@ export function parseMcpFile(text: string, file = "the MCP file"): McpDefinition
       continue;
     }
     try {
-      servers[name] = parseServer(value);
+      servers[name] = parseServer(places, value);
     } catch (error) {
       problems.push({
         server: name,

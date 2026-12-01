@@ -1,4 +1,4 @@
-import type { RunResult } from "./fleet.ts";
+import type { RunResult } from "./hosts/index.ts";
 import { setCliName } from "./name.ts";
 
 export type { RunResult };
@@ -20,9 +20,23 @@ export async function runOnFleet(
   // An empty entry names no host: ssh could not try it, and a Report has no name to list it under.
   const fleet = root.fleet.filter((entry) => entry.trim() !== "");
   if (fleet.length === 0) return undefined;
-  const { fleetRun, resolveFleet } = await import("./fleet.ts");
-  const { targets } = await resolveFleet(fleet, undefined, timeoutMs);
-  return fleetRun(targets, argv, timeoutMs, { here: "leave out" });
+  const { resolveFleet } = await import("./fleet.ts");
+  const { runOnHosts } = await import("./hosts/index.ts");
+  const { places } = await import("./paths.ts");
+  return runOnHosts(
+    places(),
+    async (remoteCommand) =>
+      (
+        await resolveFleet(fleet, undefined, timeoutMs, {
+          action: "status",
+          version: "0.0.0",
+          remoteCommand,
+        })
+      ).targets,
+    argv,
+    timeoutMs,
+    { here: "leave out" },
+  );
 }
 
 /**

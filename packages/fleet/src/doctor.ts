@@ -24,7 +24,7 @@ import {
   sha256,
   tildify,
 } from "./io/index.ts";
-import { CLAUDE_PLUGIN_NAME } from "./hookdefs.ts";
+import { claudePluginName } from "./definitions/index.ts";
 import {
   loadManifest,
   readConfig,
@@ -33,7 +33,7 @@ import {
   teamGitProblem,
   updateConfig,
 } from "./manifest.ts";
-import { claudeHome, paths } from "./paths.ts";
+import { claudeHome, paths, places } from "./paths.ts";
 import { installedBuild, installedCli, launcherNode, launcherPath } from "./selfinstall.ts";
 import { loadState, type State } from "./state.ts";
 import { manifestSpec } from "./sync.ts";
@@ -454,10 +454,10 @@ export async function doctor(manifest?: string): Promise<Check[]> {
  * `fleetrc@skills-dir`. Undefined when there is no plugin folder.
  */
 async function claudePluginCheck(): Promise<Check | undefined> {
-  const dir = join(claudeHome(), "skills", CLAUDE_PLUGIN_NAME);
+  const dir = join(claudeHome(), "skills", claudePluginName(places()));
   if (!existsSync(join(dir, ".claude-plugin", "plugin.json"))) return undefined;
   const name = "Claude Code hooks";
-  const plugin = `${CLAUDE_PLUGIN_NAME}@skills-dir`;
+  const plugin = `${claudePluginName(places())}@skills-dir`;
   const run = await exec("claude", ["plugin", "list", "--json"], { timeoutMs: 15_000 });
   if (run.spawnError === "ENOENT")
     return {

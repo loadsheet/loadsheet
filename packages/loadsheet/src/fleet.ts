@@ -1,4 +1,4 @@
-import type { RunResult } from "@loadsheet/fleet";
+import type { RunResult } from "@loadsheet/fleet/hosts";
 import { parseScan, ScanSchema, type Machine, type Scan } from "@loadsheet/schema";
 
 /**

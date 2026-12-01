@@ -34,7 +34,7 @@ Each row is one kind of change, with the tokens every chat would save once it is
 
 On a stock install with nothing added, the summary says that skills, MCP servers and instruction files show up once you add them.
 
-The summary ends with the command for each harness's breakdown and for the web page, `npx loadsheet --ui`. Fleet reports include `--fleet` in these commands. loadsheet changes none of your files: when it has exact edits, it tells you how to apply them, even if they don't save tokens. See [Apply fixes with your agent](/docs/guide/fixes).
+The summary ends with the command for each harness's breakdown and for the web page, `npx loadsheet --ui`. Fleet reports include `--fleet` in these commands, without any hosts you listed after it. loadsheet changes none of your files: when it has exact edits, it tells you how to apply them, even if they don't save tokens. See [Apply fixes with your agent](/docs/guide/fixes).
 
 ## One harness
 

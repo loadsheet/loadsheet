@@ -22,7 +22,19 @@ That machine reads its own transcripts and sends back counters, names and skill 
 
 loadsheet leaves out a machine that fails or does not answer within `--timeout` seconds, 300 by default. The Report lists it under `machines` with the reason. A fleet report adds the `drift` rule: the same skill with different contents on two machines.
 
-The fleet is the list of machines in [fleetrc](https://www.npmjs.com/package/fleetrc)'s manifest. loadsheet finds it through fleetrc's `config.json`, in `$XDG_CONFIG_HOME/fleetrc` or `~/.config/fleetrc`. Without one, `--fleet` reports this machine alone.
+## Which machines
+
+loadsheet takes the fleet from the first of these it finds:
+
+1. The hosts you name after `--fleet`, separated by commas: `--fleet box,vps` or `--fleet=box,vps`. Use `--fleet=<host>` for a single host named like a harness or `usage`: `--fleet claude` selects the Claude view of the default fleet, while `--fleet=claude` selects the host `claude`. Each entry is an ssh host, `user@host`, `ssh://user@host:port` or a Tailscale tag such as `tag:servers`. loadsheet refuses an empty entry or one ssh would read as an option, before it connects anywhere.
+2. The configured fleet [fleetrc](https://www.npmjs.com/package/fleetrc) last recorded in `hosts.json` in `$XDG_STATE_HOME/fleetrc` or `~/.local/state/fleetrc`. fleetrc writes it when it syncs or adds hosts to the configured manifest. A one-off `--manifest` pointing somewhere else does not change it.
+3. The list of machines in fleetrc's manifest, found through fleetrc's `config.json` in `$XDG_CONFIG_HOME/fleetrc` or `~/.config/fleetrc`.
+
+With none of these, or a list with no host, `--fleet` reports this machine alone.
+
+```sh
+npx loadsheet --fleet box,tag:servers
+```
 
 To run another build of loadsheet on the other machines, such as one not yet on npm, set `LOADSHEET_FLEET_COMMAND`. loadsheet splits it on spaces and runs it in place of `npx -y loadsheet@0.1.0`.
 
