@@ -22,6 +22,7 @@ import {
   type MachineReader,
   type Place,
   type ProjectHint,
+  type PullLink,
   type SessionDriver,
   type SessionStore,
   type StoreFact,
@@ -102,7 +103,12 @@ export interface ScanMachineOptions {
    * the fresh ones summed, cut to the windows: before the stores add to it, projects resolve or
    * activity is cut to its last days. `loadsheet usage query` builds its tables from it.
    */
-  readonly onTallies?: (parts: readonly HarnessScan[]) => void;
+  readonly onTallies?: (parts: readonly HarnessScan[], stores: StoresQueried) => void;
+}
+
+/** What the session stores add to `onTallies`: each pull request with the thread that linked it. */
+export interface StoresQueried {
+  readonly pulls: readonly PullLink[];
 }
 
 /** A session store and the id its Coverage row takes when it cannot be read. */
@@ -257,6 +263,9 @@ const usageOnly = (tally: Tally): Tally => ({
   versions: [],
   ...(tally.usage ? { usage: tally.usage } : {}),
   ...(tally.listedSkills ? { listedSkills: tally.listedSkills } : {}),
+  ...(tally.spend ? { spend: tally.spend } : {}),
+  ...(tally.firsts ? { firsts: tally.firsts } : {}),
+  ...(tally.wakes ? { wakes: tally.wakes } : {}),
 });
 
 /** One harness's transcript files: the cache, what it holds unchanged, and what to read. */
@@ -715,7 +724,7 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
     await pool?.close();
   }
 
-  options.onTallies?.(parts);
+  options.onTallies?.(parts, { pulls: stored.pulls ?? [] });
   const built = buildScan({
     tool: options.tool,
     machine: options.machine ?? hostname(),
@@ -811,6 +820,7 @@ const readDrivers = async (
 /** What the stores said: their usage, the stores not read, and what each backfilled, by harness. */
 interface StoresRead {
   readonly usage?: Usage;
+  readonly pulls?: PullLink[];
   readonly unread: Map<string, string[]>;
   readonly backfill: Map<string, Backfill[]>;
 }
@@ -911,7 +921,13 @@ const readStores = async (
     for (const [about, each] of added) backfill.set(about, [...(backfill.get(about) ?? []), each]);
   });
   const usage = counters.usageResult();
-  return usage ? { usage, unread, backfill } : { unread, backfill };
+  const pulls = counters.pullLinks();
+  return {
+    ...(usage ? { usage } : {}),
+    ...(pulls.length ? { pulls } : {}),
+    unread,
+    backfill,
+  };
 };
 
 /** The two Usages summed, keeping the days inside `usageWindow`. */
