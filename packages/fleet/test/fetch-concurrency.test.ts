@@ -27,7 +27,14 @@ function slowFetches(
   const log = join(root, "fetches.log");
   mkdirSync(bin, { recursive: true });
   // git's own binary, past any wrapper on PATH that would find this one and call it back.
-  const real = join(execFileSync("git", ["--exec-path"], { env, encoding: "utf8" }).trim(), "git");
+  const real = join(
+    execFileSync("git", ["--exec-path"], {
+      env,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    }).trim(),
+    "git",
+  );
   writeFileSync(
     join(bin, "git"),
     `#!/bin/sh
@@ -208,7 +215,47 @@ describe.skipIf(isWindows)("fetching git sources", () => {
   });
 
   it.skipIf(process.platform !== "linux")(
-    "stops a foreground Git helper before unlocking the manifest cache",
+    "keeps the controlling terminal for a working clone and its updates",
+    () => {
+      const m = machine();
+      const vendor = remote(m, "working", skills("skills/", "tool"));
+      const dir = m.at("working");
+      const manifest = m.manifest({
+        agents: ["claude-code"],
+        sources: [{ id: "working", git: "ssh://git@example.test/repo", path: dir }],
+      });
+      const transport = join(m.root, "ssh");
+      writeFileSync(
+        transport,
+        `#!/bin/sh
+(: </dev/tty) || exit 1
+exec git-upload-pack "${vendor.url}"
+`,
+        { mode: 0o755 },
+      );
+      const env = { ...m.env, GIT_SSH_COMMAND: transport, GIT_SSH_VARIANT: "simple" };
+      const sync = () => {
+        const run = runInTerminal(
+          m.root,
+          env,
+          process.execPath,
+          cli,
+          "sync",
+          "--manifest",
+          manifest,
+        );
+        expect(run.status, readFileSync(join(m.root, "stderr"), "utf8")).toBe(0);
+        expect(m.git(dir, "rev-parse", "HEAD")).toBe(vendor.head());
+        expect(names(m.at(".claude/skills"))).toContain("tool");
+      };
+      sync();
+      vendor.commit({ "skills/tool/extra.txt": "updated" });
+      sync();
+    },
+  );
+
+  it.skipIf(process.platform !== "linux")(
+    "uses ps on PATH to stop a foreground Git helper before unlocking the manifest cache",
     async () => {
       const m = machine();
       const team = remote(m, "team", {
@@ -222,20 +269,37 @@ describe.skipIf(isWindows)("fetching git sources", () => {
       const slow = slowFetches(m.root, m.env, 0, {
         before: `(: </dev/tty) || exit 1
 touch shallow.lock
-sh -c 'echo "$$" > "$1"; exec sleep 20' sh "${pidFile}" &
+sh -c 'trap "" HUP; echo "$$" > "$1"; exec sleep 20' sh "${pidFile}" &
 wait`,
       });
+      const preload = join(m.root, "no-bin-ps.mjs");
+      writeFileSync(
+        preload,
+        `import childProcess from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
+const { spawnSync } = childProcess;
+childProcess.spawnSync = (command, ...args) => command === "/bin/ps"
+  ? { error: Object.assign(new Error("spawnSync /bin/ps ENOENT"), { code: "ENOENT" }), status: null, stdout: null }
+  : spawnSync(command, ...args);
+syncBuiltinESMExports();
+`,
+      );
       const stopped = runInTerminal(
         m.root,
         { ...m.env, PATH: slow.PATH, FLEETRC_SYNC_TIMEOUT_MS: "2000" },
         process.execPath,
+        "--import",
+        preload,
         cli,
         "sync",
         "--manifest",
         spec,
       );
       const pid = Number(readFileSync(pidFile, "utf8"));
-      const status = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" });
+      const status = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      });
       try {
         expect(stopped.status).toBe(1);
         expect(readFileSync(join(m.root, "stderr"), "utf8")).toContain(
@@ -243,7 +307,10 @@ wait`,
         );
         expect(existsSync(join(m.stateDir, "sync.lock"))).toBe(false);
         expect(existsSync(join(repo, "shallow.lock"))).toBe(false);
-        expect(status.stdout.trim()).toMatch(/^(?:Z.*)?$/);
+        expect(status.error).toBeUndefined();
+        expect(
+          status.status === 1 || (status.status === 0 && /^Z/.test(status.stdout.trim())),
+        ).toBe(true);
       } finally {
         try {
           process.kill(pid, "SIGKILL");

@@ -716,6 +716,7 @@ export async function cloneAt(source: Pick<CloneSource, "git" | "ref">, dir: str
     runGit(["clone", "--quiet", ...(ref ? ["--branch", ref] : []), "--", url, dir], {
       timeoutMs: 600_000,
       allowFail: true,
+      keepTerminal: true,
     });
   const ref = source.ref;
   let cloned = await clone(ref);
@@ -800,6 +801,7 @@ async function findCommit(dir: string, ref: string, runGit = git): Promise<strin
     cwd: dir,
     allowFail: true,
     timeoutMs: 300_000,
+    keepTerminal: true,
   });
   return fetched.code === 0 ? resolve() : undefined;
 }
@@ -826,7 +828,11 @@ async function updatePinned(
   }
   let commit = await findCommit(dir, ref);
   if (!commit) {
-    await git(["fetch", "--quiet", "--", "origin"], { cwd: dir, timeoutMs: 300_000 });
+    await git(["fetch", "--quiet", "--", "origin"], {
+      cwd: dir,
+      timeoutMs: 300_000,
+      keepTerminal: true,
+    });
     commit = await findCommit(dir, ref);
   }
   if (!commit) {
@@ -923,6 +929,7 @@ async function updateClone(
             cwd: dir,
             allowFail: true,
             timeoutMs: 30_000,
+            keepTerminal: true,
           })
         : undefined;
     const advertised =
@@ -969,6 +976,7 @@ async function updateClone(
     cwd: dir,
     allowFail: true,
     timeoutMs: 300_000,
+    keepTerminal: true,
   });
   if (fetched.code !== 0) {
     out.status = "error";

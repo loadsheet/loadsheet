@@ -138,6 +138,25 @@ function killTree(child: ChildProcess) {
   } else child.kill("SIGKILL");
 }
 
+function processTable(): string | undefined {
+  const failures: string[] = [];
+  for (const command of ["/bin/ps", "ps", "/usr/bin/ps"]) {
+    const result = spawnSync(command, ["-A", "-o", "pid=", "-o", "ppid="], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 1000,
+      killSignal: "SIGKILL",
+    });
+    if (!result.error && result.status === 0 && result.stdout.trim()) return result.stdout;
+    failures.push(
+      `${command}: ${result.error?.message ?? (result.stderr?.trim() || result.status)}`,
+    );
+  }
+  process.emitWarning(
+    `Could not enumerate foreground Git helpers for cancellation (${failures.join("; ")})`,
+  );
+}
+
 /** Freeze the foreground Git tree before killing it, without signaling the caller's group. */
 function killForegroundTree(root: number) {
   const signal = (pid: number, name: NodeJS.Signals) => {
@@ -150,11 +169,10 @@ function killForegroundTree(root: number) {
   try {
     for (let previous = 0; previous < stopped.size;) {
       previous = stopped.size;
-      const { stdout } = spawnSync("/bin/ps", ["-A", "-o", "pid=", "-o", "ppid="], {
-        encoding: "utf8",
-      });
+      const table = processTable();
+      if (table === undefined) break;
       const children = new Map<number, number[]>();
-      for (const line of (stdout ?? "").trim().split("\n")) {
+      for (const line of table.trim().split("\n")) {
         const [pid, parent] = line.trim().split(/\s+/).map(Number);
         if (!pid || parent === undefined) continue;
         const siblings = children.get(parent);
