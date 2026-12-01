@@ -89,6 +89,39 @@ function runInTerminal(cwd: string, env: NodeJS.ProcessEnv, ...args: string[]) {
   );
 }
 
+function expectStopped(pid: number) {
+  expect(pid).toBeGreaterThan(1);
+  const status = spawnSync("ps", ["-A", "-o", "pid=", "-o", "stat="], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  expect(status.error).toBeUndefined();
+  expect(status.status, status.stderr).toBe(0);
+  const processes = status.stdout
+    .trim()
+    .split("\n")
+    .map((line) => line.trim().split(/\s+/));
+  expect(processes.some(([id]) => Number(id) === process.pid)).toBe(true);
+  const helper = processes.find(([id]) => Number(id) === pid);
+  if (helper) expect(helper[1]).toMatch(/^Z/);
+}
+
+function failProcessListing(root: string, commands: string[]) {
+  const preload = join(root, "fail-ps.mjs");
+  writeFileSync(
+    preload,
+    `import childProcess from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
+const { spawnSync } = childProcess;
+childProcess.spawnSync = (command, ...args) => ${JSON.stringify(commands)}.includes(command)
+  ? { error: Object.assign(new Error("spawnSync " + command + " ENOENT"), { code: "ENOENT" }), status: null, stdout: null }
+  : spawnSync(command, ...args);
+syncBuiltinESMExports();
+`,
+  );
+  return preload;
+}
+
 describe.skipIf(isWindows)("fetching git sources", () => {
   it("fetches git sources a few at a time instead of one after another", async () => {
     const m = machine();
@@ -255,6 +288,68 @@ exec git-upload-pack "${vendor.url}"
   );
 
   it.skipIf(process.platform !== "linux")(
+    "stops a working-clone fetch helper before unlocking even without ps",
+    async () => {
+      const m = machine();
+      const vendor = remote(m, "working", skills("skills/", "tool"));
+      const dir = m.at("working");
+      const manifest = m.manifest({
+        agents: ["claude-code"],
+        sources: [{ id: "working", git: "ssh://git@example.test/repo", path: dir }],
+      });
+      const transport = join(m.root, "ssh");
+      const pidFile = join(m.root, "helper.pid");
+      writeFileSync(
+        transport,
+        `#!/bin/sh
+if [ "$FLEET_TEST_STALL_SSH" = 1 ]; then
+  (: </dev/tty) || exit 1
+  sh -c 'trap "" HUP; echo "$$" > "$1"; exec sleep 20' sh "${pidFile}" </dev/null >/dev/null 2>&1 &
+  wait
+else
+  exec git-upload-pack "${vendor.url}"
+fi
+`,
+        { mode: 0o755 },
+      );
+      const env = { ...m.env, GIT_SSH_COMMAND: transport, GIT_SSH_VARIANT: "simple" };
+      const seeded = await m.runWith({ env }, "sync", "--manifest", manifest);
+      expect(seeded.code, seeded.stderr).toBe(0);
+      const previous = vendor.head();
+      vendor.commit({ "skills/tool/extra.txt": "updated" });
+
+      const preload = failProcessListing(m.root, ["/bin/ps", "ps", "/usr/bin/ps"]);
+      const stopped = runInTerminal(
+        m.root,
+        { ...env, FLEET_TEST_STALL_SSH: "1", FLEETRC_SYNC_TIMEOUT_MS: "2000" },
+        process.execPath,
+        "--import",
+        preload,
+        cli,
+        "sync",
+        "--manifest",
+        manifest,
+      );
+      const pid = Number(readFileSync(pidFile, "utf8"));
+      try {
+        const stderr = readFileSync(join(m.root, "stderr"), "utf8");
+        expect(stopped.status, stderr).toBe(1);
+        expect(stderr).toContain("while fetching working");
+        expect(existsSync(join(m.stateDir, "sync.lock"))).toBe(false);
+        expectStopped(pid);
+        expect(m.git(dir, "rev-parse", "HEAD")).toBe(previous);
+      } finally {
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {}
+      }
+      const recovered = await m.runWith({ env }, "sync", "--manifest", manifest);
+      expect(recovered.code, recovered.stderr).toBe(0);
+      expect(m.git(dir, "rev-parse", "HEAD")).toBe(vendor.head());
+    },
+  );
+
+  it.skipIf(process.platform !== "linux")(
     "uses ps on PATH to stop a foreground Git helper before unlocking the manifest cache",
     async () => {
       const m = machine();
@@ -272,18 +367,7 @@ touch shallow.lock
 sh -c 'trap "" HUP; echo "$$" > "$1"; exec sleep 20' sh "${pidFile}" &
 wait`,
       });
-      const preload = join(m.root, "no-bin-ps.mjs");
-      writeFileSync(
-        preload,
-        `import childProcess from "node:child_process";
-import { syncBuiltinESMExports } from "node:module";
-const { spawnSync } = childProcess;
-childProcess.spawnSync = (command, ...args) => command === "/bin/ps"
-  ? { error: Object.assign(new Error("spawnSync /bin/ps ENOENT"), { code: "ENOENT" }), status: null, stdout: null }
-  : spawnSync(command, ...args);
-syncBuiltinESMExports();
-`,
-      );
+      const preload = failProcessListing(m.root, ["/bin/ps"]);
       const stopped = runInTerminal(
         m.root,
         { ...m.env, PATH: slow.PATH, FLEETRC_SYNC_TIMEOUT_MS: "2000" },
@@ -296,10 +380,6 @@ syncBuiltinESMExports();
         spec,
       );
       const pid = Number(readFileSync(pidFile, "utf8"));
-      const status = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], {
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "pipe"],
-      });
       try {
         expect(stopped.status).toBe(1);
         expect(readFileSync(join(m.root, "stderr"), "utf8")).toContain(
@@ -307,10 +387,7 @@ syncBuiltinESMExports();
         );
         expect(existsSync(join(m.stateDir, "sync.lock"))).toBe(false);
         expect(existsSync(join(repo, "shallow.lock"))).toBe(false);
-        expect(status.error).toBeUndefined();
-        expect(
-          status.status === 1 || (status.status === 0 && /^Z/.test(status.stdout.trim())),
-        ).toBe(true);
+        expectStopped(pid);
       } finally {
         try {
           process.kill(pid, "SIGKILL");
