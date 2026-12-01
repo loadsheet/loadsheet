@@ -388,6 +388,39 @@ describe("the sync engine under another program's name", () => {
     },
   );
 
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "reports no error for a read-only former folder whose only skill stays",
+    async () => {
+      const folder = join(root, "mine");
+      write(join(folder, "skills", "note", "SKILL.md"), skillMd("note", "note body"));
+      const current = plan([local("mine", folder)]);
+      const former = join(root, "former-skills");
+      const before: SyncHost = {
+        ...host(() => current),
+        targets: async () => [{ dir: former, agents: ["fake"] }],
+      };
+      expect((await sync(places, before, { copy: true })).ok).toBe(true);
+      // A folder of the user's own blocks the replacement, so the former copy is kept.
+      mkdirSync(join(target, "note"), { recursive: true });
+      const after: SyncHost = {
+        ...host(() => current),
+        formerTargets: () => [former],
+        replacementTargets: () => new Map([[former, new Set([target])]]),
+      };
+
+      chmodSync(former, 0o555);
+      try {
+        for (const dryRun of [true, false]) {
+          const report = await sync(places, after, { dryRun });
+          expect(JSON.stringify(report.errors)).not.toContain("former-skills");
+          expect(existsSync(join(former, "note", "SKILL.md"))).toBe(true);
+        }
+      } finally {
+        chmodSync(former, 0o755);
+      }
+    },
+  );
+
   it("does nothing on a second run of the same plan", async () => {
     const folder = join(root, "mine");
     write(join(folder, "skills", "note", "SKILL.md"), skillMd("note", "note body"));
