@@ -1,6 +1,6 @@
 {
   "name": "@loadsheet/fleet",
-  "version": "0.1.7",
+  "version": "0.2.0",
   "description": "The core behind fleetrc: read and edit agent config files, define skills, hooks and MCP servers, reach hosts over ssh and Tailscale, and sync skills from git and npm.",
   "keywords": [
     "agent-skills",
