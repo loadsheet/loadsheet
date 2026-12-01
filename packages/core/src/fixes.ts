@@ -2,8 +2,8 @@
 // it: a Fix names the machine, the path and, when one exists, the exact command.
 import {
   DATED_STATE,
-  DURABLE_MEMORY_TYPE,
   MAX_FILE_BYTES,
+  MEMORY_ARCHIVABLE_FRONTMATTER,
   MEMORY_FRONTMATTER,
   MEMORY_FRONTMATTER_START,
   STALE_MEMORY_DAYS,
@@ -517,7 +517,7 @@ const archiveMemoryRun = (item: Item) => {
   const script =
     'const fs=require("node:fs"),{execFileSync}=require("node:child_process");' +
     `const cutoff=Date.now()-${STALE_MEMORY_DAYS * 86_400_000},dated=new RegExp(${JSON.stringify(DATED_STATE)},"u");` +
-    `const start=new RegExp(${JSON.stringify(MEMORY_FRONTMATTER_START)},"u"),header=new RegExp(${JSON.stringify(MEMORY_FRONTMATTER)},"u"),durable=new RegExp(${JSON.stringify(DURABLE_MEMORY_TYPE)},"imu");` +
+    `const start=new RegExp(${JSON.stringify(MEMORY_FRONTMATTER_START)},"u"),header=new RegExp(${JSON.stringify(MEMORY_FRONTMATTER)},"u"),archivable=new RegExp(${JSON.stringify(MEMORY_ARCHIVABLE_FRONTMATTER)},"iu");` +
     "const exists=file=>fs.lstatSync(file,{throwIfNoEntry:false})!==undefined;" +
     'const skipped=name=>{console.error("Not archived (destination exists): "+JSON.stringify(name));process.exitCode=1;};' +
     'for(const name of fs.readdirSync(".")){' +
@@ -525,7 +525,7 @@ const archiveMemoryRun = (item: Item) => {
     "const info=fs.lstatSync(name);" +
     `if(!info.isFile()||info.size>${MAX_FILE_BYTES}||info.mtimeMs>=cutoff)continue;` +
     'const text=fs.readFileSync(name,"utf8"),frontmatter=header.exec(text);' +
-    "if(frontmatter?durable.test(frontmatter[1]):start.test(text))continue;" +
+    "if(frontmatter?!archivable.test(frontmatter[1]):start.test(text))continue;" +
     "if(!dated.test(frontmatter?text.slice(frontmatter[0].length):text))continue;" +
     'fs.mkdirSync("archive",{recursive:true});' +
     'if(!fs.lstatSync("archive").isDirectory())throw Error("Archive is not a direct directory");' +

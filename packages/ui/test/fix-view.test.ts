@@ -41,6 +41,31 @@ describe("the fix for a heavy memory index", () => {
       text: `Shorten the memory index to under 30 lines and 4,000 characters. To locate it, run: ${fix.run}`,
     });
   });
+
+  it("includes the character limit for an oversized copy grouped with a line-heavy copy", () => {
+    const prompt = agentPrompt(
+      [
+        {
+          ...finding,
+          evidence: {
+            lines: 31,
+            chars: 100,
+            maxLines: 30,
+            maxChars: 4_000,
+            oversizedBytes: 1_100_000,
+          },
+          fixes: [
+            { ...finding.fixes[0]!, machine: "laptop", run: "locate-laptop" },
+            { ...finding.fixes[0]!, machine: "server", run: "locate-server" },
+          ],
+        },
+      ],
+      report,
+    );
+    expect(prompt).toContain(
+      "(on server): Shorten the memory index to under 30 lines and 4,000 characters. To locate it, run: locate-server",
+    );
+  });
 });
 
 it("copies each memory command with its own machine, including the stale index edit", () => {

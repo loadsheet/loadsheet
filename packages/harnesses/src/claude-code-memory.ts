@@ -8,8 +8,8 @@ import { sha256 } from "@loadsheet/kit";
 import { normalPath } from "./path.ts";
 import {
   DATED_STATE,
-  DURABLE_MEMORY_TYPE,
   MAX_FILE_BYTES,
+  MEMORY_ARCHIVABLE_FRONTMATTER,
   MEMORY_FRONTMATTER,
   MEMORY_FRONTMATTER_START,
   STALE_MEMORY_DAYS,
@@ -23,7 +23,7 @@ export const claudeProjectFolder = (path: string) => path.replace(/[^A-Za-z0-9]/
 const DATED = new RegExp(DATED_STATE, "u");
 const FRONTMATTER_START = new RegExp(MEMORY_FRONTMATTER_START, "u");
 const FRONTMATTER = new RegExp(MEMORY_FRONTMATTER, "u");
-const DURABLE = new RegExp(DURABLE_MEMORY_TYPE, "imu");
+const ARCHIVABLE_FRONTMATTER = new RegExp(MEMORY_ARCHIVABLE_FRONTMATTER, "iu");
 
 /** The most of MEMORY.md a session loads, as Claude Code documents it: the first 200 lines or 25KB. */
 const LOADED_LINES = 200;
@@ -46,7 +46,9 @@ const loadedChars = (text: string) => {
 export const looksDated = (text: string) => {
   const frontmatter = FRONTMATTER.exec(text);
   if (!frontmatter) return !FRONTMATTER_START.test(text) && DATED.test(text);
-  return !DURABLE.test(frontmatter[1]!) && DATED.test(text.slice(frontmatter[0].length));
+  return (
+    ARCHIVABLE_FRONTMATTER.test(frontmatter[1]!) && DATED.test(text.slice(frontmatter[0].length))
+  );
 };
 
 const MEMORY = /^(.*)\/projects\/([^/]+)\/memory\/(.+)$/su;

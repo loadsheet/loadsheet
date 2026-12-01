@@ -29,13 +29,19 @@ export function useHarness() {
     for (const harness of withFixes) if (!sessions.has(harness)) sessions.set(harness, 0);
     return [...sessions]
       .sort((a, b) => b[1] - a[1])
-      .map(([id, n]) => ({ id, hasReport: n > 0 || populated.value.has(id) || withFixes.has(id) }));
+      .map(([id, n]) => {
+        const hasSetupOrSessions = n > 0 || populated.value.has(id);
+        return { id, hasSetupOrSessions, hasReport: hasSetupOrSessions || withFixes.has(id) };
+      });
   });
   const current = computed(() => {
     const q = route.query.h;
     return typeof q === "string" && all.value.some((h) => h.id === q)
       ? q
-      : (all.value.find((h) => h.hasReport)?.id ?? all.value[0]?.id ?? "");
+      : (all.value.find((h) => h.hasSetupOrSessions)?.id ??
+          all.value.find((h) => h.hasReport)?.id ??
+          all.value[0]?.id ??
+          "");
   });
   /** The current harness's sheet, when it has anything on it. */
   const sheet = computed(() =>

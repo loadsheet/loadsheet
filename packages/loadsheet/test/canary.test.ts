@@ -555,6 +555,7 @@ describe("no canary leaves the machine", () => {
       const dated = join(memory, `${C.memoryFile}.md`);
       const archived = join(memory, "archive", `${C.memoryFile}.md`);
       const retained = join(memory, "standing-guidance.md");
+      const multiline = join(memory, "multiline-guidance.md");
       const oversized = join(memory, "oversized.md");
       const linked = join(memory, "linked.md");
       const collision = join(memory, "collision.md");
@@ -567,6 +568,10 @@ describe("no canary leaves the machine", () => {
         '---\r\ntype: "feedback" # Standing convention\r\n---\r\nAlways create a branch before editing, as agreed in PR #41.\r\n',
       );
       utimesSync(retained, old, old);
+      const guidance =
+        "---\ntype:\n  feedback\n---\nAlways create a branch, as agreed in PR #41.\n";
+      write(multiline, guidance);
+      utimesSync(multiline, old, old);
       write(archivedCollision, "Earlier version\n");
       write(collision, "Waiting on PR #42\n");
       utimesSync(collision, old, old);
@@ -576,7 +581,9 @@ describe("no canary leaves the machine", () => {
       write(join(memory, newlineNote), "Waiting on PR #13\n");
       utimesSync(join(memory, newlineNote), old, old);
       try {
-        const report = parseReport(JSON.parse(run("--json").stdout));
+        const scan = run("--json");
+        expect(scan.status, scan.stderr).toBe(0);
+        const report = parseReport(JSON.parse(scan.stdout));
         const shorten = report.findings
           .filter((finding) => finding.item === "memory:~-site")
           .flatMap((finding) => finding.fixes.filter((fix) => fix.action === "shorten"));
@@ -590,8 +597,9 @@ describe("no canary leaves the machine", () => {
           expect(target.stdout.trimEnd()).toBe(index);
         }
         const stale = report.findings.find((finding) => finding.rule === "stale-memory")!;
-        expect(stale.evidence.stale).toBe(3);
         const result = spawnSync("sh", ["-c", stale.fixes[0]!.run!], { env, encoding: "utf8" });
+        expect(stale.evidence.stale).toBe(3);
+        expect(readFileSync(multiline, "utf8")).toBe(guidance);
         expect(result.status).toBe(1);
         expect(result.stderr).toContain('Not archived (destination exists): "collision.md"');
         expect(result.stdout).toContain(`Archived: ${JSON.stringify(newlineNote)}`);
@@ -610,6 +618,7 @@ describe("no canary leaves the machine", () => {
       } finally {
         write(index, original);
         rmSync(retained, { force: true });
+        rmSync(multiline, { force: true });
         rmSync(oversized, { force: true });
         rmSync(linked, { force: true });
         rmSync(collision, { force: true });

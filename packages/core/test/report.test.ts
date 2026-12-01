@@ -1285,6 +1285,7 @@ describe("stale-memory", () => {
       write("MEMORY.md", "- [a](a.md)\n", true);
       write("waiting.md", "---\nmodified: 2026-01-02\n---\nWaiting on PR #41\n", true);
       write("standing.md", "---\nmodified: 2026-01-02\n---\nAlways create a branch first\n", true);
+      write("guidance.md", "---\ntype:\n  feedback\n---\nStanding policy from PR #41\n", true);
       write("open.md", "---\nmodified: 2026-01-02\n---\nfix/login is open\n", false);
       write("unclosed.md", "---\nmodified: 2026-01-02\nPR #9\n", true);
       const item = memoryIndex("~-app", 3, 90, 1);
@@ -1298,6 +1299,7 @@ describe("stale-memory", () => {
       expect(readdirSync(folder).sort()).toEqual([
         "MEMORY.md",
         "archive",
+        "guidance.md",
         "open.md",
         "standing.md",
         "unclosed.md",

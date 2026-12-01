@@ -538,6 +538,22 @@ describe("Claude Code auto memory", () => {
     expect(looksDated(note(text))).toBe(dated);
   });
 
+  it.each([
+    ['"type": "project" # In progress\r\n', true],
+    ['type: "feedback" # Standing guidance\r\n', false],
+    ["type:\n  feedback\n", false],
+    ["type: >-\n  reference\n", false],
+    ["type: user\n", false],
+    ["type: unknown\n", false],
+    ["{ type: feedback }\n", false],
+    ["  type: feedback\n", false],
+  ])(
+    "uses frontmatter %j to decide whether dated notes can be archived: %s",
+    (header, eligible) => {
+      expect(looksDated(`---\n${header}---\nWaiting on PR #41\n`)).toBe(eligible);
+    },
+  );
+
   it("judges a memory by its text after the frontmatter, whose date every memory has", async () => {
     const record = { ...home, [`${memory}/old-pr.md`]: note("likes tabs") };
     expect((await memories(record))[0]!.memory!.stale).toBe(0);

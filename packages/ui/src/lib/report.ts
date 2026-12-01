@@ -290,14 +290,17 @@ export function fixView(
     };
   if (f.rule === "heavy-memory") {
     const e = f.evidence as Record<string, number>;
-    const { maxLines, maxChars } = r.config.rules["heavy-memory"];
+    const config = r.config.rules["heavy-memory"];
+    const maxLines = e.maxLines ?? config.maxLines;
+    const maxChars = e.maxChars ?? config.maxChars;
     const over = [
-      (e.lines ?? 0) > (e.maxLines ?? maxLines) && `${fmt(e.maxLines ?? maxLines)} lines`,
-      (e.chars ?? 0) > (e.maxChars ?? maxChars) && `${fmt(e.maxChars ?? maxChars)} characters`,
+      (e.lines ?? 0) > maxLines && `${fmt(maxLines)} lines`,
+      (e.chars ?? 0) > maxChars && `${fmt(maxChars)} characters`,
     ].filter(Boolean);
-    const limits = over.length
-      ? over.join(" and ")
-      : `${fmt(maxLines)} lines and ${fmt(maxChars)} characters`;
+    const limits =
+      e.oversizedBytes === undefined && over.length
+        ? over.join(" and ")
+        : `${fmt(maxLines)} lines and ${fmt(maxChars)} characters`;
     return {
       type: "ask",
       text: x.run
