@@ -7,6 +7,7 @@ import {
   readdirSync,
   readlinkSync,
   realpathSync,
+  renameSync,
   rmdirSync,
   rmSync,
   statSync,
@@ -23,6 +24,7 @@ import {
   exec,
   globFilter,
   GlobWorkLimitError,
+  type Hashes,
   hashDir,
   inside,
   isErrno,
@@ -43,7 +45,6 @@ import {
   readLock,
   readTargetManifest,
   recoverRenames,
-  removeUnchanged,
   resolvedHashes,
   samePath,
   sameTree,
@@ -73,6 +74,29 @@ import {
   syncSource,
 } from "./sources.ts";
 import { loadState, sourceState, type State, StateFile } from "./state.ts";
+
+/**
+ * Deletes the copy at `path` while it still hashes to `hashes`, and says whether it did. The copy
+ * is renamed aside whole first, so a folder that refuses leaves it as it was, and a copy that
+ * cannot be deleted goes back under its name, where its record still finds it.
+ */
+function removeFormerCopy(places: Places, path: string, hashes: Hashes): boolean {
+  // A short name of its own: the copy's name may be as long as a name can be.
+  const aside = join(dirname(path), `.pruning.${process.pid}`);
+  rmSync(aside, { recursive: true, force: true });
+  renameSync(path, aside);
+  try {
+    if (sameTree(hashDir(places, aside), hashes)) {
+      rmSync(aside, { recursive: true, force: true });
+      return true;
+    }
+    renameSync(aside, path);
+    return false;
+  } catch (error) {
+    if (lstat(aside) && !lstat(path)) renameSync(aside, path);
+    throw error;
+  }
+}
 
 /**
  * Removes the links the program made in a folder it no longer links into, except the ones `keep`
@@ -123,7 +147,7 @@ function pruneFormerTarget(
           sameTree(hashDir(places, path), record.hashes)
         ) {
           // Renamed aside whole before anything in it goes: a folder that refuses keeps the copy.
-          if (!dryRun && removeUnchanged(places, path, record.hashes).length > 0)
+          if (!dryRun && !removeFormerCopy(places, path, record.hashes))
             report.warnings.push(changed(path));
           else report.removed.push(name);
         } else if (current) {
