@@ -493,7 +493,12 @@ const readPlans = async (
   else await eachLimited(reads, options.concurrency, readOne);
 };
 
-const herePlace = (): Place => ({ home: homedir(), env: process.env, cwd: process.cwd() });
+const herePlace = (): Place => ({
+  home: homedir(),
+  env: process.env,
+  cwd: process.cwd(),
+  pathStyle: process.platform === "win32" ? "win32" : "posix",
+});
 
 /**
  * Whether a harness is installed here, and the files of its sources. A harness with explicit

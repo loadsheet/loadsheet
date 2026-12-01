@@ -65,7 +65,12 @@ export interface AgentKinds {
   agentHooks?: AgentHooksCell;
 }
 
-export const currentPlace = () => ({ home: homedir(), env: process.env, cwd: process.cwd() });
+export const currentPlace = (): Parameters<typeof agentLocations>[1] => ({
+  home: homedir(),
+  env: process.env,
+  cwd: process.cwd(),
+  pathStyle: process.platform === "win32" ? "win32" : "posix",
+});
 
 const writerAgents = [
   "claude-code",

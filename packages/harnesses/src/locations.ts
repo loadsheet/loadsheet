@@ -7,7 +7,7 @@
 // Every path is absolute, joined with `/`, and spelled from `place.home` (`~/...` when home is `~`).
 // A field is absent when the agent has no such thing at user level, or its docs do not establish it.
 import type { Place } from "@loadsheet/kit";
-import { envDir, isAbsolute, normalPath, trimSlash } from "./dirs.ts";
+import { envDir, isAbsolute, resolveLocation, trimSlash } from "./dirs.ts";
 
 /**
  * The agents in the table, by the id the `skills` CLI gives them. `copilot-chat` is GitHub Copilot
@@ -146,8 +146,7 @@ const claudeHome = (place: Place) =>
 const codexOverride = (place: Place) => {
   const configured = place.env.CODEX_HOME;
   if (!configured) return undefined;
-  const base = (place.cwd ?? place.home).replace(/\/+$/u, "");
-  return normalPath(isAbsolute(configured) ? configured : `${base}/${configured}`);
+  return resolveLocation(place, configured, place.cwd);
 };
 
 const codexHome = (place: Place) => codexOverride(place) ?? `${userOf(place)}/.codex`;
@@ -167,7 +166,7 @@ const configHome = (place: Place) => envDir(place, "XDG_CONFIG_HOME") ?? `${user
 /** A VS Code data variable: an absolute path as it is, else as `envDir` reads it. */
 const vscodeVar = (place: Place, name: string) => {
   const path = place.env[name]?.trim().replaceAll("\\", "/");
-  return path && isAbsolute(path) ? normalPath(path) : envDir(place, name);
+  return path && isAbsolute(path) ? resolveLocation(place, path) : envDir(place, name);
 };
 
 const vscodeUser = (place: Place) => trimSlash(place.home.replaceAll("\\", "/"));
