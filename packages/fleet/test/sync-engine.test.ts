@@ -399,6 +399,11 @@ describe("the sync engine under another program's name", () => {
 
       chmodSync(former, 0o555);
       try {
+        // A dry run says what the real run is about to say.
+        const preview = await sync(places, after, { dryRun: true });
+        expect(preview.ok).toBe(false);
+        expect(JSON.stringify(preview.errors)).toContain(join("former-skills", "note"));
+        expect(preview.targets.find(({ dir }) => dir === former)?.removed).toEqual([]);
         const blocked = await sync(places, after);
         expect(blocked.ok).toBe(false);
         expect(JSON.stringify(blocked.errors)).toContain("former-skills");
@@ -413,6 +418,38 @@ describe("the sync engine under another program's name", () => {
       expect(retried.ok, JSON.stringify(retried.errors)).toBe(true);
       expect(existsSync(join(former, "note"))).toBe(false);
       expect(existsSync(record)).toBe(false);
+    },
+  );
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "says in a dry run that a link in a read-only former folder stays, as the real run does",
+    async () => {
+      const folder = join(root, "mine");
+      write(join(folder, "skills", "note", "SKILL.md"), skillMd("note", "note body"));
+      const current = plan([local("mine", folder)]);
+      const former = join(root, "former-skills");
+      const before: SyncHost = {
+        ...host(() => current),
+        targets: async () => [{ dir: former, agents: ["fake"] }],
+      };
+      expect((await sync(places, before)).ok).toBe(true);
+      const after: SyncHost = { ...host(() => current), formerTargets: () => [former] };
+      const removed = (report: Awaited<ReturnType<typeof sync>>) =>
+        report.targets.find(({ dir }) => dir === former)?.removed;
+
+      chmodSync(former, 0o555);
+      try {
+        for (const dryRun of [true, false]) {
+          const blocked = await sync(places, after, { dryRun });
+          expect(blocked.ok).toBe(false);
+          expect(JSON.stringify(blocked.errors)).toContain(join("former-skills", "note"));
+          expect(removed(blocked)).toEqual([]);
+        }
+      } finally {
+        chmodSync(former, 0o755);
+      }
+      expect(removed(await sync(places, after, { dryRun: true }))).toEqual(["note"]);
+      expect(removed(await sync(places, after))).toEqual(["note"]);
     },
   );
 

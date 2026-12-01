@@ -1,5 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import {
+  accessSync,
+  constants,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -140,6 +142,9 @@ function removeFormerCopy(
   }
 }
 
+/** Throws what a removal in `dir` would: a dry run removes nothing, so it asks the folder instead. */
+const wouldWrite = (dir: string) => accessSync(dir, constants.W_OK);
+
 /**
  * Removes the links the program made in a folder it no longer links into, except the ones `keep`
  * names, and leaves whatever changed since it made them.
@@ -180,7 +185,8 @@ async function pruneFormerTarget(
           if (lstat(aside)) {
             if (record.hashes && nothingButRecorded(places, aside, record.hashes)) {
               // Only files the program made are left, so the removal is finished.
-              if (!dryRun) rmSync(aside, { recursive: true, force: true });
+              if (dryRun) wouldWrite(work);
+              else rmSync(aside, { recursive: true, force: true });
               finished = true;
             } else if (lstat(path)) {
               report.errors.push(
@@ -202,7 +208,8 @@ async function pruneFormerTarget(
         }
         const current = lstat(path);
         if (current?.isSymbolicLink() && samePath(linkTarget(path), record.target)) {
-          if (!dryRun) {
+          if (dryRun) wouldWrite(dir);
+          else {
             try {
               unlinkSync(path);
             } catch (error) {
@@ -225,9 +232,14 @@ async function pruneFormerTarget(
             record.pruneAside = folder;
             stagedNow = true;
           };
-          if (!dryRun && !removeFormerCopy(places, path, record.hashes, staging))
+          if (dryRun) wouldWrite(dir);
+          else if (!removeFormerCopy(places, path, record.hashes, staging)) {
             report.warnings.push(changed(path));
-          else report.removed.push(name);
+            delete manifest.links[name];
+            forgot = true;
+            continue;
+          }
+          report.removed.push(name);
         } else if (current) {
           report.warnings.push(changed(path));
         } else if (finished) report.removed.push(name);
