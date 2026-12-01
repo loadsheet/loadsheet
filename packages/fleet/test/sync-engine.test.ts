@@ -1,0 +1,791 @@
+// The sync engine on its own, through its barrel: a hand-built Plan and a SyncHost of a program
+// that is not fleetrc. Every folder it touches, HOME and git's config included, is a temp one.
+import { execFileSync } from "node:child_process";
+import fs, {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import fsPromises from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+import { tmpdir } from "node:os";
+import { delimiter, dirname, join } from "node:path";
+import type { Places } from "@loadsheet/fleet/io";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import {
+  type ForkChange,
+  forkSkill,
+  type GitSource,
+  type Hook,
+  type LocalSource,
+  mergeSkill,
+  type Plan,
+  type PlanEdit,
+  type Source,
+  sync,
+  type SyncHost,
+  withSyncLock,
+} from "@loadsheet/fleet/sync";
+import { serveIndexV2, type Http } from "./fixture.ts";
+
+const PROGRAM = "toolkit";
+
+let root: string;
+let home: string;
+let places: Places;
+let target: string;
+let planFile: string;
+
+beforeEach(() => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), "sync-engine-")));
+  home = join(root, "home");
+  target = join(home, ".fake", "skills");
+  mkdirSync(target, { recursive: true });
+  // ssh is never run; one that fails stands in for it all the same.
+  const bin = join(root, "bin");
+  mkdirSync(bin);
+  if (process.platform !== "win32") {
+    writeFileSync(join(bin, "ssh"), "#!/bin/sh\nexit 255\n");
+    chmodSync(join(bin, "ssh"), 0o755);
+  }
+  const gitConfig = join(root, "gitconfig");
+  writeFileSync(
+    gitConfig,
+    [
+      "[user]\n\tname = toolkit test\n\temail = test@example.com",
+      "[init]\n\tdefaultBranch = main",
+      "[commit]\n\tgpgsign = false",
+      "[core]\n\tautocrlf = false",
+      '[protocol "file"]\n\tallow = always',
+    ].join("\n") + "\n",
+  );
+  for (const key of Object.keys(process.env))
+    if (key.startsWith("GIT_") || key.startsWith("TOOLKIT_")) vi.stubEnv(key, undefined);
+  for (const [key, value] of Object.entries({
+    HOME: home,
+    USERPROFILE: home,
+    APPDATA: join(home, "AppData", "Roaming"),
+    LOCALAPPDATA: join(home, "AppData", "Local"),
+    XDG_CONFIG_HOME: join(home, ".config"),
+    XDG_STATE_HOME: join(home, ".local", "state"),
+    XDG_CACHE_HOME: join(home, ".cache"),
+    XDG_DATA_HOME: join(home, ".local", "share"),
+    CLAUDE_CONFIG_DIR: join(home, ".claude"),
+    CODEX_HOME: join(home, ".codex"),
+    GIT_CONFIG_GLOBAL: gitConfig,
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CEILING_DIRECTORIES: root,
+    DO_NOT_TRACK: "1",
+    PATH: [bin, process.env.PATH ?? ""].join(delimiter),
+  }))
+    vi.stubEnv(key, value);
+  places = Object.freeze({
+    program: PROGRAM,
+    state: join(root, "state"),
+    config: join(root, "config"),
+  });
+  planFile = join(root, "plan", "plan.json");
+  mkdirSync(dirname(planFile), { recursive: true });
+  writeFileSync(planFile, "{}\n");
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  rmSync(root, { recursive: true, force: true });
+});
+
+const skillMd = (name: string, ...lines: string[]) =>
+  `---\nname: ${name}\ndescription: The ${name} skill\n---\n${lines.join("\n")}\n`;
+
+function write(file: string, text: string) {
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, text);
+}
+
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+
+/** A bare repository with one skill, and the working copy that pushes to it. */
+function upstream(name: string, files: Record<string, string>) {
+  const bare = join(root, "remotes", `${name}.git`);
+  const work = join(root, "upstream", name);
+  mkdirSync(bare, { recursive: true });
+  git(bare, "init", "--quiet", "--bare");
+  mkdirSync(work, { recursive: true });
+  git(work, "init", "--quiet");
+  for (const [file, text] of Object.entries(files)) write(join(work, file), text);
+  git(work, "add", "-A");
+  git(work, "commit", "--quiet", "-m", "init");
+  git(work, "remote", "add", "origin", bare);
+  git(work, "push", "--quiet", "-u", "origin", "main");
+  return {
+    url: bare,
+    head: () => git(work, "rev-parse", "HEAD"),
+    commit(changes: Record<string, string>) {
+      for (const [file, text] of Object.entries(changes)) write(join(work, file), text);
+      git(work, "add", "-A");
+      git(work, "commit", "--quiet", "-m", "change");
+      git(work, "push", "--quiet", "origin", "main");
+    },
+  };
+}
+
+const local = (id: string, folder: string, adopt = false): LocalSource => ({
+  kind: "local",
+  id,
+  local: folder,
+  skills: "skills/*",
+  adopt,
+  update: "auto",
+  origin: planFile,
+});
+
+const vendored = (id: string, url: string, exclude?: string[]): GitSource => ({
+  kind: "git",
+  id,
+  git: url,
+  update: "auto",
+  origin: planFile,
+  ...(exclude ? { exclude } : {}),
+});
+
+function plan(sources: Source[], extra: { hooks?: Hook[]; forks?: Plan["root"]["forks"] } = {}) {
+  return {
+    root: {
+      file: planFile,
+      agents: ["fake"],
+      sources,
+      forks: extra.forks ?? {},
+      hooks: extra.hooks ?? [],
+    },
+    sources,
+    warnings: [],
+  } satisfies Plan;
+}
+
+/** A host for one fake agent that reads skills from `target`. */
+function host(current: () => Plan): SyncHost {
+  return {
+    load: async () => ({ plan: current(), name: planFile }),
+    targets: async () => [{ dir: target, agents: ["fake"] }],
+    formerTargets: () => [],
+    kinds: { fake: { home: () => join(home, ".fake") } },
+    command: PROGRAM,
+    version: "9.9.9",
+  };
+}
+
+/** What the target holds: each entry and where it leads. */
+const contents = (dir: string) =>
+  Object.fromEntries(readdirSync(dir).map((name) => [name, realpathSync(join(dir, name))]));
+
+/** An editForks that records each change and each call on the PlanEdit it returns. */
+function recorder() {
+  const changes: ForkChange[] = [];
+  const calls: string[] = [];
+  const editForks = (change: ForkChange): PlanEdit => {
+    changes.push(change);
+    return {
+      file: planFile,
+      push: false,
+      check: () => void calls.push("check"),
+      save: () => void calls.push("save"),
+    };
+  };
+  return { changes, calls, editForks };
+}
+
+describe("the sync engine under another program's name", () => {
+  it("links a local folder's skill, names the program, and runs the plan's hooks", async () => {
+    const folder = join(root, "mine");
+    write(join(folder, "skills", "note", "SKILL.md"), skillMd("note", "note body"));
+    const out = join(root, "hook-env.json");
+    const record = `require('fs').writeFileSync(process.argv[1], JSON.stringify({ hook: process.env.TOOLKIT_HOOK, changed: process.env.TOOLKIT_CHANGED }))`;
+    const current = plan([local("mine", folder)], {
+      hooks: [
+        { name: "notify", run: `"${process.execPath}" -e "${record}" "${out}"`, on: ["mine:**"] },
+      ],
+    });
+
+    const report = await sync(
+      places,
+      host(() => current),
+    );
+
+    expect(report.ok, JSON.stringify(report.errors)).toBe(true);
+    expect(report.program).toEqual({ name: PROGRAM, version: "9.9.9" });
+    expect(report).not.toHaveProperty("fleetrc");
+    expect(report.manifest).toBe(planFile);
+    expect(report.skills.added).toEqual(["note"]);
+    expect(realpathSync(join(target, "note"))).toBe(join(folder, "skills", "note"));
+    expect(existsSync(join(places.state, "state.json"))).toBe(true);
+    expect(existsSync(join(places.state, "last-run.json"))).toBe(true);
+    expect(existsSync(join(target, ".toolkit-manifest.json"))).toBe(true);
+    expect(readdirSync(target).filter((name) => /fleetrc|skillfleet/i.test(name))).toEqual([]);
+    expect(report.hooks).toEqual([
+      expect.objectContaining({ name: "notify", code: 0, matched: ["mine:skills/note/SKILL.md"] }),
+    ]);
+    expect(JSON.parse(readFileSync(out, "utf8"))).toEqual({
+      hook: "notify",
+      changed: "mine:skills/note/SKILL.md",
+    });
+  });
+
+  it("keeps a skill in a former folder while the folder that replaced it has no usable copy", async () => {
+    const folder = join(root, "mine");
+    write(join(folder, "skills", "blocked", "SKILL.md"), skillMd("blocked", "blocked body"));
+    write(join(folder, "skills", "moved", "SKILL.md"), skillMd("moved", "moved body"));
+    const current = plan([local("mine", folder)]);
+    const former = join(root, "former-skills");
+    const before: SyncHost = {
+      ...host(() => current),
+      targets: async () => [{ dir: former, agents: ["fake"] }],
+    };
+    expect((await sync(places, before)).ok).toBe(true);
+    expect(readdirSync(former).sort()).toEqual([".toolkit-manifest.json", "blocked", "moved"]);
+
+    // A folder of the user's own sits where the skill would go, so the new folder cannot take it.
+    mkdirSync(join(target, "blocked"), { recursive: true });
+    const after: SyncHost = {
+      ...host(() => current),
+      formerTargets: () => [former],
+      replacementTargets: () => new Map([[former, new Set([target])]]),
+    };
+    await sync(places, after);
+    expect(existsSync(join(former, "blocked", "SKILL.md"))).toBe(true);
+    expect(existsSync(join(former, "moved"))).toBe(false);
+    expect(existsSync(join(target, "moved", "SKILL.md"))).toBe(true);
+
+    rmSync(join(target, "blocked"), { recursive: true });
+    const retried = await sync(places, after);
+    expect(retried.ok, JSON.stringify(retried.errors)).toBe(true);
+    expect(existsSync(join(target, "blocked", "SKILL.md"))).toBe(true);
+    expect(existsSync(join(former, "blocked"))).toBe(false);
+    expect(existsSync(join(former, ".toolkit-manifest.json"))).toBe(false);
+  });
+
+  it.each(["first", "second"])(
+    "keeps a skill in a former folder named twice, with its replacement under the %s name",
+    async (mapped) => {
+      const folder = join(root, "mine");
+      write(join(folder, "skills", "blocked", "SKILL.md"), skillMd("blocked", "blocked body"));
+      const current = plan([local("mine", folder)]);
+      const former = join(root, "old", "skills");
+      const before: SyncHost = {
+        ...host(() => current),
+        targets: async () => [{ dir: former, agents: ["fake"] }],
+      };
+      expect((await sync(places, before)).ok).toBe(true);
+      // A link in a parent folder gives the former folder a second path.
+      symlinkSync(join(root, "old"), join(root, "linked"), "junction");
+      const names = [former, join(root, "linked", "skills")];
+
+      mkdirSync(join(target, "blocked"), { recursive: true });
+      const after: SyncHost = {
+        ...host(() => current),
+        formerTargets: () => names,
+        replacementTargets: () =>
+          new Map([[names[mapped === "first" ? 0 : 1]!, new Set([target])]]),
+      };
+      await sync(places, after);
+      expect(existsSync(join(former, "blocked", "SKILL.md"))).toBe(true);
+
+      rmSync(join(target, "blocked"), { recursive: true });
+      const retried = await sync(places, after);
+      expect(retried.ok, JSON.stringify(retried.errors)).toBe(true);
+      expect(existsSync(join(target, "blocked", "SKILL.md"))).toBe(true);
+      expect(existsSync(join(former, "blocked"))).toBe(false);
+    },
+  );
+
+  it.each(["dependent link", "interrupted rename"])(
+    "keeps a former skill with a %s",
+    async (scenario) => {
+      const folder = join(root, "mine");
+      write(join(folder, "skills", "note", "SKILL.md"), skillMd("note", "note body"));
+      const current = plan([local("mine", folder)]);
+      const former = join(root, "former-skills");
+      const formerNote = join(former, "note");
+      const nextNote = join(target, "note");
+      const record = join(former, ".toolkit-manifest.json");
+      expect(
+        (
+          await sync(places, {
+            ...host(() => current),
+            targets: async () => [{ dir: former, agents: ["fake"] }],
+          })
+        ).ok,
+      ).toBe(true);
+
+      mkdirSync(target, { recursive: true });
+      if (scenario === "dependent link") {
+        const intermediate = join(root, "alias");
+        symlinkSync(former, intermediate, "junction");
+        symlinkSync(join(intermediate, "note"), nextNote, "junction");
+      } else {
+        mkdirSync(nextNote);
+        renameSync(formerNote, `${formerNote}.2147483647.rename`);
+      }
+      const after: SyncHost = {
+        ...host(() => current),
+        formerTargets: () => [former],
+        replacementTargets: () => new Map([[former, new Set([target])]]),
+      };
+      await sync(places, after, { dryRun: true });
+      expect(existsSync(formerNote)).toBe(scenario === "dependent link");
+      await sync(places, after);
+      expect(existsSync(join(formerNote, "SKILL.md"))).toBe(true);
+      expect(existsSync(record)).toBe(true);
+
+      rmSync(nextNote, { recursive: true });
+      expect((await sync(places, after)).ok).toBe(true);
+      expect(existsSync(join(nextNote, "SKILL.md"))).toBe(true);
+      expect(existsSync(formerNote)).toBe(false);
+      expect(existsSync(record)).toBe(false);
+    },
+  );
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "leaves a copy in a former folder it cannot write to, and removes it once it can",
+    async () => {
+      const folder = join(root, "mine");
+      write(join(folder, "skills", "note", "SKILL.md"), skillMd("note", "note body"));
+      const current = plan([local("mine", folder)]);
+      const former = join(root, "former-skills");
+      const record = join(former, ".toolkit-manifest.json");
+      const before: SyncHost = {
+        ...host(() => current),
+        targets: async () => [{ dir: former, agents: ["fake"] }],
+      };
+      expect((await sync(places, before, { copy: true })).ok).toBe(true);
+      const recorded = readFileSync(record, "utf8");
+      const after: SyncHost = { ...host(() => current), formerTargets: () => [former] };
+
+      chmodSync(former, 0o555);
+      try {
+        const blocked = await sync(places, after);
+        expect(blocked.ok).toBe(false);
+        expect(JSON.stringify(blocked.errors)).toContain("former-skills");
+        // The copy's own folder is writable, so removing it would empty it and then fail.
+        expect(readFileSync(join(former, "note", "SKILL.md"), "utf8")).toContain("note body");
+        expect(readFileSync(record, "utf8")).toBe(recorded);
+      } finally {
+        chmodSync(former, 0o755);
+      }
+
+      const retried = await sync(places, after);
+      expect(retried.ok, JSON.stringify(retried.errors)).toBe(true);
+      expect(existsSync(join(former, "note"))).toBe(false);
+      expect(existsSync(record)).toBe(false);
+    },
+  );
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "reports no error for a read-only former folder whose only skill stays",
+    async () => {
+      const folder = join(root, "mine");
+      write(join(folder, "skills", "note", "SKILL.md"), skillMd("note", "note body"));
+      const current = plan([local("mine", folder)]);
+      const former = join(root, "former-skills");
+      const before: SyncHost = {
+        ...host(() => current),
+        targets: async () => [{ dir: former, agents: ["fake"] }],
+      };
+      expect((await sync(places, before, { copy: true })).ok).toBe(true);
+      // A folder of the user's own blocks the replacement, so the former copy is kept.
+      mkdirSync(join(target, "note"), { recursive: true });
+      const after: SyncHost = {
+        ...host(() => current),
+        formerTargets: () => [former],
+        replacementTargets: () => new Map([[former, new Set([target])]]),
+      };
+
+      chmodSync(former, 0o555);
+      try {
+        for (const dryRun of [true, false]) {
+          const report = await sync(places, after, { dryRun });
+          expect(JSON.stringify(report.errors)).not.toContain("former-skills");
+          expect(existsSync(join(former, "note", "SKILL.md"))).toBe(true);
+        }
+      } finally {
+        chmodSync(former, 0o755);
+      }
+    },
+  );
+
+  it("puts a former copy it cannot delete back under its name", async () => {
+    const folder = join(root, "mine");
+    write(join(folder, "skills", "note", "SKILL.md"), skillMd("note", "note body"));
+    const current = plan([local("mine", folder)]);
+    const former = join(root, "former-skills");
+    const record = join(former, ".toolkit-manifest.json");
+    const before: SyncHost = {
+      ...host(() => current),
+      targets: async () => [{ dir: former, agents: ["fake"] }],
+    };
+    expect((await sync(places, before, { copy: true })).ok).toBe(true);
+    const recorded = readFileSync(record, "utf8");
+    const after: SyncHost = { ...host(() => current), formerTargets: () => [former] };
+
+    // The copy moves aside, then its removal fails once.
+    const remove = fs.rmSync;
+    let failed = false;
+    vi.spyOn(fs, "rmSync").mockImplementation((path, options) => {
+      if (!failed && typeof path === "string" && path.endsWith(join("", "copy"))) {
+        failed = true;
+        throw Object.assign(new Error("EACCES: permission denied, rm"), { code: "EACCES" });
+      }
+      remove(path, options);
+    });
+    syncBuiltinESMExports();
+    try {
+      const denied = await sync(places, after);
+      expect(failed).toBe(true);
+      expect(denied.ok).toBe(false);
+      expect(readdirSync(former).sort()).toEqual([".toolkit-manifest.json", "note"]);
+      expect(readFileSync(join(former, "note", "SKILL.md"), "utf8")).toContain("note body");
+      expect(readFileSync(record, "utf8")).toBe(recorded);
+    } finally {
+      vi.restoreAllMocks();
+      syncBuiltinESMExports();
+    }
+
+    const retried = await sync(places, after);
+    expect(retried.ok, JSON.stringify(retried.errors)).toBe(true);
+    expect(readdirSync(former)).toEqual([]);
+  });
+
+  it("removes a former copy whose name is as long as a name can be", async () => {
+    const name = "n".repeat(255);
+    const folder = join(root, "mine");
+    write(join(folder, "skills", name, "SKILL.md"), skillMd(name, "long body"));
+    const current = plan([local("mine", folder)]);
+    const former = join(root, "former-skills");
+    const before: SyncHost = {
+      ...host(() => current),
+      targets: async () => [{ dir: former, agents: ["fake"] }],
+    };
+    expect((await sync(places, before, { copy: true })).ok).toBe(true);
+    expect(existsSync(join(former, name, "SKILL.md"))).toBe(true);
+
+    const pruned = await sync(places, { ...host(() => current), formerTargets: () => [former] });
+    expect(pruned.ok, JSON.stringify(pruned.errors)).toBe(true);
+    expect(readdirSync(former)).toEqual([]);
+  });
+
+  it("leaves a folder of the user's alone whatever its name while it removes a former copy", async () => {
+    const folder = join(root, "mine");
+    write(join(folder, "skills", "note", "SKILL.md"), skillMd("note", "note body"));
+    const current = plan([local("mine", folder)]);
+    const former = join(root, "former-skills");
+    const before: SyncHost = {
+      ...host(() => current),
+      targets: async () => [{ dir: former, agents: ["fake"] }],
+    };
+    expect((await sync(places, before, { copy: true })).ok).toBe(true);
+    write(join(former, `.pruning.${process.pid}`, "mine.txt"), "mine");
+    write(join(former, ".pruning-", "mine.txt"), "mine");
+
+    const pruned = await sync(places, { ...host(() => current), formerTargets: () => [former] });
+    expect(pruned.ok, JSON.stringify(pruned.errors)).toBe(true);
+    expect(readdirSync(former).sort()).toEqual([".pruning-", `.pruning.${process.pid}`].sort());
+    expect(readFileSync(join(former, `.pruning.${process.pid}`, "mine.txt"), "utf8")).toBe("mine");
+  });
+
+  it("does nothing on a second run of the same plan", async () => {
+    const folder = join(root, "mine");
+    write(join(folder, "skills", "note", "SKILL.md"), skillMd("note", "note body"));
+    const current = plan([local("mine", folder)]);
+    expect(
+      (
+        await sync(
+          places,
+          host(() => current),
+        )
+      ).skills.added,
+    ).toEqual(["note"]);
+    const before = contents(target);
+    const record = readFileSync(join(target, ".toolkit-manifest.json"), "utf8");
+
+    const again = await sync(
+      places,
+      host(() => current),
+    );
+
+    expect(again.ok, JSON.stringify(again.errors)).toBe(true);
+    expect(again.skills).toMatchObject({ names: ["note"], added: [], removed: [], updated: [] });
+    expect(again.files).toMatchObject({ added: [], removed: [], updated: [] });
+    expect(again.hooks).toEqual([]);
+    expect(contents(target)).toEqual(before);
+    expect(readFileSync(join(target, ".toolkit-manifest.json"), "utf8")).toBe(record);
+  });
+
+  it("forks a vendored skill into the personal folder, then merges an upstream change into it", async () => {
+    const vendor = upstream("vendor", {
+      "skills/tool/SKILL.md": skillMd("tool", "one", "two", "three", "four", "five"),
+    });
+    const personal = join(root, "personal");
+    write(join(personal, "skills", "mine", "SKILL.md"), skillMd("mine", "mine body"));
+    let current = plan([local("personal", personal, true), vendored("vendor", vendor.url)]);
+    const engine = host(() => current);
+    const first = await sync(places, engine);
+    expect(first.ok, JSON.stringify(first.errors)).toBe(true);
+    expect(first.skills.added.toSorted()).toEqual(["mine", "tool"]);
+    const base = vendor.head();
+
+    const { changes, calls, editForks } = recorder();
+    const forked = await forkSkill(places, current, "tool", { editForks });
+
+    const forkedDir = join(personal, "skills", "tool");
+    expect(forked.to).toBe(forkedDir);
+    expect(forked.manifest).toEqual({ file: planFile, push: false });
+    expect(changes).toEqual([
+      {
+        name: "tool",
+        fork: { from: vendor.url, path: "skills/tool", base, upstream: "git" },
+        exclude: "vendor",
+      },
+    ]);
+    expect(calls).toEqual(["check", "save"]);
+    expect(readFileSync(join(forkedDir, "SKILL.md"), "utf8")).toBe(
+      skillMd("tool", "one", "two", "three", "four", "five"),
+    );
+    expect(existsSync(join(places.state, "store", "vendor", "live", "tool"))).toBe(false);
+
+    // What a program's editForks would have written: the fork, and the vendor source leaving it out.
+    const change = changes[0] as Extract<ForkChange, { name: string }>;
+    current = plan([local("personal", personal, true), vendored("vendor", vendor.url, ["tool"])], {
+      forks: { tool: change.fork },
+    });
+    write(
+      join(forkedDir, "SKILL.md"),
+      skillMd("tool", "one", "TWO (mine)", "three", "four", "five"),
+    );
+    vendor.commit({
+      "skills/tool/SKILL.md": skillMd("tool", "one", "two", "three", "four", "FIVE (theirs)"),
+    });
+    const second = await sync(places, engine);
+    expect(second.ok, JSON.stringify(second.errors)).toBe(true);
+    expect(realpathSync(join(target, "tool"))).toBe(forkedDir);
+
+    const skillFile = join(forkedDir, "SKILL.md");
+    const before = readFileSync(skillFile, "utf8");
+    const save = vi.fn();
+    await expect(
+      mergeSkill(places, current, "tool", {
+        editForks: () => ({
+          file: planFile,
+          push: false,
+          save,
+          check() {
+            throw new Error("rejected edit");
+          },
+        }),
+      }),
+    ).rejects.toThrow("rejected edit");
+    expect(readFileSync(skillFile, "utf8")).toBe(before);
+    expect(save).not.toHaveBeenCalled();
+
+    const merged = await mergeSkill(places, current, "tool", { editForks });
+
+    expect(merged.conflicts).toEqual([]);
+    expect(merged.into).toBe(forkedDir);
+    expect(readFileSync(join(forkedDir, "SKILL.md"), "utf8")).toBe(
+      skillMd("tool", "one", "TWO (mine)", "three", "four", "FIVE (theirs)"),
+    );
+    expect(changes[1]).toEqual({ key: "tool", base: vendor.head() });
+    expect(calls).toEqual(["check", "save", "check", "save"]);
+  });
+});
+
+it("keeps the schema version when the program is called version", async () => {
+  const report = await sync(
+    { ...places, program: "version" },
+    host(() => plan([])),
+  );
+  expect(report.version).toBe(1);
+  expect(report.program).toEqual({ name: "version", version: "9.9.9" });
+  expect(JSON.parse(readFileSync(join(places.state, "last-run.json"), "utf8")).version).toBe(1);
+});
+
+it("only reuses the lock of an enclosing command for the same state directory", async () => {
+  const other = { ...places, state: join(root, "other") };
+  const engine = host(() => plan([]));
+  const entered = Promise.withResolvers<void>();
+  const leave = Promise.withResolvers<void>();
+  const command = withSyncLock(places, "fork", async () => {
+    await sync(places, engine);
+    entered.resolve();
+    await leave.promise;
+  });
+  try {
+    await Promise.race([entered.promise, command]);
+    await expect(sync(places, engine)).rejects.toThrow(/lock|running/i);
+    await sync(other, {
+      ...engine,
+      async load(ctx) {
+        expect(existsSync(join(other.state, "sync.lock"))).toBe(true);
+        return engine.load(ctx);
+      },
+    });
+  } finally {
+    leave.resolve();
+    await command;
+  }
+});
+
+it("aborts a slow host and keeps its lock until the host settles", async () => {
+  vi.stubEnv("TOOLKIT_SYNC_TIMEOUT_MS", "50");
+  const engine = host(() => plan([]));
+  const lock = join(places.state, "sync.lock");
+  const aborted = Promise.withResolvers<void>();
+  const leave = Promise.withResolvers<void>();
+  const result = sync(places, {
+    ...engine,
+    async load(ctx) {
+      ctx.signal.addEventListener("abort", () => aborted.resolve(), { once: true });
+      await leave.promise;
+      return engine.load(ctx);
+    },
+  });
+  try {
+    await aborted.promise;
+    expect(existsSync(lock)).toBe(true);
+    await expect(sync(places, engine)).rejects.toThrow(/lock|running/i);
+  } finally {
+    leave.resolve();
+    await expect(result).rejects.toThrow("while loading the manifest");
+  }
+  expect(existsSync(lock)).toBe(false);
+  expect(existsSync(join(places.state, "last-run.json"))).toBe(false);
+});
+
+it("leaves global fetch alone during overlapping index syncs", async () => {
+  const entered = Promise.withResolvers<void>();
+  const leave = Promise.withResolvers<void>();
+  const fetcher: typeof fetch = async (input) => {
+    const url = input instanceof Request ? input.url : input.toString();
+    if (url.startsWith("https://second.example/")) {
+      entered.resolve();
+      await leave.promise;
+    }
+    return new Response(null, { status: 404 });
+  };
+  vi.stubGlobal("fetch", fetcher);
+  const run = (id: string) =>
+    sync(
+      { ...places, state: join(root, id) },
+      host(() =>
+        plan([
+          {
+            kind: "index",
+            id,
+            index: `https://${id}.example/`,
+            update: "auto",
+            origin: planFile,
+          },
+        ]),
+      ),
+    );
+  const second = run("second");
+  try {
+    await Promise.race([entered.promise, second]);
+    expect(globalThis.fetch).toBe(fetcher);
+    expect((await run("first")).ok).toBe(false);
+    expect(globalThis.fetch).toBe(fetcher);
+  } finally {
+    leave.resolve();
+    await second;
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps the previous index skill and state when staging times out", async () => {
+  const routes: Http["routes"] = new Map();
+  vi.stubGlobal("fetch", ((input) => {
+    const url = new URL(input instanceof Request ? input.url : input.toString());
+    const route = routes.get(url.pathname);
+    return Promise.resolve(
+      route
+        ? new Response(typeof route.body === "string" ? route.body : Uint8Array.from(route.body), {
+            headers: { "content-type": route.type },
+          })
+        : new Response(null, { status: 404 }),
+    );
+  }) satisfies typeof fetch);
+  const publish = (version: string) =>
+    serveIndexV2({ routes }, [{ name: "tool", files: { "SKILL.md": skillMd("tool", version) } }]);
+  const current = plan(
+    [
+      {
+        kind: "index",
+        id: "site",
+        index: "https://site.example/",
+        update: "auto",
+        origin: planFile,
+      },
+    ],
+    { hooks: [{ name: "changed", run: "echo changed", on: ["site:**"] }] },
+  );
+  const engine = host(() => current);
+  const linked = join(target, "tool", "SKILL.md");
+  const state = join(places.state, "state.json");
+  try {
+    publish("first");
+    expect((await sync(places, engine)).ok).toBe(true);
+    const oldState = readFileSync(state, "utf8");
+    expect(readFileSync(linked, "utf8")).toBe(skillMd("tool", "first"));
+    publish("second");
+    vi.stubEnv("TOOLKIT_SYNC_TIMEOUT_MS", "1000");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const writeFile = fsPromises.writeFile;
+    let expired = false;
+    vi.spyOn(fsPromises, "writeFile").mockImplementation(async (path, data, options) => {
+      await writeFile(path, data, options);
+      if (!expired && String(path).includes(`.stage-${process.pid}`)) {
+        expired = true;
+        await vi.advanceTimersByTimeAsync(1000);
+      }
+    });
+    syncBuiltinESMExports();
+    await expect(sync(places, engine)).rejects.toThrow("while fetching site");
+    expect(expired).toBe(true);
+    expect(readFileSync(linked, "utf8")).toBe(skillMd("tool", "first"));
+    expect(readFileSync(state, "utf8")).toBe(oldState);
+  } finally {
+    vi.restoreAllMocks();
+    syncBuiltinESMExports();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("does not write a Claude plugin unless the host enables it", async () => {
+  const folder = join(root, "definitions");
+  const claudeHome = join(home, ".claude");
+  write(
+    join(folder, "claude.json"),
+    JSON.stringify({
+      hooks: {
+        PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "echo hello" }] }],
+      },
+    }),
+  );
+  const current = plan([
+    { ...local("defs", folder), files: { agentHooks: { "claude-code": "claude.json" } } },
+  ]);
+  current.root.agents = ["claude-code"];
+  const engine = { ...host(() => current), kinds: { "claude-code": { home: () => claudeHome } } };
+  const report = await sync(places, engine);
+  expect(report.ok).toBe(true);
+  expect(report.entries?.added).toEqual([]);
+  expect(existsSync(join(claudeHome, "skills", PROGRAM))).toBe(false);
+});

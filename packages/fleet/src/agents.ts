@@ -2,18 +2,17 @@ import { lstatSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { agentLocations, isAgentId } from "@loadsheet/harnesses/locations";
-import { type AgentInfo, detectAgents, getSupportedAgents } from "skills";
-import { agentKindPaths, currentPlace, type FileKind } from "./kinds.ts";
+import {
+  type AgentInfo,
+  type AgentTarget,
+  detectAgents,
+  type FileKind,
+  getSupportedAgents,
+} from "./sync/index.ts";
+import { agentKindPaths, currentPlace } from "./kinds.ts";
 import type { Manifest } from "./manifest.ts";
 
-export interface AgentTarget {
-  /** Global skills folder. */
-  dir: string;
-  /** Agents that read it. */
-  agents: string[];
-  /** Other agent folders that are links to this one, so they show the same skills. */
-  aliases?: string[];
-}
+export type { AgentTarget };
 
 /** The folder every universal agent reads, and Codex's own. */
 export const sharedSkillsDir = () => resolve(join(homedir(), ".agents", "skills"));
@@ -132,6 +131,34 @@ export function formerTargets(targets: readonly AgentTarget[]): string[] {
     if (agent.globalSkillsDir) dirs.add(resolve(agent.globalSkillsDir));
   }
   return [...dirs].filter((dir) => !current.has(dir)).sort();
+}
+
+/** Old folders of agents that still have a target, rather than agents removed from the manifest. */
+export function replacementTargets(targets: readonly AgentTarget[]): Map<string, Set<string>> {
+  const former = new Set(formerTargets(targets));
+  const agents = new Map(getSupportedAgents().map((agent) => [agent.id, agent]));
+  const shared = sharedSkillsDir();
+  const folders = agentFolders();
+  const replacements = new Map<string, Set<string>>();
+  for (const target of targets) {
+    for (const id of target.agents) {
+      const agent = agents.get(id);
+      if (!agent) continue;
+      // An agent that reads the shared folder had its skills there while a selected agent owned it.
+      const before = [skillDir(agent), agent.globalSkillsDir];
+      if (readsSharedDir(agent, shared)) before.push(shared);
+      for (const path of before) {
+        if (!path) continue;
+        // The skills went into the folder a link leads to, as `agentTargets` writes them.
+        const dir = folders.get(resolve(path)) ?? resolve(path);
+        if (!former.has(dir)) continue;
+        const next = replacements.get(dir) ?? new Set<string>();
+        next.add(target.dir);
+        replacements.set(dir, next);
+      }
+    }
+  }
+  return replacements;
 }
 
 /** Codex's deprecated folder, which fleetrc empties during `init` instead of writing to. */

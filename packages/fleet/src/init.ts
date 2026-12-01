@@ -10,9 +10,18 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, parse, relative } from "node:path";
-import { listSkills } from "skills";
+import {
+  cloneAt,
+  confine,
+  confirmCloneSkills,
+  isFileKind,
+  listSkills,
+  personalSkillsDir,
+  personalSource,
+  type Report,
+  type SourceResult,
+} from "./sync/index.ts";
 import { agentTargets, aliasOf, codexLegacyDir } from "./agents.ts";
-import { confine, personalSkillsDir, personalSource } from "./edits.ts";
 import {
   type DesiredLink,
   dict,
@@ -35,7 +44,6 @@ import {
   UserError,
   tildify,
 } from "./io/index.ts";
-import { isFileKind } from "./kinds.ts";
 import {
   defaultSourceId,
   editManifest,
@@ -50,10 +58,8 @@ import {
   writeConfig,
 } from "./manifest.ts";
 import { paths, places } from "./paths.ts";
-import type { Report } from "./report.ts";
 import { claudePluginName } from "./definitions/index.ts";
-import { cloneAt, confirmCloneSkills, type SourceResult } from "./sources.ts";
-import { sync } from "./sync.ts";
+import { syncManifest } from "./run-sync.ts";
 
 export type Migration =
   /** The adopt source's clone, made before anything moves into it. */
@@ -196,7 +202,7 @@ async function matchingTree(
       cacheRoot,
     );
     const dir = join(clone.dir, entry.skillPath ? dirname(entry.skillPath) : entry.name);
-    confine(clone.dir, dir, "compare it with the local copy");
+    confine(places(), clone.dir, dir, "compare it with the local copy");
     const localTree = treeSignature(local);
     return localTree === treeSignature(dir) ? localTree : undefined;
   } catch (error) {
@@ -416,7 +422,13 @@ export async function planInit(
               for (const link of links) winners.set(link.name, link);
             },
           };
-    let report = await sync({ loaded: augmented, dryRun: true, offline, copy, previewSkills });
+    let report = await syncManifest({
+      loaded: augmented,
+      dryRun: true,
+      offline,
+      copy,
+      previewSkills,
+    });
     let rejected = false;
     const migrations: Migration[] = [];
     const warnings: string[] = [];
@@ -433,7 +445,7 @@ export async function planInit(
       if (matches && commit && source.kind === "clone" && !cloneSkills.has(source.id)) {
         const probe = mkdtempSync(join(scratch, "replacement-"));
         try {
-          cloneSkills.set(source.id, await confirmCloneSkills(source, probe, commit));
+          cloneSkills.set(source.id, await confirmCloneSkills(places(), source, probe, commit));
         } catch (error) {
           cloneSkills.set(source.id, new Set());
           warnings.push(
@@ -480,7 +492,7 @@ export async function planInit(
       imports.sources = imports.sources.filter(
         (source) => !Array.isArray(source.include) || source.include.length > 0,
       );
-      report = await sync({
+      report = await syncManifest({
         loaded: planManifest(),
         dryRun: true,
         offline,
@@ -511,7 +523,7 @@ export async function planInit(
     const within = personal?.kind === "clone" ? personal.path : undefined;
     if (adoptInto && within)
       try {
-        confine(within, adoptInto, "adopt into it");
+        confine(places(), within, adoptInto, "adopt into it");
       } catch (error) {
         if (!(error instanceof UserError)) throw error;
         warnings.push(`${error.message}; the skills there stay where they are`);
@@ -682,7 +694,11 @@ export async function cloneBeforeAdopt(plan: InitPlan): Promise<string[]> {
     await cloneAt(clone, clone.path);
     // An occupied folder is only a replacement if source discovery actually provides its name.
     const loaded = await loadManifest(plan.manifestFile, { offline: true });
-    const report = await sync({ loaded, dryRun: true, offline: true });
+    const report = await syncManifest({
+      loaded,
+      dryRun: true,
+      offline: true,
+    });
     const provided = new Set(report.skills.names);
     const blocked = new Set<string>();
     const messages: string[] = [];
@@ -755,7 +771,7 @@ function checkMoves(migrations: readonly Migration[]) {
     // The clone is made after the plan, so what it holds is checked again here.
     if (migration.within)
       try {
-        confine(migration.within, migration.to, "adopt into it");
+        confine(places(), migration.within, migration.to, "adopt into it");
       } catch (error) {
         if (!(error instanceof UserError)) throw error;
         problems.push(error.message);

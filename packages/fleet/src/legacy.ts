@@ -70,7 +70,7 @@ export const LEGACY_DISABLED = [
   `exit /b 0 & rem ${LEGACY_NAME}: disabled legacy hook`,
 ];
 
-/** The version a host's report names, from either release (report.ts `fleetrc`). */
+/** The version a host's report names, from either release (the report field named after the program, sync.ts). */
 export function reportVersion(raw: Record<string, unknown>, field: string): string {
   const value = raw[field] ?? raw[LEGACY_NAME];
   return typeof value === "string" ? value : "";

@@ -9,13 +9,20 @@ import {
   readJson,
   writeJson,
   tildify,
-} from "./io/index.ts";
-import { FILE_KINDS, type FileKind, ITEM_KINDS, type ItemKind } from "./kinds.ts";
-import { isVendoredKind, type Source } from "./manifest.ts";
-import { paths } from "./paths.ts";
+  type Places,
+  placePaths,
+} from "../io/index.ts";
+import {
+  FILE_KINDS,
+  type FileKind,
+  ITEM_KINDS,
+  type ItemKind,
+  isVendoredKind,
+  type Source,
+} from "./plan.ts";
 import { skillRecord, type SkillRecord } from "./skill-record.ts";
 
-/** A vendored skill as fleetrc last installed it: the merge base for local edits. */
+/** A vendored skill as the program last installed it: the merge base for local edits. */
 export interface InstalledCopy {
   hashes: Hashes;
   /** Folder of the skill inside its source, when the source has a tree. */
@@ -24,7 +31,7 @@ export interface InstalledCopy {
 }
 
 export interface PendingUpdate {
-  /** `review`: the source waits for `fleetrc update`; `edited`: the local copy has edits. */
+  /** `review`: the source waits for `update`; `edited`: the local copy has edits. */
   reason: "review" | "edited";
   since: string;
   path?: string;
@@ -64,7 +71,7 @@ export interface FileItems {
   instructionGlobs?: Record<string, string>;
 }
 
-/** A file fleetrc linked (or copied) into an agent's folder, by the path it is at. */
+/** A file the program linked (or copied) into an agent's folder, by the path it is at. */
 export interface FileLink {
   source: string;
   kind: FileKind;
@@ -110,7 +117,7 @@ export interface State {
   /** Files linked into agent folders, by their path there. */
   links?: Record<string, FileLink>;
   /**
-   * Entries fleetrc merged into agents' config files (MCP servers, hooks), by id, such as
+   * Entries the program merged into agents' config files (MCP servers, hooks), by id, such as
    * `mcp/codex/github`; see entrysync.ts.
    */
   entries?: Record<string, OwnedEntry>;
@@ -119,7 +126,7 @@ export interface State {
   otherHookEntries?: Record<string, Record<string, OwnedEntry>>;
 }
 
-/** An entry fleetrc wrote, and the source it came from. */
+/** An entry the program wrote, and the source it came from. */
 export interface OwnedEntry extends EntryRecord {
   /** Resolved OpenCode config path, used to recover ownership through a surviving alias. */
   configTarget?: string;
@@ -157,22 +164,23 @@ export const emptyState = (): State => ({ version: 1, sources: dict(), skills: d
  * place until the atomic save, so other invocations still see the same state directory.
  * On Windows, a read-only original is made writable so the atomic save can replace it.
  */
-export function loadState(warnings?: string[]): State {
+export function loadState(places: Places, warnings?: string[]): State {
   let raw: unknown;
   try {
-    raw = readJson(paths.state());
+    raw = readJson(placePaths(places).state());
   } catch (error) {
     if (!(error instanceof JsonFileError)) throw error;
-    if (warnings) backUp("was corrupt", warnings);
+    if (warnings) backUp(places, "was corrupt", warnings);
     return emptyState();
   }
   if (raw === undefined) return emptyState();
   if (!isRecord(raw) || raw.version !== 1 || !isRecord(raw.sources) || !isRecord(raw.skills)) {
     if (warnings)
       backUp(
+        places,
         isRecord(raw) && typeof raw.version === "number" && raw.version !== 1
-          ? `is version ${raw.version}, from another fleetrc,`
-          : "has a shape fleetrc does not know,",
+          ? `is version ${raw.version}, from another ${places.program},`
+          : `has a shape ${places.program} does not know,`,
         warnings,
       );
     return emptyState();
@@ -376,9 +384,10 @@ function conflictRecord(record: unknown): MergeConflict | undefined {
   };
 }
 
-function backUp(problem: string, warnings: string[]) {
-  const from = paths.state();
-  const to = join(paths.backup(), `state-${new Date().toISOString().replace(/[:.]/g, "-")}.json`);
+function backUp(places: Places, problem: string, warnings: string[]) {
+  const at = placePaths(places);
+  const from = at.state();
+  const to = join(at.backup(), `state-${new Date().toISOString().replace(/[:.]/g, "-")}.json`);
   mkdirSync(dirname(to), { recursive: true });
   copyFileSync(from, to);
   if (process.platform === "win32") {
@@ -386,11 +395,12 @@ function backUp(problem: string, warnings: string[]) {
     if (!(mode & 0o200)) chmodSync(from, mode | 0o200);
   }
   warnings.push(
-    `${tildify(from)} ${problem} so fleetrc started a new one and kept the old one at ${tildify(to)}`,
+    `${tildify(from)} ${problem} so ${places.program} started a new one and kept the old one at ${tildify(to)}`,
   );
 }
 
-export const saveState = (state: State) => writeJson(paths.state(), state);
+export const saveState = (places: Places, state: State) =>
+  writeJson(placePaths(places).state(), state);
 
 /** JSON with every object's keys sorted, to compare two values whatever order their keys came in. */
 function canonical(value: unknown): string | undefined {
@@ -421,11 +431,11 @@ function merged(base: unknown, mine: unknown, theirs: unknown, depth: number): u
 }
 
 /** state.json as it is on disk now, or undefined when it is missing or does not read. */
-function stateOnDisk(): State | undefined {
+function stateOnDisk(places: Places): State | undefined {
   try {
-    const raw = readJson(paths.state());
+    const raw = readJson(placePaths(places).state());
     return isRecord(raw) && raw.version === 1 && isRecord(raw.sources) && isRecord(raw.skills)
-      ? loadState()
+      ? loadState(places)
       : undefined;
   } catch (error) {
     if (error instanceof JsonFileError) return undefined;
@@ -440,19 +450,21 @@ function stateOnDisk(): State | undefined {
  * Where both changed one record, this run's wins.
  */
 export class StateFile {
+  readonly places: Places;
   readonly state: State;
   /** The state as this run last read or saved it. */
   private base: unknown;
 
-  constructor(state: State) {
+  constructor(places: Places, state: State) {
+    this.places = places;
     this.state = state;
     this.base = JSON.parse(JSON.stringify(state));
   }
 
   save() {
     // State, a source or a skill's record, the source's skills or pending, one skill's record.
-    const next = merged(this.base, this.state, stateOnDisk() ?? this.base, 4) as State;
-    saveState(next);
+    const next = merged(this.base, this.state, stateOnDisk(this.places) ?? this.base, 4) as State;
+    saveState(this.places, next);
     this.base = JSON.parse(JSON.stringify(next));
     if (next === this.state) return;
     // In place, so whoever holds `state` sees what was merged in.

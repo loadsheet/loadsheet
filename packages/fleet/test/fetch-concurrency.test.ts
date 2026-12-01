@@ -27,7 +27,14 @@ function slowFetches(
   const log = join(root, "fetches.log");
   mkdirSync(bin, { recursive: true });
   // git's own binary, past any wrapper on PATH that would find this one and call it back.
-  const real = join(execFileSync("git", ["--exec-path"], { env, encoding: "utf8" }).trim(), "git");
+  const real = join(
+    execFileSync("git", ["--exec-path"], {
+      env,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    }).trim(),
+    "git",
+  );
   writeFileSync(
     join(bin, "git"),
     `#!/bin/sh
@@ -66,6 +73,53 @@ function mostAtOnce(events: string[]) {
     most = Math.max(most, running);
   }
   return most;
+}
+
+function runInTerminal(cwd: string, env: NodeJS.ProcessEnv, ...args: string[]) {
+  return spawnSync(
+    "script",
+    [
+      "-q",
+      "-e",
+      "-c",
+      `${args.map((arg) => `'${arg.replaceAll("'", "'\\''")}'`).join(" ")} </dev/null >stdout 2>stderr`,
+      "/dev/null",
+    ],
+    { cwd, env, timeout: 10_000 },
+  );
+}
+
+function expectStopped(pid: number) {
+  expect(pid).toBeGreaterThan(1);
+  const status = spawnSync("ps", ["-A", "-o", "pid=", "-o", "stat="], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  expect(status.error).toBeUndefined();
+  expect(status.status, status.stderr).toBe(0);
+  const processes = status.stdout
+    .trim()
+    .split("\n")
+    .map((line) => line.trim().split(/\s+/));
+  expect(processes.some(([id]) => Number(id) === process.pid)).toBe(true);
+  const helper = processes.find(([id]) => Number(id) === pid);
+  if (helper) expect(helper[1]).toMatch(/^Z/);
+}
+
+function failProcessListing(root: string, commands: string[]) {
+  const preload = join(root, "fail-ps.mjs");
+  writeFileSync(
+    preload,
+    `import childProcess from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
+const { spawnSync } = childProcess;
+childProcess.spawnSync = (command, ...args) => ${JSON.stringify(commands)}.includes(command)
+  ? { error: Object.assign(new Error("spawnSync " + command + " ENOENT"), { code: "ENOENT" }), status: null, stdout: null }
+  : spawnSync(command, ...args);
+syncBuiltinESMExports();
+`,
+  );
+  return preload;
 }
 
 describe.skipIf(isWindows)("fetching git sources", () => {
@@ -152,20 +206,195 @@ describe.skipIf(isWindows)("fetching git sources", () => {
       });
       expect(unattended.status).toBe(1);
       expect(slow.fetches()).toEqual(["start"]);
-      const interactive = spawnSync(
-        "script",
-        [
-          "-q",
-          "-e",
-          "-c",
-          `sh ${args.map((arg) => `'${arg.replaceAll("'", "'\\''")}'`).join(" ")}`,
-          "/dev/null",
-        ],
-        { cwd: m.root, env, timeout: 10_000 },
+      const interactive = runInTerminal(
+        m.root,
+        env,
+        process.execPath,
+        cli,
+        "sync",
+        "--manifest",
+        manifest,
       );
       expect(interactive.status, readFileSync(join(m.root, "stderr"), "utf8")).toBe(0);
       expect(slow.fetches()).toEqual(["start", "start", "start", "end"]);
       expect(names(m.at(".claude/skills"))).toEqual(["tool"]);
+    },
+  );
+
+  it("recovers a warm remote manifest cache after the watchdog stops Git", async () => {
+    const m = machine();
+    const team = remote(m, "team", {
+      ".fleetrc/manifest.json": JSON.stringify({ agents: ["claude-code"], sources: [] }),
+    });
+    const spec = `${team.url}//.fleetrc/manifest.json`;
+    const seeded = await m.run("sync", "--manifest", spec);
+    expect(seeded.code, seeded.stderr).toBe(0);
+    const repo = join(m.stateDir, "cache", "manifests", `${cloneKey(team.url)}.git`);
+    expect(existsSync(repo)).toBe(true);
+    const slow = slowFetches(m.root, m.env, 0, { before: "touch shallow.lock; exec sleep 20" });
+    const stopped = await m.runWith(
+      { env: { PATH: slow.PATH, FLEETRC_SYNC_TIMEOUT_MS: "2000" } },
+      "sync",
+      "--manifest",
+      spec,
+    );
+    expect(stopped.code).toBe(1);
+    expect(stopped.stderr).toContain("while loading the manifest");
+    expect(slow.fetches()).toEqual(["start"]);
+    expect(existsSync(join(m.stateDir, "sync.lock"))).toBe(false);
+    expect(existsSync(join(repo, "shallow.lock"))).toBe(false);
+    const recovered = await m.run("sync", "--manifest", spec);
+    expect(recovered.code, recovered.stderr).toBe(0);
+  });
+
+  it.skipIf(process.platform !== "linux")(
+    "keeps the controlling terminal for a working clone and its updates",
+    () => {
+      const m = machine();
+      const vendor = remote(m, "working", skills("skills/", "tool"));
+      const dir = m.at("working");
+      const manifest = m.manifest({
+        agents: ["claude-code"],
+        sources: [{ id: "working", git: "ssh://git@example.test/repo", path: dir }],
+      });
+      const transport = join(m.root, "ssh");
+      writeFileSync(
+        transport,
+        `#!/bin/sh
+(: </dev/tty) || exit 1
+exec git-upload-pack "${vendor.url}"
+`,
+        { mode: 0o755 },
+      );
+      const env = { ...m.env, GIT_SSH_COMMAND: transport, GIT_SSH_VARIANT: "simple" };
+      const sync = () => {
+        const run = runInTerminal(
+          m.root,
+          env,
+          process.execPath,
+          cli,
+          "sync",
+          "--manifest",
+          manifest,
+        );
+        expect(run.status, readFileSync(join(m.root, "stderr"), "utf8")).toBe(0);
+        expect(m.git(dir, "rev-parse", "HEAD")).toBe(vendor.head());
+        expect(names(m.at(".claude/skills"))).toContain("tool");
+      };
+      sync();
+      vendor.commit({ "skills/tool/extra.txt": "updated" });
+      sync();
+    },
+  );
+
+  it.skipIf(process.platform !== "linux")(
+    "stops a working-clone fetch helper before unlocking even without ps",
+    async () => {
+      const m = machine();
+      const vendor = remote(m, "working", skills("skills/", "tool"));
+      const dir = m.at("working");
+      const manifest = m.manifest({
+        agents: ["claude-code"],
+        sources: [{ id: "working", git: "ssh://git@example.test/repo", path: dir }],
+      });
+      const transport = join(m.root, "ssh");
+      const pidFile = join(m.root, "helper.pid");
+      writeFileSync(
+        transport,
+        `#!/bin/sh
+if [ "$FLEET_TEST_STALL_SSH" = 1 ]; then
+  (: </dev/tty) || exit 1
+  sh -c 'trap "" HUP; echo "$$" > "$1"; exec sleep 20' sh "${pidFile}" </dev/null >/dev/null 2>&1 &
+  wait
+else
+  exec git-upload-pack "${vendor.url}"
+fi
+`,
+        { mode: 0o755 },
+      );
+      const env = { ...m.env, GIT_SSH_COMMAND: transport, GIT_SSH_VARIANT: "simple" };
+      const seeded = await m.runWith({ env }, "sync", "--manifest", manifest);
+      expect(seeded.code, seeded.stderr).toBe(0);
+      const previous = vendor.head();
+      vendor.commit({ "skills/tool/extra.txt": "updated" });
+
+      const preload = failProcessListing(m.root, ["/bin/ps", "ps", "/usr/bin/ps"]);
+      const stopped = runInTerminal(
+        m.root,
+        { ...env, FLEET_TEST_STALL_SSH: "1", FLEETRC_SYNC_TIMEOUT_MS: "2000" },
+        process.execPath,
+        "--import",
+        preload,
+        cli,
+        "sync",
+        "--manifest",
+        manifest,
+      );
+      const pid = Number(readFileSync(pidFile, "utf8"));
+      try {
+        const stderr = readFileSync(join(m.root, "stderr"), "utf8");
+        expect(stopped.status, stderr).toBe(1);
+        expect(stderr).toContain("while fetching working");
+        expect(existsSync(join(m.stateDir, "sync.lock"))).toBe(false);
+        expectStopped(pid);
+        expect(m.git(dir, "rev-parse", "HEAD")).toBe(previous);
+      } finally {
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {}
+      }
+      const recovered = await m.runWith({ env }, "sync", "--manifest", manifest);
+      expect(recovered.code, recovered.stderr).toBe(0);
+      expect(m.git(dir, "rev-parse", "HEAD")).toBe(vendor.head());
+    },
+  );
+
+  it.skipIf(process.platform !== "linux")(
+    "uses ps on PATH to stop a foreground Git helper before unlocking the manifest cache",
+    async () => {
+      const m = machine();
+      const team = remote(m, "team", {
+        ".fleetrc/manifest.json": JSON.stringify({ agents: ["claude-code"], sources: [] }),
+      });
+      const spec = `${team.url}//.fleetrc/manifest.json`;
+      const seeded = await m.run("sync", "--manifest", spec);
+      expect(seeded.code, seeded.stderr).toBe(0);
+      const repo = join(m.stateDir, "cache", "manifests", `${cloneKey(team.url)}.git`);
+      const pidFile = join(m.root, "helper.pid");
+      const slow = slowFetches(m.root, m.env, 0, {
+        before: `(: </dev/tty) || exit 1
+touch shallow.lock
+sh -c 'trap "" HUP; echo "$$" > "$1"; exec sleep 20' sh "${pidFile}" &
+wait`,
+      });
+      const preload = failProcessListing(m.root, ["/bin/ps"]);
+      const stopped = runInTerminal(
+        m.root,
+        { ...m.env, PATH: slow.PATH, FLEETRC_SYNC_TIMEOUT_MS: "2000" },
+        process.execPath,
+        "--import",
+        preload,
+        cli,
+        "sync",
+        "--manifest",
+        spec,
+      );
+      const pid = Number(readFileSync(pidFile, "utf8"));
+      try {
+        expect(stopped.status).toBe(1);
+        expect(readFileSync(join(m.root, "stderr"), "utf8")).toContain(
+          "while loading the manifest",
+        );
+        expect(existsSync(join(m.stateDir, "sync.lock"))).toBe(false);
+        expect(existsSync(join(repo, "shallow.lock"))).toBe(false);
+        expectStopped(pid);
+      } finally {
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {}
+      }
+      const recovered = await m.run("sync", "--manifest", spec);
+      expect(recovered.code, recovered.stderr).toBe(0);
     },
   );
 

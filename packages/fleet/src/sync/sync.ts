@@ -1,16 +1,21 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import {
   copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readlinkSync,
   realpathSync,
+  renameSync,
+  rmdirSync,
   rmSync,
+  statSync,
+  unlinkSync,
 } from "node:fs";
 import { hostname, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, parse, resolve } from "node:path";
 import { setImmediate as yieldToWatchdog } from "node:timers/promises";
-import { agentTargets, formerTargets } from "./agents.ts";
 import {
   changedFiles,
   type DesiredLink,
@@ -19,12 +24,15 @@ import {
   exec,
   globFilter,
   GlobWorkLimitError,
+  type Hashes,
   hashDir,
   inside,
+  isErrno,
   isRecord,
   isRunning,
   jsonTempWriter,
   linkOnPath,
+  linkTarget,
   linkTargetDir,
   LOCK_MAX_AGE_MS,
   LockHeldError,
@@ -36,40 +44,28 @@ import {
   readJsonOrNothing,
   readLock,
   readTargetManifest,
+  recoverRenames,
   resolvedHashes,
+  samePath,
   sameTree,
   splitHookPattern,
-  stopAll,
+  withExecSignal,
   takeLock,
   type TargetReport,
   tempOwner,
   UserError,
   writeJson,
   tildify,
-} from "./io/index.ts";
+  type Places,
+  placePaths,
+  envName,
+} from "../io/index.ts";
 import { activeMergeRecovery, checkForks, unresolvedFiles } from "./edits.ts";
 import { syncEntries } from "./entrysync.ts";
 import { adoptFileCopyEdits, itemId, itemName, itemPath, linkFiles, parseItemId } from "./files.ts";
-import { ITEM_KINDS } from "./kinds.ts";
-import {
-  checkedOutPath,
-  DEFAULT_MANIFEST,
-  isVendoredKind,
-  type LoadedManifest,
-  loadManifest,
-  ManifestError,
-  readConfig,
-  recordConfiguredFleet,
-  remoteManifest,
-  sameManifest,
-  type Source,
-  stagePolicyManifest,
-  tailnetManifestSpec,
-  writeConfig,
-} from "./manifest.ts";
-import { paths, places } from "./paths.ts";
+import { isVendoredKind, ITEM_KINDS, type Plan, type Source, type SyncHost } from "./plan.ts";
 import type { HookRun, Report } from "./report.ts";
-import { claudePluginName } from "./definitions/index.ts";
+import { claudePluginName } from "../definitions/index.ts";
 import {
   failedResult,
   prefetchGitSources,
@@ -78,10 +74,141 @@ import {
   syncSource,
 } from "./sources.ts";
 import { loadState, sourceState, type State, StateFile } from "./state.ts";
-import { scheduleDrift } from "./timer.ts";
-import { version } from "./version.ts";
-import { LEGACY_MANIFEST_DIR, legacyHookEnv, legacyHookNote, legacyWarning } from "./legacy.ts";
-import { cliName } from "./name.ts";
+
+/**
+ * Deletes the copy at `path` while it still hashes to `hashes`, and says whether it did. The copy
+ * is renamed aside whole first, so a folder that refuses leaves it as it was, and a copy that
+ * cannot be deleted goes back under its name, where its record still finds it.
+ */
+function removeFormerCopy(places: Places, path: string, hashes: Hashes): boolean {
+  // A new folder of its own beside the copy: its name is short, whatever the copy's is, and
+  // nothing else can be in it.
+  const work = mkdtempSync(join(dirname(path), ".pruning-"));
+  const aside = join(work, "copy");
+  try {
+    renameSync(path, aside);
+    const same = sameTree(hashDir(places, aside), hashes);
+    if (same) rmSync(aside, { recursive: true, force: true });
+    else renameSync(aside, path);
+    return same;
+  } catch (error) {
+    if (lstat(aside) && !lstat(path)) renameSync(aside, path);
+    throw error;
+  } finally {
+    // Only while it is empty: a copy that could not go back stays in it.
+    try {
+      rmdirSync(work);
+    } catch {}
+  }
+}
+
+/**
+ * Removes the links the program made in a folder it no longer links into, except the ones `keep`
+ * names, and leaves whatever changed since it made them.
+ */
+function pruneFormerTarget(
+  places: Places,
+  dir: string,
+  keep: (name: string) => boolean,
+  dryRun: boolean,
+): TargetReport {
+  const report: TargetReport = {
+    dir,
+    former: true,
+    created: [],
+    replaced: [],
+    removed: [],
+    foreign: [],
+    warnings: [],
+    errors: [],
+  };
+  const file = join(dir, recordFile(places));
+  try {
+    const manifest = readTargetManifest(places, dir, report.warnings);
+    if (!dryRun) recoverRenames(dir, new Set(Object.keys(manifest.links)));
+    const changed = (path: string) =>
+      `${tildify(path)} changed since ${places.program} made it, so it is not removed`;
+    let forgot = false;
+    for (const [name, record] of Object.entries(manifest.links)) {
+      if (keep(name)) continue;
+      const path = join(dir, name);
+      try {
+        const current = lstat(path);
+        if (current?.isSymbolicLink() && samePath(linkTarget(path), record.target)) {
+          if (!dryRun) {
+            try {
+              unlinkSync(path);
+            } catch (error) {
+              if (!isErrno(error, "EPERM", "EISDIR")) throw error;
+              rmdirSync(path);
+            }
+          }
+          report.removed.push(name);
+        } else if (
+          current?.isDirectory() &&
+          record.kind === "copy" &&
+          record.hashes &&
+          sameTree(hashDir(places, path), record.hashes)
+        ) {
+          // Renamed aside whole before anything in it goes: a folder that refuses keeps the copy.
+          if (!dryRun && !removeFormerCopy(places, path, record.hashes))
+            report.warnings.push(changed(path));
+          else report.removed.push(name);
+        } else if (current) {
+          report.warnings.push(changed(path));
+        }
+        delete manifest.links[name];
+        forgot = true;
+      } catch (error) {
+        report.errors.push(`${tildify(path)}: ${errorText(error)}`);
+      }
+    }
+    if (!dryRun) {
+      if (Object.keys(manifest.links).length === 0) rmSync(file, { force: true });
+      else if (forgot) writeJson(file, manifest);
+    }
+  } catch (error) {
+    report.errors.push(`${tildify(file)}: ${errorText(error)}`);
+  }
+  return report;
+}
+
+/** Follow each component: realpath alone hides former entries reached via intermediate links. */
+function independentSkill(path: string, former: ReadonlySet<string>): boolean {
+  try {
+    if (!statSync(path).isFile()) return false;
+    const windows = process.platform === "win32";
+    const separator = windows ? /[\\/]/ : "/";
+    let parent = parse(path).root;
+    let parts = path.slice(parent.length).split(separator);
+    let links = 0;
+    while (parts.length > 0) {
+      const part = parts.shift()!;
+      if (!part || part === ".") continue;
+      if (part === "..") {
+        parent = dirname(parent);
+        continue;
+      }
+      const entry = join(parent, part);
+      if (former.has(windows ? parent.toLowerCase() : parent)) return false;
+      if (!lstat(entry)?.isSymbolicLink()) {
+        parent = realpathSync.native(entry);
+        continue;
+      }
+      if (++links > 40) return false;
+      const link = readlinkSync(entry);
+      const dest = windows
+        ? link.replace(/^\\\\\?\\UNC\\/i, "\\\\").replace(/^\\\\\?\\/, "")
+        : link;
+      const { root } = parse(dest);
+      if (root) parent = resolve(parent, root);
+      parts = [...dest.slice(root.length).split(separator), ...parts];
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export interface SyncOptions {
   /** Fetch only this source; the others are linked from what is already on disk. */
@@ -89,72 +216,72 @@ export interface SyncOptions {
   offline?: boolean;
   dryRun?: boolean;
   copy?: boolean;
-  /** Apply review-mode updates of this source (`fleetrc update <source>`). */
+  /** Apply review-mode updates of this source (`update <source>`). */
   apply?: string;
-  /** Manifest spec, instead of the one in config.json. */
-  manifest?: string;
-  /** An already loaded manifest (init plans with one that is not on disk yet). */
-  loaded?: LoadedManifest;
   previewSkills?: {
     omit: (dir: string) => boolean;
     inspectConfirmed?: (links: readonly DesiredLink[], pendingCopyEdits: boolean) => void;
   };
   /** Apply init's deferred backups against live discovery; returns whether any directory moved. */
   initBackups?: (results: readonly SourceResult[]) => boolean;
-  /** Leave out the note about a timer whose schedule the manifest changed (init installs it next). */
-  skipTimerCheck?: boolean;
-}
-
-/**
- * A note, once for each new schedule, when the manifest's `timer` differs from the one the installed
- * timer runs on. The sync does not install it again: it may be the timer's own run, and launchd
- * stops a job's running process when the job is replaced. `doctor` and `status` say it every time.
- */
-function timerDrift(timer: { cron: string; timeZone?: string }, state: State): string | undefined {
-  const drift = scheduleDrift(timer);
-  if (!drift) {
-    delete state.timerNotice;
-    return undefined;
-  }
-  const key = `${timer.cron} ${timer.timeZone ?? "local"}`;
-  if (state.timerNotice === key) return undefined;
-  state.timerNotice = key;
-  return drift;
-}
-
-export function manifestSpec(override?: string): string {
-  if (override) return override;
-  const config = readConfig();
-  if (!config)
-    throw new ManifestError(`no manifest yet: run \`${cliName()} init <manifest>\` first`);
-  return config.manifest;
 }
 
 /** Agents that skip a skill whose SKILL.md is a symlink, found by running them. */
 const SKIP_LINKED_SKILL_MD: Record<string, string> = { codex: "Codex", cursor: "Cursor" };
 
 /** Whether this process holds the sync lock for a command, which the sync it runs then shares. */
-let heldByCommand = false;
+const commandLocks = new AsyncLocalStorage<Map<string, { active: boolean; syncing: boolean }>>();
+const activeLocks = new Map<string, string>();
+
+function lockPath(places: Places): string {
+  const dir = dirname(placePaths(places).lock());
+  mkdirSync(dir, { recursive: true });
+  return placePaths({ ...places, state: realpathSync.native(dir) }).lock();
+}
+
+function acquireSyncLock(places: Places): ReturnType<typeof acquireLock> {
+  const file = lockPath(places);
+  const owner = commandLocks.getStore()?.get(file);
+  if (!owner?.active || owner.syncing) return acquireLock(places, file);
+  owner.syncing = true;
+  return {
+    release: () => {
+      owner.syncing = false;
+    },
+  };
+}
 
 /**
  * Takes the sync lock atomically; a stale lock is moved aside first. Returns the release and a
  * note. A sync that a command holding the lock runs (`merge`, `fork`, `remove`) runs under it.
  */
-function acquireLock(command = "sync"): { release: () => void; note?: string } {
-  if (heldByCommand) return { release: () => {} };
-  const file = paths.lock();
-  mkdirSync(dirname(file), { recursive: true });
+function acquireLock(
+  places: Places,
+  file: string,
+  command = "sync",
+): { release: () => void; note?: string } {
+  const running = activeLocks.get(file);
+  if (running) throw new LockHeldError(places, process.pid, undefined, running);
   const mine = lockText(command);
+  const note = takeLock(places, file, mine);
+  activeLocks.set(file, command);
   const release = () => {
-    if (readLock(file)?.text === mine) rmSync(file, { force: true });
+    try {
+      if (readLock(file)?.text === mine) rmSync(file, { force: true });
+    } finally {
+      activeLocks.delete(file);
+    }
   };
-  return { release, note: takeLock(places(), file, mine) };
+  return { release, note };
 }
 
-/** How long a command waits for a running sync to let go of the lock; FLEETRC_LOCK_WAIT_MS sets it, for tests. */
-function lockWaitMs(): number {
-  const set = Number(process.env.FLEETRC_LOCK_WAIT_MS);
-  return set >= 0 && process.env.FLEETRC_LOCK_WAIT_MS ? set : 10_000;
+/** How long a command waits for a running sync to let go of the lock; `<PROGRAM>_LOCK_WAIT_MS`
+ * sets it, for tests.
+ */
+function lockWaitMs(places: Places): number {
+  const raw = process.env[envName(places, "LOCK_WAIT_MS")];
+  const set = Number(raw);
+  return set >= 0 && raw ? set : 10_000;
 }
 
 /**
@@ -162,12 +289,19 @@ function lockWaitMs(): number {
  * under the sync lock, so a sync never writes back a state.json it read before the command changed
  * it. A running sync is waited for a few seconds; after that the command stops and says to try again.
  */
-export async function withSyncLock<T>(command: string, work: () => Promise<T>): Promise<T> {
-  const deadline = Date.now() + lockWaitMs();
+export async function withSyncLock<T>(
+  places: Places,
+  command: string,
+  work: () => Promise<T>,
+): Promise<T> {
+  const path = lockPath(places);
+  const inherited = commandLocks.getStore();
+  if (inherited?.get(path)?.active) return work();
+  const deadline = Date.now() + lockWaitMs(places);
   let lock: ReturnType<typeof acquireLock>;
   for (;;) {
     try {
-      lock = acquireLock(command);
+      lock = acquireLock(places, path, command);
       break;
     } catch (error) {
       if (!(error instanceof LockHeldError) || Date.now() >= deadline) {
@@ -178,11 +312,13 @@ export async function withSyncLock<T>(command: string, work: () => Promise<T>): 
       await new Promise((done) => setTimeout(done, 250));
     }
   }
-  heldByCommand = true;
+  const owner = { active: true, syncing: false };
+  const locks = new Map(inherited);
+  locks.set(path, owner);
   try {
-    return await work();
+    return await commandLocks.run(locks, work);
   } finally {
-    heldByCommand = false;
+    owner.active = false;
     lock.release();
   }
 }
@@ -197,7 +333,7 @@ const JSON_TEMP_MAX_AGE_MS = 60 * 60_000;
  * its process is gone, or when it is older than any write takes: its pid may be reused, or name a
  * process elsewhere.
  */
-export function sweepJsonTemps(dir = dirname(paths.state())) {
+export function sweepJsonTemps(dir: string) {
   let names: string[];
   try {
     names = readdirSync(dir);
@@ -217,10 +353,10 @@ export function sweepJsonTemps(dir = dirname(paths.state())) {
 
 /**
  * The longest a whole sync may take: well under `LOCK_MAX_AGE_MS`, so a lock this old is never a
- * live sync's. FLEETRC_SYNC_TIMEOUT_MS sets it, for tests.
+ * live sync's. `<PROGRAM>_SYNC_TIMEOUT_MS` sets it, for tests.
  */
-function syncTimeoutMs(): number {
-  const set = Number(process.env.FLEETRC_SYNC_TIMEOUT_MS);
+function syncTimeoutMs(places: Places): number {
+  const set = Number(process.env[envName(places, "SYNC_TIMEOUT_MS")]);
   return set > 0 && set < LOCK_MAX_AGE_MS ? set : 60 * 60_000;
 }
 
@@ -231,12 +367,16 @@ const HOOK_TIMEOUT_MS = 5 * 60_000;
  * One warning for each hook pattern that matches no file of the sources it names, so a hook that
  * can never run is not silent. Changed paths start at the root of the source's repository.
  */
-async function unmatchedHooks(loaded: LoadedManifest, results: SourceResult[]): Promise<string[]> {
+async function unmatchedHooks(
+  places: Places,
+  loaded: Plan,
+  results: SourceResult[],
+): Promise<string[]> {
   const warnings: string[] = [];
   const files = new Map<string, Promise<string[]>>();
   const filesOf = (result: SourceResult) => {
     const source = loaded.sources.find((candidate) => candidate.id === result.id)!;
-    if (!files.has(result.id)) files.set(result.id, sourceFiles(source, result));
+    if (!files.has(result.id)) files.set(result.id, sourceFiles(places, source, result));
     return files.get(result.id)!;
   };
   for (const hook of loaded.root.hooks)
@@ -279,8 +419,8 @@ async function unmatchedHooks(loaded: LoadedManifest, results: SourceResult[]): 
  * finds out, such as a working clone held back or waiting for review, or a source that failed, is
  * carried over from the last run for them, so `status` keeps showing it.
  */
-function carryOver(report: Report, only: string) {
-  const raw = readJsonOrNothing(paths.lastRun());
+function carryOver(places: Places, report: Report, only: string) {
+  const raw = readJsonOrNothing(placePaths(places).lastRun());
   if (!isRecord(raw) || raw.version !== 1 || !Array.isArray(raw.sources)) return;
   const last = raw as unknown as Report;
   for (const [i, entry] of report.sources.entries()) {
@@ -313,7 +453,9 @@ const changesOf = (result: SourceResult) => result.changed.map((file) => `${resu
  * the report JSON goes to stdin.
  */
 async function runHooks(
-  loaded: LoadedManifest,
+  places: Places,
+  host: SyncHost,
+  loaded: Plan,
   due: readonly string[],
   report: Report,
 ): Promise<HookRun[]> {
@@ -342,17 +484,15 @@ async function runHooks(
       continue;
     }
     if (matched.length === 0) continue;
-    const note = legacyHookNote(hook.name, hook.run);
-    if (note) legacyWarning(note);
+    const env = host.hookEnv?.(hook, matched.join("\n"));
     const run = await exec(hook.run, [], {
       shell: true,
       input: JSON.stringify(report),
       env: {
         ...process.env,
-        FLEETRC_HOOK: hook.name,
-        FLEETRC_CHANGED: matched.join("\n"),
-        // The old name's, for one release.
-        ...legacyHookEnv(hook.name, matched.join("\n")),
+        [envName(places, "HOOK")]: hook.name,
+        [envName(places, "CHANGED")]: matched.join("\n"),
+        ...env,
       },
       timeoutMs: HOOK_TIMEOUT_MS,
       maxOutput: 8000,
@@ -434,13 +574,17 @@ function recordSkills(
   if (changed !== undefined) state.lastChange = latestTime(state.lastChange, changed);
 }
 
-async function postToHub(hub: string, report: Report): Promise<string | undefined> {
+async function postToHub(
+  hub: string,
+  report: Report,
+  signal: AbortSignal,
+): Promise<string | undefined> {
   try {
     const response = await fetch(hub, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(report),
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
     });
     return response.ok ? undefined : `hub ${hub} answered ${response.status}`;
   } catch (error) {
@@ -449,107 +593,75 @@ async function postToHub(hub: string, report: Report): Promise<string | undefine
 }
 
 /**
- * `spec`, or on a machine that took its manifest from the tailnet, the one the tailnet policy names
- * now. When Tailscale can't say, use the saved spec.
+ * Syncs the plan `host` loads: fetches its sources, links their skills and files into each agent,
+ * merges their MCP servers and hooks, runs the plan's hooks and writes the report.
  */
-async function followTailnet(
-  spec: string,
-  warnings: string[],
-): Promise<{ spec: string; legacyPath?: string }> {
-  if (readConfig()?.tailscale !== true) return { spec };
-  const found = await tailnetManifestSpec();
-  if ("error" in found) {
-    warnings.push(`kept the manifest ${spec}: ${found.error}`);
-    return { spec };
-  }
-  // The policy names a repository alone, and this machine reads its manifest from the old name's
-  // default place: that is the same manifest, not a new one, until the repository moves it.
-  if (found.defaultPath) {
-    const legacyPath = `${LEGACY_MANIFEST_DIR}/manifest.json`;
-    const legacy = `${found.spec.slice(0, -DEFAULT_MANIFEST.length)}${legacyPath}`;
-    if (sameManifest(legacy, spec)) return { spec: found.spec, legacyPath };
-  }
-  return { spec: found.spec };
+export async function sync(
+  places: Places,
+  host: SyncHost,
+  options: SyncOptions = {},
+): Promise<Report> {
+  const controller = new AbortController();
+  return withExecSignal(controller.signal, (settled) =>
+    runSync(places, host, options, controller, settled),
+  );
 }
 
-export async function sync(options: SyncOptions = {}): Promise<Report> {
+async function runSync(
+  places: Places,
+  host: SyncHost,
+  options: SyncOptions,
+  controller: AbortController,
+  settled: () => Promise<void>,
+): Promise<Report> {
+  const command = host.command;
   const startedAt = new Date().toISOString();
   const dryRun = options.dryRun ?? false;
   const offline = options.offline ?? false;
   // A dry run fetches into a scratch cache, so the real one never moves past what was synced.
   // Offline it fetches nothing, so it reads the real cache: a scratch one would be empty.
-  const scratch = dryRun && !offline ? mkdtempSync(join(tmpdir(), "fleetrc-dry-")) : undefined;
-  const lock = dryRun ? { release: () => {} } : acquireLock();
-  if (!dryRun) sweepJsonTemps();
+  const scratch =
+    dryRun && !offline ? mkdtempSync(join(tmpdir(), `${places.program}-dry-`)) : undefined;
+  const lock = dryRun ? { release: () => {} } : acquireSyncLock(places);
   const warnings: string[] = lock.note ? [lock.note] : [];
   // Every download and command has its own timeout; this bounds the whole run, so a sync stuck
   // anyway lets go of the lock and says so, and the next timer run starts over.
   let doing = "loading the manifest";
-  const limit = syncTimeoutMs();
+  const limit = syncTimeoutMs(places);
   let prefetch: ReturnType<typeof prefetchGitSources> | undefined;
-  let onTimeout: Promise<never> | undefined;
+  const { signal } = controller;
   const cleanUp = () => {
     lock.release();
     if (scratch) rmSync(scratch, { recursive: true, force: true });
   };
-  const stopSync = async () => {
-    await prefetch?.finish();
-    stopAll();
-    cleanUp();
-    process.stderr.write(
-      `fleetrc: the sync was stopped after ${limit >= 60_000 ? `${Math.round(limit / 60_000)} minutes` : `${limit / 1000} s`} while ${doing}; its lock is released, and the next sync starts over\n`,
-    );
-    process.exit(1);
-  };
   const watchdog = setTimeout(() => {
-    onTimeout = stopSync();
+    controller.abort(
+      new UserError(
+        `the sync was stopped after ${limit >= 60_000 ? `${Math.round(limit / 60_000)} minutes` : `${limit / 1000} s`} while ${doing}`,
+      ),
+    );
   }, limit);
-  watchdog.unref();
   try {
-    // A remote manifest's file is a cache copy (a scratch one in a dry run), so reports name its spec.
-    const savedSpec = options.loaded?.root.file ?? manifestSpec(options.manifest);
-    const policy =
-      options.loaded || options.manifest || offline
-        ? { spec: savedSpec }
-        : await followTailnet(savedSpec, warnings);
-    const candidate =
-      policy.spec !== savedSpec && !dryRun
-        ? await stagePolicyManifest(policy.spec, savedSpec)
-        : undefined;
-    let loaded =
-      options.loaded ??
-      candidate?.loaded ??
-      (await loadManifest(policy.spec, {
-        offline,
-        readOnly: dryRun && offline,
-        ...(scratch ? { cacheRoot: join(scratch, "manifests") } : {}),
-      }));
-    // The repository has no manifest at the new default place yet, so the policy's spec loaded the
-    // one this machine already reads. Keep the saved spec, and read it through its own checkout,
-    // which is the one later offline syncs and one-off `--manifest` reads use.
-    const unmoved =
-      policy.legacyPath !== undefined &&
-      checkedOutPath(DEFAULT_MANIFEST, loaded.root.file) === policy.legacyPath;
-    if (unmoved && candidate) loaded = await loadManifest(savedSpec);
-    if (options.only && !loaded.sources.some((source) => source.id === options.only))
-      throw new ManifestError(`no source "${options.only}" in the manifest`);
-    const spec = unmoved ? savedSpec : policy.spec;
-    if (spec !== savedSpec) {
-      candidate?.accept();
-      if (candidate) writeConfig({ manifest: spec });
-      warnings.push(`the tailnet policy now names the manifest ${spec}, not ${savedSpec}`);
-    }
-    const stateFile = new StateFile(loadState(dryRun ? undefined : warnings));
+    if (!dryRun) sweepJsonTemps(places.state);
+    const { plan: loaded, name } = await host.load({
+      offline,
+      dryRun,
+      signal,
+      ...(scratch ? { cacheRoot: join(scratch, "manifests") } : {}),
+      ...(options.only === undefined ? {} : { only: options.only }),
+      warnings,
+    });
+    signal.throwIfAborted();
+    const stateFile = new StateFile(places, loadState(places, dryRun ? undefined : warnings));
     const state = stateFile.state;
-    if (!dryRun && !options.skipTimerCheck) {
-      const drift = timerDrift(loaded.root.timer, state);
-      if (drift) warnings.push(drift);
-    }
-    const targets = await agentTargets(loaded.root.agents);
+    if (!dryRun) warnings.push(...(host.notes?.(loaded, state) ?? []));
+    const targets = await host.targets(loaded.root.agents, signal);
+    signal.throwIfAborted();
     const adoptionErrors: string[] = [];
     // Before the sources look for local edits, so they find the ones made in a copy.
     const previewLimitations: string[] = [];
     const adoptedSkillEdits = adoptCopyEdits(
+      places,
       targets.map((target) => target.dir),
       dryRun,
       adoptionErrors,
@@ -564,16 +676,17 @@ export async function sync(options: SyncOptions = {}): Promise<Report> {
       Object.entries(state.skills)
         .filter(([, record]) => record.source === id && existsSync(record.dir))
         .map(([name, record]) => ({ name, dir: record.dir }));
-    const backupRoot = join(paths.backup(), startedAt.replace(/[:.]/g, "-"));
+    const backupRoot = join(placePaths(places).backup(), startedAt.replace(/[:.]/g, "-"));
     const results: SourceResult[] = [];
-    const cacheDir = scratch ?? paths.cache();
+    const cacheDir = scratch ?? placePaths(places).cache();
     const fetchedNow = (source: Source) =>
       !offline && (options.only === undefined || options.only === source.id);
-    prefetch = prefetchGitSources(loaded.sources.filter(fetchedNow), cacheDir, dryRun);
+    prefetch = prefetchGitSources(places, loaded.sources.filter(fetchedNow), cacheDir, dryRun);
     for (const source of loaded.sources) {
       await yieldToWatchdog();
+      signal.throwIfAborted();
       try {
-        checkStoreRecovery(source.id);
+        checkStoreRecovery(places, source.id, command);
       } catch (error) {
         results.push({ ...failedResult(source, errorText(error)), skills: lastLinked(source.id) });
         continue;
@@ -585,19 +698,22 @@ export async function sync(options: SyncOptions = {}): Promise<Report> {
         if (dryRun) warnings.push(`${why}; sync removes its vendored copies`);
         else
           try {
-            warnings.push(...retireStore(source.id, state, backupRoot, why));
+            warnings.push(...retireStore(places, source.id, state, backupRoot, why));
           } catch (error) {
             warnings.push(`${why}, but its vendored copies stay: ${errorText(error)}`);
           }
       }
       const ctx = {
+        places,
+        signal,
+        kinds: host.kinds,
         offline: !fetchedNow(source),
         offlineRequested: offline,
         dryRun,
         apply: options.apply === source.id,
         cacheDir,
         fetchGit: prefetch.fetch,
-        storeDir: paths.store(source.id),
+        storeDir: placePaths(places).store(source.id),
         now: startedAt,
         fileLinks: state.links,
       };
@@ -605,6 +721,7 @@ export async function sync(options: SyncOptions = {}): Promise<Report> {
       try {
         results.push(await syncSource(source, sourceState(state, source), ctx));
       } catch (error) {
+        signal.throwIfAborted();
         results.push({ ...failedResult(source, errorText(error)), skills: lastLinked(source.id) });
       }
       // Saved as each source is done: a sync stopped later (its time limit, a kill) leaves no copy
@@ -617,6 +734,7 @@ export async function sync(options: SyncOptions = {}): Promise<Report> {
           state.hooksDue = [...new Set([...(state.hooksDue ?? []), ...changes])];
         stateFile.save();
       }
+      signal.throwIfAborted();
     }
 
     // Sources in the state that the manifest no longer declares.
@@ -639,10 +757,10 @@ export async function sync(options: SyncOptions = {}): Promise<Report> {
     } else {
       for (const id of missing)
         try {
-          checkStoreRecovery(id);
+          checkStoreRecovery(places, id, command);
           if (!dryRun)
             warnings.push(
-              ...retireStore(id, state, backupRoot, `${id} is no longer in the manifest`),
+              ...retireStore(places, id, state, backupRoot, `${id} is no longer in the manifest`),
             );
         } catch (error) {
           keepFiles.add(id);
@@ -671,10 +789,13 @@ export async function sync(options: SyncOptions = {}): Promise<Report> {
     for (const result of results) {
       for (const skill of result.skills) {
         if (preview?.omit(skill.dir)) continue;
-        // ~/.claude/skills/fleetrc is the plugin that carries Claude Code's hooks (entrysync.ts).
-        if (nameKey(skill.name) === nameKey(claudePluginName(places()))) {
+        // ~/.claude/skills/<program> is the plugin that carries Claude Code's hooks (entrysync.ts).
+        if (
+          host.kinds["claude-code"]?.agentHooks?.style === "plugin" &&
+          nameKey(skill.name) === nameKey(claudePluginName(places))
+        ) {
           warnings.push(
-            `${result.id}: the skill ${skill.name} is not linked: fleetrc keeps that name for the plugin that carries Claude Code's hooks`,
+            `${result.id}: the skill ${skill.name} is not linked: ${places.program} keeps that name for the plugin that carries Claude Code's hooks`,
           );
           continue;
         }
@@ -708,7 +829,7 @@ export async function sync(options: SyncOptions = {}): Promise<Report> {
     if (targets.length === 0)
       warnings.push(
         loaded.root.agents === "all"
-          ? 'no agent is installed here, so no skills were linked: "agents": "all" means every agent whose folder is in your home, such as ~/.claude for Claude Code. Install one, or name agents in the manifest (`fleetrc agents` lists the ids)'
+          ? `no agent is installed here, so no skills were linked: "agents": "all" means every agent whose folder is in your home, such as ~/.claude for Claude Code. Install one, or name agents in the manifest (\`${places.program} agents\` lists the ids)`
           : "none of the manifest's agents has a global skills folder, so no skills were linked",
       );
     const desired = [...winners.values()];
@@ -732,7 +853,7 @@ export async function sync(options: SyncOptions = {}): Promise<Report> {
     // One folder that can't be written must not stop the others.
     const linkInto = (dir: string, links: DesiredLink[]): TargetReport => {
       try {
-        return linkTargetDir(places(), dir, links, { copy: options.copy, dryRun });
+        return linkTargetDir(places, dir, links, { copy: options.copy, dryRun });
       } catch (error) {
         return {
           dir,
@@ -747,7 +868,7 @@ export async function sync(options: SyncOptions = {}): Promise<Report> {
     };
     const targetReports = targets.map((target) => linkInto(target.dir, desired));
     const publishedAt = new Date().toISOString();
-    // Links fleetrc made in folders it no longer links into are removed. A folder that is a
+    // Links the program made in folders it no longer links into are removed. A folder that is a
     // link, or another path to a current target, is left alone.
     const real = (dir: string) => {
       let path = dir;
@@ -760,18 +881,64 @@ export async function sync(options: SyncOptions = {}): Promise<Report> {
       return process.platform === "win32" ? path.toLowerCase() : path;
     };
     const current = new Set(targets.map((target) => real(target.dir)));
-    for (const dir of formerTargets(targets)) {
-      if (!lstat(dir)?.isDirectory() || current.has(real(dir))) continue;
-      if (!existsSync(join(dir, recordFile(places())))) continue;
-      const former = linkInto(dir, []);
-      former.former = true;
-      targetReports.push(former);
-      if (!dryRun && Object.keys(readTargetManifest(places(), dir).links).length === 0)
-        rmSync(join(dir, recordFile(places())), { force: true });
+    // Two spellings of one folder (a link in a parent folder) are one former folder, pruned once
+    // with every replacement either spelling has.
+    const formerDirs = new Map<string, string>();
+    for (const dir of host.formerTargets(targets)) {
+      const key = real(dir);
+      if (
+        lstat(dir)?.isDirectory() &&
+        !current.has(key) &&
+        !formerDirs.has(key) &&
+        existsSync(join(dir, recordFile(places)))
+      )
+        formerDirs.set(key, dir);
+    }
+    const former = new Set(formerDirs.keys());
+    const replacements = new Map<string, Set<string>>();
+    for (const [dir, next] of host.replacementTargets?.(targets) ?? []) {
+      const known = replacements.get(real(dir));
+      if (known) for (const target of next) known.add(target);
+      else replacements.set(real(dir), new Set(next));
+    }
+    const previewLinks = new Map(
+      dryRun
+        ? targetReports.map(({ dir, created, replaced }) => [
+            dir,
+            new Set([...created, ...replaced]),
+          ])
+        : [],
+    );
+    const usable = (dir: string, name: string) => {
+      try {
+        return statSync(join(dir, name, "SKILL.md"), { throwIfNoEntry: false })?.isFile() === true;
+      } catch {
+        return false;
+      }
+    };
+    for (const [key, dir] of formerDirs) {
+      const next = replacements.get(key);
+      // A skill stays in its former folder while a folder that replaces it has no usable copy.
+      const keep = (name: string) => {
+        const wanted = byKey.get(nameKey(name));
+        return (
+          next !== undefined &&
+          wanted !== undefined &&
+          usable(dir, name) &&
+          [...next].some(
+            (target) =>
+              !previewLinks.get(target)?.has(wanted.name) &&
+              !independentSkill(join(resolve(target), wanted.name, "SKILL.md"), former),
+          )
+        );
+      };
+      targetReports.push(pruneFormerTarget(places, dir, keep, dryRun));
     }
 
     doing = "linking files into agent folders";
     const fileLinks = linkFiles(
+      places,
+      host.kinds,
       results,
       targets.flatMap((target) => target.agents),
       state,
@@ -780,6 +947,8 @@ export async function sync(options: SyncOptions = {}): Promise<Report> {
     doing = "merging MCP servers and hooks into agent configs";
     const rootSources = new Set(loaded.root.sources.map((source) => source.id));
     const entries = syncEntries(
+      places,
+      host.kinds,
       results.filter((source) => rootSources.has(source.id)),
       targets.flatMap((target) => target.agents),
       state,
@@ -809,7 +978,15 @@ export async function sync(options: SyncOptions = {}): Promise<Report> {
     const forks =
       dryRun || offline
         ? { updates: [], warnings: [] }
-        : await checkForks(loaded, results, state, paths.cache(), options.only === undefined);
+        : await checkForks(
+            places,
+            loaded,
+            results,
+            state,
+            placePaths(places).cache(),
+            options.only === undefined,
+          );
+    signal.throwIfAborted();
     const forked = new Set(Object.keys(loaded.root.forks).map(nameKey));
     const sourceWon = (result: SourceResult, skill: string) =>
       winners.get(skill)?.source === result.id;
@@ -838,8 +1015,8 @@ export async function sync(options: SyncOptions = {}): Promise<Report> {
     const report: Report = {
       version: 1,
       host: hostname(),
-      fleetrc: version,
-      manifest: remoteManifest(spec) ? spec : loaded.root.file,
+      program: { name: places.program, version: host.version },
+      manifest: name,
       startedAt,
       finishedAt: startedAt,
       dryRun,
@@ -921,7 +1098,7 @@ export async function sync(options: SyncOptions = {}): Promise<Report> {
         ...results.flatMap((result) => result.warnings),
         ...fileLinks.warnings,
         ...entries.warnings,
-        ...(await unmatchedHooks(loaded, results)),
+        ...(await unmatchedHooks(places, loaded, results)),
       ],
       errors: [
         ...adoptionErrors,
@@ -931,7 +1108,14 @@ export async function sync(options: SyncOptions = {}): Promise<Report> {
         ...entries.errors,
       ],
     };
-    if (options.only) carryOver(report, options.only);
+    signal.throwIfAborted();
+    if (host.legacyVersionKey && !Object.hasOwn(report, host.legacyVersionKey)) {
+      Object.defineProperty(report, host.legacyVersionKey, {
+        value: host.version,
+        enumerable: true,
+      });
+    }
+    if (options.only) carryOver(places, report, options.only);
     // A merge's conflict markers are in the copy agents use, as git leaves them in a working tree;
     // until they are resolved and `merge` runs again, the skill is reported as held.
     for (const [name, conflict] of Object.entries(state.conflicts ?? {})) {
@@ -939,7 +1123,7 @@ export async function sync(options: SyncOptions = {}): Promise<Report> {
       if (files.length > 0)
         report.held.push({
           source: state.skills[name]?.source ?? itemSource(state, loaded, name) ?? name,
-          reason: `${name} has unresolved merge conflicts; resolve them, then run \`fleetrc merge ${name}\``,
+          reason: `${name} has unresolved merge conflicts; resolve them, then run \`${places.program} merge ${name}\``,
           files,
         });
     }
@@ -948,10 +1132,13 @@ export async function sync(options: SyncOptions = {}): Promise<Report> {
       stateFile.save();
       doing = "running hooks";
       report.hooks = await runHooks(
+        places,
+        host,
         loaded,
         [...new Set([...(state.hooksDue ?? []), ...results.flatMap(changesOf)])],
         report,
       );
+      signal.throwIfAborted();
       delete state.hooksDue;
       for (const hook of report.hooks)
         if (hook.code !== 0) report.errors.push(`hook ${hook.name} exited with ${hook.code}`);
@@ -960,10 +1147,11 @@ export async function sync(options: SyncOptions = {}): Promise<Report> {
     report.ok = report.errors.length === 0;
     report.finishedAt = new Date().toISOString();
     if (!dryRun) {
-      writeJson(paths.lastRun(), report);
-      // The fleet as this sync read it, for programs that run on its hosts without reading the manifest.
-      await recordConfiguredFleet(spec, loaded.root.file, loaded.root.fleet);
+      await host.beforeReport?.(loaded, signal);
+      signal.throwIfAborted();
+      writeJson(placePaths(places).lastRun(), report);
       if (loaded.root.report) {
+        doing = "running report.run";
         const run = await exec(loaded.root.report.run, [], {
           shell: true,
           input: JSON.stringify(report),
@@ -975,17 +1163,26 @@ export async function sync(options: SyncOptions = {}): Promise<Report> {
           );
       }
       if (loaded.root.hub) {
-        const failed = await postToHub(loaded.root.hub, report);
+        doing = "posting the report";
+        const failed = await postToHub(loaded.root.hub, report, signal);
+        signal.throwIfAborted();
         if (failed) report.warnings.push(failed);
       }
-      if (report.warnings.length) writeJson(paths.lastRun(), report);
+      if (report.warnings.length) writeJson(placePaths(places).lastRun(), report);
     }
     return report;
+  } catch (error) {
+    signal.throwIfAborted();
+    controller.abort(error);
+    throw error;
   } finally {
     clearTimeout(watchdog);
-    if (onTimeout) await onTimeout;
-    await prefetch?.finish();
-    cleanUp();
+    try {
+      await prefetch?.finish();
+    } finally {
+      await settled();
+      cleanUp();
+    }
   }
 }
 
@@ -997,6 +1194,7 @@ export async function sync(options: SyncOptions = {}): Promise<Report> {
  * warns. Returns what to tell the user.
  */
 function adoptCopyEdits(
+  places: Places,
   dirs: readonly string[],
   dryRun: boolean,
   errors: string[],
@@ -1004,19 +1202,19 @@ function adoptCopyEdits(
 ): string[] {
   const said: string[] = [];
   for (const dir of dirs) {
-    if (!existsSync(join(dir, recordFile(places())))) continue;
+    if (!existsSync(join(dir, recordFile(places)))) continue;
     try {
-      const manifest = readTargetManifest(places(), dir);
+      const manifest = readTargetManifest(places, dir);
       let changed = false;
       for (const [name, record] of Object.entries(manifest.links)) {
         if (record.kind !== "copy" || !record.hashes) continue;
         const copy = join(dir, name);
         try {
           if (!lstat(copy)?.isDirectory() || !lstat(record.target)?.isDirectory()) continue;
-          const now = hashDir(places(), copy);
+          const now = hashDir(places, copy);
           const files = changedFiles(record.hashes, now);
           if (files.length === 0) continue;
-          if (!sameTree(resolvedHashes(places(), record.target, record.root), record.hashes))
+          if (!sameTree(resolvedHashes(places, record.target, record.root), record.hashes))
             continue;
           // A link moves as the file it points to, and a linked SKILL.md in place stays a link.
           if (files.some((file) => lstat(join(record.target, file))?.isSymbolicLink())) continue;
@@ -1059,7 +1257,7 @@ function adoptCopyEdits(
           );
         }
       }
-      if (changed) writeJson(join(dir, recordFile(places())), manifest);
+      if (changed) writeJson(join(dir, recordFile(places)), manifest);
     } catch (error) {
       errors.push(`${tildify(dir)}: could not adopt copied edits: ${errorText(error)}`);
     }
@@ -1067,19 +1265,19 @@ function adoptCopyEdits(
   return said;
 }
 
-function checkStoreRecovery(id: string) {
-  const store = paths.store(id);
+function checkStoreRecovery(places: Places, id: string, command: string) {
+  const store = placePaths(places).store(id);
   for (const kind of [undefined, ...ITEM_KINDS]) {
     const parent = kind === undefined ? join(store, "live") : join(store, kind, "live");
     if (!existsSync(parent)) continue;
     for (const name of readdirSync(parent)) {
       const live = join(parent, name);
       if (!lstat(live)?.isDirectory()) continue;
-      const recovery = activeMergeRecovery(live);
+      const recovery = activeMergeRecovery(places, live);
       if (recovery !== undefined) {
         const item = kind === undefined ? name : itemId(kind, itemPath(name));
         throw new UserError(
-          `${item} has an interrupted merge at ${recovery}; restore ${id} to the manifest if removed, then run \`${cliName()} merge ${item}\` before syncing this source`,
+          `${item} has an interrupted merge at ${recovery}; restore ${id} to the manifest if removed, then run \`${command} merge ${item}\` before syncing this source`,
         );
       }
     }
@@ -1093,9 +1291,15 @@ function checkStoreRecovery(id: string) {
  * without one, which the user may have edited since. Unedited ones are deleted with the store.
  * Returns what to tell the user.
  */
-function retireStore(id: string, state: State, backupRoot: string, why: string): string[] {
+function retireStore(
+  places: Places,
+  id: string,
+  state: State,
+  backupRoot: string,
+  why: string,
+): string[] {
   const said: string[] = [];
-  const store = paths.store(id);
+  const store = placePaths(places).store(id);
   const sourceState = state.sources[id];
   // Skills, then each kind of file, whose folders in the store hold one file each.
   const parts = [
@@ -1119,10 +1323,10 @@ function retireStore(id: string, state: State, backupRoot: string, why: string):
       const live = join(liveDir, name);
       if (!lstat(live)?.isDirectory()) continue;
       const record = Object.hasOwn(part.records, name) ? part.records[name] : undefined;
-      const files = record ? changedFiles(record.hashes, hashDir(places(), live)) : [];
+      const files = record ? changedFiles(record.hashes, hashDir(places, live)) : [];
       if (record && files.length === 0) continue;
       const to = join(part.backup, name);
-      moveDir(places(), live, to);
+      moveDir(places, live, to);
       said.push(
         record
           ? `${why}; ${part.name(name)} had local edits (${files.join(", ")}), so it was moved to ${tildify(to)}`
@@ -1136,7 +1340,7 @@ function retireStore(id: string, state: State, backupRoot: string, why: string):
 }
 
 /** The source a file's item id names in the store, the first in the manifest that keeps it. */
-function itemSource(state: State, loaded: LoadedManifest, id: string): string | undefined {
+function itemSource(state: State, loaded: Plan, id: string): string | undefined {
   const item = parseItemId(id);
   if (!item) return undefined;
   const key = itemName(item.path);

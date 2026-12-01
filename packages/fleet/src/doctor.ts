@@ -9,7 +9,7 @@ import {
   promptOnlyHooks,
 } from "./agenthooks.ts";
 import { agentTargets, aliasOf, codexLegacyDir } from "./agents.ts";
-import { conflictLines } from "./edits.ts";
+import { conflictLines, loadState, type State, teamGitProblem } from "./sync/index.ts";
 import {
   exec,
   git,
@@ -25,18 +25,11 @@ import {
   tildify,
 } from "./io/index.ts";
 import { claudePluginName } from "./definitions/index.ts";
-import {
-  loadManifest,
-  readConfig,
-  remoteManifest,
-  type Source,
-  teamGitProblem,
-  updateConfig,
-} from "./manifest.ts";
+import { loadManifest, readConfig, remoteManifest, type Source, updateConfig } from "./manifest.ts";
 import { claudeHome, paths, places } from "./paths.ts";
+import { cliName } from "./name.ts";
 import { installedBuild, installedCli, launcherNode, launcherPath } from "./selfinstall.ts";
-import { loadState, type State } from "./state.ts";
-import { manifestSpec } from "./sync.ts";
+import { manifestSpec } from "./run-sync.ts";
 import {
   formatTimerStatus,
   machineTimeZone,
@@ -333,7 +326,7 @@ export async function doctor(manifest?: string): Promise<Check[]> {
 
   let spec: string;
   try {
-    spec = manifestSpec(manifest);
+    spec = manifestSpec(places(), manifest, cliName());
   } catch (error) {
     checks.push({ name: "manifest", ok: false, detail: (error as Error).message });
     return checks;
@@ -424,14 +417,14 @@ export async function doctor(manifest?: string): Promise<Check[]> {
         ]
       : []),
   ];
-  const state = loadState();
+  const state = loadState(places());
   const fileLinks = fileLinksCheck(state);
   if (fileLinks) checks.push(fileLinks);
   const plugin = await claudePluginCheck();
   if (plugin) checks.push(plugin);
   const twice = grokTwiceCheck(state);
   if (twice) checks.push(twice);
-  const conflicts = conflictLines(state);
+  const conflicts = conflictLines(places(), state);
   checks.push({
     name: "merge conflicts",
     ok: conflicts.length === 0,

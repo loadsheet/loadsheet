@@ -10,7 +10,7 @@ import {
 } from "./hosts/index.ts";
 import { dict, isRecord, readJsonOrNothing, writeJson } from "./io/index.ts";
 import { paths, places } from "./paths.ts";
-import type { Report } from "./report.ts";
+import type { FleetrcReport } from "./report-format.ts";
 import { LEGACY_FLEET, reportVersion } from "./legacy.ts";
 
 export type FleetAction = "status" | "sync" | "upgrade" | "init";
@@ -32,7 +32,7 @@ export interface HostResult {
   /** False when fleetrc could not try the host: ssh is not installed, or the name is not one ssh takes. */
   checked: boolean;
   /** The host's last run, fresh or from the local cache when unreachable. */
-  lastRun?: Pick<Report, "finishedAt" | "ok" | "fleetrc" | "host"> & {
+  lastRun?: Pick<FleetrcReport, "finishedAt" | "ok" | "fleetrc" | "host"> & {
     skills: number;
     held: string[];
     errors: string[];

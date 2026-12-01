@@ -247,10 +247,12 @@ export async function fetchNpm(
   {
     sendToken = true,
     fetch = globalThis.fetch,
+    signal: cancel,
   }: {
     sendToken?: boolean;
     /** What fetches the packument and the tarball. */
     fetch?: typeof globalThis.fetch;
+    signal?: AbortSignal;
   } = {},
 ) {
   const { name, want } = parseNpmSpec(spec);
@@ -271,7 +273,12 @@ export async function fetchNpm(
     const dir = folder(want);
     if (existsSync(dir)) return { dir, version: want, packageKey };
   }
-  const signal = AbortSignal.timeout(30_000);
+  cancel?.throwIfAborted();
+  const deadline = (ms: number) => {
+    const timeout = AbortSignal.timeout(ms);
+    return cancel ? AbortSignal.any([cancel, timeout]) : timeout;
+  };
+  const signal = deadline(30_000);
   const requestPackument = (accept: string) =>
     fetch(`${base}/${name.replace("/", "%2f")}`, {
       headers: { accept, ...headers(sendToken) },
@@ -303,11 +310,12 @@ export async function fetchNpm(
   const sameOrigin = tarballOrigin !== undefined && tarballOrigin === urlOrigin(base);
   const tarball = await fetch(url, {
     headers: headers(sendToken && sameOrigin),
-    signal: AbortSignal.timeout(60_000),
+    signal: deadline(60_000),
   });
   if (!tarball.ok)
     throw new Error(`npm ${name}@${version}: tarball download answered ${tarball.status}`);
   const bytes = await readCapped(tarball, `npm ${name}@${version}`);
+  cancel?.throwIfAborted();
   verify(bytes, manifest.dist, `npm ${name}@${version}`);
   let files: Map<string, Uint8Array>;
   try {

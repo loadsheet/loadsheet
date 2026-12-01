@@ -243,6 +243,24 @@ describe("fleet", () => {
     expect(recorded()).toEqual({ version: 1, hosts: ["box"] });
   });
 
+  it("keeps a fleet edit made while report.run is running", async () => {
+    const m = machine();
+    const initial = { agents: ["claude-code"], sources: [], fleet: ["box"] };
+    const manifest = m.manifest(initial);
+    expect((await m.run("init", manifest, "--no-hooks")).code).toBe(0);
+    m.manifest({
+      ...initial,
+      report: { run: `"${process.execPath}" "${cli}" fleet add laptop` },
+    });
+    const synced = await m.run("sync", "--json");
+    expect(synced.code, synced.stderr).toBe(0);
+    expect(JSON.parse(synced.stdout).fleetrc).toBeTypeOf("string");
+    expect(JSON.parse(readFileSync(join(m.stateDir, "hosts.json"), "utf8"))).toEqual({
+      version: 1,
+      hosts: ["box", "laptop"],
+    });
+  });
+
   it("fleet add takes the host forms ssh reads, including ssh:// with a port", async () => {
     const m = machine();
     const manifest = m.manifest({ agents: ["claude-code"], sources: [] });
