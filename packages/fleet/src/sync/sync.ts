@@ -90,12 +90,15 @@ function removeFormerCopy(places: Places, path: string, hashes: Hashes): boolean
     const same = sameTree(hashDir(places, aside), hashes);
     if (same) rmSync(aside, { recursive: true, force: true });
     else renameSync(aside, path);
-    rmdirSync(work);
     return same;
   } catch (error) {
     if (lstat(aside) && !lstat(path)) renameSync(aside, path);
-    if (!lstat(aside)) rmSync(work, { recursive: true, force: true });
     throw error;
+  } finally {
+    // Only while it is empty: a copy that could not go back stays in it.
+    try {
+      rmdirSync(work);
+    } catch {}
   }
 }
 
