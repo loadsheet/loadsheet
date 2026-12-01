@@ -221,8 +221,9 @@ export const piTranscripts: TranscriptFormat<PiState> = {
       if (message.role !== "assistant") return [];
       const model = modelOf(message.model);
       if (model !== undefined) state.model = model;
+      const requested = instantOf(message.timestamp) ?? moment;
       const facts = isRecord(message.usage)
-        ? usageFacts(message.usage, model ?? state.model, moment, state)
+        ? usageFacts(message.usage, model ?? state.model, requested, state)
         : [];
       const content = Array.isArray(message.content) ? message.content : [];
       for (const block of content) {
@@ -265,7 +266,7 @@ export const piTranscripts: TranscriptFormat<PiState> = {
 
     if (entry.type === "compaction" || entry.type === "branch_summary") {
       const facts = isRecord(entry.usage)
-        ? usageFacts(entry.usage, state.model, moment, state)
+        ? usageFacts(entry.usage, modelOf(entry.model), moment, state)
         : [];
       if (entry.type === "compaction") {
         facts.push({

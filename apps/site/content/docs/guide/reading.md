@@ -90,6 +90,8 @@ A harness deletes its own transcripts after a while, but other stores on your ma
 
 A Claude Code, Codex, OpenCode or Pi session that [Paseo](https://paseo.sh) started counts under the entrypoint `paseo`, from Paseo's records in `~/.paseo` (or `$PASEO_HOME`), with its tokens from the agent's own files. So does one run by a custom provider that extends Claude Code, Codex, OpenCode or Pi in Paseo's `config.json`. Paseo keeps no tokens, so a session it ran with an agent loadsheet has no usage reader for, such as Copilot, counts as a session alone. `--exclude-via paseo` leaves them all out.
 
+A Pi session T3 Code started counts under `t3-code`. When a Pi transcript is missing or outside the scanned session directory, loadsheet uses T3 Code's recorded usage when available, or counts the session alone from Paseo's record.
+
 Settings shows what loadsheet read from each harness's settings that changes these numbers: how long the prompt cache lives, how long transcripts are kept, and when the harness compacts on its own. When a 1-hour cache followed 5-minute days, it says when the 5-minute writes stopped. Fixes for the [prompt cache rules](/docs/reference/rules#prompt-cache) and for transcripts kept too short follow it.
 
 `npx loadsheet usage query` answers narrower questions from the same counters, such as which models and subagents the tokens would cost the most at list prices, which skills' loads take the most context, how many turns pull request updates and other notifications started, or how many tokens a thread spends per merged pull request. See [usage query](/docs/reference#usage-query). `npx loadsheet usage audit` runs them all at once.

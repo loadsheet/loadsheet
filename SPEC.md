@@ -64,6 +64,8 @@ A tool that drives other harnesses' sessions, such as Paseo, is a `SessionDriver
 
 What a store added goes to the harness's `Coverage.backfill`: the store's name, the first and last day it added usage on, and the conversations it added. A supplying store that exists and can't be read goes to `unread` on the harness it supplies too, since that harness's usage is then incomplete. `short-history` ignores days only a store filled in.
 
+T3 Code also reads its Pi session references through a SQLite `SessionDriver`. For Pi, T3 and Paseo keep fallback facts when no transcript contributed a session for the recorded id. T3's recorded usage takes precedence over a Paseo session count, while Paseo's attribution wins when both name a native transcript. T3's title and pull-link stores use the same Pi session id as the transcript.
+
 #### Pull requests
 
 T3 Code links each thread to the pull requests its agent opened or pushed to (`pullRequests` in a thread's payload, with a snapshot of the state GitHub last gave T3). `t3-pulls.ts` is a second unowned store on the same database, also named `statev2.sqlite`:

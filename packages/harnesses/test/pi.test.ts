@@ -112,10 +112,10 @@ describe("Pi sessions", () => {
           ...at("2026-11-29T11:00:04.000Z"),
         },
       ),
-      // The compaction's summary names no model: it ran on the one the session was on.
+      // The compaction's summary names no model.
       tokens(
         "2026-11-29",
-        "gpt-5.1",
+        "unknown",
         { input: 3000, output: 500 },
         {
           activeSeconds: activeGap(
@@ -136,6 +136,39 @@ describe("Pi sessions", () => {
     ]);
     expect(ofType(facts, "usage-title")).toEqual([
       { type: "usage-title", threadId: thread, title: "Fix the login form" },
+    ]);
+  });
+
+  it("counts a request before midnight and times the turn through completion", () => {
+    const started = "2026-11-29T23:59:58.000Z";
+    const completed = "2026-11-30T00:00:02.000Z";
+    const { facts, state } = parseAll(
+      [
+        { type: "session", timestamp: started, id: FIRST, cwd: "/home/u/play" },
+        { type: "message", timestamp: started, message: { role: "user" } },
+        {
+          type: "message",
+          timestamp: completed,
+          message: {
+            role: "assistant",
+            timestamp: Date.parse(started) + 1000,
+            usage: { input: 1 },
+          },
+        },
+      ].map((line) => JSON.stringify(line)),
+    );
+    expect(ofType(facts, "usage-tokens")).toMatchObject([
+      { day: "2026-11-29", at: seconds(started) + 1 },
+    ]);
+    expect(ofType(facts, "usage-hour")).toContainEqual({
+      type: "usage-hour",
+      day: "2026-11-29",
+      hour: 23,
+      thread: "main",
+      requests: 1,
+    });
+    expect(piTranscripts.provisional?.(state)).toEqual([
+      { type: "usage-turn", day: "2026-11-29", ...base, timed: 1, durationMs: 4000 },
     ]);
   });
 
@@ -245,11 +278,11 @@ describe("Pi sessions", () => {
       }
     };
 
-    const scanOf = async (env: Record<string, string> = {}) =>
+    const scanOf = async (env: Record<string, string> = {}, cwd = home) =>
       parseScan(
         await scanMachine({
           harnesses: [pi],
-          place: { home, env },
+          place: { home, env, cwd },
           cacheDir: NodePath.join(home, "cache"),
           days: 2,
           tool: "loadsheet@test",
@@ -277,11 +310,12 @@ describe("Pi sessions", () => {
             cacheRead: 69_000,
             cacheWrite: 2000,
           }),
-          cell("2026-11-29", "gpt-5.1", { requests: 2, input: 3010, output: 502 }),
+          cell("2026-11-29", "gpt-5.1", { requests: 1, input: 10, output: 2 }),
+          cell("2026-11-29", "unknown", { requests: 1, input: 3000, output: 500 }),
           cell("2026-11-30", "claude-sonnet-4-5", { requests: 1, input: 40, output: 7 }),
         ]),
       );
-      expect(scan.usage?.tokens).toHaveLength(3);
+      expect(scan.usage?.tokens).toHaveLength(4);
       expect(scan.usage?.titles).toContainEqual({
         harness: "pi",
         id: threadHash(FIRST),
@@ -299,6 +333,13 @@ describe("Pi sessions", () => {
     it("reads the sessions from PI_CODING_AGENT_SESSION_DIR when it is set", async () => {
       await writeSessions(NodePath.join(home, "elsewhere"));
       const scan = await scanOf({ PI_CODING_AGENT_SESSION_DIR: "~/elsewhere" });
+      expect(scan.usage?.sessions.reduce((sum, row) => sum + row.sessions, 0)).toBe(2);
+    });
+
+    it("resolves a relative PI_CODING_AGENT_SESSION_DIR from the working directory", async () => {
+      const cwd = NodePath.join(home, "work");
+      await writeSessions(NodePath.join(cwd, "elsewhere"));
+      const scan = await scanOf({ PI_CODING_AGENT_SESSION_DIR: "elsewhere" }, cwd);
       expect(scan.usage?.sessions.reduce((sum, row) => sum + row.sessions, 0)).toBe(2);
     });
   });

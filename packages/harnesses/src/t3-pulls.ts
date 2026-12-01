@@ -25,7 +25,7 @@
 //
 // The query picks out the host, repository, number, dates and state with `json_extract`; no title
 // or branch leaves SQLite, and the id of the thread that linked it leaves only to be hashed: the
-// native session id of the linking provider's thread for Claude Code and Codex, the ids their
+// native session id of the linking provider's thread for Claude Code, Codex and Pi, the ids their
 // transcripts are keyed by, else T3's own thread id, so pulls join to their thread's tokens.
 import {
   threadHash,
@@ -35,6 +35,7 @@ import {
   type StoreRow,
 } from "@loadsheet/kit";
 import { trimSlash } from "./inventory.ts";
+import { piSessionId } from "./pi-transcripts.ts";
 import { count, instantOf, modelName } from "./store-facts.ts";
 import { T3_CODE, harnessOf } from "./t3-code.ts";
 
@@ -192,11 +193,12 @@ SELECT coalesce(r.provider, p.provider) AS provider,
   CASE WHEN p.newer THEN p.s ELSE p.t3 END = 'open' AND julianday('now') - p.seen > 7 AS stale,
   CASE WHEN p.newer OR p.s = p.t3 THEN p.commits END AS commits,
   CASE WHEN p.newer OR p.s = p.t3 THEN p.after END AS after,
-  p.linked, CASE WHEN coalesce(r.provider, p.provider) NOT IN ('claudeAgent', 'codex') THEN p.thread
+  p.linked, CASE WHEN coalesce(r.provider, p.provider) NOT IN ('claudeAgent', 'codex', 'pi') THEN p.thread
     WHEN json_extract(r.payload_json, '$.providerThreadId') IS NOT NULL
     THEN (SELECT json_extract(pth.payload_json, '$.nativeThreadRef.nativeId')
       FROM orchestration_v2_projection_provider_threads pth
       WHERE pth.thread_id = p.thread
+        AND pth.provider = coalesce(r.provider, p.provider)
         AND pth.provider_thread_id = json_extract(r.payload_json, '$.providerThreadId'))
     ELSE (SELECT CASE WHEN count(DISTINCT n) = 1 THEN max(n) END FROM (
       SELECT json_extract(pth.payload_json, '$.nativeThreadRef.nativeId') AS n
@@ -223,7 +225,8 @@ const rowFacts = (row: StoreRow): StoreFact[] => {
   const merged = state === "merged" ? instantOf(row.merged) : undefined;
   const checked = row.commits !== null && row.commits !== undefined;
   const linked = instantOf(row.linked);
-  const native = typeof row.native === "string" && row.native ? row.native : undefined;
+  const ref = typeof row.native === "string" && row.native ? row.native : undefined;
+  const native = ref && harness === "pi" ? piSessionId(ref) : ref;
   return [
     {
       type: "usage-pull",

@@ -48,7 +48,8 @@ const agentDir = (place: Place) => agentLocations(HARNESS, place).home;
  * is read.
  */
 const sessionDir = (place: Place) =>
-  envDir(place, "PI_CODING_AGENT_SESSION_DIR") ?? `${agentDir(place)}/sessions`;
+  envDir(place, "PI_CODING_AGENT_SESSION_DIR", place.cwd ?? place.home) ??
+  `${agentDir(place)}/sessions`;
 
 /**
  * The agent folder's context files, the first that exists loaded, and the files that replace and

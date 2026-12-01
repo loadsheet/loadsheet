@@ -1,7 +1,8 @@
 // T3 Code (`~/.t3/userdata/statev2.sqlite`): the threads of the agents it drives, for the agents
 // loadsheet has no reader of its own for, such as Antigravity, and for Claude Code sessions whose
 // transcripts are gone. Codex, Grok, Copilot CLI, OpenCode and Pi keep their own sessions, which
-// their adapters read, so T3's copies of theirs are left out rather than counted twice.
+// their adapters read. Pi's T3 records attribute its transcripts and backfill missing files;
+// the other providers' copies are left out rather than counted twice.
 //
 // Claude Code deletes old transcripts, and T3 keeps two copies of what they held. Its usage cache
 // (`t3-scan-cache.ts`, bound as `$scanCache`) keeps every request of each transcript file it read,
@@ -42,7 +43,9 @@
 import {
   threadHash,
   threadTitle,
+  type DrivenSession,
   type Place,
+  type SqliteSessionDriver,
   type SqliteStore,
   type StoreFact,
   type StoreRow,
@@ -376,6 +379,69 @@ export const t3Code: SqliteStore & { readonly harness: string } = {
   query: QUERY,
   since: "iso",
   facts: (rows, place) => rows.flatMap((row) => rowFacts(row, place)),
+};
+
+const PI_SESSIONS = `WITH refs AS MATERIALIZED (
+ SELECT pth.provider_thread_id, t.thread_id, ${NATIVE_ID} AS file, t.created_at,
+   t.default_provider, ${THREAD}
+ FROM orchestration_v2_projection_threads t
+ LEFT JOIN orchestration_v2_projection_provider_threads pth
+   ON pth.thread_id = t.thread_id AND pth.provider = 'pi'
+ LEFT JOIN projection_projects p ON p.project_id = t.project_id
+ WHERE t.default_provider = 'pi' OR pth.provider_thread_id IS NOT NULL
+)
+SELECT 'thread' AS kind, thread_id AS app, file, model, cwd, subagent,
+  CASE WHEN default_provider = 'pi' AND created_at >= $since THEN created_at END AS at,
+  CASE WHEN default_provider = 'pi' AND created_at >= $since THEN
+    (SELECT count(*) FROM orchestration_v2_projection_turn_items ti
+     WHERE ti.thread_id = refs.thread_id AND ti.type = 'compaction') END AS compactions,
+  NULL AS startedAt, NULL AS completedAt, NULL AS status, NULL AS input, NULL AS cacheRead,
+  NULL AS cacheWrite, NULL AS output, NULL AS reasoning
+FROM refs
+UNION ALL
+SELECT 'turn', refs.thread_id, file, model, cwd, subagent, coalesce(pt.completed_at, pt.started_at),
+  NULL, pt.started_at, pt.completed_at, pt.status,
+  ${["inputTokens", "cachedInputTokens", "cacheCreationTokens", "outputTokens", "reasoningTokens"].map(USAGE).join(", ")}
+FROM refs CROSS JOIN orchestration_v2_projection_provider_turns pt
+  ON pt.provider_thread_id = refs.provider_thread_id
+WHERE coalesce(pt.completed_at, pt.started_at) >= $since
+ORDER BY at, app, file`;
+
+/** Attribute native Pi sessions and keep T3's usage when their transcripts are unavailable. */
+export const t3Pi: SqliteSessionDriver = {
+  kind: "sqlite",
+  name: t3Code.name,
+  harness: T3_CODE,
+  path: (place) => `${trimSlash(place.home)}/.t3/userdata/statev2.sqlite`,
+  query: PI_SESSIONS,
+  readRows(rows, place) {
+    const sessions = new Map<string, DrivenSession & { facts: StoreFact[] }>();
+    const counted = new Set<string>();
+    for (const row of rows) {
+      if (typeof row.app !== "string") continue;
+      const id = typeof row.file === "string" ? piSessionId(row.file) : undefined;
+      const key = id ? `native:${id}` : `app:${row.app}`;
+      let session = sessions.get(key);
+      if (!session) {
+        session = {
+          harness: "pi",
+          ids: id ? [id] : [],
+          via: T3_CODE,
+          fallback: "missing-transcript",
+          facts: [],
+        };
+        sessions.set(key, session);
+      }
+      if (row.kind === "thread" && row.at !== null) {
+        if (counted.has(key)) continue;
+        counted.add(key);
+      }
+      session.facts.push(
+        ...rowFacts({ ...row, provider: "pi", t3: 1, threadId: id ?? row.app }, place),
+      );
+    }
+    return [...sessions.values()];
+  },
 };
 
 // Each T3 thread's title, for the thread its harness keeps: a Claude Code or Codex provider thread

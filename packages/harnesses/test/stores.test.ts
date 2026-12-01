@@ -47,8 +47,9 @@ const write = async (path: string, value: unknown) => {
 };
 
 /** A Pi session file of one answer at `at`, under `~/.pi/agent/sessions`; returns its path. */
-const piSession = async (id: string, at: Date, cwd = `${home}/code/app`) => {
-  const path = `${home}/.pi/agent/sessions/--code-app--/2026-11-22T10-00-00-000Z_${id}.jsonl`;
+const piSession = async (id: string, at: Date, root = `${home}/.pi/agent/sessions`) => {
+  const cwd = `${home}/code/app`;
+  const path = `${root}/--code-app--/2026-11-22T10-00-00-000Z_${id}.jsonl`;
   const timestamp = at.toISOString();
   const lines = [
     { type: "session", version: 3, id, timestamp, cwd },
@@ -71,10 +72,11 @@ const piSession = async (id: string, at: Date, cwd = `${home}/code/app`) => {
   return path;
 };
 
-const scan = (harnesses: Harness[], stores: typeof sessionStores | [] = []) =>
+const scan = (harnesses: Harness[], stores: typeof sessionStores | [] = [], drivers = false) =>
   scanMachine({
     harnesses,
     stores,
+    ...(drivers ? { drivers: sessionDrivers } : {}),
     days: 7,
     // Bounded as `loadsheet usage --days 7` bounds it, so a row before the window is not read.
     usageDays: 7,
@@ -443,7 +445,7 @@ const makeT3 = async () => {
   ]);
   // Agents whose own files loadsheet reads: never counted from T3's copy. The Claude one names no
   // session, so it is never counted in place of its transcript either.
-  for (const provider of ["claudeAgent", "codex", "grok", "opencode", "pi"]) {
+  for (const provider of ["claudeAgent", "codex", "grok", "opencode"]) {
     add(`id-canary-${provider}`, provider, "2026-11-22T10:00:00.000Z", model, "id-canary-p1", [
       ["2026-11-22T10:05:00.000Z", usage(5000, 0, 500, 0)],
     ]);
@@ -537,20 +539,34 @@ describe("T3 Code's database", () => {
     ]);
   });
 
-  it("names a Pi thread by the session id in the name of the file T3 records", async () => {
+  it("credits native Pi usage to T3 and keeps T3 usage for files outside the scanned root", async () => {
     const { db, add } = await makeT3();
     const session = "id-canary-pi-session";
     const file = await piSession(session, IN);
+    await piSession("id-canary-pi-standalone", IN);
+    const offRoot = await piSession("id-canary-pi-off-root", IN, `${home}/other-pi-sessions`);
     const pt = { nativeThreadRef: { driver: "pi", nativeId: file } };
-    add("id-canary-pi-thread", "pi", IN.toISOString(), {}, null, [], pt);
+    const turn = [["2026-11-22T10:05:00.000Z", usage(5000, 0, 500, 0)]] satisfies Parameters<
+      typeof add
+    >[5];
+    add("id-canary-pi-thread", "pi", IN.toISOString(), {}, "id-canary-p1", turn, pt);
+    add("id-canary-off-root-thread", "pi", IN.toISOString(), {}, "id-canary-p1", turn, {
+      nativeThreadRef: { driver: "pi", nativeId: offRoot },
+    });
     db.prepare(
       "UPDATE orchestration_v2_projection_threads SET title=?, updated_at=? WHERE thread_id=?",
     ).run("Pi thread", IN.toISOString(), "id-canary-pi-thread");
     db.close();
 
-    const result = await scan([pi], sessionStores);
+    const result = await scan([pi], sessionStores, true);
 
     expect(sessionRows(result)["pi cli 2026-11-22 ~/code/app main"]).toEqual([1, 0, 0]);
+    expect(sessionRows(result)["pi t3-code 2026-11-22 ~/code/app main"]).toEqual([2, 0, 0]);
+    expect(tokenRows(result).filter(({ key }) => key.startsWith("pi "))).toEqual([
+      { key: "pi cli 2026-11-22 ~/code/app main pi-model", counts: [1, 30, 3, 0, 0, 0] },
+      { key: "pi t3-code 2026-11-22 ~/code/app main pi-model", counts: [1, 30, 3, 0, 0, 0] },
+      { key: "pi t3-code 2026-11-22 ~/code/app main unknown", counts: [1, 5000, 500, 0, 0, 0] },
+    ]);
     expect(result.usage?.titles).toEqual([
       { harness: "pi", id: threadHash(session), title: "Pi thread" },
     ]);
@@ -1630,13 +1646,39 @@ describe("T3 Code's database", () => {
       "id-canary-known-a",
     );
     run("id-canary-legacy", "claudeAgent", "2026-11-20T09:30:00.000Z", "claude-x");
+    const piId = "id-canary-pull-pi-session";
+    const file = await piSession(piId, IN);
+    add(
+      "id-canary-pull-pi-app",
+      "pi",
+      "2026-11-20T08:00:00.000Z",
+      {
+        pullRequests: [link(53)],
+      },
+      null,
+      [],
+      { nativeThreadRef: { driver: "pi", nativeId: file } },
+    );
+    run(
+      "id-canary-pull-pi-app",
+      "pi",
+      "2026-11-20T09:30:00.000Z",
+      "pi-model",
+      undefined,
+      "id-canary-pull-pi-app-pt",
+    );
     try {
       const rows = db
         .prepare(t3Pulls.query)
         .all({ $since: "2026-11-18T00:00:00.000Z", $github: "[]" }) as Record<string, unknown>[];
       const facts = t3Pulls.facts(rows as never, { home, env: {} });
-      expect(facts.map((fact) => ("threadId" in fact ? fact.threadId : undefined)).sort()).toEqual(
-        [threadHash("id-canary-known-a-native"), undefined].sort(),
+      expect(facts).toHaveLength(3);
+      expect(facts.map((fact) => ("threadId" in fact ? fact.threadId : undefined))).toEqual(
+        expect.arrayContaining([
+          threadHash("id-canary-known-a-native"),
+          threadHash(piId),
+          undefined,
+        ]),
       );
     } finally {
       db.close();
@@ -2168,6 +2210,7 @@ describe("Paseo's agent records", () => {
     sessionId: string | null,
     root = `${home}/.paseo`,
     createdAt = IN.toISOString(),
+    nativeHandle = sessionId,
   ) => {
     const id = `id-canary-agent-${provider}-${sessionId ?? "none"}`;
     await write(`${root}/agents/home-code-app/${id}.json`, {
@@ -2180,7 +2223,7 @@ describe("Paseo's agent records", () => {
       labels: { note: SECRET },
       config: { model: "m" },
       runtimeInfo: { provider, sessionId, model: "m" },
-      persistence: sessionId ? { provider, sessionId, nativeHandle: sessionId } : null,
+      persistence: sessionId ? { provider, sessionId, nativeHandle } : null,
       internal: false,
     });
   };
@@ -2483,19 +2526,37 @@ describe("Paseo's agent records", () => {
   });
 
   it("credits the Pi sessions it drove, from Pi's own files, and counts none twice", async () => {
-    await piSession("id-canary-pi-driven", IN);
-    await agent("pi", "id-canary-pi-driven");
-    await agent("pi", "id-canary-pi-gone");
+    const file = await piSession("id-canary-pi-driven", IN);
+    const offRoot = await piSession("id-canary-pi-off-root", IN, `${home}/other-pi-sessions`);
+    await agent("pi", "id-canary-pi-driven", undefined, undefined, file);
+    await agent("pi", "id-canary-pi-off-root", undefined, undefined, offRoot);
 
     const result = await paseoScan([pi]);
 
     expect(parseScan(result)).toEqual(result);
-    // Pi's own files hold every session loadsheet counts: a record whose file is gone adds none.
-    expect(sessionRows(result)).toEqual({ "pi paseo 2026-11-22 ~/code/app main": [1, 0, 0] });
+    expect(sessionRows(result)).toEqual({ "pi paseo 2026-11-22 ~/code/app main": [2, 0, 0] });
     expect(tokenRows(result)).toEqual([
       { key: "pi paseo 2026-11-22 ~/code/app main pi-model", counts: [1, 30, 3, 0, 0, 0] },
     ]);
     expect(findCanary(result, [tmp, SECRET, "id-canary"])).toEqual([]);
+  });
+
+  it("prefers Paseo attribution for a native Pi transcript also listed by T3", async () => {
+    const { db, add } = await makeT3();
+    const id = "id-canary-pi-shared";
+    const file = await piSession(id, IN);
+    add("id-canary-pi-app", "pi", IN.toISOString(), {}, "id-canary-p1", [], {
+      nativeThreadRef: { driver: "pi", nativeId: file },
+    });
+    db.close();
+    await agent("pi", id, undefined, undefined, file);
+
+    const result = await paseoScan([pi]);
+
+    expect(sessionRows(result)).toEqual({ "pi paseo 2026-11-22 ~/code/app main": [1, 0, 0] });
+    expect(tokenRows(result)).toEqual([
+      { key: "pi paseo 2026-11-22 ~/code/app main pi-model", counts: [1, 30, 3, 0, 0, 0] },
+    ]);
   });
 
   it("finds PASEO_HOME as Paseo does, and is unread when its agents cannot be listed", async () => {

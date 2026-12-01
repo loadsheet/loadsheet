@@ -19,6 +19,7 @@
 import type { Place, SessionDriver } from "@loadsheet/kit";
 import { trimSlash } from "./inventory.ts";
 import { isAbsolute, normalPath } from "./path.ts";
+import { piSessionId } from "./pi-transcripts.ts";
 import { harnessOf, projectOfCwd, utcDay } from "./store-facts.ts";
 
 /** Paseo's provider ids that are loadsheet harnesses by another name. */
@@ -97,9 +98,11 @@ export const paseo: SessionDriver = {
     );
     const day = utcDay(agent?.createdAt);
     if (!agent || !harness || !day) return undefined;
+    const ids = sessionIds(agent);
     return {
       harness,
-      ids: sessionIds(agent),
+      ids: harness === "pi" ? [...new Set(ids.map((id) => piSessionId(id) ?? id))] : ids,
+      ...(harness === "pi" ? { fallback: "missing-transcript" as const } : {}),
       via: "paseo",
       facts: [
         {

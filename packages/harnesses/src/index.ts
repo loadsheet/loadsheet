@@ -10,7 +10,7 @@ import { windsurf } from "./windsurf.ts";
 import { opencode } from "./opencode.ts";
 import { paseo } from "./paseo.ts";
 import { pi } from "./pi.ts";
-import { t3Code, t3Titles } from "./t3-code.ts";
+import { t3Code, t3Pi, t3Titles } from "./t3-code.ts";
 import { t3Pulls } from "./t3-pulls.ts";
 
 export {
@@ -95,6 +95,6 @@ export const harnesses = [
 export const sessionStores = [t3Code, t3Titles, t3Pulls] as const;
 
 /** Tools that drive other harnesses' sessions and keep a record of each: Paseo. */
-export const sessionDrivers = [paseo] as const;
+export const sessionDrivers = [t3Pi, paseo] as const;
 
 export const findHarness = (id: string) => harnesses.find((harness) => harness.id === id);
