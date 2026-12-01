@@ -194,19 +194,24 @@ jobs:
         run: pnpm install --no-frozen-lockfile
       - name: Build fleetrc
         working-directory: fleetrc
-        run: |
-          pnpm build
-          fleet=$(node -p 'require.resolve("@loadsheet/fleet/package.json")')
-          cp -R "$(dirname "$fleet")/dist/third-party" dist/
-      - name: Smoke-test the standalone fleetrc CLI
-        run: |
-          standalone=$(mktemp -d)
-          tar -czf "$RUNNER_TEMP/fleetrc-standalone.tgz" -C fleetrc dist
-          tar -xzf "$RUNNER_TEMP/fleetrc-standalone.tgz" -C "$standalone"
-          fleet=$(cd fleetrc && node -p 'require.resolve("@loadsheet/fleet/package.json")')
-          diff -r "$(dirname "$fleet")/dist/third-party" "$standalone/dist/third-party"
-          cd "$standalone"
-          node dist/cli.mjs --version
+        run: pnpm build
       - name: Test fleetrc
         working-directory: fleetrc
         run: pnpm test
+      - name: Verify the fleetrc npm tarball starts and preserves notices
+        working-directory: fleetrc
+        run: |
+          standalone=$(mktemp -d)
+          pnpm pack --pack-destination "$standalone"
+          tar -xzf "$standalone"/*.tgz -C "$standalone"
+          (cd "$standalone/package" && node dist/cli.mjs --version)
+          fleet=$(node -p 'require.resolve("@loadsheet/fleet/package.json")')
+          notices="$standalone/package/third-party"
+          if [ ! -d "$notices" ]; then
+            notices="$standalone/package/dist/third-party"
+          fi
+          if [ ! -d "$notices" ]; then
+            echo '::error::fleetrc must include the vendored notices in its normal build and npm package before cutover.'
+            exit 1
+          fi
+          diff -r "$(dirname "$fleet")/dist/third-party" "$notices"
