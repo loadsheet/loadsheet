@@ -118,6 +118,16 @@ export function answerErrorCases(S: string) {
         `[404] Documentation page not found: ${S}. Use search_orders to find pages by topic.`,
       ),
     },
+    "successful answer with a bracketed ID": {
+      call: {
+        name: "get_order",
+        arguments: { id: S },
+        result: {
+          content: [{ type: "text", text: `[500] Alpine Trail Jacket (${S})` }],
+          structuredContent: { id: 500, name: "Alpine Trail Jacket" },
+        },
+      },
+    },
     "list marker that isn't a status": {
       call: error("get_order", `[1] ${S} failed`),
       rule: "answer/error-no-next-step",

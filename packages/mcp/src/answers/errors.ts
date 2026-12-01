@@ -7,15 +7,15 @@ const HTTP_LINES: readonly RegExp[] = [
   /\[(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\]\s+"?[^\s"]*"?:\s*(\d{3})\b/,
   // axios.
   /\bRequest failed with status code (\d{3})\b/i,
-  // @nuxtjs/mcp-toolkit's text for an h3 error: `[404] Not Found`. Starts a line and has text after
-  // it on the same line, so `[400]` alone above a JSON body doesn't count.
-  /^[ \t]*\[(\d{3})\][ \t]+\S/m,
   // `HTTP 500 Internal Server Error`, `HTTP/1.1 502 Bad Gateway`, `HTTP error! status: 404`.
   /\bHTTP(?:\/\d(?:\.\d)?)?(?:\s+error!?)?(?:\s+status:?)?\s+(\d{3})\b/i,
   // A bare status and reason phrase, alone or after `Error:`.
   /(?:^|:\s*)(\d{3})\s+(?:Bad Request|Unauthorized|Forbidden|Not Found|Method Not Allowed|Not Acceptable|Request Timeout|Conflict|Gone|Payload Too Large|Unprocessable (?:Entity|Content)|Too Many Requests|Internal Server Error|Server Error|Not Implemented|Bad Gateway|Service Unavailable|Gateway Timeout)\b/im,
   /\b(?:response\s+)?status(?:\s+code)?\s*[:=]?\s*(\d{3})\b/i,
 ];
+
+// @nuxtjs/mcp-toolkit's `[404] Not Found` needs text on the same line and an explicit error flag.
+const BRACKETED_HTTP_ERROR = /^[ \t]*\[([45]\d{2})\][ \t]+\S/m;
 
 /** A request that never got a response; there is no status to show. */
 const NETWORK =
@@ -130,6 +130,10 @@ function httpFailure(text: string, isError: boolean): { status?: number } | unde
   if (!isError && (trimmed.length > 200 || trimmed.includes("\n"))) return undefined;
   for (const line of HTTP_LINES) {
     const status = errorStatus(line.exec(trimmed)?.[1]);
+    if (status !== undefined) return { status };
+  }
+  if (isError) {
+    const status = errorStatus(BRACKETED_HTTP_ERROR.exec(trimmed)?.[1]);
     if (status !== undefined) return { status };
   }
   return NETWORK.test(trimmed) ? {} : undefined;

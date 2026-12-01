@@ -231,6 +231,7 @@ Each answer's `advice` holds the `answer/*` rules:
 | `answer/text-structured-mismatch` | `structuredContent` holds keys the text leaves out, so a client that shows the model only the text loses them. Paging keys, such as `nextCursor` or `hasMore`, come first, since without them the model never learns there is more.               | Put every key the model needs in the text too, paging keys first, or make the text the JSON of `structuredContent`.                                         |
 
 An answer not marked `isError` counts as a raw HTTP error only when the failure is all its text.
+A bracketed status like `[404]` is not enough on its own: it could be an ID in a successful answer.
 
 ### What a report holds
 
