@@ -1,5 +1,5 @@
 import { chmodSync, copyFileSync, mkdirSync, statSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, parse, resolve } from "node:path";
 import { dict, type Hashes, isRecord, JsonFileError, readJson, writeJson } from "./fs.ts";
 import type { EntryRecord } from "./entries.ts";
 import { FILE_KINDS, type FileKind, ITEM_KINDS, type ItemKind } from "./kinds.ts";
@@ -109,7 +109,11 @@ export interface State {
   /** MCP records outside the current config file, grouped by file and then entry id. */
   otherMcpEntries?: Record<string, Record<string, OwnedEntry>>;
   otherHookEntries?: Record<string, Record<string, OwnedEntry>>;
+  /** Legacy records without a known base directory, kept out of reconciliation. */
+  unresolvedOwnership?: Ownership;
 }
+
+type Ownership = Pick<State, "links" | "entries" | "otherMcpEntries" | "otherHookEntries">;
 
 /** An entry fleetrc wrote, and the source it came from. */
 export interface OwnedEntry extends EntryRecord {
@@ -185,33 +189,87 @@ export function loadState(warnings?: string[]): State {
     ...(isRecord(raw.skillChanges)
       ? { skillChanges: records(raw.skillChanges, skillChanges) }
       : {}),
-    ...(isRecord(raw.links) ? { links: destinationRecords(raw.links, fileLink) } : {}),
-    ...(isRecord(raw.entries) ? { entries: records(raw.entries, ownedEntry) } : {}),
-    ...(isRecord(raw.otherMcpEntries)
-      ? {
-          otherMcpEntries: profileEntries(raw.otherMcpEntries),
-        }
-      : {}),
-    ...(isRecord(raw.otherHookEntries)
-      ? {
-          otherHookEntries: profileEntries(raw.otherHookEntries),
-        }
-      : {}),
+    ...loadOwnership(raw, warnings),
   };
 }
 
-/** Old profile paths were used relative to the CLI's cwd. Keep ownership of that same destination. */
-const destination = (path: string) => (path ? resolve(path) : path);
+/** A Windows path rooted on the current drive also lacks a stable base. */
+const hasKnownBase = (path: string) =>
+  isAbsolute(path) && (process.platform !== "win32" || parse(path).root.length > 1);
+
+function readOwnership(raw: Record<string, unknown>): Required<Ownership> {
+  const grouped = (value: unknown) =>
+    records(value, (group) => (isRecord(group) ? records(group, ownedEntry) : undefined));
+  return {
+    links: records(raw.links, fileLink),
+    entries: records(raw.entries, ownedEntry),
+    otherMcpEntries: grouped(raw.otherMcpEntries),
+    otherHookEntries: grouped(raw.otherHookEntries),
+  };
+}
+
+function loadOwnership(
+  raw: Record<string, unknown>,
+  warnings?: string[],
+): Ownership & {
+  unresolvedOwnership?: Ownership;
+} {
+  const active = readOwnership(raw);
+  const unresolved = readOwnership(
+    isRecord(raw.unresolvedOwnership) ? raw.unresolvedOwnership : {},
+  );
+  for (const [path, record] of Object.entries(active.links)) {
+    if (hasKnownBase(path)) continue;
+    unresolved.links[path] = record;
+    delete active.links[path];
+  }
+  const separateEntries = (
+    entries: Record<string, OwnedEntry>,
+    pending: Record<string, OwnedEntry>,
+    groupHasKnownBase = true,
+  ) => {
+    for (const [id, record] of Object.entries(entries)) {
+      if (groupHasKnownBase && hasKnownBase(record.file)) {
+        record.file = resolve(record.file);
+        continue;
+      }
+      pending[id] = record;
+      delete entries[id];
+    }
+  };
+  separateEntries(active.entries, unresolved.entries);
+  for (const kind of ["otherMcpEntries", "otherHookEntries"] as const)
+    for (const [path, entries] of Object.entries(active[kind])) {
+      const pending = unresolved[kind][path] ?? dict<OwnedEntry>();
+      separateEntries(entries, pending, hasKnownBase(path));
+      if (Object.keys(pending).length) unresolved[kind][path] = pending;
+      if (!Object.keys(entries).length) delete active[kind][path];
+    }
+
+  active.links = destinationRecords(active.links);
+  active.otherMcpEntries = profileEntries(active.otherMcpEntries);
+  active.otherHookEntries = profileEntries(active.otherHookEntries);
+  const omitEmpty = (ownership: Required<Ownership>): Ownership =>
+    Object.fromEntries(
+      Object.entries(ownership).filter(([, records]) => Object.keys(records).length),
+    );
+
+  const known = omitEmpty(active);
+  const pending = omitEmpty(unresolved);
+  if (!Object.keys(pending).length) return known;
+  warnings?.push(
+    `legacy ownership paths have no recorded base directory; kept under unresolvedOwnership in ${tildify(paths.state())}. To recover them, move only verified records back to their original sections using absolute destination paths`,
+  );
+  return { ...known, unresolvedOwnership: pending };
+}
 
 function destinationRecords<T>(
-  value: unknown,
-  read: (record: unknown) => T | undefined,
+  parsed: Record<string, T>,
   combine: (older: T, canonical: T) => T = (_older, canonical) => canonical,
 ) {
-  const parsed = records(value, read);
   const normalized = dict<T>();
   for (const [path, record] of Object.entries(parsed)) {
-    const file = destination(path);
+    const file = resolve(path);
     const previous = normalized[file];
     normalized[file] =
       previous === undefined
@@ -223,11 +281,9 @@ function destinationRecords<T>(
   return normalized;
 }
 
-const profileEntries = (value: unknown) =>
-  destinationRecords(
-    value,
-    (group) => (isRecord(group) ? records(group, ownedEntry) : undefined),
-    (older, canonical) => Object.assign(dict<OwnedEntry>(), older, canonical),
+const profileEntries = (value: Record<string, Record<string, OwnedEntry>>) =>
+  destinationRecords(value, (older, canonical) =>
+    Object.assign(dict<OwnedEntry>(), older, canonical),
   );
 
 function ownedEntry(record: unknown): OwnedEntry | undefined {
@@ -239,7 +295,7 @@ function ownedEntry(record: unknown): OwnedEntry | undefined {
     ? record.sources.filter((source): source is string => typeof source === "string")
     : undefined;
   return {
-    file: destination(file),
+    file,
     key,
     hash,
     ...strings(record, "source", "configTarget"),

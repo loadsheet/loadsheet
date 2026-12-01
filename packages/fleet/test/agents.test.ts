@@ -258,70 +258,92 @@ describe("agents", () => {
     expect(existsSync(join(m.stateDir, "gemini-profile"))).toBe(false);
   });
 
-  it("updates legacy Codex ownership records on the first sync with changed sources", async () => {
-    const m = machine();
-    const folder = join(m.root, "source");
-    const profile = m.at("codex-profile");
-    const env = { CODEX_HOME: "codex-profile" };
-    const write = (value: string) =>
-      writeFiles(folder, {
-        "skills/one/SKILL.md": skillMd("one"),
-        "AGENTS.md": `Instructions ${value}\n`,
-        "mcp.json": JSON.stringify({ mcpServers: { docs: { command: `mcp-${value}` } } }),
-        "hooks.json": JSON.stringify({
-          hooks: { PreToolUse: [{ hooks: [{ type: "command", command: `echo ${value}` }] }] },
-        }),
+  it.each(["original", "different"])(
+    "keeps ambiguous Codex ownership out of the %s profile",
+    async (target) => {
+      const m = machine();
+      const folder = join(m.root, "source");
+      const profile = m.at("codex-profile");
+      const env = { CODEX_HOME: "codex-profile" };
+      const write = (value: string) =>
+        writeFiles(folder, {
+          "skills/one/SKILL.md": skillMd("one"),
+          "AGENTS.md": `Instructions ${value}\n`,
+          "mcp.json": JSON.stringify({ mcpServers: { docs: { command: `mcp-${value}` } } }),
+          "hooks.json": JSON.stringify({
+            hooks: { PreToolUse: [{ hooks: [{ type: "command", command: `echo ${value}` }] }] },
+          }),
+        });
+      write("before");
+      const manifest = m.manifest({
+        agents: ["codex"],
+        sources: [
+          {
+            id: "local",
+            local: folder,
+            skills: "skills/*",
+            instructions: { codex: "AGENTS.md" },
+            mcp: "mcp.json",
+            agentHooks: { codex: "hooks.json" },
+          },
+        ],
       });
-    write("before");
-    const manifest = m.manifest({
-      agents: ["codex"],
-      sources: [
-        {
-          id: "local",
-          local: folder,
-          skills: "skills/*",
-          instructions: { codex: "AGENTS.md" },
-          mcp: "mcp.json",
-          agentHooks: { codex: "hooks.json" },
-        },
-      ],
-    });
-    const init = await m.runWith({ env }, "init", manifest, "--copy", "--no-hooks");
-    expect(init.code, init.stderr).toBe(0);
-    const statePath = join(m.stateDir, "state.json");
-    const state = JSON.parse(read(statePath)) as State;
-    const file = join(profile, "AGENTS.md");
-    expect(state.links![file]).toBeDefined();
-    state.links![relative(m.home, file)] = state.links![file]!;
-    delete state.links![file];
-    expect(Object.keys(state.entries!).sort()).toEqual([
-      "agentHooks/codex/local/PreToolUse/0",
-      "mcp/codex/docs",
-    ]);
-    for (const record of Object.values(state.entries!)) record.file = relative(m.home, record.file);
-    writeFiles(m.stateDir, { "state.json": JSON.stringify(state) });
+      const init = await m.runWith({ env }, "init", manifest, "--copy", "--no-hooks");
+      expect(init.code, init.stderr).toBe(0);
+      const statePath = join(m.stateDir, "state.json");
+      const state = JSON.parse(read(statePath)) as State;
+      const file = join(profile, "AGENTS.md");
+      expect(state.links![file]).toBeDefined();
+      state.links![relative(m.home, file)] = state.links![file]!;
+      delete state.links![file];
+      expect(Object.keys(state.entries!).sort()).toEqual([
+        "agentHooks/codex/local/PreToolUse/0",
+        "mcp/codex/docs",
+      ]);
+      for (const record of Object.values(state.entries!))
+        record.file = relative(m.home, record.file);
+      writeFiles(m.stateDir, { "state.json": JSON.stringify(state) });
 
-    const original = Object.fromEntries(
-      ["AGENTS.md", "config.toml", "hooks.json"].map((name) => [name, read(join(profile, name))]),
-    );
-    write("after");
-    writeFiles(m.at("different-profile"), original);
-    const other = await m.runWith({ env: { CODEX_HOME: "different-profile" } }, "sync", "--copy");
-    expect(other.code, other.stderr).toBe(0);
-    for (const [name, content] of Object.entries(original))
-      expect(read(m.at("different-profile", name))).toBe(content);
-    writeFiles(m.stateDir, { "state.json": JSON.stringify(state) });
-    writeFiles(profile, original);
+      const original = Object.fromEntries(
+        ["AGENTS.md", "config.toml", "hooks.json"].map((name) => [name, read(join(profile, name))]),
+      );
+      write("after");
+      const cwd = join(m.root, "other-cwd");
+      mkdirSync(cwd);
+      const otherProfile = join(cwd, "codex-profile");
+      if (target === "different") writeFiles(otherProfile, original);
+      const override = { CODEX_HOME: target === "original" ? profile : otherProfile };
+      const sync = await m.runWith({ env: override, cwd }, "sync", "--copy");
+      expect(sync.code, sync.stderr).toBe(0);
+      for (const [name, content] of Object.entries(original)) {
+        expect(read(join(profile, name)), name).toBe(content);
+        if (target === "different") expect(read(join(otherProfile, name)), name).toBe(content);
+      }
+      const saved = JSON.parse(read(statePath)) as State;
+      expect(saved.links).toBeUndefined();
+      expect(saved.entries).toBeUndefined();
+      expect(saved.otherMcpEntries).toBeUndefined();
+      expect(saved.otherHookEntries).toBeUndefined();
+      expect(saved.unresolvedOwnership).toEqual({ links: state.links, entries: state.entries });
 
-    const sync = await m.runWith({ env }, "sync", "--copy");
-    expect(sync.code, sync.stderr).toBe(0);
-    expect(read(file)).toBe("Instructions after\n");
-    expect(read(join(profile, "config.toml"))).toContain("mcp-after");
-    expect(read(join(profile, "hooks.json"))).toContain("echo after");
-    const saved = JSON.parse(read(statePath)) as State;
-    expect(Object.keys(saved.links!)).toEqual([file]);
-    expect(saved.entries!["mcp/codex/docs"]?.file).toBe(join(profile, "config.toml"));
-  });
+      const retry = await m.runWith({ env: override, cwd }, "sync", "--copy");
+      expect(retry.code, retry.stderr).toBe(0);
+      expect(JSON.parse(read(statePath)).unresolvedOwnership).toEqual(saved.unresolvedOwnership);
+
+      if (target !== "original") return;
+      const { unresolvedOwnership, ...recovered } = saved;
+      recovered.links = { [file]: unresolvedOwnership!.links![relative(m.home, file)]! };
+      recovered.entries = unresolvedOwnership!.entries!;
+      for (const record of Object.values(recovered.entries))
+        record.file = join(m.home, record.file);
+      writeFiles(m.stateDir, { "state.json": JSON.stringify(recovered) });
+      const recoveredSync = await m.runWith({ env: override, cwd }, "sync", "--copy");
+      expect(recoveredSync.code, recoveredSync.stderr).toBe(0);
+      expect(read(file)).toBe("Instructions after\n");
+      expect(read(join(profile, "config.toml"))).toContain("mcp-after");
+      expect(read(join(profile, "hooks.json"))).toContain("echo after");
+    },
+  );
 
   it.skipIf(isWindows)(
     "updates a managed copy through a relocated Copilot skills symlink",
