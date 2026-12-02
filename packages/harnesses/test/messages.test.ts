@@ -953,9 +953,11 @@ describe("@loadsheet/harnesses/messages", () => {
       const source = NodeFS.readFileSync(NodePath.join(dist, file), "utf8");
       expect(source, file).not.toContain("claudeMessages");
       expect(source, file).not.toContain("codexMessages");
+      expect(source, file).not.toContain("piMessages");
     }
     const entry = NodeFS.readFileSync(NodePath.join(dist, "messages.mjs"), "utf8");
     expect(entry).toContain("claudeMessages");
     expect(entry).toContain("codexMessages");
+    expect(entry).toContain("piMessages");
   });
 });
