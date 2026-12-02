@@ -5,6 +5,7 @@ import {
   SegmentedControlIndicator,
   SegmentedControlItem,
 } from "@ui-sdk/vue/segmented-control";
+import { usePreferredReducedMotion } from "@vueuse/core";
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { fmt, harnessName, itemName, plural } from "../lib/report";
 import { compareBy, useSort } from "../lib/table";
@@ -86,6 +87,7 @@ const arcsEl = ref<SVGGElement | null>(null);
 
 const focus = computed(() => findNode(root.value, to.value));
 let frame = 0;
+const motion = usePreferredReducedMotion();
 /** The arc keyboard focus goes back to once a zoom out settles, the one the zoom left. */
 let refocus: string | null = null;
 /** The control the zoom out was pressed on; focus is left alone once the user has moved it on. */
@@ -119,7 +121,7 @@ function zoom(node: SunNode, byKey = false) {
     if (out && left.depth) refocus = pathTo(left)[node.depth]!.key;
     else void nextTick(() => hubEl.value?.focus());
   }
-  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const still = motion.value === "reduce";
   if (still) {
     t.value = 1;
     return settle();

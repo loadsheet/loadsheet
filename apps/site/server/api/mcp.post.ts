@@ -1,4 +1,4 @@
-import { HTTPError, defineHandler, type H3Event } from "h3";
+import { HTTPError, defineHandler, type H3Event } from "nitro/h3";
 import { requireRateLimit } from "vite-hub/rate-limit";
 import {
   MCP_MAX_BYTES,

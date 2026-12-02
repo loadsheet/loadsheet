@@ -73,6 +73,12 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Check
         run: pnpm check
+      # Vite Doctor fails on any error or warning in the site and the CLI page, with the VueUse rules on.
+      # Exceptions are documented at the affected lines.
+      - name: Vite Doctor
+        run: |
+          pnpm --filter @loadsheet/site check:doctor
+          pnpm --filter @loadsheet/page check:doctor
       # The page tests open the built web UI in the runner's Chrome, and fail without it.
       - name: Test
         run: pnpm test --project packages

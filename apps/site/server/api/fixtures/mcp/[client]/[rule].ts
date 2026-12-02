@@ -1,4 +1,4 @@
-import { defineHandler, getRouterParam } from "h3";
+import { defineHandler, getRouterParam } from "nitro/h3";
 import { answerMcpFixture, findMcpFixture } from "../../../../utils/mcp-fixtures";
 
 /**

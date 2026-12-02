@@ -104,6 +104,23 @@ describe.skipIf(!browser)("the web UI on a page loadsheet build wrote", { timeou
     expect(shown(join(out, "index.html"))).not.toContain("npx loadsheet");
   });
 
+  it("opens the Report when the browser blocks localStorage", () => {
+    const out = join(root, "blocked-storage-site");
+    build([], out);
+    const file = join(out, "index.html");
+    const page = readFileSync(file, "utf8");
+    writeFileSync(
+      file,
+      page.replace(
+        "</head>",
+        `<script>Object.defineProperty(window, "localStorage", {
+          get() { throw new DOMException("Storage blocked", "SecurityError"); }
+        });</script></head>`,
+      ),
+    );
+    expect(shown(file, "#/report/skills")).toContain("brew-notes");
+  });
+
   it("opens a usage snapshot from its plain path and honors an explicit fragment", () => {
     const cache = join(root, "usage-cache");
     const result = spawnSync(process.execPath, [cli, "usage"], {
