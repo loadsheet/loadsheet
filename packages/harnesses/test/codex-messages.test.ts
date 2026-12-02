@@ -67,10 +67,10 @@ const child = (sessions: readonly SessionMessages[], agent: string) =>
 const reader = (path = FILES[0]!) => {
   const state = codexMessages.initial();
   const context = { place: PLACE, source: codexMessages.fromPath!(path) };
-  return Object.assign(
-    (record: object) => codexMessages.parse(JSON.stringify(record), state, context),
-    { state },
-  );
+  let lineIndex = 0;
+  const parse = (line: string) =>
+    codexMessages.parse(line, state, { ...context, lineIndex: lineIndex++ });
+  return Object.assign((record: object) => parse(JSON.stringify(record)), { parse });
 };
 const at = (time: string) => `2026-01-10T${time}.000Z`;
 const meta = (payload: Record<string, unknown> = {}) => ({
@@ -411,20 +411,14 @@ describe("codexMessages", () => {
     read(meta());
     const { timestamp: _timestamp, ...undated } = user("09:00:05", "a prompt");
     expect(read(undated)).toEqual([]);
-    expect(
-      codexMessages.parse('{"type":"response_item","payload":', read.state, { place: PLACE }),
-    ).toEqual([]);
+    expect(read.parse('{"type":"response_item","payload":')).toEqual([]);
   });
 
   it("does not decode a compaction, and reads a prompt that only names one", () => {
     const read = reader();
     read(meta());
     expect(
-      codexMessages.parse(
-        `{"timestamp":"${at("09:00:05")}","type":"compacted","payload":{not json`,
-        read.state,
-        { place: PLACE },
-      ),
+      read.parse(`{"timestamp":"${at("09:00:05")}","type":"compacted","payload":{not json`),
     ).toEqual([]);
     expect(read(user("09:00:06", '"type":"compacted"'))[0]!.message).toMatchObject(USER);
   });
@@ -490,8 +484,8 @@ describe("codexMessages", () => {
     for (const path of [...FILES, LEGACY_FILE]) {
       const state = codexMessages.initial();
       const context = { place: PLACE, source: codexMessages.fromPath!(path) };
-      for (const line of NodeFS.readFileSync(path, "utf8").split("\n")) {
-        if (line) codexMessages.parse(line, state, context);
+      for (const [lineIndex, line] of NodeFS.readFileSync(path, "utf8").split("\n").entries()) {
+        if (line) codexMessages.parse(line, state, { ...context, lineIndex });
         expect(JSON.stringify(state)).not.toContain(CANARY);
       }
       if (path === FILES[0]) {
