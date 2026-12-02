@@ -80,7 +80,11 @@ interface Said {
  */
 export type Message = Said &
   (
-    | (Exclude<MessageBy, { readonly by: "harness" }> & { readonly text: string })
+    | (Exclude<MessageBy, { readonly by: "harness" }> & {
+        readonly text: string;
+        /** The text was dropped from a queue or its delivery was not confirmed. */
+        readonly undelivered?: true;
+      })
     | Extract<MessageBy, { readonly by: "harness" }>
   );
 
@@ -94,8 +98,34 @@ export interface Reply extends Said {
 }
 
 /**
+ * How a turn of the agent's ended, where its transcript says so: `done` the agent finished it,
+ * `interrupted` the user stopped it, `error` a request that failed for good ended it. `at` is when
+ * the line that says so was written, in epoch milliseconds.
+ *
+ * @experimental
+ */
+export interface TurnEnd {
+  readonly at: number;
+  readonly how: "done" | "interrupted" | "error";
+}
+
+/**
+ * What one transcript line says of the agent's turn, and when, in epoch milliseconds: that it
+ * ended, as `TurnEnd` names it, or `open`: the agent is at work on a turn, or the line does not
+ * say how the turn stands, so no earlier end is the last word. A reader writes one only for a line
+ * that says so itself, by the rules its harness's usage reader counts turns with, and never from
+ * how long ago a line was written.
+ *
+ * @experimental
+ */
+export interface TurnMark {
+  readonly at: number;
+  readonly state: "open" | TurnEnd["how"];
+}
+
+/**
  * What a message reader says of one transcript line: the conversation the line belongs to, and
- * either a message or a reply of the agent's.
+ * a message, a reply of the agent's, or a mark of its turn.
  *
  * @experimental
  */
@@ -114,6 +144,8 @@ export interface MessageLine {
   /** Use this message only if no non-fallback message with its ID is in the file and window. */
   readonly fallback?: true;
   readonly reply?: Reply;
+  /** On a line of its own, with no message and no reply. */
+  readonly turn?: TurnMark;
 }
 
 /**
@@ -198,6 +230,28 @@ export interface SessionMessages {
    * is what the subagent last wrote, which is its result once it has finished.
    */
   readonly lastReply?: Reply;
+  /**
+   * When the last turn mark in this window was written, even if it is the only record for the
+   * session. For short, successive windows, replace the saved `turnEnd` (or clear it if absent)
+   * when `turnAt` is present. A window with no mark does not change the saved end.
+   */
+  readonly turnAt?: number;
+  /**
+   * How the agent's last turn in the window ended. Absent when the transcript does not say: the
+   * last line of the window that speaks of a turn shows the agent at work, the window holds no
+   * such line, or the harness writes none. It is never guessed from how long the agent has been
+   * quiet.
+   *
+   * A session that is no `child` waits on the user when `turnEnd.how` is `done` and `messages`
+   * holds no delivered prompt, queued message or notification (`by: "user"` with `kind` `prompt`
+   * or `queued`, `by: "agent"` with `kind: "prompt"`, `by: "wake"`, excluding `undelivered`)
+   * whose `at` is `turnEnd.at` or later: such a message has answered the turn, or woken the
+   * agent, and the agent has written
+   * nothing since. A command the user typed starts no turn by itself. For a child it is the
+   * subagent's turn, which waits on its parent. A turn that ended before the window is in no walk
+   * of it; use `turnAt` to track changes across windows.
+   */
+  readonly turnEnd?: TurnEnd;
 }
 
 /**

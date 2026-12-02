@@ -709,6 +709,32 @@ const compaction = (state: CodexState): Fact[] => {
 };
 
 /**
+ * How a task ended: `error` for an explicit terminal error, `done` for a completion from a
+ * producer known to record terminal errors, `unknown` for an ambiguous completion, and
+ * `interrupted` or `aborted` for a user stop or another abort. Undefined for other events.
+ */
+export const taskEnded = (
+  payload: Record<string, unknown>,
+  recordsTurnErrors = false,
+): "done" | "error" | "unknown" | "interrupted" | "aborted" | undefined => {
+  if (payload.type === "turn_aborted") {
+    return payload.reason === "interrupted" ? "interrupted" : "aborted";
+  }
+  if (payload.type !== "task_complete") return undefined;
+  if (record(payload.error) !== undefined) return "error";
+  return payload.error === null || (recordsTurnErrors && payload.error === undefined)
+    ? "done"
+    : "unknown";
+};
+
+/** Stable Codex has recorded terminal errors on `task_complete` since 0.145.0. */
+export const recordsTurnErrors = (version: unknown): boolean => {
+  if (typeof version !== "string") return false;
+  const parts = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u.exec(version);
+  return parts !== null && (Number(parts[1]) > 0 || Number(parts[2]) >= 145);
+};
+
+/**
  * A task's end: `task_complete`, or `turn_aborted` when the user stopped it. Its duration is
  * `duration_ms`, or the span from `started_at` to `completed_at`; a task without either is
  * counted untimed.
@@ -724,7 +750,7 @@ const taskEnd = (payload: Record<string, unknown>, state: CodexState): Fact[] =>
       : typeof started === "number" && typeof completed === "number" && completed >= started
         ? Math.round((completed - started) * 1000)
         : undefined;
-  const interrupted = payload.type === "turn_aborted" && payload.reason === "interrupted";
+  const interrupted = taskEnded(payload) === "interrupted";
   if (ms === undefined && !interrupted) return [];
   return [
     {

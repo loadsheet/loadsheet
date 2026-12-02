@@ -1,11 +1,12 @@
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { CANARY } from "@loadsheet/fixtures";
 import type { Place } from "@loadsheet/kit";
 import { threadHash } from "@loadsheet/kit";
 import { readMessages, type Message, type SessionMessages } from "@loadsheet/kit/messages";
 import { readTranscript } from "@loadsheet/kit/node";
-import { describe, expect, it } from "vite-plus/test";
+import { afterAll, describe, expect, it } from "vite-plus/test";
 import { codexTranscripts } from "../src/index.ts";
 import { codexMessages } from "../src/messages.ts";
 
@@ -38,10 +39,10 @@ const PLACE: Place = { home: "/home/user", env: { CODEX_HOME: HOME } };
 const SINCE = Date.parse("2026-01-10T00:00:00.000Z");
 const UNTIL = Date.parse("2026-01-11T00:00:00.000Z");
 
-const walk = async (since = SINCE, until = UNTIL) => {
+const walk = async (since = SINCE, until = UNTIL, place = PLACE) => {
   const sessions: SessionMessages[] = [];
   for await (const session of readMessages({
-    place: PLACE,
+    place,
     formats: [codexMessages],
     since,
     until,
@@ -495,13 +496,207 @@ describe("codexMessages", () => {
           project: "~/site",
           child: false,
           copying: false,
+          recordsTurnErrors: true,
           since: Date.parse(at("10:00:00")) / 1000,
           thread: threadHash(MAIN),
           own: threadHash(MAIN),
+          // The file ends inside its last task.
+          task: true,
           agents: { [threadHash("/root/audit")]: [threadHash("call_spawn"), threadHash(CHILD)] },
         });
       }
       if (path === LEGACY_FILE) expect(state.bare).toBe(3);
     }
+  });
+});
+
+/** What `SessionMessages.turnEnd` tells a caller to do, to the letter. */
+const waits = ({ turnEnd, messages }: SessionMessages) =>
+  turnEnd?.how === "done" &&
+  !messages.some(
+    (message) =>
+      message.at >= turnEnd.at &&
+      (message.by === "wake" ||
+        (message.by === "user" && message.kind !== "command") ||
+        (message.by === "agent" && message.kind === "prompt")),
+  );
+
+describe("the end of Codex's turn", () => {
+  const scratch: string[] = [];
+  afterAll(() => {
+    for (const dir of scratch) NodeFS.rmSync(dir, { recursive: true, force: true });
+  });
+  const event = (time: string, payload: object) => ({
+    timestamp: at(time),
+    type: "event_msg",
+    payload,
+  });
+  const complete = (time: string, more: object = {}) =>
+    event(time, { type: "task_complete", last_agent_message: "invented", ...more });
+  const aborted = (time: string, reason: string) => event(time, { type: "turn_aborted", reason });
+  const replies = (time: string) => ({
+    timestamp: at(time),
+    type: "response_item",
+    payload: {
+      type: "message",
+      role: "assistant",
+      content: [{ type: "output_text", text: "The footer links are renamed." }],
+    },
+  });
+  const working = [
+    meta({ cli_version: "0.160.0" }),
+    started("10:00:00"),
+    user("10:00:01", "rename the footer links"),
+    replies("10:00:02"),
+  ];
+  const finished = [...working, complete("10:00:03")];
+  const DONE = { at: Date.parse(at("10:00:03")), how: "done" };
+  const session = async (records: readonly object[], since = "00:00:00", until = "23:59:59") => {
+    const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "loadsheet-messages-"));
+    scratch.push(home);
+    const path = NodePath.join(home, "sessions/2026/01/10", NodePath.basename(FILES[0]!));
+    NodeFS.mkdirSync(NodePath.dirname(path), { recursive: true });
+    NodeFS.writeFileSync(path, records.map((record) => `${JSON.stringify(record)}\n`).join(""));
+    const found = await walk(Date.parse(at(since)), Date.parse(at(until)), {
+      home: "/home/user",
+      env: { CODEX_HOME: home },
+    });
+    expect(found.length).toBeLessThan(2);
+    return found[0];
+  };
+
+  it("is done at the task's completion, and the session waits on the user", async () => {
+    const found = await session(finished);
+    expect(found!.turnEnd).toEqual(DONE);
+    expect(found!.lastReply?.at).toBe(Date.parse(at("10:00:02")));
+    expect(waits(found!)).toBe(true);
+  });
+
+  it("is gone once the user answers, and the session waits no longer", async () => {
+    const answer = [started("10:05:00"), user("10:05:01", "now the header too")];
+    const found = await session([...finished, ...answer]);
+    expect(found).not.toHaveProperty("turnEnd");
+    expect(told(found!.messages.at(-1)!)).toEqual([USER, "now"]);
+    expect(waits(found!)).toBe(false);
+  });
+
+  it("is absent while the agent works, in a first task and in a later one", async () => {
+    expect(await session(working)).not.toHaveProperty("turnEnd");
+    const later = await session([...finished, started("10:05:00"), replies("10:05:02")]);
+    expect(later!.lastReply?.at).toBe(Date.parse(at("10:05:02")));
+    expect(later).not.toHaveProperty("turnEnd");
+  });
+
+  it("is interrupted where the user stopped the task", async () => {
+    const found = await session([...working, aborted("10:00:03", "interrupted")]);
+    expect(found!.turnEnd).toEqual({ at: DONE.at, how: "interrupted" });
+    expect(waits(found!)).toBe(false);
+  });
+
+  it("is absent after an abort that names no stop of the user's, a done turn before it too", async () => {
+    const replaced = [started("10:05:00"), aborted("10:05:01", "replaced")];
+    expect(await session([...working, aborted("10:00:03", "replaced")])).not.toHaveProperty(
+      "turnEnd",
+    );
+    expect(await session([...finished, ...replaced])).not.toHaveProperty("turnEnd");
+  });
+
+  it("is an error where the task's completion names the error that ended it", async () => {
+    const failed = complete("10:00:03", {
+      last_agent_message: null,
+      error: { codex_error_info: "model_not_found", message: "invented" },
+    });
+    const found = await session([...working, failed]);
+    expect(found!.turnEnd).toEqual({ at: DONE.at, how: "error" });
+    expect(waits(found!)).toBe(false);
+  });
+
+  it.each(["0.145.0", "0.159.1"])(
+    "distinguishes success from a terminal error in stable Codex %s",
+    async (cli_version) => {
+      const task = [meta({ cli_version }), ...working.slice(1)];
+      const success = await session([...task, complete("10:00:03")]);
+      expect(success?.turnEnd).toEqual(DONE);
+      expect(waits(success!)).toBe(true);
+
+      const failure = await session([
+        ...task,
+        complete("10:00:03", { error: { message: "invented" } }),
+      ]);
+      expect(failure?.turnEnd).toEqual({ at: DONE.at, how: "error" });
+      expect(waits(failure!)).toBe(false);
+    },
+  );
+
+  it.each(["0.140.0", "0.144.5", "0.145.0-alpha.1", "0.160.0-alpha.1", undefined])(
+    "does not infer success from an ambiguous completion (version %s)",
+    async (cli_version) => {
+      const legacy = [meta({ cli_version }), ...working.slice(1)];
+      const found = await session([...legacy, complete("10:00:03")]);
+      expect(found).toMatchObject({ turnAt: DONE.at });
+      expect(found).not.toHaveProperty("turnEnd");
+      expect(waits(found!)).toBe(false);
+    },
+  );
+
+  it("reports the next task's start even when it is the only record in the window", async () => {
+    const records = [...finished, started("10:05:00")];
+    expect((await session(records, "10:00:03", "10:04:59"))?.turnEnd).toEqual(DONE);
+    expect(await session(records, "10:04:59", "10:05:00")).toBeUndefined();
+    const next = await session(records, "10:05:00");
+    expect(next).toMatchObject({ thread: threadHash(MAIN), turnAt: Date.parse(at("10:05:00")) });
+    expect(next?.messages).toEqual([]);
+    expect(next).not.toHaveProperty("turnEnd");
+  });
+
+  it("does not wait when a notification is the last line, with a task of its own or with none", async () => {
+    const notice = user("10:05:01", "<subagent_notification>invented</subagent_notification>");
+    const woken = await session([...finished, started("10:05:00"), notice]);
+    expect(woken!.messages.at(-1)).toMatchObject({ by: "wake", kind: "other" });
+    expect(woken).not.toHaveProperty("turnEnd");
+    const bare = await session([...finished, notice]);
+    expect(bare!.turnEnd).toEqual(DONE);
+    expect(waits(bare!)).toBe(false);
+  });
+
+  it("is absent in the window that cuts a turn before its end, and present in the one after", async () => {
+    const first = await session(finished, "00:00:00", "10:00:03");
+    expect(first!.messages).toHaveLength(1);
+    expect(first).not.toHaveProperty("turnEnd");
+    const second = await session(finished, "10:00:03");
+    expect(second).toMatchObject({ thread: threadHash(MAIN), messages: [], turnEnd: DONE });
+    expect(second).not.toHaveProperty("lastReply");
+    expect(waits(second!)).toBe(true);
+  });
+
+  it("takes an end only of a task of the session's own", () => {
+    const read = reader();
+    read(meta({ cli_version: "0.160.0" }));
+    // An end with no task before it, as a resumed rollout can hold.
+    expect(read(complete("10:00:00"))).toEqual([]);
+    expect(read(started("10:00:01"))).toMatchObject([{ turn: { state: "open" } }]);
+    expect(read(complete("10:00:02"))).toMatchObject([{ child: false, turn: { state: "done" } }]);
+    expect(read(aborted("10:00:03", "interrupted"))).toEqual([]);
+    // A fork's copy holds its parent's tasks, which started before the fork did.
+    const fork = reader(FILES[2]);
+    fork(meta({ id: FORK, timestamp: at("10:40:00"), forked_from_id: MAIN }));
+    expect(fork(started("10:40:00", "10:00:00"))).toEqual([]);
+    expect(fork(complete("10:40:00"))).toEqual([]);
+    expect(fork(started("10:40:05"))).toMatchObject([{ turn: { state: "open" } }]);
+  });
+
+  it("ends a task where the usage reader does, and counts the user's stop alike", () => {
+    const facts = (records: readonly object[]) => {
+      const state = codexTranscripts.initial();
+      return records.flatMap((record) =>
+        codexTranscripts.parse(JSON.stringify(record), state, PLACE),
+      );
+    };
+    const stopped = (reason: string) =>
+      facts([...working, aborted("10:00:03", reason)]).filter(
+        (fact) => fact.type === "usage-turn" && fact.interrupted === 1,
+      ).length;
+    expect(stopped("interrupted")).toBe(1);
+    expect(stopped("replaced")).toBe(0);
   });
 });

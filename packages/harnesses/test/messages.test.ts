@@ -50,7 +50,7 @@ const scratch: string[] = [];
 afterAll(() => {
   for (const dir of scratch) NodeFS.rmSync(dir, { recursive: true, force: true });
 });
-const written = (files: Record<string, readonly object[]>) => {
+const placed = (files: Record<string, readonly object[]>): Place => {
   const config = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "loadsheet-messages-"));
   scratch.push(config);
   for (const [name, records] of Object.entries(files)) {
@@ -58,7 +58,10 @@ const written = (files: Record<string, readonly object[]>) => {
     NodeFS.mkdirSync(NodePath.dirname(path), { recursive: true });
     NodeFS.writeFileSync(path, records.map((record) => `${JSON.stringify(record)}\n`).join(""));
   }
-  const place: Place = { home: "/home/user", env: { CLAUDE_CONFIG_DIR: config } };
+  return { home: "/home/user", env: { CLAUDE_CONFIG_DIR: config } };
+};
+const written = (files: Record<string, readonly object[]>) => {
+  const place = placed(files);
   return async (
     since: number | string = SINCE,
     until: number | string = UNTIL,
@@ -258,16 +261,17 @@ describe("claudeMessages", () => {
         ],
       },
     };
-    expect(parse(line).map((said) => (said.message ?? said.reply)!.id)).toEqual([
+    const said = parse(line).filter((each) => each.turn === undefined);
+    expect(said.map((each) => (each.message ?? each.reply)!.id)).toEqual([
       threadHash(line.uuid),
       threadHash(`${line.uuid}#1`),
       threadHash(`${line.uuid}#2`),
     ]);
     // A line with no id of its own still gets one, the same each time.
     const { uuid: _uuid, ...bare } = line;
-    expect(parse(bare).map((said) => (said.message ?? said.reply)!.id)).toEqual(
-      parse(bare).map((said) => (said.message ?? said.reply)!.id),
-    );
+    const ids = () => parse(bare).flatMap((each) => (each.message ?? each.reply)?.id ?? []);
+    expect(ids()).toHaveLength(3);
+    expect(ids()).toEqual(ids());
   });
 
   it("gives a subagent a session of its own, with its brief and its result", async () => {
@@ -338,7 +342,9 @@ describe("claudeMessages", () => {
       message: { role: "user", content: "a prompt with no time" },
     };
     expect(parse(line)).toEqual([]);
-    expect(parse({ ...line, timestamp: "2026-01-10T10:00:00.000Z" })).toHaveLength(1);
+    const dated = parse({ ...line, timestamp: "2026-01-10T10:00:00.000Z" });
+    expect(dated.filter((each) => each.message !== undefined)).toHaveLength(1);
+    expect(parse({ ...line, type: "assistant", message: { stop_reason: "end_turn" } })).toEqual([]);
   });
 
   it("tells a brief and a notification from a prompt in a session T3 Code drove", async () => {
@@ -510,7 +516,7 @@ describe("a prompt in Claude Code's queue", () => {
     const messages = await read();
     expect(messages.map(told)).toEqual([
       [USER, "start"],
-      [QUEUED_BY_USER, "run checks"],
+      [{ ...QUEUED_BY_USER, undelivered: true }, "run checks"],
       [QUEUED_BY_USER, "run checks"],
     ]);
     expect(messages.map((message) => message.at).slice(1)).toEqual([
@@ -577,7 +583,9 @@ describe("a prompt in Claude Code's queue", () => {
     const first = await read("2026-01-10T11:00:05.000Z", "2026-01-10T11:01:00.000Z");
     const second = await read("2026-01-10T11:01:00.000Z", "2026-01-10T12:00:00.000Z");
     expect(first.map(told)).toEqual([[QUEUED_BY_USER, "also fix the typo"]]);
-    expect(second.map(told)).toEqual([[QUEUED_BY_USER, "also fix the typo"]]);
+    expect(second.map(told)).toEqual([
+      [{ ...QUEUED_BY_USER, undelivered: true }, "also fix the typo"],
+    ]);
     expect(first[0]!.at).toBe(Date.parse("2026-01-10T11:00:10.000Z"));
     expect(second[0]!.at).toBe(Date.parse("2026-01-10T11:02:00.000Z"));
     expect(new Set([both[0]!.id, first[0]!.id, second[0]!.id]).size).toBe(1);
@@ -626,9 +634,9 @@ describe("a prompt in Claude Code's queue", () => {
     const attachment = delivery("2026-01-10T11:00:10.000Z", "keep working", ONE);
     const since = "2026-01-10T11:00:05.000Z";
     const [recovered] = await written({ [FILE]: [START, handoff] })(since);
-    expect(recovered).toMatchObject({ ...QUEUED_BY_USER, text: "keep working" });
+    expect(recovered).toMatchObject({ ...QUEUED_BY_USER, text: "keep working", undelivered: true });
     const both = await written({ [FILE]: [START, handoff, attachment] })(since);
-    expect(both).toEqual([{ ...recovered, at: AT }]);
+    expect(both).toEqual([{ ...QUEUED_BY_USER, text: "keep working", id: recovered!.id, at: AT }]);
   });
 
   it("identifies a background replay and its foreground fallback as the same prompt", async () => {
@@ -803,6 +811,228 @@ describe("a prompt in Claude Code's queue", () => {
     expect(reader(NodePath.join(PROJECT, `${SESSION}.jsonl`))(bare)[0]!.message!.id).toBe(
       one!.message!.id,
     );
+  });
+});
+
+/** What `SessionMessages.turnEnd` tells a caller to do, to the letter. */
+const waits = ({ turnEnd, messages }: SessionMessages) =>
+  turnEnd?.how === "done" &&
+  !messages.some(
+    (message) =>
+      message.at >= turnEnd.at &&
+      !("undelivered" in message && message.undelivered) &&
+      (message.by === "wake" ||
+        (message.by === "user" && message.kind !== "command") ||
+        (message.by === "agent" && message.kind === "prompt")),
+  );
+
+describe("the end of Claude Code's turn", () => {
+  const ID = "5e55d000-0000-4000-8000-00000000000d";
+  const at = (time: string) => `2026-01-10T${time}.000Z`;
+  let lines = 0;
+  const line = (type: string, time: string, more: object) => ({
+    type,
+    uuid: `0f000000-0000-4000-8000-${String(++lines).padStart(12, "0")}`,
+    sessionId: ID,
+    entrypoint: "cli",
+    cwd: "/home/user/site",
+    timestamp: at(time),
+    ...more,
+  });
+  const says = (time: string, content: unknown, more: object = {}) =>
+    line("user", time, { message: { role: "user", content }, ...more });
+  const model = (time: string, stop: string | null | undefined, content: object[]) =>
+    line("assistant", time, {
+      message: {
+        role: "assistant",
+        model: "claude-opus-5-5",
+        ...(stop === undefined ? {} : { stop_reason: stop }),
+        content,
+      },
+    });
+  const calls = (time: string) =>
+    model(time, "tool_use", [{ type: "tool_use", id: "toolu_read", name: "Read", input: {} }]);
+  const result = (time: string, more: object = {}) =>
+    says(time, [{ type: "tool_result", tool_use_id: "toolu_read", content: "invented output" }], {
+      toolUseResult: { ...more },
+    });
+  const replies = (time: string, stop: string | null | undefined = "end_turn") =>
+    model(time, stop, [{ type: "text", text: "The footer links are renamed." }]);
+  const working = [
+    says("10:00:00", "rename the footer links"),
+    calls("10:00:01"),
+    result("10:00:02"),
+  ];
+  const finished = [...working, replies("10:00:03")];
+  const DONE = { at: Date.parse(at("10:00:03")), how: "done" };
+  const session = async (records: readonly object[], since = "00:00:00", until = "23:59:59") => {
+    const found = await walk(
+      Date.parse(at(since)),
+      Date.parse(at(until)),
+      placed({ [`-home-user-site/${ID}.jsonl`]: records }),
+    );
+    expect(found.length).toBeLessThan(2);
+    return found[0];
+  };
+
+  it("is done at a reply the model ended its turn with, and the session waits on the user", async () => {
+    const found = await session(finished);
+    expect(found!.turnEnd).toEqual(DONE);
+    expect(found!.lastReply?.at).toBe(DONE.at);
+    expect(waits(found!)).toBe(true);
+  });
+
+  it("is gone once the user answers, and the session waits no longer", async () => {
+    const found = await session([...finished, says("10:05:00", "now the header too")]);
+    expect(found).not.toHaveProperty("turnEnd");
+    expect(found!.messages.at(-1)).toMatchObject({ by: "user", kind: "prompt" });
+    expect(waits(found!)).toBe(false);
+  });
+
+  it.each([
+    ["after a tool call", working.slice(0, 2)],
+    ["after a tool's result", working],
+    ["after text with a tool call to come", [...working, replies("10:00:03", "tool_use")]],
+    [
+      "after a second turn's prompt and tool call",
+      [...finished, says("10:05:00", "and the header"), calls("10:05:01")],
+    ],
+  ])("is absent while the agent works: %s", async (_name, records) => {
+    const found = await session(records);
+    expect(found).not.toHaveProperty("turnEnd");
+    expect(waits(found!)).toBe(false);
+  });
+
+  it.each([
+    [
+      "Claude Code's marker",
+      says("10:00:03", [{ type: "text", text: "[Request interrupted by user]" }]),
+    ],
+    ["a tool's result that says so", result("10:00:03", { interrupted: true })],
+  ])("is interrupted where the user stopped the turn: %s", async (_name, stop) => {
+    const found = await session([...working, stop]);
+    expect(found!.turnEnd).toEqual({ at: DONE.at, how: "interrupted" });
+    expect(waits(found!)).toBe(false);
+  });
+
+  it("is an error where a request failed for good", async () => {
+    const failed = line("assistant", "10:00:03", {
+      isApiErrorMessage: true,
+      error: "invalid_request",
+      message: {
+        role: "assistant",
+        model: "<synthetic>",
+        stop_reason: "stop_sequence",
+        content: [{ type: "text", text: "API Error: invented" }],
+      },
+    });
+    const found = await session([...working, failed]);
+    expect(found!.turnEnd).toEqual({ at: DONE.at, how: "error" });
+    expect(found).not.toHaveProperty("lastReply");
+    expect(waits(found!)).toBe(false);
+  });
+
+  it("is gone when a notification is the last line: the agent was woken, not left waiting", async () => {
+    const notice = says(
+      "10:05:00",
+      "<task-notification>\n<status>completed</status>\n</task-notification>",
+    );
+    const found = await session([...finished, notice]);
+    expect(found!.messages.at(-1)).toMatchObject({ by: "wake", kind: "task" });
+    expect(found).not.toHaveProperty("turnEnd");
+    expect(waits(found!)).toBe(false);
+    // Delivered from the queue, it reads the same.
+    const queued = line("attachment", "10:05:00", {
+      attachment: {
+        type: "queued_command",
+        commandMode: "task-notification",
+        prompt: "invented notice",
+      },
+    });
+    const delivered = await session([...finished, queued]);
+    expect(delivered!.messages.at(-1)).toMatchObject({ by: "wake", kind: "task" });
+    expect(delivered).not.toHaveProperty("turnEnd");
+  });
+
+  it("stays done through what starts no turn: a command, its output, a prompt dropped from the queue", async () => {
+    const found = await session([
+      ...finished,
+      says("10:05:00", "<command-name>/model</command-name>\n<command-args></command-args>"),
+      says("10:05:01", "<local-command-stdout>invented output</local-command-stdout>"),
+      line("queue-operation", "10:05:02", {
+        operation: "remove",
+        reason: "cleared",
+        content: "never mind",
+      }),
+    ]);
+    expect(found!.messages.map((message) => message.by)).toEqual([
+      "user",
+      "harness",
+      "user",
+      "harness",
+      "user",
+    ]);
+    expect(found!.turnEnd).toEqual(DONE);
+    expect(found!.messages.at(-1)).toMatchObject({ undelivered: true });
+    expect(waits(found!)).toBe(true);
+  });
+
+  it("is absent in the window that cuts a turn before its end, and present in the one after", async () => {
+    const first = await session(finished, "00:00:00", "10:00:03");
+    expect(first!.messages).toHaveLength(2);
+    expect(first).not.toHaveProperty("turnEnd");
+    const second = await session(finished, "10:00:03");
+    expect(second).toMatchObject({ messages: [], turnEnd: DONE });
+    expect(waits(second!)).toBe(true);
+    // A window that holds the tool's result alone says nothing of the turn.
+    expect(await session(finished, "10:00:02", "10:00:03")).toMatchObject({
+      messages: [{ by: "harness" }],
+    });
+    expect(await session(finished, "10:00:02", "10:00:03")).not.toHaveProperty("turnEnd");
+  });
+
+  it.each([null, undefined, "max_tokens"])(
+    "is absent where the reply does not say the turn ended: stop_reason %s",
+    async (stop) => {
+      const reply = model("10:00:03", stop, [
+        { type: "text", text: "The footer links are renamed." },
+      ]);
+      const found = await session([...working, reply]);
+      expect(found!.lastReply?.at).toBe(DONE.at);
+      expect(found).not.toHaveProperty("turnEnd");
+    },
+  );
+
+  it("is a subagent's own in its file", async () => {
+    const found = await walk(
+      SINCE,
+      UNTIL,
+      placed({
+        [`-home-user-site/${ID}.jsonl`]: working,
+        [`-home-user-site/${ID}/subagents/agent-${AGENT}.jsonl`]: [
+          says("10:00:01", "look for the footer", { isSidechain: true, agentId: AGENT }),
+          { ...replies("10:00:02"), isSidechain: true, agentId: AGENT },
+        ],
+      }),
+    );
+    expect(found.map((each) => [each.child, each.turnEnd?.how])).toEqual([
+      [false, undefined],
+      [true, "done"],
+    ]);
+  });
+
+  it("stops a turn where the usage reader counts it interrupted", () => {
+    const read = (records: readonly object[]) => {
+      const state = claudeTranscripts.initial();
+      return records.flatMap((record) =>
+        claudeTranscripts.parse(JSON.stringify(record), state, PLACE),
+      );
+    };
+    const stopped = [...working, result("10:00:03", { interrupted: true })];
+    const count = (records: readonly object[]) =>
+      read(records).filter((fact) => fact.type === "usage-turn" && fact.interrupted === 1).length;
+    expect(count(stopped)).toBe(1);
+    expect(count(finished)).toBe(0);
   });
 });
 

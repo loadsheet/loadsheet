@@ -315,6 +315,18 @@ export const notPrompt = (record: Record<string, unknown>): NotPrompt | undefine
 
 const isPrompt = (record: Json) => notPrompt(record) === undefined;
 
+/**
+ * Whether a `type: "user"` record is where the user stopped a turn: Claude Code's marker line, or
+ * a tool's result that says it was interrupted.
+ */
+export const stopsTurn = (record: Record<string, unknown>): boolean => {
+  const result = isRecord(record.toolUseResult) ? record.toolUseResult : undefined;
+  return (
+    result?.interrupted === true ||
+    userText(record.message)?.trimStart().startsWith(INTERRUPTED) === true
+  );
+};
+
 /** A line's UTC day and hour; undefined when it says no time. */
 const momentOf = (time: number) => {
   if (Number.isNaN(time)) return undefined;
@@ -1139,7 +1151,7 @@ export const claudeTranscripts: TranscriptFormat<ClaudeState> = {
       if (side && threadId && agent !== undefined && state.agents) {
         facts.push(...openedAgents(record.message, threadId, agent, state));
       }
-      if (open && (text?.trimStart().startsWith(INTERRUPTED) || result?.interrupted === true)) {
+      if (open && stopsTurn(record)) {
         extend(open);
         turnFact(open, { interrupted: 1 });
         delete state.open![thread];
