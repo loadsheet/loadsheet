@@ -4,7 +4,7 @@
 // `vp lint` refuses the import there. It reads on this thread, through no cache, and writes no file.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
-import { threadHash, type Place } from "../index.ts";
+import { threadHash, type Place, type StoreRow } from "../index.ts";
 import type {
   Message,
   MessageContext,
@@ -15,6 +15,7 @@ import type {
   SkippedLines,
 } from "../messages.ts";
 import { readTranscript, type LineFormat } from "./reader.ts";
+import { querySqlite } from "./stores.ts";
 
 export type * from "../messages.ts";
 
@@ -231,3 +232,21 @@ export async function* readMessages(
   }
   return { files, skippedLines, skipped };
 }
+
+/**
+ * One SELECT on the SQLite database at `path`, for a lookup a caller joins to the walk. It follows
+ * the walk's rule: a database that is not there holds no rows, and one that is there and cannot
+ * be opened or queried throws an error that names the path. The database is opened read-only, as
+ * a scan opens a store (`querySqlite`), so no file appears beside it and nothing is written.
+ *
+ * @experimental
+ */
+export const readDatabase = async (
+  path: string,
+  query: string,
+  params: Record<string, string | number> = {},
+): Promise<StoreRow[]> => {
+  const rows = await querySqlite(path, query, params);
+  if (rows === "unread") throw new Error(`readDatabase: cannot read ${path}`);
+  return rows === "missing" ? [] : rows;
+};

@@ -44,7 +44,9 @@ No loadsheet command calls it. A Report, a Scan, the cache, `--json`, `--fleet` 
 
 Once the text is handed over, what happens to it is the calling program's responsibility: loadsheet's promise covers what loadsheet keeps and sends, not what a program you run does with what it asked for.
 
-`readMessages` is experimental, and its shape may change in any release.
+The readers' entry also has `t3Threads`, for a program that wants to know which T3 Code thread each of those sessions belongs to and which thread opened it. It reads T3 Code's database, read-only, and returns each thread's hashed id and title, in memory. The title is the one a Scan already keeps on your machine. No loadsheet command calls it either, and loadsheet writes what it returns nowhere.
+
+`readMessages` and `t3Threads` are experimental, and their shape may change in any release.
 
 ## What leaves your machine
 

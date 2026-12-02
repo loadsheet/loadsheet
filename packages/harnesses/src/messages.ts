@@ -3,3 +3,4 @@
 // the scan, the CLI and the web hold none of it; `vp lint` refuses the import there.
 export { claudeMessages, type ClaudeMessagesState } from "./claude-code-messages.ts";
 export { codexMessages, type CodexMessagesState } from "./codex-messages.ts";
+export { t3Threads, type T3Thread } from "./t3-messages.ts";

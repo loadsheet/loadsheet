@@ -394,14 +394,17 @@ describe("@loadsheet/kit/messages", () => {
     for (const name of reached) {
       const source = NodeFS.readFileSync(NodePath.join(dist, name), "utf8");
       expect(source, name).not.toContain("readMessages");
+      expect(source, name).not.toContain("readDatabase");
     }
-    expect(NodeFS.readFileSync(NodePath.join(dist, "messages.mjs"), "utf8")).toContain(
-      "readMessages",
-    );
+    const entry = NodeFS.readFileSync(NodePath.join(dist, "messages.mjs"), "utf8");
+    expect(entry).toContain("readMessages");
+    expect(entry).toContain("readDatabase");
   });
 
   it("is exported by neither of them", async () => {
     expect(Object.keys(await import("../src/index.ts"))).not.toContain("readMessages");
-    expect(Object.keys(await import("../src/node/index.ts"))).not.toContain("readMessages");
+    const node = Object.keys(await import("../src/node/index.ts"));
+    expect(node).not.toContain("readMessages");
+    expect(node).not.toContain("readDatabase");
   });
 });
