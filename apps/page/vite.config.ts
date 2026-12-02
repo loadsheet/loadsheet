@@ -39,6 +39,7 @@ export default defineConfig({
   base: "./",
   plugins: [vue(), singleFile()],
   resolve: {
+    dedupe: ["vue", "vue-router"],
     // Read the contract from source so the app needs no package build.
     alias: {
       "@loadsheet/schema": fileURLToPath(

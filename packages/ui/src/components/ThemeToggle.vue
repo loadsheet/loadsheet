@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { useLocalStorage } from "@vueuse/core";
+import { useStorage } from "@vueuse/core";
 import { onMounted, ref } from "vue";
 
 /** The theme is `data-theme` on <html>, which the host sets before mounting; a server render draws the light icon. */
 const dark = ref(false);
 onMounted(() => (dark.value = document.documentElement.dataset.theme === "dark"));
 // The host reads this key before mounting, so the next visit opens in the same theme. Blocked storage only forgets it.
-const saved = useLocalStorage<string | null>("theme", null, {
+const saved = useStorage<string | null>("theme", null, undefined, {
   writeDefaults: false,
   onError: () => {},
 });

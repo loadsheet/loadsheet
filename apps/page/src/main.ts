@@ -1,5 +1,5 @@
 import { Overlays, cliHome, createLoadsheet, inlinedReport } from "@loadsheet/ui";
-import { useLocalStorage, usePreferredDark } from "@vueuse/core";
+import { usePreferredDark, useStorage } from "@vueuse/core";
 import { createApp, h } from "vue";
 import { RouterView, createRouter, createWebHashHistory } from "vue-router";
 import { routes } from "./routes";
@@ -7,7 +7,7 @@ import "@loadsheet/ui/styles.css";
 import "./page.css";
 
 // The theme ThemeToggle saved, else the system's; blocked storage reads as none.
-const theme = useLocalStorage<string | null>("theme", null, {
+const theme = useStorage<string | null>("theme", null, undefined, {
   writeDefaults: false,
   onError: () => {},
 });
