@@ -94,6 +94,30 @@ const loadsheetImports = {
   ],
 };
 
+// A message's text goes to the local program that calls `readMessages`, and to nothing loadsheet
+// runs or serves: the CLI, the scan and its cache, and the web never import the readers or the
+// walk. A path with no `importNames` refuses every form of import, a namespace import included.
+const messagesMessage =
+  "A message's text never reaches a command, a Scan, a Report, the cache or the web: no @loadsheet/harnesses/messages and no @loadsheet/kit/messages here.";
+const messagesImports = {
+  paths: [
+    { name: "@loadsheet/harnesses/messages", message: messagesMessage },
+    { name: "@loadsheet/kit/messages", message: messagesMessage },
+  ],
+  patterns: [
+    // A relative path to the readers, the walk or its types gets past the names above.
+    { regex: "^\\.{1,2}/(.*/)?(claude-code-)?messages(\\.ts|\\.mjs)?$", message: messagesMessage },
+  ],
+};
+/** `base` with the messages guard added to it. */
+const withMessagesGuard = (base: {
+  paths: { name: string; message: string }[];
+  patterns: object[];
+}) => ({
+  paths: [...base.paths, ...messagesImports.paths],
+  patterns: [...base.patterns, ...messagesImports.patterns],
+});
+
 // Written by packages/mcp/scripts/generate.ts.
 const generated = ["packages/mcp/src/generated/**"];
 
@@ -164,23 +188,41 @@ export default defineConfig({
       },
       {
         files: ["packages/harnesses/src/**", "packages/kit/src/**"],
-        rules: { "no-restricted-imports": ["error", nodeFreeImports] },
+        rules: { "no-restricted-imports": ["error", withMessagesGuard(nodeFreeImports)] },
       },
       {
+        // Everything `@loadsheet/kit/node` exports, the scan, its cache and its workers among it.
         files: ["packages/kit/src/node/**"],
+        rules: { "no-restricted-imports": ["error", messagesImports] },
+      },
+      {
+        // The walk itself, the one file of kit's node folder that reads a message's text.
+        files: ["packages/kit/src/node/messages.ts"],
         rules: { "no-restricted-imports": "off" },
       },
       {
+        // The readers the walk is given, which no other file of harnesses imports.
+        files: [
+          "packages/harnesses/src/messages.ts",
+          "packages/harnesses/src/claude-code-messages.ts",
+        ],
+        rules: { "no-restricted-imports": ["error", nodeFreeImports] },
+      },
+      {
         files: ["packages/ui/src/**"],
-        rules: { "no-restricted-imports": ["error", uiImports] },
+        rules: { "no-restricted-imports": ["error", withMessagesGuard(uiImports)] },
       },
       {
         files: ["packages/resolve/src/**"],
-        rules: { "no-restricted-imports": ["error", workerImports] },
+        rules: { "no-restricted-imports": ["error", withMessagesGuard(workerImports)] },
       },
       {
         files: ["packages/loadsheet/src/**"],
-        rules: { "no-restricted-imports": ["error", loadsheetImports] },
+        rules: { "no-restricted-imports": ["error", withMessagesGuard(loadsheetImports)] },
+      },
+      {
+        files: ["apps/page/src/**", "apps/site/app/**", "apps/site/server/**"],
+        rules: { "no-restricted-imports": ["error", messagesImports] },
       },
       {
         files: ["packages/mcp/src/**"],

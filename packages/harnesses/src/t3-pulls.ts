@@ -37,7 +37,7 @@ import {
 import { trimSlash } from "./inventory.ts";
 import { piSessionId } from "./pi-transcripts.ts";
 import { count, instantOf, modelName } from "./store-facts.ts";
-import { T3_CODE, harnessOf, isPiProvider, nativeId } from "./t3-code.ts";
+import { PI_REFS, T3_CODE, harnessOf, isPiProvider, nativeId } from "./t3-code.ts";
 
 /** A GitHub repository as T3 names it: `owner/repo`. */
 const REPOSITORY = /^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+$/u;
@@ -157,12 +157,29 @@ const OWN = `f.n = 1 AND f.source IS NOT 'manual'
   AND NOT coalesce(l.state IN ('merged', 'closed') AND f.linked > coalesce(l.merged, l.closed), 0)`;
 const LATEST = "l.host IS f.host AND l.repo IS f.repo AND l.number IS f.number AND l.n = 1";
 
+// Prefer the files recorded by the linking run. Without that evidence, only a sole file across
+// the eligible provider threads is safe; the mutable provider-thread payload may name a replacement.
+const PI_PULL_FILE = `(WITH eligible AS (
+  SELECT id FROM pi_threads WHERE app = p.thread AND provider = p.instance
+    AND (p.provider_thread IS NULL OR id = p.provider_thread)
+), historical AS (
+  SELECT ${nativeId("pt")} AS file
+  FROM orchestration_v2_projection_run_attempts attempt
+  JOIN orchestration_v2_projection_provider_turns pt ON pt.run_attempt_id = attempt.attempt_id
+  WHERE attempt.run_id = p.run_id AND pt.provider_thread_id IN (SELECT id FROM eligible)
+)
+SELECT CASE WHEN count(file) = 0 THEN (
+    SELECT CASE WHEN count(DISTINCT file) = 1 THEN max(file) END
+    FROM pi_refs WHERE id IN (SELECT id FROM eligible)
+  ) WHEN count(DISTINCT file) = 1 AND count(file) = count(*) THEN max(file) END
+FROM historical)`;
+
 /**
  * The pull requests the store counts, one row each. `github` is materialized so SQLite indexes it
  * once, rather than reading `$github` again for every pull request. GitHub's `createdAt` has whole
  * seconds, so it is compared with the thread's start by the second.
  */
-export const PULLS_QUERY = `${LINKS},
+export const PULLS_QUERY = `${LINKS}, ${PI_REFS},
 github AS MATERIALIZED (SELECT json_extract(value, '$.k') AS k, json_extract(value, '$.s') AS s,
   json_extract(value, '$.c') AS c, json_extract(value, '$.m') AS m,
   json_extract(value, '$.n') AS commits, json_extract(value, '$.a') AS after,
@@ -202,7 +219,8 @@ SELECT p.harness_provider AS provider,
   CASE WHEN p.newer THEN p.s ELSE p.t3 END = 'open' AND julianday('now') - p.seen > 7 AS stale,
   CASE WHEN p.newer OR p.s = p.t3 THEN p.commits END AS commits,
   CASE WHEN p.newer OR p.s = p.t3 THEN p.after END AS after,
-  p.linked, CASE WHEN p.harness_provider NOT IN ('claudeAgent', 'codex', 'pi') THEN p.thread
+  p.linked, CASE WHEN p.harness_provider = 'pi' THEN ${PI_PULL_FILE}
+    WHEN p.harness_provider NOT IN ('claudeAgent', 'codex') THEN p.thread
     WHEN p.provider_thread IS NOT NULL
     THEN (SELECT ${nativeId("pth")}
       FROM orchestration_v2_projection_provider_threads pth

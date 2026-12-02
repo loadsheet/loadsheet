@@ -329,9 +329,9 @@ CREATE TABLE orchestration_v2_projection_provider_threads (provider_thread_id TE
   thread_id TEXT, provider TEXT, payload_json TEXT);
 CREATE TABLE orchestration_v2_projection_provider_turns (provider_turn_id TEXT PRIMARY KEY,
   thread_id TEXT, provider_thread_id TEXT, started_at TEXT, completed_at TEXT, status TEXT,
-  payload_json TEXT);
+  payload_json TEXT, run_attempt_id TEXT);
 CREATE TABLE orchestration_v2_projection_turn_items (item_id TEXT PRIMARY KEY, thread_id TEXT,
-  provider_thread_id TEXT, type TEXT, payload_json TEXT);
+  provider_thread_id TEXT, type TEXT, payload_json TEXT, provider_turn_id TEXT);
 CREATE INDEX provider_turns_thread_idx ON orchestration_v2_projection_provider_turns(thread_id);
 CREATE INDEX turn_items_thread_type_idx ON orchestration_v2_projection_turn_items(thread_id, type);
 CREATE UNIQUE INDEX provider_turns_provider_thread_idx
@@ -341,6 +341,8 @@ CREATE TABLE provider_session_runtime (thread_id TEXT PRIMARY KEY, provider_name
   resume_cursor_json TEXT, runtime_payload_json TEXT);
 CREATE TABLE orchestration_v2_projection_runs (run_id TEXT PRIMARY KEY, thread_id TEXT,
   ordinal INTEGER, provider TEXT, requested_at TEXT, payload_json TEXT);
+CREATE TABLE orchestration_v2_projection_run_attempts (attempt_id TEXT PRIMARY KEY,
+  thread_id TEXT, run_id TEXT);
 CREATE UNIQUE INDEX runs_thread_ordinal_idx ON orchestration_v2_projection_runs(thread_id, ordinal);
 CREATE TABLE orchestration_events (sequence INTEGER PRIMARY KEY AUTOINCREMENT, aggregate_kind TEXT,
   stream_id TEXT, event_type TEXT, payload_json TEXT);
@@ -360,9 +362,10 @@ const usage = (input: number, cached: number, output: number, reasoning: number,
   });
 
 const piRef = (nativeId: string) => ({ nativeThreadRef: { driver: "pi", nativeId } });
-const piUsage = (file: string, inputTokens: number, outputTokens: number) =>
+const piUsage = (file: string, inputTokens: number, outputTokens: number, model?: string) =>
   JSON.stringify({
     ...piRef(file),
+    model,
     tokenUsage: { inputTokens, cachedInputTokens: 25, outputTokens, usedTokens: 999_999 },
   });
 
@@ -377,10 +380,10 @@ const makeT3 = async () => {
     "INSERT INTO orchestration_v2_projection_provider_threads VALUES (?,?,?,?)",
   );
   const turn = db.prepare(
-    "INSERT INTO orchestration_v2_projection_provider_turns VALUES (?,?,?,?,?,?,?)",
+    "INSERT INTO orchestration_v2_projection_provider_turns (provider_turn_id,thread_id,provider_thread_id,started_at,completed_at,status,payload_json) VALUES (?,?,?,?,?,?,?)",
   );
   const itemRow = db.prepare(
-    "INSERT INTO orchestration_v2_projection_turn_items VALUES (?,?,?,?,?)",
+    "INSERT INTO orchestration_v2_projection_turn_items (item_id,thread_id,provider_thread_id,type,payload_json) VALUES (?,?,?,?,?)",
   );
   const item = (id: string, threadId: string, type: string, payloadJson: string) =>
     itemRow.run(id, threadId, `${threadId}-pt`, type, payloadJson);
@@ -469,8 +472,9 @@ const makeT3 = async () => {
     providerThreadId?: string,
   ) => {
     runs += 1;
+    const id = `id-canary-run-${runs}`;
     runRow.run(
-      `id-canary-run-${runs}`,
+      id,
       threadId,
       runs,
       provider,
@@ -483,6 +487,7 @@ const makeT3 = async () => {
         ...(providerThreadId ? { providerThreadId } : {}),
       }),
     );
+    return id;
   };
   return { db, add, addProviderThread, item, run };
 };
@@ -593,41 +598,93 @@ describe("T3 Code's database", () => {
   });
 
   it("keeps historical Pi sessions after a provider switch and native file replacement", async () => {
-    const { db, add, addProviderThread } = await makeT3();
-    const old = await piSession(
-      "id-canary-pi-old",
-      new Date("2026-11-20T10:00:00Z"),
-      `${home}/outside`,
-    );
+    const { db, add, addProviderThread, run } = await makeT3();
+    const oldId = "id-canary-pi-old";
+    const old = await piSession(oldId, new Date("2026-11-20T10:00:00Z"), `${home}/outside`);
     const current = await piSession("id-canary-pi-current", IN);
     const app = "id-canary-switched-app";
-    add(app, "codex", "2026-11-19T10:00:00.000Z", {}, "id-canary-p1", []);
+    const providerThread = "id-canary-reused-pt";
+    const beforeLink = "2026-11-21T11:00:00.000Z";
+    const afterLink = "2026-11-22T11:00:00.000Z";
+    add(
+      app,
+      "codex",
+      "2026-11-19T10:00:00.000Z",
+      {
+        pullRequests: [
+          {
+            host: "github.com",
+            repository: "acme/app",
+            number: 54,
+            source: "agent",
+            linkedAt: "2026-11-21T11:03:00.000Z",
+            snapshot: { state: "open", syncedAt: NOW.toISOString() },
+          },
+        ],
+      },
+      "id-canary-p1",
+      [],
+    );
     addProviderThread(
       app,
-      "id-canary-reused-pt",
+      providerThread,
       "pi",
       {
         ...piRef(current),
         createdAt: "2026-11-19T11:00:00.000Z",
       },
       [
-        ["2026-11-21T11:05:00.000Z", piUsage(old, 125, 10)],
-        ["2026-11-22T11:05:00.000Z", piUsage(current, 999, 99)],
+        ["2026-11-21T11:05:00.000Z", piUsage(old, 125, 10, "pi-recorded"), beforeLink],
+        ["2026-11-22T11:05:00.000Z", piUsage(current, 999, 99), afterLink],
       ],
     );
+    const linkingRun = run(app, "pi", beforeLink, "pi-requested", beforeLink, providerThread);
+    const laterRun = run(app, "pi", afterLink, "pi-model", afterLink, providerThread);
+    const attempt = db.prepare(
+      "INSERT INTO orchestration_v2_projection_run_attempts VALUES (?,?,?)",
+    );
+    const linkTurn =
+      db.prepare(`UPDATE orchestration_v2_projection_provider_turns SET run_attempt_id = ?
+      WHERE provider_thread_id = ? AND started_at = ? RETURNING provider_turn_id`);
+    attempt.run("old-attempt", app, linkingRun);
+    attempt.run("later-attempt", app, laterRun);
+    const oldTurn = linkTurn.get("old-attempt", providerThread, beforeLink)!;
+    linkTurn.get("later-attempt", providerThread, afterLink);
+    db.prepare(`INSERT INTO orchestration_v2_projection_turn_items VALUES (?,?,?,?,?,?)`).run(
+      "id-canary-compaction",
+      app,
+      providerThread,
+      "compaction",
+      '{"status":"completed"}',
+      oldTurn.provider_turn_id!,
+    );
+    const pullRows = db.prepare(t3Pulls.query);
+    const readPull = () =>
+      t3Pulls.facts(pullRows.all({ $since: "2026-11-18", $github: "[]" }), { home, env: {} });
+    expect.soft(readPull()).toEqual([expect.objectContaining({ threadId: threadHash(oldId) })]);
+    const moveAttempt = db.prepare(
+      "UPDATE orchestration_v2_projection_run_attempts SET run_id = ? WHERE attempt_id = ?",
+    );
+    moveAttempt.run(linkingRun, "later-attempt");
+    expect.soft(readPull()).toEqual([expect.not.objectContaining({ threadId: expect.anything() })]);
+    moveAttempt.run(laterRun, "later-attempt");
+    linkTurn.get(null, providerThread, beforeLink);
+    expect.soft(readPull()).toEqual([expect.not.objectContaining({ threadId: expect.anything() })]);
     db.close();
 
     const result = await scan([pi], sessionStores, true);
-    expect(
-      Object.fromEntries(
-        Object.entries(sessionRows(result)).filter(([key]) => key.startsWith("pi ")),
-      ),
-    ).toEqual({
-      "pi t3-code 2026-11-20 ~/code/app main": [1, 0, 0],
-      "pi t3-code 2026-11-22 ~/code/app main": [1, 0, 0],
-    });
+    expect
+      .soft(
+        Object.fromEntries(
+          Object.entries(sessionRows(result)).filter(([key]) => key.startsWith("pi ")),
+        ),
+      )
+      .toEqual({
+        "pi t3-code 2026-11-20 ~/code/app main": [1, 1, 1],
+        "pi t3-code 2026-11-22 ~/code/app main": [1, 0, 0],
+      });
     expect(tokenRows(result).filter(({ key }) => key.startsWith("pi "))).toEqual([
-      { key: "pi t3-code 2026-11-21 ~/code/app main unknown", counts: [1, 100, 10, 0, 25, 0] },
+      { key: "pi t3-code 2026-11-21 ~/code/app main pi-recorded", counts: [1, 100, 10, 0, 25, 0] },
       { key: "pi t3-code 2026-11-22 ~/code/app main pi-model", counts: [1, 30, 3, 0, 0, 0] },
     ]);
   });
@@ -931,7 +988,7 @@ describe("T3 Code's database", () => {
       [["2026-11-21T09:30:00.000Z", usage(9000, 0, 900, 0)]],
       claudeRef("id-canary-gone-1"),
     );
-    db.prepare("INSERT INTO orchestration_v2_projection_turn_items VALUES (?,?,?,?,?)").run(
+    db.prepare("INSERT INTO orchestration_v2_projection_turn_items VALUES (?,?,?,?,?,NULL)").run(
       "id-canary-i9",
       "id-canary-c1",
       "id-canary-c1-pt",

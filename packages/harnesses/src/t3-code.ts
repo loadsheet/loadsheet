@@ -391,7 +391,7 @@ export const t3Code: SqliteStore & { readonly harness: string } = {
 };
 
 const piTurnFile = `coalesce(${nativeId("pt")}, pth.file)`;
-const PI_REFS = `pi_threads AS MATERIALIZED (
+export const PI_REFS = `pi_threads AS MATERIALIZED (
  SELECT pth.provider_thread_id AS id, pth.thread_id AS app, pth.provider, ${NATIVE_ID} AS file,
    json_extract(pth.payload_json, '$.createdAt') AS created
  FROM orchestration_v2_projection_provider_threads pth WHERE ${isPiProvider("pth")}
@@ -418,9 +418,12 @@ const PI_SESSIONS = `WITH ${PI_REFS}, metadata AS MATERIALIZED (
 SELECT 'thread' AS kind, m.app AS app, ref.file AS file, m.model, m.cwd, m.subagent,
   coalesce(pth.created, m.created_at) AS at,
   (SELECT count(*) FROM orchestration_v2_projection_turn_items ti
+   LEFT JOIN orchestration_v2_projection_provider_turns owner
+     ON owner.provider_turn_id = ti.provider_turn_id AND owner.provider_thread_id = ref.id
    WHERE ti.thread_id = m.app AND ti.provider_thread_id = ref.id AND ti.type = 'compaction'
-     AND (${nativeId("ti")} IS ref.file OR (${nativeId("ti")} IS NULL
-       AND (SELECT count(*) FROM pi_refs other WHERE other.id = ref.id) = 1))) AS compactions,
+     AND CASE WHEN coalesce(${nativeId("owner")}, ${nativeId("ti")}) IS NOT NULL
+       THEN coalesce(${nativeId("owner")}, ${nativeId("ti")}) = ref.file
+       ELSE (SELECT count(*) FROM pi_refs other WHERE other.id = ref.id) = 1 END) AS compactions,
   NULL AS startedAt, NULL AS completedAt, NULL AS status, NULL AS input, NULL AS cacheRead,
   NULL AS cacheWrite, NULL AS output, NULL AS reasoning, $since AS since, ref.id AS providerThread
 FROM metadata m LEFT JOIN pi_refs ref ON ref.app = m.app
@@ -428,7 +431,7 @@ LEFT JOIN pi_threads pth ON pth.id = ref.id
 WHERE ref.id IS NOT NULL OR m.default_provider = 'pi'
 UNION ALL
 SELECT 'turn', pth.app, ${piTurnFile},
-  coalesce(json_extract(pt.payload_json, '$.modelSelection.model'),
+  coalesce(json_extract(pt.payload_json, '$.model'), json_extract(pt.payload_json, '$.modelSelection.model'),
     CASE WHEN m.default_provider = pth.provider THEN m.model END),
   m.cwd, m.subagent, coalesce(pt.completed_at, pt.started_at),
   NULL, pt.started_at, pt.completed_at, pt.status,
@@ -481,7 +484,10 @@ export const t3Pi: SqliteSessionDriver = {
         counted.add(key);
       }
       session.facts.push(
-        ...rowFacts({ ...row, at, provider: "pi", t3: 1, threadId: id ?? row.app }, place),
+        ...rowFacts(
+          { ...row, at: at ?? null, provider: "pi", t3: 1, threadId: id ?? row.app },
+          place,
+        ),
       );
     }
     return [...sessions.values()];

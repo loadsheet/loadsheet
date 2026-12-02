@@ -6,13 +6,12 @@ import {
   activeGap,
   requestHours,
   lengthsPassed,
-  byAgent,
   promptTone,
   threadHash,
   threadTitle,
   toolName,
   viaT3,
-  wakeKind,
+  writtenBy,
   type Fact,
   type LineBytes,
   type TranscriptFormat,
@@ -267,30 +266,51 @@ const API_ERROR_MESSAGE = '"isApiErrorMessage":true';
 const RATE_LIMITED = 429;
 
 /**
- * Whether a user line is a prompt the user wrote: not a tool's result, not a line Claude Code
- * wrote itself (meta, a compaction's summary, a notification, a peer's message), and not wrapped
- * in a tag such as `<system-reminder>` or `<command-message>`.
+ * Why a user line is not a prompt the user wrote: `compaction` a compaction's summary, `meta` a
+ * line Claude Code marked meta, `origin` a line that names where it came from, such as a
+ * notification, `tool-result` a tool's result, `empty` a line with no text and no block,
+ * `wrapper` text wrapped in a tag such as `<system-reminder>` or `<command-message>`, `peer` a
+ * peer's message, `interrupt` the line written where the user stopped a turn.
  */
-const isPrompt = (record: Json) => {
-  if (record.isMeta === true || record.isCompactSummary === true) return false;
-  if (record.origin !== undefined || record.toolUseResult !== undefined) return false;
+export type NotPrompt =
+  | "compaction"
+  | "meta"
+  | "origin"
+  | "tool-result"
+  | "empty"
+  | "wrapper"
+  | "peer"
+  | "interrupt";
+
+/**
+ * Why a `type: "user"` record is rejected, or undefined if it passes the record filter. Passing
+ * does not establish who wrote it: use `writtenBy` on its text to distinguish user prompts, agent
+ * messages, and wakes. Only the rejection reason comes out, never the line's text.
+ */
+export const notPrompt = (record: Record<string, unknown>): NotPrompt | undefined => {
+  if (record.isCompactSummary === true) return "compaction";
+  if (record.isMeta === true) return "meta";
+  if (record.origin !== undefined) return "origin";
+  if (record.toolUseResult !== undefined) return "tool-result";
   const message = isRecord(record.message) ? record.message : undefined;
   const content = message?.content;
   if (
     Array.isArray(content) &&
     content.some((block) => isRecord(block) && block.type === "tool_result")
   )
-    return false;
+    return "tool-result";
   const text = userText(message);
-  if (text === undefined) return Array.isArray(content) && content.length > 0;
+  // A line of blocks with no text, such as an image alone, is a prompt.
+  if (text === undefined) return Array.isArray(content) && content.length > 0 ? undefined : "empty";
   const start = text.trimStart();
-  return (
-    start.length > 0 &&
-    !WRAPPERS.some((tag) => start.startsWith(tag)) &&
-    !PEER_MESSAGE.test(start) &&
-    !start.startsWith(INTERRUPTED)
-  );
+  if (start.length === 0) return "empty";
+  if (WRAPPERS.some((tag) => start.startsWith(tag))) return "wrapper";
+  if (PEER_MESSAGE.test(start)) return "peer";
+  if (start.startsWith(INTERRUPTED)) return "interrupt";
+  return undefined;
 };
+
+const isPrompt = (record: Json) => notPrompt(record) === undefined;
 
 /** A line's UTC day and hour; undefined when it says no time. */
 const momentOf = (time: number) => {
@@ -353,7 +373,7 @@ const skillEntries = (names: readonly string[], content: string) => {
 };
 
 /** The text a user line starts with: its string content, or its first text block. */
-const userText = (message: unknown) => {
+export const userText = (message: unknown) => {
   if (!isRecord(message)) return undefined;
   const { content } = message;
   if (typeof content === "string") return content;
@@ -987,10 +1007,12 @@ export const claudeTranscripts: TranscriptFormat<ClaudeState> = {
       if (name !== undefined && skillNamed(name)) state.command = name;
       const open = state.open?.[thread];
       const result = isRecord(record.toolUseResult) ? record.toolUseResult : undefined;
-      // A turn a harness's notification started: only its kind is kept, never its text.
+      // Who wrote the line's text; of a turn a harness's notification started, only the kind is
+      // kept, never its text.
+      const author = text === undefined ? undefined : writtenBy(text, { driven: viaT3(via) });
       const wake =
-        thread === "main" && !expansion && text !== undefined && result === undefined
-          ? wakeKind(text)
+        thread === "main" && !expansion && result === undefined && author?.by === "wake"
+          ? author.kind
           : undefined;
       if (wake && threadId)
         facts.push({
@@ -1024,15 +1046,11 @@ export const claudeTranscripts: TranscriptFormat<ClaudeState> = {
           thread === "main" &&
           text !== undefined &&
           text !== "" &&
-          wake === undefined &&
-          !byAgent(text, viaT3(via));
+          author?.by === "user";
         const tone = spoke ? promptTone(text) : undefined;
         // A turn the user started, with or without text, as an image alone: its time bounds the
         // spend after a pull request. A notification's or another agent's does not.
-        const human =
-          thread === "main" &&
-          wake === undefined &&
-          (text === undefined || !byAgent(text, viaT3(via)));
+        const human = thread === "main" && (author === undefined || author.by === "user");
         if ((human || expansion) && thread === "main" && !Number.isNaN(time))
           state.since = Math.floor(time / 1000);
         turnFact(turn, {
