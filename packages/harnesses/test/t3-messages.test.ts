@@ -3,8 +3,9 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { threadHash, type Place } from "@loadsheet/kit";
+import { readMessages } from "@loadsheet/kit/messages";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
-import { t3Threads } from "../src/messages.ts";
+import { piMessages, t3Threads } from "../src/messages.ts";
 
 // Every thread below is invented for these tests; nothing comes from a real machine.
 
@@ -108,6 +109,38 @@ describe("t3Threads", () => {
         threadHash("codex-rollout-1"),
         { harness: "codex", thread: threadHash("t3-switched"), title: "Fix the build" },
       ],
+    ]);
+  });
+
+  it("joins the Pi message walk to the T3 thread that recorded its session file", async () => {
+    const agentDir = NodePath.join(import.meta.dirname, "fixtures/messages/pi");
+    const sessionId = "00000000-0000-4000-8000-00000000000a";
+    const sessionFile = NodePath.join(
+      agentDir,
+      "sessions/--home-user-site--",
+      `2026-02-10T10-00-00-000Z_${sessionId}.jsonl`,
+    );
+    await makeT3([
+      { id: "t3-pi", provider: "pi", title: "A Pi thread", sessions: [["pi", sessionFile]] },
+    ]);
+
+    const threads = await t3Threads(place);
+    const joined: unknown[] = [];
+    for await (const session of readMessages({
+      place: { ...place, env: { PI_CODING_AGENT_DIR: agentDir } },
+      formats: [piMessages],
+      since: Date.parse("2026-02-10T00:00:00.000Z"),
+      until: Date.parse("2026-02-11T00:00:00.000Z"),
+    })) {
+      const thread = threads.get(session.thread);
+      if (thread) joined.push({ session: session.thread, harness: session.harness, thread });
+    }
+    expect(joined).toEqual([
+      {
+        session: threadHash(sessionId),
+        harness: "pi",
+        thread: { harness: "pi", thread: threadHash("t3-pi"), title: "A Pi thread" },
+      },
     ]);
   });
 

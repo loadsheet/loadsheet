@@ -31,25 +31,15 @@ import {
   xmlListedChars,
   type FoundSkill,
 } from "./inventory.ts";
-import { envDir } from "./dirs.ts";
 import { agentLocations } from "./locations.ts";
 import { skillsLockPath } from "./managed.ts";
 import { packInventory } from "./pack.ts";
-import { piSessionId, piTranscripts } from "./pi-transcripts.ts";
+import { piRoots, piSessionId, piTranscripts } from "./pi-transcripts.ts";
 
 const HARNESS = "pi";
 
 /** Pi's agent folder: `PI_CODING_AGENT_DIR`, else `~/.pi/agent`. */
 const agentDir = (place: Place) => agentLocations(HARNESS, place).home;
-
-/**
- * Where Pi keeps its sessions: `PI_CODING_AGENT_SESSION_DIR`, else `<agent dir>/sessions`. The
- * `sessionDir` setting and `--session-dir` move them too, but a root is fixed before any setting
- * is read.
- */
-const sessionDir = (place: Place) =>
-  envDir(place, "PI_CODING_AGENT_SESSION_DIR", place.cwd ?? place.home) ??
-  `${agentDir(place)}/sessions`;
 
 /**
  * The agent folder's context files, the first that exists loaded, and the files that replace and
@@ -161,7 +151,7 @@ export const pi = defineHarness({
     },
     inventory: machineInventory,
     installRoots: (place) => [agentDir(place)],
-    roots: (place) => [sessionDir(place)],
+    roots: piRoots,
     sessionId: piSessionId,
     transcripts: piTranscripts,
   },
