@@ -51,13 +51,15 @@ export interface LineFormat<State, Entry> {
   skip?(line: LineBytes, state: State): boolean;
   /**
    * May mutate `state`. A throw fails the whole read (null), so catch malformed lines inside.
-   * `place` is the one the read was given.
+   * `place` is the one the read was given. The splitter supplies the zero-based line index
+   * from the start of this read, including skipped lines.
    */
   parse(
     line: string,
     state: State,
     place?: Place,
     parentNames?: ReadonlySet<string>,
+    lineIndex?: number,
   ): readonly Entry[];
   provisional?(state: State): readonly Entry[];
   readonly parent?: TranscriptParent;
@@ -310,6 +312,7 @@ class LineSplitter<State, Entry> {
   #end = 0;
   /** The unfinished line is past `maxLineBytes`: its bytes are dropped and it counts at its newline. */
   #oversized = false;
+  #lineIndex = 0;
   readonly #wipe: boolean;
 
   constructor(
@@ -371,6 +374,7 @@ class LineSplitter<State, Entry> {
       do {
         if (this.#oversized || newline - start > this.#maxLineBytes) this.skippedLines += 1;
         else this.#parse(window.subarray(start, newline));
+        this.#lineIndex += 1;
         this.#oversized = false;
         start = newline + 1;
         newline = window.indexOf(NEWLINE, start);
@@ -403,7 +407,9 @@ class LineSplitter<State, Entry> {
         : this.#decode(this.#window.subarray(this.#start, this.#end));
     const state = text === undefined ? this.#state : structuredClone(this.#state);
     if (text !== undefined) {
-      for (const record of this.#format.parse(text, state)) tail.push(record);
+      for (const record of this.#format.parse(text, state, undefined, undefined, this.#lineIndex)) {
+        tail.push(record);
+      }
     }
     for (const record of this.#format.provisional?.(state) ?? []) tail.push(record);
     return { tail, state: this.#state, skippedTail: this.#oversized };
@@ -424,7 +430,15 @@ class LineSplitter<State, Entry> {
   #parse(line: Buffer): void {
     const text = this.#decode(line);
     if (text === undefined) return;
-    for (const record of this.#format.parse(text, this.#state)) this.records.push(record);
+    for (const record of this.#format.parse(
+      text,
+      this.#state,
+      undefined,
+      undefined,
+      this.#lineIndex,
+    )) {
+      this.records.push(record);
+    }
   }
 }
 
@@ -651,7 +665,8 @@ const placed = <State, Entry>(
   markers: format.markers,
   initial: () => format.initial(),
   ...(format.skip ? { skip: (line: LineBytes, state: State) => format.skip!(line, state) } : {}),
-  parse: (line, state) => format.parse(line, state, place, parentNames),
+  parse: (line, state, _place, _parentNames, lineIndex) =>
+    format.parse(line, state, place, parentNames, lineIndex),
   ...(format.provisional ? { provisional: (state: State) => format.provisional!(state) } : {}),
 });
 

@@ -343,6 +343,18 @@ const BUILT_IN_NAMESPACED_TOOLS = new Map([
 /** The tool that starts a subagent. */
 export const SPAWN_AGENT = "spawn_agent";
 
+export const isSpawnAgent = (payload: Record<string, unknown>): boolean => {
+  const { name, namespace } = payload;
+  return (
+    name === SPAWN_AGENT &&
+    (namespace === undefined ||
+      namespace === null ||
+      namespace === "" ||
+      (typeof namespace === "string" &&
+        BUILT_IN_NAMESPACED_TOOLS.get(namespace)?.has(name) === true))
+  );
+};
+
 /** The line types `parse` reads; it returns nothing for any other. */
 const READ = new Set([
   "session_meta",

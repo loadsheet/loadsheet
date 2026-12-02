@@ -106,6 +106,49 @@ describe("readMessages", () => {
     expect(texts(await walk({ since: t0 + 2, until: t0 + 4 }))).toEqual(["text 2", "text 3"]);
   });
 
+  it("hands out once two records of a file that share an id, the first in the window", async () => {
+    // A reader that says where each line is the same message as another: here, one named `0`.
+    const twice: MessageFormat<{ lines: number }> = {
+      ...format(),
+      parse(line, state, context) {
+        const [said] = format().parse(line, state, context);
+        const { message } = said!;
+        return message === undefined ? [] : [{ ...said!, message: { ...message, id: "0" } }];
+      },
+    };
+    await NodeFSP.writeFile(file(), `${row({ n: 1 })}\n${row({ n: 5 })}\n`);
+    await NodeFSP.writeFile(file("b.jsonl"), `${row({ n: 2, thread: "two" })}\n`);
+    // Both in the window: the first. One a window: each. Another file's is another message.
+    expect(texts(await walk({ since: t0, until: t0 + 9, format: twice }))).toEqual([
+      "text 1",
+      "text 2",
+    ]);
+    expect(texts(await walk({ since: t0 + 3, until: t0 + 9, format: twice }))).toEqual(["text 5"]);
+  });
+
+  it("names each file to its reader, the same in every walk", async () => {
+    const seen: (string | undefined)[] = [];
+    const naming: MessageFormat<{ lines: number }> = {
+      ...format(),
+      parse(line, state, context) {
+        seen.push(context.file);
+        return format().parse(line, state, context);
+      },
+    };
+    await NodeFSP.writeFile(file(), `${row({ n: 1 })}\n`);
+    const anotherRoot = NodePath.join(root, "another");
+    await NodeFSP.mkdir(anotherRoot);
+    await NodeFSP.writeFile(NodePath.join(anotherRoot, "a.jsonl"), `${row({ n: 1 })}\n`);
+    naming.roots = () => [sessions, anotherRoot];
+    await walk({ since: t0, format: naming });
+    await walk({ since: t0, format: naming });
+    expect(seen).toHaveLength(4);
+    expect(seen[0]).toMatch(/^[a-f0-9]{16}$/u);
+    expect(seen[1]).toMatch(/^[a-f0-9]{16}$/u);
+    expect(seen[0]).not.toBe(seen[1]);
+    expect(seen.slice(2)).toEqual(seen.slice(0, 2));
+  });
+
   it("ends the window when the walk starts, unless told", async () => {
     await NodeFSP.writeFile(file(), `${row({ n: 1 })}\n${row({ n: 3_600_000 })}\n`);
     expect(texts(await walk({ since: t0 }))).toEqual(["text 1"]);

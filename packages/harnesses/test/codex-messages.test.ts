@@ -97,11 +97,84 @@ const user = (time: string, text: string, more: Record<string, unknown> = {}) =>
   type: "response_item",
   payload: { type: "message", role: "user", content: [{ type: "input_text", text }], ...more },
 });
+const spawn = (args: object, namespace?: string) => ({
+  timestamp: at("09:00:01"),
+  type: "response_item",
+  payload: {
+    type: "function_call",
+    name: "spawn_agent",
+    namespace,
+    call_id: "call_spawn",
+    arguments: JSON.stringify(args),
+  },
+});
 const USER = { by: "user", kind: "prompt" } as const;
 const HARNESS_KEYS = ["at", "by", "id", "reason"];
 const harness = (reason: string) => [{ by: "harness", reason }] as const;
 
 describe("codexMessages", () => {
+  it("ignores a same-named MCP tool call", () => {
+    const read = reader();
+    read(meta());
+    expect(read(spawn({ message: `${CANARY}-tool arguments` }, "mcp__jobs"))).toEqual([]);
+  });
+
+  it.each([undefined, "collaboration", "multi_agent_v1"])(
+    "reads a built-in spawn brief with namespace %s",
+    (namespace) => {
+      const read = reader();
+      read(meta());
+      expect(read(spawn({ message: "Review the diff" }, namespace))[0]?.message).toMatchObject({
+        by: "agent",
+        kind: "brief",
+        call: threadHash("call_spawn"),
+        text: "Review the diff",
+      });
+    },
+  );
+
+  it("reads the text items of a structured spawn brief in order", () => {
+    const read = reader();
+    read(meta());
+    const items = [
+      { type: "text", text: "Check the screenshot" },
+      { type: "local_image", path: "/home/user/screenshot.png" },
+      { type: "text", text: "Then check the diff" },
+    ];
+    expect(read(spawn({ items }))[0]?.message).toMatchObject({
+      by: "agent",
+      kind: "brief",
+      call: threadHash("call_spawn"),
+      text: "Check the screenshot\nThen check the diff",
+    });
+  });
+
+  it("keeps a reference-backed fork's own pre-turn reply but suppresses marked copies", () => {
+    const read = reader();
+    read(
+      meta({
+        id: FORK,
+        forked_from_id: MAIN,
+        history_base: { thread_id: MAIN, end_ordinal_exclusive: 12 },
+      }),
+    );
+    const reply = {
+      timestamp: at("09:00:01"),
+      type: "response_item",
+      payload: {
+        type: "message",
+        role: "assistant",
+        content: [{ type: "output_text", text: "Injected in this fork" }],
+      },
+    };
+    expect(read(reply)[0]).toMatchObject({
+      thread: threadHash(FORK),
+      reply: { text: "Injected in this fork" },
+    });
+    const copied = { ...user("09:00:02", "Inherited"), metadata: { inherited_user_message: true } };
+    expect(told(read(copied)[0]!.message!)).toEqual(harness("other"));
+  });
+
   it("says who wrote each line of the main conversation", async () => {
     const session = main(await walk(), MAIN);
     expect(session).toMatchObject({ harness: "codex", via: "codex_cli_rs", project: "~/site" });

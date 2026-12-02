@@ -10,6 +10,7 @@ import {
   codexSession,
   codexSessionId,
   endsCopy,
+  isSpawnAgent,
   record,
   requestOf,
   SPAWN_AGENT,
@@ -53,6 +54,18 @@ const ACTIVITY = "SubAgentActivity";
 /** Who wrote a line, and the text that goes with it; a harness's line has none. */
 type Authored = readonly [by: Exclude<MessageBy, { by: "harness" }>, text: string];
 type Written = Authored | Extract<MessageBy, { by: "harness" }>;
+
+const briefText = (input: Record<string, unknown> | undefined): string | undefined => {
+  if (typeof input?.message === "string") return input.message;
+  if (!Array.isArray(input?.items)) return undefined;
+  const parts: string[] = [];
+  for (const value of input.items) {
+    const item = record(value);
+    if (item?.type === "text" && typeof item.text === "string") parts.push(item.text);
+    else if (item?.type === "image" || item?.type === "local_image") parts.push("");
+  }
+  return parts.length === 0 ? undefined : parts.filter(Boolean).join("\n");
+};
 
 const hasPart = (payload: Record<string, unknown>, test: (type: unknown) => boolean): boolean =>
   Array.isArray(payload.content) && payload.content.some((part) => test(record(part)?.type));
@@ -214,7 +227,7 @@ export const codexMessages: MessageFormat<CodexMessagesState> = {
       state.via = session.via;
       state.project = session.project;
       state.child = session.thread === "subagent";
-      state.copying = session.copying;
+      state.copying = session.copying && record(payload.history_base) === undefined;
       state.since = session.since;
       if (session.threadId !== undefined) state.thread = session.threadId;
       if (session.agent !== undefined) state.agent = session.agent;
@@ -240,7 +253,7 @@ export const codexMessages: MessageFormat<CodexMessagesState> = {
     const message = kind === "message";
     const user = message && payload.role === "user";
     const reply = message && payload.role === "assistant";
-    const spawn = kind === "function_call" && payload.name === SPAWN_AGENT;
+    const spawn = kind === "function_call" && isSpawnAgent(payload);
     if (!user && !reply && !spawn && kind !== "agent_message") return [];
     const stamp = typeof value.timestamp === "string" ? value.timestamp : "";
     const at = Date.parse(stamp);
@@ -288,16 +301,12 @@ export const codexMessages: MessageFormat<CodexMessagesState> = {
     } catch {
       return [];
     }
-    if (typeof input?.message !== "string") return [];
+    const text = briefText(input);
+    if (text === undefined) return [];
     const call =
       typeof payload.call_id === "string" && payload.call_id
         ? threadHash(payload.call_id)
         : undefined;
-    return [
-      said([
-        { by: "agent", kind: "brief", ...(call === undefined ? {} : { call }) },
-        input.message,
-      ]),
-    ];
+    return [said([{ by: "agent", kind: "brief", ...(call === undefined ? {} : { call }) }, text])];
   },
 };

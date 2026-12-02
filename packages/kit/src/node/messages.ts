@@ -4,7 +4,7 @@
 // `vp lint` refuses the import there. It reads on this thread, through no cache, and writes no file.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
-import type { Place } from "../index.ts";
+import { threadHash, type Place } from "../index.ts";
 import type {
   Message,
   MessageContext,
@@ -45,8 +45,8 @@ const isGone = (error: unknown): boolean =>
 
 /**
  * The `.jsonl` and `.jsonl.zst` files under `dir` last written at or after `since`, less the
- * margin. A folder or a file that is gone holds nothing; one that cannot be listed or stat'd
- * throws, naming its path.
+ * margin. A folder or a file that is gone holds nothing; one that
+ * cannot be listed or stat'd throws, naming its path.
  */
 const listFiles = async (dir: string, since: number, found: Set<string>): Promise<void> => {
   let entries;
@@ -106,7 +106,9 @@ const exists = async (path: string): Promise<boolean> => {
  * So a caller that must not lose a message overlaps its windows: it starts each walk some time
  * before its mark, by as much as it judges a harness may write late, and drops the messages whose
  * `id` it has already seen. Every message and reply has an `id` that is the same in every walk.
- * A line with no timestamp is in no window, however the windows are laid.
+ * A line with no timestamp is in no window, however the windows are laid. Whether a message is in
+ * the window is decided on its own timestamp alone, after the reader has said what each line is,
+ * and nothing a walk returns depends on what an earlier walk read.
  *
  * **Which files are read.** Those last written since an hour before `since`, each from its start;
  * every line is then kept or left by its own timestamp. The hour is a margin: a file's mtime can
@@ -147,17 +149,20 @@ export async function* readMessages(
   const skipped: SkippedLines[] = [];
   for (const format of options.formats) {
     const paths = new Set<string>();
-    for (const root of format.roots(options.place)) await listFiles(root, since, paths);
+    for (const root of format.roots(options.place))
+      await listFiles(NodePath.resolve(root), since, paths);
     for (const path of [...paths].sort()) {
       const source = format.fromPath?.(path);
-      const context: MessageContext = {
+      const context: Omit<MessageContext, "lineIndex"> = {
         place: options.place,
         ...(source === undefined ? {} : { source }),
+        file: threadHash(path),
       };
       const lineFormat: LineFormat<unknown, MessageLine> = {
         markers: format.markers,
         initial: () => format.initial(),
-        parse: (line, state) => format.parse(line, state, context),
+        parse: (line, state, _place, _parentNames, lineIndex = 0) =>
+          format.parse(line, state, { ...context, lineIndex }),
       };
       const read = await readTranscript(path, lineFormat, undefined, { wipe: true, maxLineBytes });
       if (!read) {
@@ -180,10 +185,27 @@ export async function* readMessages(
         string,
         { -readonly [K in keyof SessionMessages]: SessionMessages[K] } & { messages: Message[] }
       >();
+      // The ids of the messages of this file that are in the window. A reader gives two records
+      // one id where the harness says they are one message; prefer a non-fallback in the window.
+      const handed = new Set<string>();
       // An unterminated last line that parses is whole; one that does not gives no record.
-      for (const line of [...read.records, ...read.tail]) {
+      const records = [...read.records, ...read.tail];
+      const primary = new Set<string>();
+      if (records.some((line) => line.fallback)) {
+        for (const { message, fallback } of records) {
+          if (!fallback && message !== undefined && message.at >= since && message.at < until) {
+            primary.add(message.id);
+          }
+        }
+      }
+      for (const line of records) {
         const said = line.message ?? line.reply;
         if (said === undefined || !(said.at >= since && said.at < until)) continue;
+        if (line.message !== undefined) {
+          if (handed.has(line.message.id) || (line.fallback && primary.has(line.message.id)))
+            continue;
+          handed.add(line.message.id);
+        }
         const { child } = line;
         const thread = line.thread ?? UNKNOWN;
         const agent = child ? line.agent : undefined;
