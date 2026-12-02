@@ -75,7 +75,10 @@ export interface ClaudeState {
   spoke?: Partial<Record<Thread, true>>;
   /** The threads with a prompt where the user yelled, counted once each. */
   yelled?: Partial<Record<Thread, true>>;
-  /** The type of each subagent started and not yet answered, by a hash of its tool call's id. */
+  /**
+   * The type of each subagent started and not yet answered, by a hash of its tool call's id; an
+   * empty one for a subagent's own call that named a type that is no plain name.
+   */
   agents?: Record<string, string>;
   /** When the user last prompted the main conversation, in whole seconds since the epoch. */
   since?: number;
@@ -663,10 +666,14 @@ const skip = (line: LineBytes, state: ClaudeState): boolean => {
     if (as === "user") {
       // A tool's result does nothing, unless the user stopped the turn there; any other user
       // line may be a prompt.
-      // An Agent call's result names the subagent it started.
+      // An Agent call's result names the subagent it started: in its `toolUseResult` on the main
+      // chain, in its text in a subagent's transcript, where a call is waiting for one.
       return (
         line.includes(TOOL_RESULT_TOKEN) &&
-        (side || !line.includes(AGENT_ID_TOKEN)) &&
+        (side
+          ? state.agents === undefined ||
+            (!line.includes(RESUME_HINT_TOKEN) && !line.includes(ASYNC_LAUNCH_TOKEN))
+          : !line.includes(AGENT_ID_TOKEN)) &&
         !line.includes(INTERRUPTED_TOKEN) &&
         !line.includes(INTERRUPTED) &&
         !line.includes(COMMAND_MESSAGE)
@@ -782,6 +789,85 @@ const agentType = (
   ];
 };
 
+/**
+ * How the result of an Agent call a subagent made names the subagent it opened: a line Claude Code
+ * writes after a finished answer, or the header it writes when launching in the background.
+ * Only the id is read.
+ */
+const OPENED =
+  /(?:^|\n)agentId: ([A-Za-z0-9_-]{1,64}) \(for resuming to continue this agent's work if needed\)\r?\n\s*<usage>\s*total_tokens: \d+\s+tool_uses: \d+\s+duration_ms: \d+\s*<\/usage>\s*$/u;
+const SEND_MESSAGE_OPENED =
+  /^\s*agentId: ([A-Za-z0-9_-]{1,64}) \(use SendMessage with to: '\1'(?:, summary: '<5-10 word recap>')? to continue this agent\)\s*<usage>\s*(?:total_tokens|subagent_tokens): \d+\s+tool_uses: \d+\s+duration_ms: \d+\s*<\/usage>\s*$/u;
+const RESUME_HINT_TOKEN = "<usage>";
+const ASYNC_LAUNCH_TOKEN = "Async agent launched successfully.";
+const ASYNC_OPENED =
+  /^Async agent launched successfully\.(?: \(This tool result is internal metadata[^\r\n]*\))?\r?\nagentId: ([A-Za-z0-9_-]{1,64}) \(internal ID - do not mention to user\.[^\r\n]*\)(?=\r?\n|$)/u;
+
+const AGENT_SIDECAR =
+  /(?:^|[/\\])([^/\\]+)[/\\]subagents[/\\]agent-([A-Za-z0-9_-]{1,64})\.jsonl(?:\.zst)?$/u;
+const AGENT_ID = /^[A-Za-z0-9_-]{1,64}$/u;
+
+/** Completion metadata ends the result; a launch is the entire result, not an answer block. */
+const openedAgentId = (content: unknown) => {
+  const blocks = Array.isArray(content) ? content : undefined;
+  const last = blocks?.at(-1);
+  const text =
+    typeof content === "string"
+      ? content
+      : isRecord(last) && last.type === "text" && typeof last.text === "string"
+        ? last.text
+        : undefined;
+  if (text === undefined) return undefined;
+  const completed = OPENED.exec(text)?.[1] ?? SEND_MESSAGE_OPENED.exec(text)?.[1];
+  if (completed !== undefined) return completed;
+  if (blocks === undefined || blocks.length === 1) return ASYNC_OPENED.exec(text)?.[1];
+  return undefined;
+};
+
+/**
+ * The subagents a subagent opened, from the results of its own Agent or Task calls: each with the
+ * type its call asked for and `parent`, the subagent whose transcript this is. Such a result has no
+ * `toolUseResult`, so its text names the one opened; a result of any other call is not read.
+ * Forgets each call whose result names one.
+ */
+const openedAgents = (
+  message: unknown,
+  threadId: string,
+  parent: string,
+  state: ClaudeState,
+): Fact[] => {
+  const facts: Fact[] = [];
+  const content = isRecord(message) && Array.isArray(message.content) ? message.content : [];
+  for (const block of content) {
+    if (
+      !isRecord(block) ||
+      block.type !== "tool_result" ||
+      block.is_error === true ||
+      typeof block.tool_use_id !== "string" ||
+      !state.agents
+    )
+      continue;
+    const call = idHash(block.tool_use_id);
+    const asked = state.agents[call];
+    if (asked === undefined) continue;
+    const opened = openedAgentId(block.content);
+    if (opened === undefined) continue;
+    const { [call]: _answered, ...rest } = state.agents;
+    if (Object.keys(rest).length) state.agents = rest;
+    else delete state.agents;
+    const agent = threadHash(opened);
+    if (agent === parent) continue;
+    facts.push({
+      type: "usage-agent",
+      threadId,
+      agent,
+      ...(asked ? { agentType: asked } : {}),
+      parent,
+    });
+  }
+  return facts;
+};
+
 /** The counters of a turn Fact. */
 type UsageTurnCounts = Omit<
   Extract<Fact, { type: "usage-turn" }>,
@@ -801,6 +887,29 @@ export const claudeTranscripts: TranscriptFormat<ClaudeState> = {
   markers: ['"entrypoint"', `"${CUSTOM_TITLE}"`, `"${AI_TITLE}"`],
   initial: () => ({ started: false, tokens: false, listed: {}, builtIn: {}, mcp: {}, project: {} }),
   parent,
+  sidecar: {
+    path: (path) =>
+      AGENT_SIDECAR.test(path) ? path.replace(/\.jsonl(?:\.zst)?$/u, ".meta.json") : undefined,
+    fact(path, text) {
+      const identity = AGENT_SIDECAR.exec(path);
+      if (!identity) return undefined;
+      let meta: unknown;
+      try {
+        meta = JSON.parse(text);
+      } catch {
+        return undefined;
+      }
+      const parent = isRecord(meta) ? meta.parentAgentId : undefined;
+      if (typeof parent !== "string" || !AGENT_ID.test(parent) || parent === identity[2])
+        return undefined;
+      return {
+        type: "usage-agent",
+        threadId: threadHash(identity[1]!),
+        agent: threadHash(identity[2]!),
+        parent: threadHash(parent),
+      };
+    },
+  },
   skip,
   parse(line, state, place, parentNames) {
     let record: unknown;
@@ -1027,6 +1136,9 @@ export const claudeTranscripts: TranscriptFormat<ClaudeState> = {
       if (!side && threadId && typeof result?.agentId === "string" && result.agentId) {
         facts.push(...agentType(record.message, result, threadId, state));
       }
+      if (side && threadId && agent !== undefined && state.agents) {
+        facts.push(...openedAgents(record.message, threadId, agent, state));
+      }
       if (open && (text?.trimStart().startsWith(INTERRUPTED) || result?.interrupted === true)) {
         extend(open);
         turnFact(open, { interrupted: 1 });
@@ -1193,8 +1305,10 @@ export const claudeTranscripts: TranscriptFormat<ClaudeState> = {
           if (NAME.test(name) && !state.builtIn[name] && !BUILT_IN_AGENTS.includes(name)) {
             used(`subagent:${name}`, "model");
           }
-          if (!side && NAME.test(name) && typeof block.id === "string") {
-            state.agents = { ...state.agents, [idHash(block.id)]: name };
+          // A subagent's own call is kept with or without a plain type: its result is the only
+          // line that says which subagent it opened.
+          if ((side ? agent !== undefined : NAME.test(name)) && typeof block.id === "string") {
+            state.agents = { ...state.agents, [idHash(block.id)]: NAME.test(name) ? name : "" };
           }
         } else if (server !== undefined) {
           used(`mcp:${server}`, "model");

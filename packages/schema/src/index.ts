@@ -15,6 +15,8 @@ import type {
   Report,
   ResolvedConfig,
   Scan,
+  UsageAgent,
+  UsageAgentNode,
   UsageLimitCell,
 } from "./types.ts";
 
@@ -76,11 +78,36 @@ export const joinRuns = (...lists: readonly (readonly number[])[]): number[] => 
 export { ConfigSchema, ReportSchema, RULES, SIGNALS, ScanSchema, TURN_LENGTH_SECONDS };
 export { isProjectKey, isRepositoryKey } from "./schemas.ts";
 
-/**
- * Adds `from`'s rate-limit reading to `into`, which shares its key. Reaches add up and the peak is
- * the higher one; the reading taken later wins, a tie going to the fuller one, then to the later
- * reset, so the result does not depend on the order cells come in.
- */
+/** Retain metadata for the active lanes and close the tree over their known openers. */
+export const retainUsageAgents = (
+  agents: readonly UsageAgent[],
+  tree: readonly UsageAgentNode[],
+  ran: (agent: UsageAgentNode) => boolean,
+): { agents?: UsageAgent[]; agentTree?: UsageAgentNode[] } => {
+  const key = ({ harness, id, agent }: UsageAgentNode) => [harness, id, agent].join("\0");
+  const known = new Map(tree.map((node) => [key(node), node]));
+  const kept = new Set<string>();
+  for (const node of tree) {
+    if (!ran(node)) continue;
+    let each = node;
+    while (!kept.has(key(each))) {
+      const id = key(each);
+      kept.add(id);
+      if (!each.parent) break;
+      const opener = { harness: each.harness, id: each.id, agent: each.parent };
+      const openerKey = key(opener);
+      if (!known.has(openerKey)) known.set(openerKey, opener);
+      each = known.get(openerKey)!;
+    }
+  }
+  const types = agents.filter((agent) => ran(agent) || kept.has(key(agent)));
+  const ancestry = [...known].filter(([id]) => kept.has(id)).map(([, node]) => node);
+  return {
+    ...(types.length ? { agents: types } : {}),
+    ...(ancestry.length ? { agentTree: ancestry } : {}),
+  };
+};
+
 export const mergeUsageLimit = (into: UsageLimitCell, from: UsageLimitCell): void => {
   into.reached += from.reached;
   if (from.usedPercent === undefined || from.at === undefined) return;

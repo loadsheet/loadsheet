@@ -8,9 +8,10 @@
 // reader splits it, on the day it was made. On the machine this was written on, the cache and the
 // rollout reader agreed within 0.25% per day and token kind on the 1,768 rollouts both still had.
 // The state database gives a thread its session, via, project and subagent flag, and a spawned
-// subagent its parent, whose thread its tokens count in. Its token snapshot is not thread-owned
-// spend: it can include inherited usage or a context limit. Its `name` column is the thread's
-// title, which `codexNames` reads for every thread, read from a rollout or not.
+// subagent the thread that opened it; its tokens count in the thread at the root of that chain.
+// Its token snapshot is not thread-owned spend: it can include inherited usage or a context
+// limit. Its `name` column is the thread's title, which `codexNames` reads for every thread,
+// read from a rollout or not.
 import {
   repoOfRemote,
   threadHash,
@@ -42,19 +43,34 @@ const THREAD = `originator,
   CASE WHEN json_valid(source) THEN NULL ELSE source END AS source,
   CASE WHEN json_valid(source) THEN json_type(source, '$.subagent') IS NOT NULL ELSE 0 END AS spawned,
   thread_source = 'subagent' AS subagentSource,
-  CASE WHEN json_valid(source) THEN json_extract(source, '$.subagent.thread_spawn.parent_thread_id') END AS parent,
   git_origin_url AS remote, cwd`;
 
 // The cache's rows for the threads no listed rollout counts: a `start` row per thread, which
 // counts as a session only for a thread the state database lacks, and token rows per day and
 // model, which take the state database's fields for their thread.
-const QUERY = `WITH cached AS MATERIALIZED (SELECT ${["s", "day", "start", "model", "u", "c", "w", "o", "r", "n", "a"].map(CACHED).join(", ")}
+//
+// `roots` climbs from each spawned thread to the thread that opened it, and on to that one's, so
+// a subagent a subagent opened counts in the thread the user started, as its rollout would have
+// it. It stops after `MAX_DEPTH` threads, which also ends a chain that loops.
+const MAX_DEPTH = 16;
+const QUERY = `WITH RECURSIVE cached AS MATERIALIZED (SELECT ${["s", "day", "start", "model", "u", "c", "w", "o", "r", "n", "a"].map(CACHED).join(", ")}
 FROM json_each($scanCache)),
 driven AS MATERIALIZED (
   SELECT json_extract(value, '$.id') AS id, min(json_extract(value, '$.via')) AS via
   FROM json_each($driven) GROUP BY json_extract(value, '$.id')
 ),
 since AS (SELECT strftime('%Y-%m-%d', $since / 1000, 'unixepoch') AS day),
+opened AS MATERIALIZED (
+  SELECT id, CASE WHEN json_valid(source) THEN json_extract(source, '$.subagent.thread_spawn.parent_thread_id') END AS parent
+  FROM threads
+),
+roots(id, root, hops) AS (
+  SELECT id, parent, 1 FROM opened WHERE parent IS NOT NULL
+  UNION ALL
+  SELECT roots.id, opened.parent, roots.hops + 1 FROM roots JOIN opened ON opened.id = roots.root
+  WHERE opened.parent IS NOT NULL AND roots.hops < ${MAX_DEPTH}
+),
+rooted AS MATERIALIZED (SELECT id, root, max(hops) FROM roots GROUP BY id),
 unlisted AS MATERIALIZED (SELECT id, COALESCE(created_at_ms, created_at * 1000) AS at, ${THREAD}
 FROM threads
 WHERE id NOT IN (SELECT value FROM json_each($native)))
@@ -65,8 +81,9 @@ FROM unlisted LEFT JOIN driven USING (id) WHERE at >= $since
 UNION ALL
 SELECT CASE WHEN x.start THEN 'thread' ELSE 'cached' END, x.day, t.originator, t.source, t.spawned,
   t.subagentSource, t.remote, t.cwd, x.model, x.u, x.c, x.w, x.o, x.r, x.n, x.a,
-  coalesce(t.parent, x.s), driven.via
-FROM cached x LEFT JOIN unlisted t ON t.id = x.s LEFT JOIN driven ON driven.id = x.s
+  coalesce(rooted.root, x.s), driven.via
+FROM cached x LEFT JOIN unlisted t ON t.id = x.s LEFT JOIN rooted ON rooted.id = x.s
+  LEFT JOIN driven ON driven.id = x.s
 WHERE x.day >= (SELECT day FROM since) AND (x.start IS NULL OR t.id IS NULL)`;
 
 const rowFacts = (row: StoreRow, place: Place): StoreFact[] => {

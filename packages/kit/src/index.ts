@@ -172,15 +172,23 @@ export interface UsageTokensFact extends FactOfThread {
   readonly since?: number;
 }
 
-/** A subagent's type, as the conversation that started it names it. The latest one read wins. */
+/**
+ * A subagent's type and the subagent that opened it, as the conversation that started it names
+ * them. For each of the two, the latest one read wins.
+ */
 export interface UsageAgentFact {
   readonly type: "usage-agent";
-  /** The parent's thread, as `threadHash` gives it. */
+  /** The thread its requests count in, the root of its tree, as `threadHash` gives it. */
   readonly threadId: string;
   /** The subagent's own conversation, as `threadHash` gives it. */
   readonly agent: string;
-  /** A plain name, such as `Explore`. */
-  readonly agentType: string;
+  /** A plain name, such as `Explore`; absent when the source names none. */
+  readonly agentType?: string;
+  /**
+   * The subagent that opened it, as its own `agent`; absent when the thread itself did. With it a
+   * reader rebuilds the tree of a thread's subagents, and each one's depth.
+   */
+  readonly parent?: string;
 }
 
 /**
@@ -494,6 +502,16 @@ export interface TranscriptFormat<State> {
   provisional?(state: State): readonly Fact[];
   /** Verified names a child can inherit from the main transcript of its session. */
   readonly parent?: TranscriptParent;
+  /** Resolve provisional thread attribution against the hashed ids of the listed transcripts. */
+  threadFallback?(
+    state: State,
+    listed: ReadonlySet<string>,
+  ): { from: string; to: string } | undefined;
+  /** Optional metadata read independently of transcript caching. */
+  readonly sidecar?: {
+    path(transcript: string): string | undefined;
+    fact(transcript: string, text: string): UsageAgentFact | undefined;
+  };
 }
 
 /** Where things are on one machine. A harness derives its own paths from it and reads nothing. */

@@ -627,4 +627,42 @@ describe("activity", () => {
     expect(usage?.titles).toEqual([{ harness: "claude-code", id: "a", title: "Fix the build" }]);
     expect(sumUsage([scan], (each) => each.harness === "zed")).toBeUndefined();
   });
+
+  it("keeps the subagents that opened a kept one, and joins what two Scans know of one", () => {
+    const usage = sumUsage(
+      [
+        {
+          sessions: [],
+          tokens: [],
+          // Only `z` ran; `x` opened `y`, which opened `z`.
+          activity: [cell([T, T + 100, 2]), cell([T + 200, T + 300, 1], "z")],
+          agents: [
+            { harness: "claude-code", id: "a", agent: "x", type: "Explore" },
+            { harness: "claude-code", id: "a", agent: "w", type: "Plan" },
+          ],
+          agentTree: [
+            { harness: "claude-code", id: "a", agent: "y", parent: "x" },
+            { harness: "claude-code", id: "a", agent: "z", parent: "y" },
+            { harness: "claude-code", id: "a", agent: "w", parent: "x" },
+          ],
+        },
+        {
+          sessions: [],
+          tokens: [],
+          activity: [],
+          agents: [{ harness: "claude-code", id: "a", agent: "z", type: "Plan" }],
+        },
+      ],
+      (each) => each.day >= "2026-11-10",
+    );
+    expect(usage?.agents).toEqual([
+      { harness: "claude-code", id: "a", agent: "x", type: "Explore" },
+      { harness: "claude-code", id: "a", agent: "z", type: "Plan" },
+    ]);
+    expect(usage?.agentTree).toEqual([
+      { harness: "claude-code", id: "a", agent: "y", parent: "x" },
+      { harness: "claude-code", id: "a", agent: "z", parent: "y" },
+      { harness: "claude-code", id: "a", agent: "x" },
+    ]);
+  });
 });
