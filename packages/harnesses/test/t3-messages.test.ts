@@ -40,8 +40,12 @@ interface Thread {
   readonly provider: string;
   readonly title: string;
   readonly lineage?: object;
-  /** Its provider threads: the provider and the native session id of each. */
-  readonly sessions: readonly (readonly [provider: string, nativeId: string | null])[];
+  /** Its provider threads: the instance, native session id, and optional driver of each. */
+  readonly sessions: readonly (readonly [
+    provider: string,
+    nativeId: string | null,
+    driver?: string,
+  ])[];
 }
 
 const makeT3 = async (threads: readonly Thread[], resumed: Record<string, string> = {}) => {
@@ -55,12 +59,15 @@ const makeT3 = async (threads: readonly Thread[], resumed: Record<string, string
   for (const [index, { id, provider, title, lineage, sessions }] of threads.entries()) {
     const at = new Date(Date.UTC(2026, 10, 20, 10, index)).toISOString();
     thread.run(id, title, provider, at, JSON.stringify({ text: SECRET, lineage }));
-    for (const [number, [sessionProvider, nativeId]] of sessions.entries()) {
+    for (const [number, [sessionProvider, nativeId, driver]] of sessions.entries()) {
       session.run(
         `${id}-pt${number}`,
         id,
         sessionProvider,
-        JSON.stringify({ text: SECRET, ...(nativeId ? { nativeThreadRef: { nativeId } } : {}) }),
+        JSON.stringify({
+          text: SECRET,
+          ...(nativeId ? { nativeThreadRef: { nativeId, driver } } : {}),
+        }),
       );
     }
   }
@@ -148,16 +155,16 @@ describe("t3Threads", () => {
     await makeT3([
       {
         id: "t3-parent",
-        provider: "claudeAgent",
+        provider: "claude-work",
         title: "Ship the lookup",
-        sessions: [["claudeAgent", "claude-session-2"]],
+        sessions: [["claude-work", "claude-session-2", "claudeAgent"]],
       },
       {
         id: "t3-child",
-        provider: "codex",
+        provider: "codex-work",
         title: "Review the lookup",
         lineage: { parentThreadId: "t3-parent", relationshipToParent: "subagent" },
-        sessions: [["codex", "codex-rollout-2"]],
+        sessions: [["codex-work", "codex-rollout-2", "codex"]],
       },
       {
         id: "t3-fork",

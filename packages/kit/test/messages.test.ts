@@ -2,10 +2,12 @@ import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import type { Place } from "../src/index.ts";
 import { threadHash } from "../src/index.ts";
 import {
+  readDatabase,
   readMessages,
   type Message,
   type MessageFormat,
@@ -36,6 +38,25 @@ afterEach(async () => {
 });
 
 type Row = { n: number; by?: "user" | "reply" | "harness"; thread?: string; pad?: number };
+
+describe("readDatabase", () => {
+  it("reads a parameterized SELECT with a CTE", async () => {
+    const path = NodePath.join(root, "lookup.sqlite");
+    new DatabaseSync(path).close();
+    const query = "WITH lookup AS (SELECT $value AS value) SELECT value FROM lookup;";
+    expect(await readDatabase(path, query, { $value: "found" })).toEqual([{ value: "found" }]);
+  });
+
+  it.each(["CREATE TEMP TABLE extra (value)", "SELECT 1; SELECT 2", "SELECT 1); SELECT 2; --"])(
+    "rejects non-SELECT or trailing SQL: %s",
+    async (query) => {
+      const path = NodePath.join(root, "lookup.sqlite");
+      new DatabaseSync(path).close();
+      await expect(readDatabase(path, query)).rejects.toThrow(`cannot read ${path}`);
+    },
+  );
+});
+
 const row = ({ n, by = "user", thread = "one", pad = 0 }: Row) =>
   JSON.stringify({ k: "msg", at: t0 + n, by, thread, text: `text ${n}`, pad: "x".repeat(pad) });
 

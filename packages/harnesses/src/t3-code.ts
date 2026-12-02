@@ -106,10 +106,11 @@ const USAGE = (field: string) => `json_extract(pt.payload_json, '$.turnTokenUsag
 
 export const nativeId = (alias: string) =>
   `json_extract(${alias}.payload_json, '$.nativeThreadRef.nativeId')`;
-/** T3's provider column is an instance ID. Older records can name only the default Pi instance. */
-export const isPiProvider = (alias: string) =>
-  `(coalesce(json_extract(${alias}.payload_json, '$.nativeThreadRef.driver'),
-    json_extract(${alias}.payload_json, '$.driver'), ${alias}.provider) = 'pi')`;
+/** T3's provider column is an instance ID; older records can omit the driver. */
+const providerDriver = (alias: string) =>
+  `coalesce(json_extract(${alias}.payload_json, '$.nativeThreadRef.driver'),
+    json_extract(${alias}.payload_json, '$.driver'), ${alias}.provider)`;
+export const isPiProvider = (alias: string) => `(${providerDriver(alias)} = 'pi')`;
 const CURRENT_PI = `EXISTS (SELECT 1 FROM orchestration_v2_projection_provider_threads pi
   WHERE pi.thread_id = t.thread_id AND pi.provider = t.default_provider AND ${isPiProvider("pi")})`;
 const NATIVE_ID = nativeId("pth");
@@ -512,9 +513,9 @@ export const t3Pi: SqliteSessionDriver = {
  * switch, so it has a row for each. Reads `pi_refs`, so `PI_REFS` comes first in the WITH.
  */
 export const NATIVE_THREADS = `native_threads AS (
- SELECT pth.provider AS provider, ${NATIVE_ID} AS id, pth.thread_id AS app
+ SELECT ${providerDriver("pth")} AS provider, ${NATIVE_ID} AS id, pth.thread_id AS app
  FROM orchestration_v2_projection_provider_threads pth
- WHERE pth.provider IN ('${CLAUDE}', 'codex') AND NOT ${isPiProvider("pth")}
+ WHERE ${providerDriver("pth")} IN ('${CLAUDE}', 'codex')
    AND ${NATIVE_ID} IS NOT NULL
  UNION
  SELECT 'pi', ref.file, ref.app FROM pi_refs ref WHERE ref.file IS NOT NULL

@@ -246,7 +246,7 @@ export const readDatabase = async (
   query: string,
   params: Record<string, string | number> = {},
 ): Promise<StoreRow[]> => {
-  const rows = await querySqlite(path, query, params);
+  const rows = await querySqlite(path, query, params, { selectOnly: true });
   if (rows === "unread") throw new Error(`readDatabase: cannot read ${path}`);
   return rows === "missing" ? [] : rows;
 };
