@@ -12,6 +12,7 @@ import {
   type MessageLine,
   type MessagesSummary,
   type SessionMessages,
+  type TurnMark,
 } from "../src/node/messages.ts";
 
 let root: string;
@@ -35,9 +36,25 @@ afterEach(async () => {
   await NodeFSP.rm(root, { recursive: true, force: true });
 });
 
-type Row = { n: number; by?: "user" | "reply" | "harness"; thread?: string; pad?: number };
+type Row = {
+  n: number;
+  by?: "user" | "reply" | "harness" | TurnMark["state"];
+  thread?: string;
+  pad?: number;
+};
 const row = ({ n, by = "user", thread = "one", pad = 0 }: Row) =>
   JSON.stringify({ k: "msg", at: t0 + n, by, thread, text: `text ${n}`, pad: "x".repeat(pad) });
+const TURN = ["open", "done", "interrupted", "error"];
+/** What `SessionMessages.turnEnd` tells a caller to do, to the letter. */
+const waits = ({ turnEnd, messages }: SessionMessages) =>
+  turnEnd?.how === "done" &&
+  !messages.some(
+    (message) =>
+      message.at >= turnEnd.at &&
+      (message.by === "wake" ||
+        (message.by === "user" && message.kind !== "command") ||
+        (message.by === "agent" && message.kind === "prompt")),
+  );
 
 /** One message or reply a line, `at` in epoch ms; `onLine` runs as each line is parsed. */
 const format = (onLine?: (n: number) => void): MessageFormat<{ lines: number }> => ({
@@ -48,6 +65,7 @@ const format = (onLine?: (n: number) => void): MessageFormat<{ lines: number }> 
   initial: () => ({ lines: 0 }),
   parse(line, state, context): MessageLine[] {
     let value: { at: number; by: string; thread: string; text: string };
+    const isTurn = (by: string): by is TurnMark["state"] => TURN.includes(by);
     try {
       value = JSON.parse(line);
     } catch {
@@ -61,6 +79,7 @@ const format = (onLine?: (n: number) => void): MessageFormat<{ lines: number }> 
       child: context.source?.child === true,
       thread: value.thread,
     };
+    if (isTurn(value.by)) return [{ ...where, turn: { at: value.at, state: value.by } }];
     const said = { id: threadHash(`${value.thread}/${value.at}`), at: value.at };
     if (value.by === "reply") return [{ ...where, reply: { ...said, text: value.text } }];
     if (value.by === "harness") {
@@ -99,6 +118,94 @@ const texts = (found: readonly SessionMessages[]) =>
 const file = (name = "a.jsonl") => NodePath.join(sessions, name);
 /** Whether taking a permission away stops this process reading: it does not stop root. */
 const permissions = process.platform !== "win32" && process.getuid?.() !== 0;
+
+describe("a session's turnEnd", () => {
+  const write = (rows: readonly Row[]) =>
+    NodeFSP.writeFile(file(), rows.map((each) => `${row(each)}\n`).join(""));
+  const turn: Row[] = [{ n: 1 }, { n: 2, by: "open" }, { n: 3, by: "reply" }];
+
+  it("says the agent finished, and the session waits while the user has not written", async () => {
+    await write([...turn, { n: 4, by: "done" }]);
+    const [session] = await walk({ since: t0 });
+    expect(session!.turnEnd).toEqual({ at: t0 + 4, how: "done" });
+    expect(waits(session!)).toBe(true);
+  });
+
+  it("no longer waits once a message answers the turn, with or without a mark that says so", async () => {
+    await write([...turn, { n: 4, by: "done" }, { n: 5 }]);
+    const [answered] = await walk({ since: t0 });
+    expect(answered!.turnEnd).toEqual({ at: t0 + 4, how: "done" });
+    expect(waits(answered!)).toBe(false);
+    await write([...turn, { n: 4, by: "done" }, { n: 5, by: "open" }, { n: 5 }]);
+    const [working] = await walk({ since: t0 });
+    expect(working).not.toHaveProperty("turnEnd");
+    expect(waits(working!)).toBe(false);
+  });
+
+  it("is absent while the agent works", async () => {
+    await write(turn);
+    const [session] = await walk({ since: t0 });
+    expect(session!.lastReply?.text).toBe("text 3");
+    expect(session).not.toHaveProperty("turnEnd");
+  });
+
+  it.each(["interrupted", "error"] as const)(
+    "says a turn was %s, which is not waiting",
+    async (how) => {
+      await write([...turn, { n: 4, by: how }]);
+      const [session] = await walk({ since: t0 });
+      expect(session!.turnEnd).toEqual({ at: t0 + 4, how });
+      expect(waits(session!)).toBe(false);
+    },
+  );
+
+  it("is the last end in the window, by the mark's own time", async () => {
+    await write([
+      ...turn,
+      { n: 4, by: "done" },
+      { n: 5 },
+      { n: 6, by: "open" },
+      { n: 7, by: "interrupted" },
+    ]);
+    expect((await walk({ since: t0 }))[0]!.turnEnd).toEqual({ at: t0 + 7, how: "interrupted" });
+    // A window that ends before the stop holds the first turn's end, and the prompt that answers it.
+    const [earlier] = await walk({ since: t0, until: t0 + 6 });
+    expect(earlier!.turnEnd).toEqual({ at: t0 + 4, how: "done" });
+    expect(waits(earlier!)).toBe(false);
+  });
+
+  it("is absent in the window that holds a turn's start, and present in the one that holds its end", async () => {
+    await write([...turn, { n: 4, by: "done" }]);
+    const [first] = await walk({ since: t0, until: t0 + 4 });
+    expect(first!.messages).toHaveLength(1);
+    expect(first).not.toHaveProperty("turnEnd");
+    // The end alone is a session, with no message: nothing in the window answers it.
+    const [second, ...rest] = await walk({ since: t0 + 4 });
+    expect(rest).toEqual([]);
+    expect(second).toMatchObject({ thread: "one", messages: [], turnEnd: { how: "done" } });
+    expect(second).not.toHaveProperty("lastReply");
+    expect(waits(second!)).toBe(true);
+  });
+
+  it("makes no session of a mark that the agent works", async () => {
+    await write([{ n: 1, by: "open" }]);
+    expect(await walk({ since: t0 })).toEqual([]);
+  });
+
+  it("keeps each session's own", async () => {
+    await write([
+      { n: 1 },
+      { n: 2, by: "done" },
+      { n: 3, thread: "two" },
+      { n: 4, by: "open", thread: "two" },
+    ]);
+    const found = await walk({ since: t0 });
+    expect(found.map((session) => [session.thread, session.turnEnd?.how])).toEqual([
+      ["one", "done"],
+      ["two", undefined],
+    ]);
+  });
+});
 
 describe("readMessages", () => {
   it("takes a message written at `since` and leaves one written at `until`", async () => {

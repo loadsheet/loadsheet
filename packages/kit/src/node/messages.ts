@@ -86,8 +86,10 @@ const exists = async (path: string): Promise<boolean> => {
 
 /**
  * Reads the messages written in `[since, until)` from the transcripts of each format, and yields
- * them one session at a time, with the last text the agent wrote in the window. A subagent's
- * conversation is a session of its own, marked `child`.
+ * them one session at a time, with the last text the agent wrote in the window and how its last
+ * turn in the window ended, where the transcript says so (`SessionMessages.turnEnd`, which also
+ * says how to tell a session that waits on the user). A subagent's conversation is a session of
+ * its own, marked `child`.
  *
  * What it returns is the text of prompts, notifications, agent replies, and a subagent's brief
  * and result. It is handed to the caller in memory and kept nowhere: the walk reads in this
@@ -199,7 +201,7 @@ export async function* readMessages(
         }
       }
       for (const line of records) {
-        const said = line.message ?? line.reply;
+        const said = line.message ?? line.reply ?? line.turn;
         if (said === undefined || !(said.at >= since && said.at < until)) continue;
         if (line.message !== undefined) {
           if (handed.has(line.message.id) || (line.fallback && primary.has(line.message.id)))
@@ -211,6 +213,12 @@ export async function* readMessages(
         const agent = child ? line.agent : undefined;
         const key = JSON.stringify([child, thread, agent]);
         let session = sessions.get(key);
+        const working = line.message === undefined && line.reply === undefined;
+        if (working && line.turn?.state === "open") {
+          // The agent is at work again: the turn that ended earlier is no longer its last.
+          delete session?.turnEnd;
+          continue;
+        }
         if (session === undefined) {
           session = {
             harness: format.harness,
@@ -225,6 +233,9 @@ export async function* readMessages(
         }
         if (line.message !== undefined) session.messages.push(line.message);
         else if (line.reply !== undefined) session.lastReply = line.reply;
+        else if (line.turn !== undefined && line.turn.state !== "open") {
+          session.turnEnd = { at: line.turn.at, how: line.turn.state };
+        }
       }
       yield* sessions.values();
     }

@@ -4,7 +4,13 @@
 // so both agree on whose a line is. Nothing here makes a Fact, and nothing the scan, the CLI or the
 // web imports reaches this file.
 import { byAgent, threadHash, viaT3, wakeKind } from "@loadsheet/kit";
-import type { Message, MessageBy, MessageFormat, MessageLine } from "@loadsheet/kit/messages";
+import type {
+  Message,
+  MessageBy,
+  MessageFormat,
+  MessageLine,
+  TurnMark,
+} from "@loadsheet/kit/messages";
 import {
   codexRoots,
   codexSession,
@@ -14,6 +20,7 @@ import {
   record,
   requestOf,
   SPAWN_AGENT,
+  taskEnded,
   texts,
 } from "./codex-transcripts.ts";
 
@@ -44,6 +51,8 @@ export interface CodexMessagesState {
   agents?: Record<string, [call: string, agent: string]>;
   /** A hash of the path of each subagent that finished and whose answer has not come yet. */
   done?: string[];
+  /** A task of the session's own started and has not ended: the usage reader's turn in progress. */
+  task?: true;
 }
 
 /** How a `compacted` line starts. It holds the history it replaced, megabytes of it, and is not decoded. */
@@ -185,6 +194,13 @@ const activity = (item: Record<string, unknown>, state: CodexMessagesState): voi
  * `ordinal`, its place in the file; a line with none of them hashes its time and type with its
  * place among the file's lines that have none, so each keeps its id while the lines before it stay.
  *
+ * A turn is a task, as usage counts it: a `task_started` of the session's own is a mark that the
+ * agent is at work, and the `task_complete` or `turn_aborted` that ends that task is a mark of how
+ * (`taskEnded` in `codex-transcripts.ts`): `done`, `error` when the `task_complete` names the
+ * error that ended it, `interrupted` when the user stopped it. An abort with any other reason says
+ * no more than that the task is over, and leaves the session with no `turnEnd`. An end with no
+ * task of the session's own before it, a copied one among them, is no mark.
+ *
  * A rollout's path names its own thread and nothing of its parent, so `fromPath` cannot tell a
  * subagent's file: the walk's `skipped` lists one under its own id as `thread`, not `child`.
  *
@@ -201,6 +217,8 @@ export const codexMessages: MessageFormat<CodexMessagesState> = {
   markers: [
     '"session_meta"',
     '"task_started"',
+    '"task_complete"',
+    '"turn_aborted"',
     '"user"',
     '"assistant"',
     '"agent_message"',
@@ -236,12 +254,37 @@ export const codexMessages: MessageFormat<CodexMessagesState> = {
       return [];
     }
 
+    const stamp = typeof value.timestamp === "string" ? value.timestamp : "";
+    const at = Date.parse(stamp);
+    const child = state.child ?? false;
+    const thread = state.thread ?? source?.thread;
+    const where = {
+      via: state.via ?? "unknown",
+      project: state.project ?? "unknown",
+      child,
+      ...(thread === undefined ? {} : { thread }),
+      ...(state.agent === undefined ? {} : { agent: state.agent }),
+    };
+
     if (value.type === "event_msg") {
+      // A line with no time is in no window, but still starts or ends the task.
+      const mark = (turn: TurnMark["state"]): MessageLine[] =>
+        Number.isNaN(at) ? [] : [{ ...where, turn: { at, state: turn } }];
       if (payload.type === "task_started") {
         if (endsCopy(payload, state.since) || typeof payload.started_at !== "number") {
           state.copying = false;
         }
-        return [];
+        if (state.copying) return [];
+        state.task = true;
+        return mark("open");
+      }
+      const ended = taskEnded(payload);
+      if (ended !== undefined) {
+        // A copied end is the parent's, and an end with no task of its own ends no turn.
+        if (state.copying || !state.task) return [];
+        delete state.task;
+        // An abort that names no user's stop ended the turn, and says no more of it.
+        return mark(ended === "aborted" ? "open" : ended);
       }
       const item = payload.type === "item_completed" ? record(payload.item) : undefined;
       if (item?.type === ACTIVITY && !state.copying) activity(item, state);
@@ -255,20 +298,9 @@ export const codexMessages: MessageFormat<CodexMessagesState> = {
     const reply = message && payload.role === "assistant";
     const spawn = kind === "function_call" && isSpawnAgent(payload);
     if (!user && !reply && !spawn && kind !== "agent_message") return [];
-    const stamp = typeof value.timestamp === "string" ? value.timestamp : "";
-    const at = Date.parse(stamp);
     // A line with no time is in no window.
     if (Number.isNaN(at)) return [];
 
-    const child = state.child ?? false;
-    const thread = state.thread ?? source?.thread;
-    const where = {
-      via: state.via ?? "unknown",
-      project: state.project ?? "unknown",
-      child,
-      ...(thread === undefined ? {} : { thread }),
-      ...(state.agent === undefined ? {} : { agent: state.agent }),
-    };
     const own = state.own ?? source?.thread ?? "";
     let key: string;
     if (typeof payload.id === "string" && payload.id) key = `${own}|${kind}|${payload.id}`;

@@ -709,6 +709,21 @@ const compaction = (state: CodexState): Fact[] => {
 };
 
 /**
+ * How a task ended, for the event that ends one: `done` a `task_complete`, `error` one that names
+ * the error that ended it (only that it has one is read), `interrupted` a `turn_aborted` the user
+ * caused, `aborted` one with any other reason. Undefined for any other event.
+ */
+export const taskEnded = (
+  payload: Record<string, unknown>,
+): "done" | "error" | "interrupted" | "aborted" | undefined => {
+  if (payload.type === "turn_aborted") {
+    return payload.reason === "interrupted" ? "interrupted" : "aborted";
+  }
+  if (payload.type !== "task_complete") return undefined;
+  return record(payload.error) === undefined ? "done" : "error";
+};
+
+/**
  * A task's end: `task_complete`, or `turn_aborted` when the user stopped it. Its duration is
  * `duration_ms`, or the span from `started_at` to `completed_at`; a task without either is
  * counted untimed.
@@ -724,7 +739,7 @@ const taskEnd = (payload: Record<string, unknown>, state: CodexState): Fact[] =>
       : typeof started === "number" && typeof completed === "number" && completed >= started
         ? Math.round((completed - started) * 1000)
         : undefined;
-  const interrupted = payload.type === "turn_aborted" && payload.reason === "interrupted";
+  const interrupted = taskEnded(payload) === "interrupted";
   if (ms === undefined && !interrupted) return [];
   return [
     {

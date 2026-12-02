@@ -3,9 +3,15 @@
 // user line with the usage reader's own `notPrompt` and `writtenBy`, so both agree on who wrote it.
 // Nothing here makes a Fact, and nothing the scan, the CLI or the web imports reaches this file.
 import { threadHash, viaT3, writtenBy } from "@loadsheet/kit";
-import type { Message, MessageBy, MessageFormat, MessageLine } from "@loadsheet/kit/messages";
+import type {
+  Message,
+  MessageBy,
+  MessageFormat,
+  MessageLine,
+  TurnMark,
+} from "@loadsheet/kit/messages";
 import { claudeRoots, NAME } from "./claude-code-machine.ts";
-import { notPrompt, userText } from "./claude-code-transcripts.ts";
+import { notPrompt, stopsTurn, userText } from "./claude-code-transcripts.ts";
 import { projectOfCwd } from "./path.ts";
 
 /**
@@ -66,6 +72,32 @@ const BACKGROUND_HANDOFF = "carried_to_background";
  * reach it (`async_launched`, `teammate_spawned`, `remote_launched`).
  */
 const FINISHED = "completed";
+
+/** The `stop_reason` of a reply the model ended its turn with, calling no tool. */
+const END_TURN = "end_turn";
+
+/**
+ * What a message says of the turn, when the line also says who wrote it: the agent is at work
+ * once a prompt, a notification, a queued message or a subagent's result reaches it. A command
+ * the user typed starts no turn by itself: a built-in one or a shell line has no answer, and a
+ * skill's is followed by the agent's own lines. A line Claude Code wrote says nothing.
+ */
+const starts = (written: Written): TurnMark["state"] | undefined =>
+  Array.isArray(written) && !(written[0].by === "user" && written[0].kind === "command")
+    ? "open"
+    : undefined;
+
+/**
+ * What an assistant line says of the turn: `error` for the line Claude Code writes when a request
+ * failed for good, `done` for a reply the model ended its turn with, and `open` for any other of
+ * the model's lines, a tool call among them, and one whose `stop_reason` is another or missing. A
+ * line Claude Code wrote in the model's place says nothing.
+ */
+const ends = (record: Json, message: Json): TurnMark["state"] | undefined => {
+  if (record.isApiErrorMessage === true) return "error";
+  if (message.model === SYNTHETIC_MODEL) return undefined;
+  return message.stop_reason === END_TURN ? "done" : "open";
+};
 
 /** The text of every text block in `content`, or `content` itself when it is a string. */
 const textOf = (content: unknown): string => {
@@ -264,6 +296,17 @@ const dropped = (record: Json, driven: boolean): Authored | undefined => {
  * background or as a teammate, is not its result, and comes out as a tool result with no text. An
  * assistant line's text is a reply, of which the walk keeps the last.
  *
+ * A turn is told by the usage reader's rules, with one fact more, since usage runs a turn to its
+ * last line and has no use for whether the agent finished it. A line that reaches the agent (a
+ * prompt, a notification, a delivered queued message, a subagent's result) and any line the model
+ * wrote are marks that the agent is at work. Three lines are marks of an end: a reply whose
+ * `stop_reason` is `end_turn` is `done`; the line where the user stopped a turn (`stopsTurn` in
+ * `claude-code-transcripts.ts`) is `interrupted`; the assistant line Claude Code writes for a
+ * request that failed for good (`isApiErrorMessage`) is `error`. A Claude Code that writes no
+ * `stop_reason` gives no `done`, so its sessions have no `turnEnd` but after a stop or an error.
+ * A turn the agent ended while a background task or subagent still runs reads `done` until that
+ * task's notification arrives: the transcript holds no line for the wait.
+ *
  * An `id` hashes the line's `uuid`, with the block's index for a brief, since one assistant line
  * can start several subagents, or the queue's name for a queued message. Textless attachments
  * and user rows use distinct keys from the prompt they replay. A line that has neither producer
@@ -332,6 +375,8 @@ export const claudeMessages: MessageFormat<ClaudeMessagesState> = {
         : { ...(written as Extract<MessageBy, { by: "harness" }>), id, at };
       return { ...where, message };
     };
+    const marked = (line: MessageLine, turn: TurnMark["state"] | undefined): MessageLine[] =>
+      turn === undefined ? [line] : [line, { ...where, turn: { at, state: turn } }];
     const attachment =
       record.type === "attachment" && isRecord(record.attachment) ? record.attachment : undefined;
     if (record.type === "attachment" && attachment?.type !== "queued_command") return [];
@@ -355,12 +400,17 @@ export const claudeMessages: MessageFormat<ClaudeMessagesState> = {
         : threadHash(key);
     if (written !== undefined) {
       const line = said(written, id);
-      return [queue && record.reason === BACKGROUND_HANDOFF ? { ...line, fallback: true } : line];
+      // A message that left the queue undelivered reached no agent.
+      if (queue) return [record.reason === BACKGROUND_HANDOFF ? { ...line, fallback: true } : line];
+      return marked(line, starts(written));
     }
     const message = isRecord(record.message) ? record.message : undefined;
     if (record.type === "user") {
       const authored = author(record, state, last, child, driven, lineIndex);
-      return [said(authored, Array.isArray(authored) ? id : threadHash(`user-metadata|${key}`))];
+      return marked(
+        said(authored, Array.isArray(authored) ? id : threadHash(`user-metadata|${key}`)),
+        stopsTurn(record) ? "interrupted" : starts(authored),
+      );
     }
     if (message === undefined) return [];
     const lines: MessageLine[] = [];
@@ -368,6 +418,7 @@ export const claudeMessages: MessageFormat<ClaudeMessagesState> = {
     if (text && message.model !== SYNTHETIC_MODEL && record.isApiErrorMessage !== true) {
       lines.push({ ...where, reply: { id, at, text } });
     }
+    const turn = ends(record, message);
     const blocks = Array.isArray(message.content) ? message.content : [];
     for (const [index, block] of blocks.entries()) {
       if (!isRecord(block) || block.type !== "tool_use") continue;
@@ -383,6 +434,7 @@ export const claudeMessages: MessageFormat<ClaudeMessagesState> = {
         ),
       );
     }
+    if (turn !== undefined) lines.push({ ...where, turn: { at, state: turn } });
     return lines;
   },
 };
