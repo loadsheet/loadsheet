@@ -17,6 +17,7 @@
   "exports": {
     ".": "./dist/index.mjs",
     "./locations": "./dist/locations.mjs",
+    "./messages": "./dist/messages.mjs",
     "./package.json": "./package.json"
   },
   "publishConfig": {

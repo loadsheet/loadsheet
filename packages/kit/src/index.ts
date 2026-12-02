@@ -2,7 +2,19 @@
 import type { Day, Grade, Id, Item, Settings, Signal, Thread } from "@loadsheet/schema";
 import { TURN_LENGTH_SECONDS } from "@loadsheet/schema";
 
-export { byAgent, promptTone, viaT3, type PromptTone } from "./tone.ts";
+import type { WakeKind } from "./tone.ts";
+
+export {
+  byAgent,
+  promptTone,
+  viaT3,
+  WAKE_KINDS,
+  wakeKind,
+  writtenBy,
+  type PromptAuthor,
+  type PromptTone,
+  type WakeKind,
+} from "./tone.ts";
 
 /** A read-only set of text files, keyed by POSIX path relative to their root. */
 export interface Files {
@@ -398,49 +410,6 @@ export interface UsageWakeFact extends FactOfThread {
   /** The thread, as `threadHash` gives it. */
   readonly threadId: string;
 }
-
-/**
- * What wrote a turn's first message when the user did not: `pull` a pull request's update that
- * T3 Code watches, `schedule` a scheduled task, `agent` a message from another agent's thread,
- * `relay` a message sent through T3 Code's tools, `delegate` a delegated task's result, `task` a
- * background task's notification, `cancelled` background work cancelled by a restart.
- */
-export const WAKE_KINDS = [
-  "pull",
-  "schedule",
-  "agent",
-  "relay",
-  "delegate",
-  "task",
-  "cancelled",
-] as const;
-export type WakeKind = (typeof WAKE_KINDS)[number];
-
-const WAKE_PREFIXES: readonly (readonly [RegExp, WakeKind])[] = [
-  // Match T3 Code's watch wording so an ordinary request for a pull update stays a prompt.
-  [/^Update on pull request #\d+ \(\S+\), which T3 Code is watching for you:/u, "pull"],
-  [
-    /^Pull request #\d+ \(\S+\) (?:was merged into [^\n]*|was closed without merging), so T3 Code stopped watching it\./u,
-    "pull",
-  ],
-  [/^T3 Code stopped watching pull request #\d+ \(\S+\) because /u, "pull"],
-  [/^\[T3 Code: scheduled task /u, "schedule"],
-  [/^\[T3 Code: the agent in /u, "agent"],
-  [/^\[T3 Code: this message came through T3 Code's tools/u, "relay"],
-  [/^Delegated task node:/u, "delegate"],
-  [/^<task-notification>/u, "task"],
-  [
-    /^Note: the (?:T3 server restarted|agent runtime process exited), and this background work was cancelled/u,
-    "cancelled",
-  ],
-];
-
-/** The kind of notification a message's text starts with, by its prefix alone; undefined for any other text. */
-export const wakeKind = (text: string): WakeKind | undefined => {
-  const start = text.trimStart();
-  for (const [prefix, kind] of WAKE_PREFIXES) if (prefix.test(start)) return kind;
-  return undefined;
-};
 
 /** A tool's name as usage keeps it: letters, digits, `_`, `.`, `:` and `-`, at most 64. */
 const TOOL = /^[A-Za-z0-9_.:-]{1,64}$/u;

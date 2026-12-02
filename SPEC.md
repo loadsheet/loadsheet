@@ -128,7 +128,7 @@ graph TD
 
 ### `@loadsheet/kit` (`packages/kit`)
 
-Two entries:
+Three entries:
 
 - `.` is the contract a harness adapter is written against: `Files`, `Fact`, `TranscriptFormat`, `SessionStore` (a `SqliteStore` or a `FolderStore` of per-session JSON files that turns rows into usage Facts), `SessionDriver`, `MachineReader`, `Harness` and `defineHarness`. It also holds `fold.ts`, which turns Facts into a Tally, Tallies into a Scan, and merges Scans and Items.
 - `./node` touches the disk:
@@ -139,6 +139,8 @@ Two entries:
   - `reader.ts` streams JSONL lines (ported from t3code). A format's `skip` drops a line from its raw bytes, before it is decoded, when `parse` would get nothing from it. `workers.ts` runs the reads on worker threads, largest file first, once there are enough bytes to be worth it, with more threads as the bytes grow.
   - `files.ts` (`dirFiles`) and `github.ts` (`githubFiles`, from a tarball) produce `Files` for packs.
   - `reach.ts` works out what removing an Item would also remove, by walking inodes. Fixes use this to avoid deleting a folder that another Item needs.
+
+`@loadsheet/kit/messages` (`src/node/messages.ts`, experimental) is a third entry, which neither of the two above exports or imports. `readMessages` is the one place a message's text comes out, and only to the local program that calls it: an async generator of each session's messages in `[since, until)`, each with a stable `id`, `at`, who wrote it and its `text`, and the last text the agent wrote. It reads on the caller's thread with `readTranscript`, through no worker and no cache, writes no file, stores no cursor and zeroes its read buffer. It opens the files last written since an hour before `since` and filters each line by its own timestamp. It decodes a line up to 64 MB (`maxLineBytes`), eight times a scan's cap. A read that fails throws, naming the path; the generator returns the count of files read and of lines skipped for size, in total and by the thread of each file whose path names one. Its readers are `MessageFormat`s (`src/messages.ts`), which make no Fact and alone decide whose a line is. `vp lint` refuses the entry, and a relative path to its files, in the rest of kit and harnesses, in `packages/loadsheet/src` and in the web packages. `packages/kit/test/messages.test.ts` checks that no built chunk the root or `@loadsheet/kit/node` loads holds the walk, and `packages/loadsheet/test/messages.test.ts` that no file of the built CLI and scan worker names it.
 
 ### `@loadsheet/harnesses` (`packages/harnesses`)
 
@@ -154,6 +156,8 @@ One adapter per coding agent, listed in `harnesses` in `src/index.ts`. An adapte
 - `claude-code-memory.ts` makes a `memory` Item per project folder under `<config>/projects/*/memory` that holds a `MEMORY.md` (kit expands the one `*` in a source path). It records its byte size, line count (null above the read cap), file count (`archive/` left out), latest change and `stale`: notes unchanged for `STALE_MEMORY_DAYS` whose body matches `DATED_STATE` (schema), excluding durable `feedback`, `user` and `reference` notes. The encoded `Place.home` is replaced by `~` (case-insensitive on Windows); other recognized encoded home roots get opaque names and no local fixes. User settings, settings for the current project in the launch folder and main checkout, and the environment can disable memory or move it outside the scanned directory. The inventory does not verify session loads. A memory Item is not a Sheet line: `heavy-memory` and `stale-memory` read it through `itemsOn`, the engine's cut-over-fix dedupe leaves memory findings alone, and `shareableReport` drops memory findings and `config.ignore`'s memory ids. `resolveMemory` (core) locates the exact scanned directory using its folder digest, not by guessing from the redacted label.
 
 Adapters work on the `Files` and `Place` kit gives them, and never read the disk themselves.
+
+`@loadsheet/harnesses/messages` is an entry of its own, experimental, that the main entry never imports: `claudeMessages` (`claude-code-messages.ts`), the `MessageFormat` that `readMessages` walks Claude Code's transcripts with. It classifies a user line with the usage reader's `notPrompt` and `writtenBy`, so a dated line with text is `by: "user"` with `kind: "prompt"` where usage counts a prompt the user wrote. It also reads slash commands and shell lines as `command` and queued messages where they are delivered, in a user line or a `queued_command` attachment. An `enqueue` has no producer ID for matching a delivery and is not read. A text-bearing removal preserves dropped prompts and serves as a fallback for an unconfirmed background handoff. Its ID matches a text-bearing attachment or background user line that reuses the same producer ID, so callers can deduplicate across files. A textless attachment or user replay has a separate ID. The reader also returns a subagent's brief and result where the transcript holds them: the `Agent` or `Task` call's prompt, and the one tool result block that answers that call with status `completed`; a launch (`async_launched`, `teammate_spawned`, `remote_launched`) is a tool result with no text. A line without a producer ID gets its id from its file and physical line index, along with its session, time and type. A line Claude Code wrote comes out as a reason, with no text. `vp lint` refuses the entry everywhere `@loadsheet/kit/messages` is refused.
 
 Where each agent keeps its config folder, instruction files, subagents, commands, skills, MCP servers and hooks is one table, `agentLocations(agent, place)` in `locations.ts`: adapters read their paths from it, and other programs, such as fleetrc, can import it from `@loadsheet/harnesses/locations`, a chunk with no adapter code.
 
@@ -233,7 +237,7 @@ The Vue views (`Landing`, `ReportShell`, `Report`, `Fixes`, `Pack`) and their co
 
 ### Test and build support
 
-- `@loadsheet/fixtures` sanitizes real transcripts into fixtures, and plants canary text that a test fails on if it reaches a Scan, a Report or the cache.
+- `@loadsheet/fixtures` sanitizes real transcripts into fixtures, and plants canary text that a test fails on if it reaches a Scan, a Report or the cache. Text classification needs words, which a sanitized fixture has none of, so `packages/harnesses/test/fixtures/messages` is an invented Claude Code session written by hand.
 - `scripts/check-tarballs.ts` checks what each published package ships.
 - `examples/*.json` are one valid document of each type. Tests parse them, and the UI draws `report.example.json` on the landing page.
 

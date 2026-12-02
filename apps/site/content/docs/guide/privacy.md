@@ -36,6 +36,16 @@ To check what an MCP server's answers cost, loadsheet reads the answers themselv
 
 A report on answers keeps counts, rule ids, JSON pointers and key names that look like identifiers. It never keeps a value from an answer, such as an id or a name, the arguments of a call, or the text of an error. A key name that looks like a UUID or a number, or holds other characters, shows only as a count.
 
+## Reading is not keeping
+
+loadsheet's library has one function that returns what you and your agents wrote: `readMessages`, in `@loadsheet/kit/messages`, with the readers in `@loadsheet/harnesses/messages`. A program on your machine calls it to get each session's messages in a span of time, such as a queue of the prompts you wrote since it last looked. It returns the text of prompts, commands you typed, notifications, agent replies, and what a subagent was asked and answered; of a line your agent's harness wrote itself, such as a command's output, it returns only the kind. The text goes from the transcript to that program, in memory. loadsheet writes it to no file and no cache.
+
+No loadsheet command calls it. A Report, a Scan, the cache, `--json`, `--fleet` and a share link hold none of that text, exactly as before. Three tests check it. One scans an invented session whose prompts, replies, briefs and results carry a marker, on each of the two paths a scan reads by, and finds the marker in no output of the CLI, no Scan and no cache file. One checks that no file of the built CLI names the function or its readers. One checks that the built files the CLI's library entries load do not hold it. The CLI still reads your transcripts, to count what is in them. The tests cover that one session and those names, and they do not prove that no other code could return a transcript's text.
+
+Once the text is handed over, what happens to it is the calling program's responsibility: loadsheet's promise covers what loadsheet keeps and sends, not what a program you run does with what it asked for.
+
+`readMessages` is experimental, and its shape may change in any release.
+
 ## What leaves your machine
 
 - With `--fleet`, each of your machines sends its Scan to the one that asked, over your own ssh. Only the hosts you list, or those fleetrc recorded, are asked. loadsheet reads fleetrc's files and writes none of them.

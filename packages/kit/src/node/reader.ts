@@ -51,13 +51,15 @@ export interface LineFormat<State, Entry> {
   skip?(line: LineBytes, state: State): boolean;
   /**
    * May mutate `state`. A throw fails the whole read (null), so catch malformed lines inside.
-   * `place` is the one the read was given.
+   * `place` is the one the read was given. The splitter supplies the zero-based line index
+   * from the start of this read, including skipped lines.
    */
   parse(
     line: string,
     state: State,
     place?: Place,
     parentNames?: ReadonlySet<string>,
+    lineIndex?: number,
   ): readonly Entry[];
   provisional?(state: State): readonly Entry[];
   readonly parent?: TranscriptParent;
@@ -81,6 +83,11 @@ export interface ReadResult<Entry> {
   readonly resumed: boolean;
   /** Complete lines longer than `maxLineBytes`, skipped without being decoded. */
   readonly skippedLines: number;
+  /**
+   * The file ends in a line longer than `maxLineBytes` with no newline, which was not decoded and
+   * is not in `skippedLines`: a read resumed from `position` meets it again.
+   */
+  readonly skippedTail: boolean;
 }
 
 export interface ReadOptions {
@@ -96,6 +103,12 @@ export interface ReadOptions {
   /** The machine the transcript is on, passed to every `parse`. */
   readonly place?: Place;
   readonly parentContext?: ParentContext;
+  /**
+   * Zero the read's buffer before it goes back to this thread's spare ones, so no byte of the file
+   * stays in memory the read owned. For a read whose lines hold text the caller must not keep.
+   * Default false.
+   */
+  readonly wipe?: boolean;
 }
 
 export interface ParentContext {
@@ -299,6 +312,8 @@ class LineSplitter<State, Entry> {
   #end = 0;
   /** The unfinished line is past `maxLineBytes`: its bytes are dropped and it counts at its newline. */
   #oversized = false;
+  #lineIndex = 0;
+  readonly #wipe: boolean;
 
   constructor(
     format: LineFormat<State, Entry>,
@@ -306,7 +321,9 @@ class LineSplitter<State, Entry> {
     start: number,
     maxLineBytes: number,
     chunkBytes: number,
+    wipe = false,
   ) {
+    this.#wipe = wipe;
     this.#format = format;
     this.#state = state;
     this.#gate = gateOf(format as LineFormat<unknown, unknown>);
@@ -318,6 +335,7 @@ class LineSplitter<State, Entry> {
 
   /** Gives the window back for the next read on this thread. */
   close(): void {
+    if (this.#wipe) this.#window.fill(0);
     giveBack(this.#window);
   }
 
@@ -332,6 +350,7 @@ class LineSplitter<State, Entry> {
       if (held + bytes > window.length) {
         const grown = Buffer.allocUnsafe(Math.max(held + bytes, 2 * window.length));
         window.copy(grown, 0, this.#start, this.#end);
+        if (this.#wipe) window.fill(0);
         this.#window = window = grown;
       } else if (held > 0) {
         window.copyWithin(0, this.#start, this.#end);
@@ -355,6 +374,7 @@ class LineSplitter<State, Entry> {
       do {
         if (this.#oversized || newline - start > this.#maxLineBytes) this.skippedLines += 1;
         else this.#parse(window.subarray(start, newline));
+        this.#lineIndex += 1;
         this.#oversized = false;
         start = newline + 1;
         newline = window.indexOf(NEWLINE, start);
@@ -379,7 +399,7 @@ class LineSplitter<State, Entry> {
    * Parses an unterminated last line into `tail`, against a copy of the state so the state
    * returned covers complete lines only. Adds provisional records from the resulting end state.
    */
-  finish(): { tail: Entry[]; state: State } {
+  finish(): { tail: Entry[]; state: State; skippedTail: boolean } {
     const tail: Entry[] = [];
     const text =
       this.#oversized || this.#end === this.#start
@@ -387,10 +407,12 @@ class LineSplitter<State, Entry> {
         : this.#decode(this.#window.subarray(this.#start, this.#end));
     const state = text === undefined ? this.#state : structuredClone(this.#state);
     if (text !== undefined) {
-      for (const record of this.#format.parse(text, state)) tail.push(record);
+      for (const record of this.#format.parse(text, state, undefined, undefined, this.#lineIndex)) {
+        tail.push(record);
+      }
     }
     for (const record of this.#format.provisional?.(state) ?? []) tail.push(record);
-    return { tail, state: this.#state };
+    return { tail, state: this.#state, skippedTail: this.#oversized };
   }
 
   /** The line's text without its carriage return, or undefined when `skip` or the gate drops it. */
@@ -408,7 +430,15 @@ class LineSplitter<State, Entry> {
   #parse(line: Buffer): void {
     const text = this.#decode(line);
     if (text === undefined) return;
-    for (const record of this.#format.parse(text, this.#state)) this.records.push(record);
+    for (const record of this.#format.parse(
+      text,
+      this.#state,
+      undefined,
+      undefined,
+      this.#lineIndex,
+    )) {
+      this.records.push(record);
+    }
   }
 }
 
@@ -570,6 +600,7 @@ export async function readTranscript<State, Entry>(
 ): Promise<ReadResult<Entry> | null> {
   const maxLineBytes = options?.maxLineBytes ?? MAX_LINE_BYTES;
   const chunkBytes = options?.chunkBytes ?? CHUNK_BYTES;
+  const wipe = options?.wipe === true;
   const parent = format.parent;
   const source = parent?.path(path);
   const context =
@@ -580,10 +611,10 @@ export async function readTranscript<State, Entry>(
   const resume = resumeFrom?.parentNamesHash === parentNamesHash ? resumeFrom : undefined;
   const lines = options?.place || names ? placed(format, options?.place, names) : format;
   const result = path.endsWith(".jsonl.zst")
-    ? await readCompressed(path, lines, maxLineBytes, chunkBytes)
+    ? await readCompressed(path, lines, maxLineBytes, chunkBytes, wipe)
     : options?.sync
-      ? readPlainSync(path, lines, resume, maxLineBytes, chunkBytes)
-      : await readPlain(path, lines, resume, maxLineBytes, chunkBytes);
+      ? readPlainSync(path, lines, resume, maxLineBytes, chunkBytes, wipe)
+      : await readPlain(path, lines, resume, maxLineBytes, chunkBytes, wipe);
   if (!result || parentNamesHash === undefined) return result;
   return { ...result, position: { ...result.position, parentNamesHash } };
 }
@@ -634,7 +665,8 @@ const placed = <State, Entry>(
   markers: format.markers,
   initial: () => format.initial(),
   ...(format.skip ? { skip: (line: LineBytes, state: State) => format.skip!(line, state) } : {}),
-  parse: (line, state) => format.parse(line, state, place, parentNames),
+  parse: (line, state, _place, _parentNames, lineIndex) =>
+    format.parse(line, state, place, parentNames, lineIndex),
   ...(format.provisional ? { provisional: (state: State) => format.provisional!(state) } : {}),
 });
 
@@ -647,7 +679,7 @@ const plainResult = <State, Entry>(
   resumed: boolean,
   guardHash: number,
 ): ReadResult<Entry> => {
-  const { tail, state } = lines.finish();
+  const { tail, state, skippedTail } = lines.finish();
   const { offset } = lines;
   return {
     records: lines.records,
@@ -655,6 +687,7 @@ const plainResult = <State, Entry>(
     position: { offset, guardLength: Math.min(GUARD_LENGTH, offset), guardHash, state },
     resumed,
     skippedLines: lines.skippedLines,
+    skippedTail,
   };
 };
 
@@ -665,6 +698,7 @@ function readPlainSync<State, Entry>(
   resumeFrom: ReadPosition | undefined,
   maxLineBytes: number,
   chunkBytes: number,
+  wipe: boolean,
 ): ReadResult<Entry> | null {
   let fd: number;
   try {
@@ -682,7 +716,7 @@ function readPlainSync<State, Entry>(
       fnv1a(window) === resumeFrom!.guardHash;
     const start = resumed ? resumeFrom!.offset : 0;
     const state = startState(format, resumed ? resumeFrom : undefined);
-    lines = new LineSplitter(format, state, start, maxLineBytes, chunkBytes);
+    lines = new LineSplitter(format, state, start, maxLineBytes, chunkBytes, wipe);
     for (let at = start; ;) {
       const [buffer, offset, length] = lines.room(chunkBytes);
       const bytesRead = NodeFS.readSync(fd, buffer, offset, length, at);
@@ -707,6 +741,7 @@ async function readPlain<State, Entry>(
   resumeFrom: ReadPosition | undefined,
   maxLineBytes: number,
   chunkBytes: number,
+  wipe: boolean,
 ): Promise<ReadResult<Entry> | null> {
   let handle: NodeFSP.FileHandle;
   try {
@@ -724,7 +759,7 @@ async function readPlain<State, Entry>(
       fnv1a(window) === resumeFrom!.guardHash;
     const start = resumed ? resumeFrom!.offset : 0;
     const state = startState(format, resumed ? resumeFrom : undefined);
-    lines = new LineSplitter(format, state, start, maxLineBytes, chunkBytes);
+    lines = new LineSplitter(format, state, start, maxLineBytes, chunkBytes, wipe);
     for (let at = start; ;) {
       const [buffer, offset, length] = lines.room(chunkBytes);
       const { bytesRead } = await handle.read(buffer, offset, length, at);
@@ -749,6 +784,7 @@ async function readCompressed<State, Entry>(
   format: LineFormat<State, Entry>,
   maxLineBytes: number,
   chunkBytes: number,
+  wipe: boolean,
 ): Promise<ReadResult<Entry> | null> {
   if (createZstdDecompress === undefined) return null;
   let handle: NodeFSP.FileHandle;
@@ -759,16 +795,17 @@ async function readCompressed<State, Entry>(
   }
   let lines: LineSplitter<State, Entry> | undefined;
   try {
-    lines = new LineSplitter(format, startState(format), 0, maxLineBytes, chunkBytes);
+    lines = new LineSplitter(format, startState(format), 0, maxLineBytes, chunkBytes, wipe);
     const input = handle.createReadStream({ autoClose: false, highWaterMark: chunkBytes });
     for await (const chunk of zstdFrames(input)) lines.push(chunk);
-    const { tail, state } = lines.finish();
+    const { tail, state, skippedTail } = lines.finish();
     return {
       records: lines.records,
       tail,
       position: { offset: 0, guardLength: 0, guardHash: 0, state },
       resumed: false,
       skippedLines: lines.skippedLines,
+      skippedTail,
     };
   } catch {
     return null;

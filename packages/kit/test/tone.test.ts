@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vite-plus/test";
-import { byAgent, lengthsPassed, promptTone, viaT3 } from "../src/index.ts";
+import {
+  byAgent,
+  lengthsPassed,
+  promptTone,
+  viaT3,
+  wakeKind,
+  WAKE_KINDS,
+  writtenBy,
+} from "../src/index.ts";
 
 const yelled = (text: string) => promptTone(text).yelled;
 
@@ -108,5 +116,82 @@ describe("byAgent", () => {
     expect(viaT3("T3 Code")).toBe(true);
     expect(viaT3("cli")).toBe(false);
     expect(viaT3(undefined)).toBe(false);
+  });
+});
+
+describe("writtenBy", () => {
+  it("keeps later classifications independent of changes to a returned label", () => {
+    const options = { driven: false };
+    for (const [text, by, replacement] of [
+      ["fix the build", "user", "agent"],
+      ["Delegated task (from the parent thread): fix the build", "agent", "user"],
+    ] as const) {
+      Reflect.set(writtenBy(text, options), "by", replacement);
+      expect(writtenBy(text, options)).toEqual({ by });
+    }
+  });
+
+  const user = { by: "user" };
+  const agent = { by: "agent" };
+
+  it("reads a prompt the user wrote as the user's, in any session", () => {
+    for (const text of [
+      "fix the build",
+      "  please rename the helper",
+      "<div> does not centre in the sidebar, can you look?",
+      "act as the reviewer and read the diff",
+      "Can you give me an update on pull request #12?",
+    ]) {
+      expect(writtenBy(text, { driven: true }), text).toEqual(user);
+      expect(writtenBy(text, { driven: false }), text).toEqual(user);
+    }
+  });
+
+  it("reads a brief as an agent's only in a session T3 Code drove", () => {
+    for (const text of [
+      "Act as the reviewer for this task. Read the diff",
+      "You generate concise thread titles",
+    ]) {
+      expect(writtenBy(text, { driven: true }), text).toEqual(agent);
+      expect(writtenBy(text, { driven: false }), text).toEqual(user);
+    }
+  });
+
+  it("names the kind of each notification, driven or not", () => {
+    const wakes = [
+      [
+        "Update on pull request #12 (acme/site), which T3 Code is watching for you: checks passed",
+        "pull",
+      ],
+      [
+        "Pull request #12 (acme/site) was merged into main, so T3 Code stopped watching it.",
+        "pull",
+      ],
+      ["T3 Code stopped watching pull request #12 (acme/site) because it went quiet", "pull"],
+      ["[T3 Code: scheduled task nightly-tidy fired]", "schedule"],
+      ["[T3 Code: the agent in another thread sent this]", "agent"],
+      ["[T3 Code: this message came through T3 Code's tools]", "relay"],
+      ["Delegated task node: finished the build", "delegate"],
+      ["<task-notification>the tests finished</task-notification>", "task"],
+      ["Note: the T3 server restarted, and this background work was cancelled", "cancelled"],
+    ] as const;
+    for (const [text, kind] of wakes) {
+      expect(wakeKind(text), text).toBe(kind);
+      expect(writtenBy(text, { driven: true }), text).toEqual({ by: "wake", kind });
+      expect(writtenBy(`\n  ${text}`, { driven: false }), text).toEqual({ by: "wake", kind });
+    }
+    expect(new Set(wakes.map(([, kind]) => kind))).toEqual(new Set(WAKE_KINDS));
+  });
+
+  it("gives neither form of a delegated task's result to the user", () => {
+    const result = "Delegated task (from the parent thread): fix the build";
+    const node = "Delegated task node: fix the build";
+    for (const driven of [true, false]) {
+      expect(writtenBy(result, { driven })).toEqual(agent);
+      expect(writtenBy(node, { driven })).toEqual({ by: "wake", kind: "delegate" });
+    }
+    // Each classifier alone still knows only its own form.
+    expect(wakeKind(result)).toBeUndefined();
+    expect(byAgent(node, true)).toBe(false);
   });
 });

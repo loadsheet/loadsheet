@@ -12,6 +12,10 @@ const SESSION_ID = "0b6f2d3e-secret-session";
 const at = (iso: string) => Date.parse(iso) / 1000;
 const footer = (id: string) =>
   `agentId: ${id} (for resuming to continue this agent's work if needed)\n<usage>total_tokens: 123\ntool_uses: 2\nduration_ms: 450\n</usage>`;
+const sendMessageFooter = (id: string) =>
+  `agentId: ${id} (use SendMessage with to: '${id}', summary: '<5-10 word recap>' to continue this agent)\n<usage>subagent_tokens: 123\ntool_uses: 2\nduration_ms: 450\n</usage>`;
+const launch = (id: string, notice = "") =>
+  `Async agent launched successfully.${notice}\nagentId: ${id} (internal ID - do not mention to user. Keep for later.)\noutput_file: /home/jo/private-launch.jsonl`;
 
 let dir: string;
 beforeEach(async () => {
@@ -161,7 +165,7 @@ describe("Claude Code activity", () => {
     ]);
   });
 
-  it("names the subagent that opened a subagent, from the line Claude Code ends its answer with", async () => {
+  it.each([footer, sendMessageFooter])("reads the completion footer (%p)", async (completion) => {
     // Each subagent's lines are a file of their own; only the opener's file names what it opened.
     const side = (agentId: string) => ({ isSidechain: true, agentId });
     const answer = (toolUseId: string, content: unknown) =>
@@ -195,8 +199,9 @@ describe("Claude Code activity", () => {
           // A command's output is no subagent's answer, whatever it prints.
           answer("toolu_3", "secret output\nagentId: agent-decoy (secret)"),
           answer("toolu_2", [
+            { type: "text", text: launch("agent-decoy") },
             { type: "text", text: "secret answer\nagentId: agent-quoted (secret)" },
-            { type: "text", text: footer("agent-b") },
+            { type: "text", text: completion("agent-b") },
           ]),
           reply("d", "2026-03-02T10:12:00Z", [], side("agent-a")),
         ],
@@ -265,16 +270,18 @@ describe("Claude Code activity", () => {
     "attributes a nested async launch only to its matching Agent call (%j)",
     async (notice) => {
       const side = { isSidechain: true, agentId: "agent-a" };
-      const launch = (id: string) =>
-        `Async agent launched successfully.${notice}\nagentId: ${id} (internal ID - do not mention to user. Keep for later.)\noutput_file: /home/jo/private-launch.jsonl`;
-      const answer = (toolUseId: string, text: string) =>
+      const answer = (toolUseId: string, content: unknown) =>
         line({
           type: "user",
           timestamp: "2026-03-02T10:02:00Z",
           message: {
             role: "user",
             content: [
-              { type: "tool_result", tool_use_id: toolUseId, content: [{ type: "text", text }] },
+              {
+                type: "tool_result",
+                tool_use_id: toolUseId,
+                content: typeof content === "string" ? [{ type: "text", text: content }] : content,
+              },
             ],
           },
           ...side,
@@ -282,9 +289,13 @@ describe("Claude Code activity", () => {
       const facts = await read(
         [
           reply("b", "2026-03-02T10:01:00Z", [call("toolu_2", "Plan")], side),
-          answer("toolu_other", launch("agent-unmatched")),
-          answer("toolu_2", `Quoting a launch:\n${launch("agent-quoted")}`),
-          answer("toolu_2", launch("agent-b")),
+          answer("toolu_other", launch("agent-unmatched", notice)),
+          answer("toolu_2", `Quoting a launch:\n${launch("agent-quoted", notice)}`),
+          answer("toolu_2", [
+            { type: "text", text: launch("agent-quoted", notice) },
+            { type: "text", text: "Another answer block, not a recognized footer." },
+          ]),
+          answer("toolu_2", launch("agent-b", notice)),
         ],
         claudeTranscripts,
       );
