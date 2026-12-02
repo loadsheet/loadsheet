@@ -212,6 +212,7 @@ describe("the built CLI", () => {
       expect(source, name).not.toContain("claudeMessages");
       expect(source, name).not.toContain("codexMessages");
       expect(source, name).not.toContain("piMessages");
+      expect(source, name).not.toContain("t3Threads");
     }
   });
 });

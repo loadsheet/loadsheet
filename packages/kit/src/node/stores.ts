@@ -131,12 +131,15 @@ const inputValue = async (
  * file appears beside it. One in WAL mode whose `-wal` and `-shm` are there holds rows its main
  * file does not yet: it is opened read-only and reads them through those files. With no WAL, an
  * immutable read avoids creating sidecars. With a WAL but no shared-memory index, neither approach
- * is safe: one omits data and the other can create files.
+ * is safe: one omits data and the other can create files. With `selectOnly`, SQLite must parse
+ * the whole query as a subquery: a read-only connection alone does not disallow commands such as
+ * VACUUM INTO, and `prepare` can ignore SQL after the first statement.
  */
 export const querySqlite = async (
   path: string | undefined,
   query: string,
   params: Record<string, string | number>,
+  { selectOnly = false }: { selectOnly?: boolean } = {},
 ): Promise<StoreRow[] | "missing" | "unread"> => {
   if (!path) return "missing";
   try {
@@ -154,7 +157,10 @@ export const querySqlite = async (
   try {
     db = new module.DatabaseSync(uri, { readOnly: true });
     db.exec(`PRAGMA busy_timeout = ${BUSY_MS}`);
-    rows = db.prepare(query).all(params) as StoreRow[];
+    const sql = selectOnly ? `SELECT * FROM (${query.trimEnd().replace(/;$/, "")}\n)` : query;
+    const statement = db.prepare(sql);
+    if (selectOnly && statement.sourceSQL !== sql) return "unread";
+    rows = statement.all(params) as StoreRow[];
   } catch {
     // Locked, corrupt, not a database, or a schema the query does not fit.
     return "unread";
