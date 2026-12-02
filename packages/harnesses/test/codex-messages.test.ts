@@ -611,7 +611,24 @@ describe("the end of Codex's turn", () => {
     expect(waits(found!)).toBe(false);
   });
 
-  it.each(["0.140.0", "0.159.1", "0.160.0-alpha.1", undefined])(
+  it.each(["0.145.0", "0.159.1"])(
+    "distinguishes success from a terminal error in stable Codex %s",
+    async (cli_version) => {
+      const task = [meta({ cli_version }), ...working.slice(1)];
+      const success = await session([...task, complete("10:00:03")]);
+      expect(success?.turnEnd).toEqual(DONE);
+      expect(waits(success!)).toBe(true);
+
+      const failure = await session([
+        ...task,
+        complete("10:00:03", { error: { message: "invented" } }),
+      ]);
+      expect(failure?.turnEnd).toEqual({ at: DONE.at, how: "error" });
+      expect(waits(failure!)).toBe(false);
+    },
+  );
+
+  it.each(["0.140.0", "0.144.5", "0.145.0-alpha.1", "0.160.0-alpha.1", undefined])(
     "does not infer success from an ambiguous completion (version %s)",
     async (cli_version) => {
       const legacy = [meta({ cli_version }), ...working.slice(1)];

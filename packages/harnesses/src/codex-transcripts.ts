@@ -727,11 +727,11 @@ export const taskEnded = (
     : "unknown";
 };
 
-/** 0.160.0 is a verified stable producer of terminal errors on `task_complete`. */
+/** Stable Codex has recorded terminal errors on `task_complete` since 0.145.0. */
 export const recordsTurnErrors = (version: unknown): boolean => {
   if (typeof version !== "string") return false;
   const parts = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u.exec(version);
-  return parts !== null && (Number(parts[1]) > 0 || Number(parts[2]) >= 160);
+  return parts !== null && (Number(parts[1]) > 0 || Number(parts[2]) >= 145);
 };
 
 /**

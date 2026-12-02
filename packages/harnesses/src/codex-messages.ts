@@ -199,7 +199,7 @@ const activity = (item: Record<string, unknown>, state: CodexMessagesState): voi
  * A turn is a task, as usage counts it: a `task_started` of the session's own is a mark that the
  * agent is at work, and the `task_complete` or `turn_aborted` that ends that task is a mark of how
  * (`taskEnded` in `codex-transcripts.ts`): `done` for an explicit null `error` or when stable
- * Codex 0.160.0 or later omits it, `error` when a completion names a terminal error,
+ * Codex 0.145.0 or later omits it, `error` when a completion names a terminal error,
  * and `interrupted` when the user stopped it. An ambiguous completion or another abort leaves
  * the session with no `turnEnd`. An end with no task of the session's own before it,
  * a copied one among them, is no mark.
