@@ -2,3 +2,4 @@
 // `@loadsheet/kit/messages`. An entry of its own, which the package's main entry never imports, so
 // the scan, the CLI and the web hold none of it; `vp lint` refuses the import there.
 export { claudeMessages, type ClaudeMessagesState } from "./claude-code-messages.ts";
+export { codexMessages, type CodexMessagesState } from "./codex-messages.ts";

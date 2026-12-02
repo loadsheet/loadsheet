@@ -3,7 +3,12 @@ import type { Item, Settings } from "@loadsheet/schema";
 import { parse } from "tinyaml";
 import { codexNames, codexStateDb } from "./codex-state.ts";
 import { readCodexConfig, type SkillRule } from "./codex-toml.ts";
-import { CODEX_INSTRUCTIONS, codexSessionId, codexTranscripts } from "./codex-transcripts.ts";
+import {
+  CODEX_INSTRUCTIONS,
+  codexRoots,
+  codexSessionId,
+  codexTranscripts,
+} from "./codex-transcripts.ts";
 import { agentLocations } from "./locations.ts";
 import { readManagers, skillsLockPath, type Manager } from "./managed.ts";
 import { readSkillMd, type SkillMd } from "./skill-md.ts";
@@ -414,7 +419,7 @@ export const codex = defineHarness({
     },
     inventory: machineInventory,
     settings: machineSettings,
-    roots: (place) => [`${codexHome(place)}/sessions`, `${codexHome(place)}/archived_sessions`],
+    roots: codexRoots,
     transcripts: codexTranscripts,
     sessionId: codexSessionId,
     stores: () => [codexStateDb(codexHome), codexNames(codexHome)],
