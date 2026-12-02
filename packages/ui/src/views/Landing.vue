@@ -112,7 +112,9 @@ const examples = [
               spellcheck="false"
               autocomplete="off"
             />
-            <button data-slot="button" data-variant="solid" data-size="lg">Inspect</button>
+            <button type="submit" data-slot="button" data-variant="solid" data-size="lg">
+              Inspect
+            </button>
           </span>
         </form>
         <nav class="ex" aria-label="Examples">

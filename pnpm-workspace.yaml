@@ -9,6 +9,7 @@ catalog:
   "@ui-sdk/core": 0.1.0-beta.17
   "@ui-sdk/vue": 0.1.0-beta.17
   "@valibot/to-json-schema": ^1.8.0
+  "@vueuse/core": ^15.1.0
   "@vite-hub/kit": 0.6.1
   ajv: ^8.20.0
   ajv-formats: ^3.0.1
@@ -24,6 +25,7 @@ catalog:
   typescript: ^7.0.2
   valibot: ^1.5.0
   vite-plus: ^1.4.0
+  vite-doctor: ^0.3.2
   happy-dom: ^21.0.4
 
 allowBuilds:
@@ -64,3 +66,4 @@ minimumReleaseAgeExclude:
   - "@vite-hub/workspace@0.6.1"
   - nuxt-nightly@5.0.0-2611251439-b19192b
   - vite-hub@0.6.1
+  - vite-doctor@0.3.2

@@ -4,13 +4,14 @@ import { createLoadsheet } from "@loadsheet/ui";
 export default defineNuxtPlugin({
   name: "loadsheet",
   async setup(nuxtApp) {
+    const url = useRequestURL();
     const loadsheet = createLoadsheet({
-      shareBase: () => `${location.origin}/`,
+      shareBase: () => `${url.origin}/`,
       shareForm: "path",
     });
     nuxtApp.vueApp.use(loadsheet);
-    if (import.meta.server || !location.pathname.startsWith("/report")) return;
-    const code = new URLSearchParams(location.hash.slice(1)).get("r");
+    if (import.meta.server || !url.pathname.startsWith("/report")) return;
+    const code = new URLSearchParams(url.hash.slice(1)).get("r");
     if (code) await loadsheet.openShareCode(code);
   },
 });

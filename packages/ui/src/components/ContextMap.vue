@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { useResizeObserver } from "@vueuse/core";
+import { computed, inject, ref, watch } from "vue";
 import {
   type CItem,
   type Segment,
@@ -23,15 +24,10 @@ const st = view.st;
 const el = ref<HTMLElement>();
 const W = ref(0);
 const H = ref(0);
-let ro: ResizeObserver | undefined;
-onMounted(() => {
-  ro = new ResizeObserver(([e]) => {
-    W.value = Math.round(e!.contentRect.width);
-    H.value = Math.round(e!.contentRect.height);
-  });
-  ro.observe(el.value!);
+useResizeObserver(el, ([e]) => {
+  W.value = Math.round(e!.contentRect.width);
+  H.value = Math.round(e!.contentRect.height);
 });
-onBeforeUnmount(() => ro?.disconnect());
 
 const G = 6;
 const STRIP = 36;

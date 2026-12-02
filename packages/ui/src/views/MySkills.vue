@@ -1,15 +1,7 @@
 <script setup lang="ts">
 import { estimateTokens } from "@loadsheet/core";
-import {
-  computed,
-  onBeforeUnmount,
-  onMounted,
-  reactive,
-  shallowRef,
-  toRef,
-  useTemplateRef,
-  watch,
-} from "vue";
+import { useEventListener } from "@vueuse/core";
+import { computed, onMounted, reactive, shallowRef, toRef, useTemplateRef, watch } from "vue";
 import SkillFiles from "../components/SkillFiles.vue";
 import SortHeader from "../components/SortHeader.vue";
 import StateBox from "../components/StateBox.vue";
@@ -192,8 +184,7 @@ const slash = (e: KeyboardEvent) => {
   e.preventDefault();
   search.value?.focus();
 };
-onMounted(() => addEventListener("keydown", slash));
-onBeforeUnmount(() => removeEventListener("keydown", slash));
+useEventListener("keydown", slash);
 </script>
 
 <template>

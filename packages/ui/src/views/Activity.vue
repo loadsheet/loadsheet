@@ -4,6 +4,12 @@ import {
   SegmentedControlIndicator,
   SegmentedControlItem,
 } from "@ui-sdk/vue/segmented-control";
+import {
+  defaultDocument,
+  useEventListener,
+  useMutationObserver,
+  usePreferredDark,
+} from "@vueuse/core";
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import HarnessMark from "../components/HarnessMark.vue";
 import {
@@ -596,8 +602,6 @@ function onKey(e: KeyboardEvent, go: () => void) {
   go();
 }
 
-let theme: MutationObserver | undefined;
-let dark: MediaQueryList | undefined;
 const retheme = () => {
   readTokens();
   draw();
@@ -611,23 +615,16 @@ onMounted(() => {
   readTokens();
   size();
   draw();
-  addEventListener("resize", resize);
-  addEventListener("keydown", key);
-  theme = new MutationObserver(retheme);
-  theme.observe(document.documentElement, {
-    attributes: true,
-    attributeFilter: ["data-theme", "class"],
-  });
-  dark = matchMedia("(prefers-color-scheme: dark)");
-  dark.addEventListener("change", retheme);
 });
-onBeforeUnmount(() => {
-  removeEventListener("resize", resize);
-  removeEventListener("keydown", key);
-  theme?.disconnect();
-  dark?.removeEventListener("change", retheme);
-  hideTip();
+useEventListener("resize", resize);
+useEventListener("keydown", key);
+// The canvas draws with the theme's tokens, so it redraws when the host switches theme or the system one changes.
+useMutationObserver(defaultDocument?.documentElement, retheme, {
+  attributes: true,
+  attributeFilter: ["data-theme", "class"],
 });
+watch(usePreferredDark(), retheme);
+onBeforeUnmount(hideTip);
 watch(
   () => rows.value.height,
   () => nextTick(resize),

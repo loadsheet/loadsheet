@@ -136,7 +136,9 @@ const again = computed(() => ["timeout", "rate-limited"].includes(props.error?.c
             spellcheck="false"
             autocomplete="off"
           />
-          <button data-slot="button" data-variant="solid" data-size="lg">Inspect</button>
+          <button type="submit" data-slot="button" data-variant="solid" data-size="lg">
+            Inspect
+          </button>
         </span>
       </form>
       <template v-if="pack && sheet && sum && ctx">

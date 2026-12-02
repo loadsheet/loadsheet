@@ -85,15 +85,15 @@ describe("signing in to an MCP server from the page", () => {
     await nextTick();
     expect(root.querySelector(".mc-state")!.textContent).toContain(message);
     expect(root.querySelector(".mc-state .cmd code")!.textContent).toContain(command);
-    const clipboard = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+    const clipboard = vi.spyOn(navigator.clipboard, "write").mockResolvedValue(undefined);
     try {
       const copyPrompt = [...root.querySelectorAll<HTMLButtonElement>(".mc-state button")].find(
         (button) => button.textContent!.includes("Copy prompt for your agent"),
       );
       copyPrompt!.click();
-      expect(clipboard).toHaveBeenCalledWith(
-        expect.stringContaining(`Run \`${command}\` with my token`),
-      );
+      const [item] = clipboard.mock.calls[0]![0];
+      const copied = await (await item!.getType("text/plain")).text();
+      expect(copied).toContain(`Run \`${command}\` with my token`);
     } finally {
       clipboard.mockRestore();
     }

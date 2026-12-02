@@ -1,9 +1,15 @@
 <script setup lang="ts">
+import { useStorage } from "@vueuse/core";
 import { onMounted, ref } from "vue";
 
 /** The theme is `data-theme` on <html>, which the host sets before mounting; a server render draws the light icon. */
 const dark = ref(false);
 onMounted(() => (dark.value = document.documentElement.dataset.theme === "dark"));
+// The host reads this key before mounting, so the next visit opens in the same theme. Blocked storage only forgets it.
+const saved = useStorage<string | null>("theme", null, undefined, {
+  writeDefaults: false,
+  onError: () => {},
+});
 function flip() {
   dark.value = !dark.value;
   const root = document.documentElement;
@@ -15,15 +21,14 @@ function flip() {
   // A host with Nuxt's colour mode marks the theme as a class too, and the kit reads either.
   root.classList.toggle("dark", dark.value);
   root.classList.toggle("light", !dark.value);
-  try {
-    localStorage.setItem("theme", root.dataset.theme);
-  } catch {}
+  saved.value = root.dataset.theme;
   requestAnimationFrame(() => requestAnimationFrame(() => style.remove()));
 }
 </script>
 
 <template>
   <button
+    type="button"
     data-slot="button"
     data-variant="ghost"
     class="icon"

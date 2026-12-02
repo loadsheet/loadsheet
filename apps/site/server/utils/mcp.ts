@@ -10,7 +10,7 @@ import {
   type McpToolList,
 } from "@loadsheet/mcp";
 import { sql } from "drizzle-orm";
-import { getRequestIP, type H3Event } from "h3";
+import { getRequestIP, type H3Event } from "nitro/h3";
 import { useDatabase } from "vite-hub/database";
 
 export type McpScanErrorCode =

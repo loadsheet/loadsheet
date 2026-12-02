@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { usePreferredReducedMotion } from "@vueuse/core";
 import { computed, inject, nextTick, watch } from "vue";
 import {
   type CItem,
@@ -161,6 +162,7 @@ function helpFocus(e: FocusEvent, html: string) {
 }
 
 /** The map sent you to a row: bring it into view. */
+const motion = usePreferredReducedMotion();
 watch(
   () => st.flash,
   async (f) => {
@@ -168,7 +170,7 @@ watch(
     await nextTick();
     document.querySelector(".ctable tr.flash")?.scrollIntoView({
       block: "center",
-      behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+      behavior: motion.value === "reduce" ? "auto" : "smooth",
     });
   },
   { immediate: true, flush: "post" },

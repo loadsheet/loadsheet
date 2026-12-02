@@ -62,10 +62,18 @@ const out = new URL("../app/skills/", import.meta.url);
 const headers: Record<string, string> = { accept: "application/vnd.github+json" };
 if (process.env.GITHUB_TOKEN) headers.authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
 
-async function github<T>(path: string): Promise<T> {
+type Shape = Record<string, "string" | "number">;
+type Parsed<S extends Shape> = { [K in keyof S]: S[K] extends "number" ? number : string };
+
+/** Reads a GitHub API answer and checks the fields this script uses, so a changed answer fails here. */
+async function github<const S extends Shape>(path: string, shape: S): Promise<Parsed<S>> {
   const res = await fetch(`https://api.github.com/${path}`, { headers });
   if (!res.ok) throw new Error(`GitHub answered ${res.status} for ${path}`);
-  return (await res.json()) as T;
+  const data: unknown = await res.json();
+  for (const [key, type] of Object.entries(shape))
+    if (typeof (data as Record<string, unknown> | null)?.[key] !== type)
+      throw new Error(`GitHub answered ${path} without a ${type} ${key}`);
+  return data as Parsed<S>;
 }
 
 // A file whose first 8 KB hold a NUL byte is shown as binary.
@@ -77,14 +85,14 @@ for (const { source, title, by, jobs, ref } of PACKS) {
   const [owner, name, ...rest] = source.split("/");
   const repo = `${owner}/${name}`;
   const dir = rest.join("/") || undefined;
-  const meta = await github<{
-    stargazers_count: number;
-    pushed_at: string;
-    default_branch: string;
-  }>(`repos/${repo}`);
-  const { sha } = await github<{ sha: string }>(
-    `repos/${repo}/commits/${ref ?? meta.default_branch}`,
-  );
+  const meta = await github(`repos/${repo}`, {
+    stargazers_count: "number",
+    pushed_at: "string",
+    default_branch: "string",
+  });
+  const { sha } = await github(`repos/${repo}/commits/${ref ?? meta.default_branch}`, {
+    sha: "string",
+  });
 
   // The tarball resolvePack downloads, kept to list the files it held.
   let tarball: Uint8Array | undefined;

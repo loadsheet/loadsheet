@@ -1,0 +1,5 @@
+{"timestamp":"2026-01-10T11:40:00.000Z","type":"session_meta","payload":{"id":"019b0000-0000-7000-8000-000000000010","timestamp":"2026-01-10T11:40:00.000Z","cwd":"/home/user/site","originator":"codex_cli_rs","cli_version":"0.44.0","source":"cli","base_instructions":{"text":"CANARY-LS-base You are a coding agent."}}}
+{"timestamp":"2026-01-10T11:40:01.000Z","type":"event_msg","payload":{"type":"task_started"}}
+{"timestamp":"2026-01-10T11:40:02.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"CANARY-LS-legacy add a sitemap"}]}}
+{"timestamp":"2026-01-10T11:40:02.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"CANARY-LS-legacy add a sitemap"}]}}
+{"timestamp":"2026-01-10T11:40:03.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"CANARY-LS-legacy-reply added"}]}}

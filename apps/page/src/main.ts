@@ -1,19 +1,18 @@
 import { Overlays, cliHome, createLoadsheet, inlinedReport } from "@loadsheet/ui";
+import { usePreferredDark, useStorage } from "@vueuse/core";
 import { createApp, h } from "vue";
 import { RouterView, createRouter, createWebHashHistory } from "vue-router";
 import { routes } from "./routes";
 import "@loadsheet/ui/styles.css";
 import "./page.css";
 
-const theme = (() => {
-  try {
-    return localStorage.getItem("theme");
-  } catch {
-    return null;
-  }
-})();
+// The theme ThemeToggle saved, else the system's; blocked storage reads as none.
+const theme = useStorage<string | null>("theme", null, undefined, {
+  writeDefaults: false,
+  onError: () => {},
+});
 document.documentElement.dataset.theme =
-  theme ?? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  theme.value ?? (usePreferredDark().value ? "dark" : "light");
 
 const fromPage = inlinedReport(document);
 const home = fromPage && cliHome(fromPage);

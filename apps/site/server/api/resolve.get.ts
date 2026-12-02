@@ -1,5 +1,5 @@
 import { type ResolveErrorCode, ResolveError, resolvePack } from "@loadsheet/resolve";
-import { HTTPError, defineHandler, getQuery, getRequestIP } from "h3";
+import { HTTPError, defineHandler, getQuery, getRequestIP } from "nitro/h3";
 import { requireRateLimit } from "vite-hub/rate-limit";
 
 const STATUS: Record<ResolveErrorCode, number> = {

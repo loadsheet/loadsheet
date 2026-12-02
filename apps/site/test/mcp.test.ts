@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { checkMcpToolList, mcpObservations } from "@loadsheet/mcp";
-import { H3 } from "h3";
+import { H3 } from "nitro/h3";
 import { describe, expect, test, vi } from "vite-plus/test";
 import mcpScan from "../server/api/mcp.post.ts";
 import {
