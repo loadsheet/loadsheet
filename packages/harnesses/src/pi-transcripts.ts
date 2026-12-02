@@ -24,10 +24,13 @@ import {
   threadTitle,
   toolName,
   type Fact,
+  type Place,
   type TranscriptFormat,
 } from "@loadsheet/kit";
 import type { Day } from "@loadsheet/schema";
+import { envDir } from "./dirs.ts";
 import { isRecord } from "./inventory.ts";
+import { agentLocations } from "./locations.ts";
 import { count, instantOf, modelName, projectOfCwd } from "./store-facts.ts";
 
 /** What the reader remembers within one session file: numbers, days, names and hashes only. */
@@ -51,7 +54,9 @@ export interface PiState {
   turn?: { day: Day; start: number; end?: number; aborted: boolean };
 }
 
-const VIA = "cli";
+/** Pi's only entrypoint: a session file names none, so every session is the command line's. */
+export const PI_VIA = "cli";
+const VIA = PI_VIA;
 const MODEL = /^[\w.:/@-]{1,128}$/u;
 /** Pi's built-in tools (`src/core/tools`); any other name is an extension's, counted as `other`. */
 const TOOLS: ReadonlySet<string> = new Set([
@@ -78,7 +83,44 @@ export const piSessionStarted = (path: string): string | undefined => {
   return match ? `${match[1]}:${match[2]}:${match[3]}.${match[4]}` : undefined;
 };
 
+/**
+ * Where Pi keeps its sessions: `PI_CODING_AGENT_SESSION_DIR`, else `<agent dir>/sessions`. The
+ * `sessionDir` setting and `--session-dir` move them too, but a root is fixed before any setting
+ * is read.
+ */
+export const piRoots = (place: Place): string[] => [
+  envDir(place, "PI_CODING_AGENT_SESSION_DIR", place.cwd ?? place.home) ??
+    `${agentLocations("pi", place).home}/sessions`,
+];
+
 const text = (value: unknown) => (typeof value === "string" ? value : undefined);
+
+/**
+ * What a `session` header says of its file: the UTC day and the instant it was written, the
+ * session's id as `threadHash` gives it, and its working directory's project. Undefined for any
+ * other entry, and for a header with no id or no time.
+ */
+export const piSession = (
+  entry: Record<string, unknown>,
+  place?: Place,
+): { day: Day; since: number; threadId: string; project: string } | undefined => {
+  const moment = instantOf(entry.timestamp);
+  const id = text(entry.id);
+  if (entry.type !== "session" || moment === undefined || !id) return undefined;
+  return {
+    day: moment.day,
+    since: moment.ms,
+    threadId: threadHash(id),
+    project: projectOfCwd(entry.cwd, place),
+  };
+};
+
+/**
+ * Whether an entry is a fork's or a clone's copy of the session it started from: `/fork` and
+ * `/clone` copy entries with their timestamps, so a copy is older than its file's header (`since`).
+ */
+export const piCopied = (ms: number, since: number | undefined): boolean =>
+  since !== undefined && ms < since;
 
 const modelOf = (value: unknown): string | undefined => {
   const model = text(value)?.trim();
@@ -182,17 +224,17 @@ export const piTranscripts: TranscriptFormat<PiState> = {
     const moment = instantOf(entry.timestamp);
 
     if (entry.type === "session") {
-      const id = text(entry.id);
-      if (state.day !== undefined || moment === undefined || !id) return [];
-      state.day = moment.day;
-      state.since = moment.ms;
-      state.threadId = threadHash(id);
-      state.project = projectOfCwd(entry.cwd, place);
+      const session = state.day === undefined ? piSession(entry, place) : undefined;
+      if (session === undefined) return [];
+      state.day = session.day;
+      state.since = session.since;
+      state.threadId = session.threadId;
+      state.project = session.project;
       return [
-        { type: "session", day: moment.day, via: VIA },
+        { type: "session", day: session.day, via: VIA },
         {
           type: "usage-session",
-          day: moment.day,
+          day: session.day,
           via: VIA,
           project: state.project,
           thread: "main",
@@ -201,8 +243,7 @@ export const piTranscripts: TranscriptFormat<PiState> = {
     }
     const day = state.day;
     if (day === undefined || moment === undefined) return [];
-    // A fork's or a clone's copy of the session it started from, all of it older than its header.
-    if (state.since !== undefined && moment.ms < state.since) return [];
+    if (piCopied(moment.ms, state.since)) return [];
     const project = state.project ?? "unknown";
 
     if (entry.type === "message") {
