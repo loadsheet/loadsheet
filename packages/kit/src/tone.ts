@@ -1,4 +1,5 @@
-// How a prompt reads, in four flags. The text is read once, where the prompt is parsed, and never kept.
+// How a prompt reads, in four flags, and who wrote it. The text is read once, where the prompt is
+// parsed, and never kept.
 
 /** What a prompt's tone says; `yelled` is true whenever `shouted` or `swore` is, or the prompt is plainly fed up. */
 export interface PromptTone {
@@ -100,6 +101,70 @@ export const byAgent = (text: string, driven: boolean): boolean => {
 
 /** Whether a session's `via` (Claude Code's entrypoint, Codex's originator) is T3 Code. */
 export const viaT3 = (via: string | undefined): boolean => /^t3[- ]code$/iu.test(via ?? "");
+
+/**
+ * What wrote a turn's first message when the user did not: `pull` a pull request's update that
+ * T3 Code watches, `schedule` a scheduled task, `agent` a message from another agent's thread,
+ * `relay` a message sent through T3 Code's tools, `delegate` a delegated task's result, `task` a
+ * background task's notification, `cancelled` background work cancelled by a restart.
+ */
+export const WAKE_KINDS = [
+  "pull",
+  "schedule",
+  "agent",
+  "relay",
+  "delegate",
+  "task",
+  "cancelled",
+] as const;
+export type WakeKind = (typeof WAKE_KINDS)[number];
+
+const WAKE_PREFIXES: readonly (readonly [RegExp, WakeKind])[] = [
+  // Match T3 Code's watch wording so an ordinary request for a pull update stays a prompt.
+  [/^Update on pull request #\d+ \(\S+\), which T3 Code is watching for you:/u, "pull"],
+  [
+    /^Pull request #\d+ \(\S+\) (?:was merged into [^\n]*|was closed without merging), so T3 Code stopped watching it\./u,
+    "pull",
+  ],
+  [/^T3 Code stopped watching pull request #\d+ \(\S+\) because /u, "pull"],
+  [/^\[T3 Code: scheduled task /u, "schedule"],
+  [/^\[T3 Code: the agent in /u, "agent"],
+  [/^\[T3 Code: this message came through T3 Code's tools/u, "relay"],
+  [/^Delegated task node:/u, "delegate"],
+  [/^<task-notification>/u, "task"],
+  [
+    /^Note: the (?:T3 server restarted|agent runtime process exited), and this background work was cancelled/u,
+    "cancelled",
+  ],
+];
+
+/** The kind of notification a message's text starts with, by its prefix alone; undefined for any other text. */
+export const wakeKind = (text: string): WakeKind | undefined => {
+  const start = text.trimStart();
+  for (const [prefix, kind] of WAKE_PREFIXES) if (prefix.test(start)) return kind;
+  return undefined;
+};
+
+/**
+ * Who wrote a prompt: the user, an agent or a tool in the user's place (`byAgent`), or a
+ * notification a harness wrote, with its kind (`wakeKind`).
+ */
+export type PromptAuthor =
+  | { readonly by: "user" }
+  | { readonly by: "agent" }
+  | { readonly by: "wake"; readonly kind: WakeKind };
+
+/**
+ * Who wrote a prompt, from its text alone. A notification is a wake in any session, and wins over
+ * `byAgent` where both know the prefix, so a delegated task's result is not the user's in either
+ * of its forms: `Delegated task node:` is a wake, `Delegated task (` an agent's.
+ * `driven`: T3 Code started the session (`viaT3`), so a brief may sit where the user's prompt would.
+ */
+export const writtenBy = (text: string, { driven }: { readonly driven: boolean }): PromptAuthor => {
+  const kind = wakeKind(text);
+  if (kind !== undefined) return { by: "wake", kind };
+  return { by: byAgent(text, driven) ? "agent" : "user" };
+};
 
 /** How a prompt the user wrote reads: whether they yelled, shouted in capitals, swore, or said please or thanks. */
 export const promptTone = (text: string): PromptTone => {

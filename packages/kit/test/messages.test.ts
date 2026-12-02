@@ -1,0 +1,407 @@
+import * as NodeFS from "node:fs";
+import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+import type { Place } from "../src/index.ts";
+import { threadHash } from "../src/index.ts";
+import {
+  readMessages,
+  type Message,
+  type MessageFormat,
+  type MessageLine,
+  type MessagesSummary,
+  type SessionMessages,
+} from "../src/node/messages.ts";
+
+let root: string;
+let sessions: string;
+let place: Place;
+/** A minute ago, so a file written now is newer than any window that starts here. */
+let t0: number;
+
+beforeEach(async () => {
+  root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "loadsheet-messages-"));
+  sessions = NodePath.join(root, "sessions");
+  await NodeFSP.mkdir(NodePath.join(sessions, "subagents"), { recursive: true });
+  place = { home: root, env: { XDG_CACHE_HOME: NodePath.join(root, "cache") } };
+  t0 = Date.now() - 60_000;
+});
+afterEach(async () => {
+  // A test may have taken a folder's or a file's read permission away.
+  for (const name of await NodeFSP.readdir(root, { recursive: true }).catch(() => [])) {
+    await NodeFSP.chmod(NodePath.join(root, name), 0o700).catch(() => undefined);
+  }
+  await NodeFSP.rm(root, { recursive: true, force: true });
+});
+
+type Row = { n: number; by?: "user" | "reply" | "harness"; thread?: string; pad?: number };
+const row = ({ n, by = "user", thread = "one", pad = 0 }: Row) =>
+  JSON.stringify({ k: "msg", at: t0 + n, by, thread, text: `text ${n}`, pad: "x".repeat(pad) });
+
+/** One message or reply a line, `at` in epoch ms; `onLine` runs as each line is parsed. */
+const format = (onLine?: (n: number) => void): MessageFormat<{ lines: number }> => ({
+  harness: "invented",
+  roots: () => [sessions],
+  fromPath: (path) => ({ child: path.includes(`${NodePath.sep}subagents${NodePath.sep}`) }),
+  markers: ['"k":"msg"'],
+  initial: () => ({ lines: 0 }),
+  parse(line, state, context): MessageLine[] {
+    let value: { at: number; by: string; thread: string; text: string };
+    try {
+      value = JSON.parse(line);
+    } catch {
+      return [];
+    }
+    state.lines += 1;
+    onLine?.(state.lines);
+    const where = {
+      via: "cli",
+      project: "~/site",
+      child: context.source?.child === true,
+      thread: value.thread,
+    };
+    const said = { id: threadHash(`${value.thread}/${value.at}`), at: value.at };
+    if (value.by === "reply") return [{ ...where, reply: { ...said, text: value.text } }];
+    if (value.by === "harness") {
+      return [{ ...where, message: { by: "harness", reason: "other", ...said } }];
+    }
+    return [{ ...where, message: { by: "user", kind: "prompt", ...said, text: value.text } }];
+  },
+});
+
+type WalkOptions = {
+  since: number;
+  until?: number;
+  format?: MessageFormat<{ lines: number }>;
+  maxLineBytes?: number;
+};
+/** Every session of a walk, and what the walk returned once it had yielded them. */
+const drain = async (options: WalkOptions) => {
+  const walk = readMessages({
+    place,
+    formats: [options.format ?? format()],
+    since: options.since,
+    ...(options.until === undefined ? {} : { until: options.until }),
+    ...(options.maxLineBytes === undefined ? {} : { maxLineBytes: options.maxLineBytes }),
+  });
+  const found: SessionMessages[] = [];
+  for (;;) {
+    const next = await walk.next();
+    if (next.done) return { found, summary: next.value satisfies MessagesSummary };
+    found.push(next.value);
+  }
+};
+const walk = async (options: WalkOptions) => (await drain(options)).found;
+const textOf = (message: Message) => (message.by === "harness" ? undefined : message.text);
+const texts = (found: readonly SessionMessages[]) =>
+  found.flatMap((session) => session.messages.map(textOf));
+const file = (name = "a.jsonl") => NodePath.join(sessions, name);
+/** Whether taking a permission away stops this process reading: it does not stop root. */
+const permissions = process.platform !== "win32" && process.getuid?.() !== 0;
+
+describe("readMessages", () => {
+  it("takes a message written at `since` and leaves one written at `until`", async () => {
+    await NodeFSP.writeFile(file(), [1, 2, 3, 4].map((n) => `${row({ n })}\n`).join(""));
+    expect(texts(await walk({ since: t0 + 2, until: t0 + 4 }))).toEqual(["text 2", "text 3"]);
+  });
+
+  it("hands out once two records of a file that share an id, the first in the window", async () => {
+    // A reader that says where each line is the same message as another: here, one named `0`.
+    const twice: MessageFormat<{ lines: number }> = {
+      ...format(),
+      parse(line, state, context) {
+        const [said] = format().parse(line, state, context);
+        const { message } = said!;
+        return message === undefined ? [] : [{ ...said!, message: { ...message, id: "0" } }];
+      },
+    };
+    await NodeFSP.writeFile(file(), `${row({ n: 1 })}\n${row({ n: 5 })}\n`);
+    await NodeFSP.writeFile(file("b.jsonl"), `${row({ n: 2, thread: "two" })}\n`);
+    // Both in the window: the first. One a window: each. Another file's is another message.
+    expect(texts(await walk({ since: t0, until: t0 + 9, format: twice }))).toEqual([
+      "text 1",
+      "text 2",
+    ]);
+    expect(texts(await walk({ since: t0 + 3, until: t0 + 9, format: twice }))).toEqual(["text 5"]);
+  });
+
+  it("names each file to its reader, the same in every walk", async () => {
+    const seen: (string | undefined)[] = [];
+    const naming: MessageFormat<{ lines: number }> = {
+      ...format(),
+      parse(line, state, context) {
+        seen.push(context.file);
+        return format().parse(line, state, context);
+      },
+    };
+    await NodeFSP.writeFile(file(), `${row({ n: 1 })}\n`);
+    const anotherRoot = NodePath.join(root, "another");
+    await NodeFSP.mkdir(anotherRoot);
+    await NodeFSP.writeFile(NodePath.join(anotherRoot, "a.jsonl"), `${row({ n: 1 })}\n`);
+    naming.roots = () => [sessions, anotherRoot];
+    await walk({ since: t0, format: naming });
+    await walk({ since: t0, format: naming });
+    expect(seen).toHaveLength(4);
+    expect(seen[0]).toMatch(/^[a-f0-9]{16}$/u);
+    expect(seen[1]).toMatch(/^[a-f0-9]{16}$/u);
+    expect(seen[0]).not.toBe(seen[1]);
+    expect(seen.slice(2)).toEqual(seen.slice(0, 2));
+  });
+
+  it("ends the window when the walk starts, unless told", async () => {
+    await NodeFSP.writeFile(file(), `${row({ n: 1 })}\n${row({ n: 3_600_000 })}\n`);
+    expect(texts(await walk({ since: t0 }))).toEqual(["text 1"]);
+  });
+
+  it("gives each session its messages in order and the last reply in the window", async () => {
+    await NodeFSP.writeFile(
+      file(),
+      [
+        row({ n: 1 }),
+        row({ n: 2, by: "reply" }),
+        row({ n: 3, thread: "two" }),
+        row({ n: 4 }),
+        row({ n: 5, by: "reply" }),
+        row({ n: 9, by: "reply" }),
+      ]
+        .map((line) => `${line}\n`)
+        .join(""),
+    );
+    const found = await walk({ since: t0, until: t0 + 9 });
+    expect(found).toMatchObject([
+      { harness: "invented", via: "cli", project: "~/site", child: false, thread: "one" },
+      { thread: "two" },
+    ]);
+    expect(texts([found[0]!])).toEqual(["text 1", "text 4"]);
+    expect(found[0]!.lastReply).toEqual({
+      id: threadHash(`one/${t0 + 5}`),
+      at: t0 + 5,
+      text: "text 5",
+    });
+    expect(found[1]!.lastReply).toBeUndefined();
+  });
+
+  it("reads a file last written just before `since`, and filters its lines by their own time", async () => {
+    // The harness stamped the second line after the first walk's mark, and the file's mtime sits before it.
+    await NodeFSP.writeFile(file(), `${row({ n: 1 })}\n${row({ n: 5 })}\n`);
+    const since = t0 + 3;
+    await NodeFSP.utimes(file(), new Date(since - 30_000), new Date(since - 30_000));
+    expect(texts(await walk({ since, until: t0 + 10 }))).toEqual(["text 5"]);
+  });
+
+  it("does not open a file last written more than an hour before `since`", async () => {
+    await NodeFSP.writeFile(file(), `${row({ n: 5 })}\n`);
+    await NodeFSP.writeFile(file("b.jsonl"), `${row({ n: 6, thread: "two" })}\n`);
+    const old = new Date(t0 - 2 * 3_600_000);
+    await NodeFSP.utimes(file("b.jsonl"), old, old);
+    const { found, summary } = await drain({ since: t0, until: t0 + 10 });
+    expect(texts(found)).toEqual(["text 5"]);
+    expect(summary.files).toBe(1);
+  });
+
+  it("yields no session for a file with nothing in the window", async () => {
+    await NodeFSP.writeFile(file(), `${row({ n: 1 })}\n`);
+    expect(await walk({ since: t0 + 2, until: t0 + 3 })).toEqual([]);
+  });
+
+  it("tells the format what the path says, and rewrites nothing the format said", async () => {
+    await NodeFSP.writeFile(file("subagents/agent-1.jsonl"), `${row({ n: 1 })}\n`);
+    const [child] = await walk({ since: t0 });
+    expect(child).toMatchObject({ child: true, thread: "one" });
+    // This format calls a child's line the user's, and the walk leaves it so.
+    expect(child!.messages).toEqual([
+      { by: "user", kind: "prompt", id: threadHash(`one/${t0 + 1}`), at: t0 + 1, text: "text 1" },
+    ]);
+  });
+
+  it("hands out no text for a line the harness wrote", async () => {
+    await NodeFSP.writeFile(file(), `${row({ n: 1, by: "harness" })}\n`);
+    const [session] = await walk({ since: t0 });
+    expect(session!.messages).toEqual([
+      { by: "harness", reason: "other", id: threadHash(`one/${t0 + 1}`), at: t0 + 1 },
+    ]);
+    expect(JSON.stringify(session)).not.toContain("text 1");
+  });
+
+  it("gives a line the same id in every walk", async () => {
+    await NodeFSP.writeFile(file(), [1, 2, 3].map((n) => `${row({ n })}\n`).join(""));
+    const ids = async (since: number) =>
+      (await walk({ since })).flatMap((session) => session.messages.map((message) => message.id));
+    const all = await ids(t0);
+    expect(new Set(all).size).toBe(3);
+    expect(await ids(t0 + 2)).toEqual(all.slice(1));
+  });
+
+  it("misses a line written late in back-to-back windows, and finds it when they overlap", async () => {
+    const until = t0 + 10;
+    await NodeFSP.writeFile(file(), [1, 2, 3].map((n) => `${row({ n })}\n`).join(""));
+    const first = await walk({ since: t0, until });
+    expect(texts(first)).toEqual(["text 1", "text 2", "text 3"]);
+    // After the walk read the file, the harness writes a line it stamped inside that window (5)
+    // and one it stamped after it (11).
+    await NodeFSP.appendFile(file(), `${row({ n: 5 })}\n${row({ n: 11 })}\n`);
+    // Back to back, the late line is in neither window.
+    expect(texts(await walk({ since: until, until: t0 + 20 }))).toEqual(["text 11"]);
+    // Overlapped, it is there, and the ids say which lines the caller has had.
+    const seen = new Set(first.flatMap((session) => session.messages.map((message) => message.id)));
+    const again = (await walk({ since: t0, until: t0 + 20 })).flatMap(
+      (session) => session.messages,
+    );
+    expect(again.map(textOf)).toEqual(["text 1", "text 2", "text 3", "text 5", "text 11"]);
+    expect(again.filter((message) => !seen.has(message.id)).map(textOf)).toEqual([
+      "text 5",
+      "text 11",
+    ]);
+  });
+
+  it("skips a last line still being written, and takes it once it is whole", async () => {
+    const whole = row({ n: 2 });
+    await NodeFSP.writeFile(file(), `${row({ n: 1 })}\n${whole.slice(0, whole.length - 9)}`);
+    expect(texts(await walk({ since: t0 }))).toEqual(["text 1"]);
+    await NodeFSP.appendFile(file(), whole.slice(whole.length - 9));
+    expect(texts(await walk({ since: t0 }))).toEqual(["text 1", "text 2"]);
+    await NodeFSP.appendFile(file(), "\n");
+    expect(texts(await walk({ since: t0 }))).toEqual(["text 1", "text 2"]);
+  });
+
+  it("writes no file", async () => {
+    await NodeFSP.writeFile(file(), `${row({ n: 1 })}\n`);
+    await NodeFSP.writeFile(file("subagents/agent-1.jsonl"), `${row({ n: 2 })}\n`);
+    const tree = async () =>
+      Promise.all(
+        (await NodeFSP.readdir(root, { recursive: true })).sort().map(async (name) => {
+          const stats = await NodeFSP.stat(NodePath.join(root, name));
+          return [name, stats.size, stats.mtimeMs];
+        }),
+      );
+    const before = await tree();
+    expect(texts(await walk({ since: t0 }))).toHaveLength(2);
+    expect(await tree()).toEqual(before);
+    expect(NodeFS.existsSync(NodePath.join(root, "cache"))).toBe(false);
+  });
+
+  it("refuses a window that is not a time", async () => {
+    await expect(walk({ since: Number.NaN })).rejects.toThrow(TypeError);
+  });
+});
+
+describe("a read that fails", () => {
+  it("is an empty walk for a root that does not exist", async () => {
+    await NodeFSP.rm(sessions, { recursive: true });
+    expect(await drain({ since: t0 })).toEqual({
+      found: [],
+      summary: { files: 0, skippedLines: 0, skipped: [] },
+    });
+  });
+
+  it("throws for a root that cannot be listed, naming it", async () => {
+    await NodeFSP.rm(sessions, { recursive: true });
+    await NodeFSP.writeFile(sessions, "not a folder");
+    await expect(walk({ since: t0 })).rejects.toThrow(`readMessages: cannot list ${sessions}`);
+  });
+
+  it.runIf(permissions)("throws for a folder that cannot be listed, naming it", async () => {
+    await NodeFSP.writeFile(file(), `${row({ n: 1 })}\n`);
+    const closed = NodePath.join(sessions, "subagents");
+    await NodeFSP.chmod(closed, 0o000);
+    await expect(walk({ since: t0 })).rejects.toThrow(`readMessages: cannot list ${closed}`);
+  });
+
+  it.runIf(permissions)("throws for a file that cannot be read, naming it alone", async () => {
+    await NodeFSP.writeFile(file(), `${row({ n: 1 })}\n`);
+    await NodeFSP.writeFile(file("b.jsonl"), `${row({ n: 2 })}\n`);
+    await NodeFSP.chmod(file("b.jsonl"), 0o000);
+    const failed = await walk({ since: t0 }).catch((error: unknown) => error);
+    expect(failed).toBeInstanceOf(Error);
+    expect((failed as Error).message).toBe(`readMessages: cannot read ${file("b.jsonl")}`);
+  });
+
+  it("throws for a file its format cannot parse, with none of its text", async () => {
+    await NodeFSP.writeFile(file(), `${row({ n: 1 })}\n`);
+    const broken = format(() => {
+      throw new Error("text 1");
+    });
+    const failed = await walk({ since: t0, format: broken }).catch((error: unknown) => error);
+    expect((failed as Error).message).toBe(`readMessages: cannot read ${file()}`);
+    expect((failed as Error).cause).toBeUndefined();
+  });
+
+  it("passes over a file deleted after it was listed", async () => {
+    await NodeFSP.writeFile(file(), `${row({ n: 1 })}\n`);
+    await NodeFSP.writeFile(file("b.jsonl"), `${row({ n: 2, thread: "two" })}\n`);
+    // `a.jsonl` is read first, and `b.jsonl` goes while it is.
+    const deleting = format(() => NodeFS.rmSync(file("b.jsonl"), { force: true }));
+    const { found, summary } = await drain({ since: t0, format: deleting });
+    expect(texts(found)).toEqual(["text 1"]);
+    expect(summary).toEqual({ files: 1, skippedLines: 0, skipped: [] });
+  });
+
+  it("counts the lines too long to decode, and returns the count", async () => {
+    await NodeFSP.writeFile(
+      file(),
+      `${row({ n: 1 })}\n${row({ n: 2, pad: 4096 })}\n${row({ n: 3 })}\n`,
+    );
+    const { found, summary } = await drain({ since: t0, maxLineBytes: 1024 });
+    expect(texts(found)).toEqual(["text 1", "text 3"]);
+    // This format's path names no thread, so the total is all there is.
+    expect(summary).toEqual({ files: 1, skippedLines: 1, skipped: [] });
+  });
+
+  it("counts a last line too long to decode that has no newline, and says whose file it is in", async () => {
+    await NodeFSP.writeFile(file(), `${row({ n: 1 })}\n${row({ n: 2, pad: 4096 })}`);
+    await NodeFSP.writeFile(file("b.jsonl"), `${row({ n: 3, thread: "two" })}\n`);
+    const named: MessageFormat<{ lines: number }> = {
+      ...format(),
+      fromPath: (path) => ({ child: false, thread: NodePath.basename(path, ".jsonl") }),
+    };
+    const { found, summary } = await drain({ since: t0, format: named, maxLineBytes: 1024 });
+    expect(texts(found)).toEqual(["text 1", "text 3"]);
+    expect(summary).toEqual({
+      files: 2,
+      skippedLines: 1,
+      skipped: [{ harness: "invented", child: false, thread: "a", lines: 1 }],
+    });
+  });
+
+  it("decodes a line longer than a scan does, unless told a shorter one", async () => {
+    await NodeFSP.writeFile(file(), `${row({ n: 1, pad: 8 * 1024 * 1024 })}\n`);
+    const { found, summary } = await drain({ since: t0 });
+    expect(texts(found)).toEqual(["text 1"]);
+    expect(summary.skippedLines).toBe(0);
+  });
+});
+
+describe("@loadsheet/kit/messages", () => {
+  const dist = NodePath.join(import.meta.dirname, "../dist");
+  /** Every built file `entry` loads, itself included. */
+  const reach = (entry: string, reached = new Set<string>()) => {
+    if (reached.has(entry)) return reached;
+    reached.add(entry);
+    const source = NodeFS.readFileSync(NodePath.join(dist, entry), "utf8");
+    for (const [, from, dynamic] of source.matchAll(
+      /from\s*"\.\/([^"]+)"|import\(\s*"\.\/([^"]+)"\s*\)/gu,
+    )) {
+      reach((from ?? dynamic)!, reached);
+    }
+    return reached;
+  };
+
+  // Runs on the built package, so `pnpm build` comes first.
+  it("is in no chunk the root and `@loadsheet/kit/node` load", () => {
+    const reached = reach("node.mjs", reach("index.mjs"));
+    expect([...reached]).not.toContain("messages.mjs");
+    for (const name of reached) {
+      const source = NodeFS.readFileSync(NodePath.join(dist, name), "utf8");
+      expect(source, name).not.toContain("readMessages");
+    }
+    expect(NodeFS.readFileSync(NodePath.join(dist, "messages.mjs"), "utf8")).toContain(
+      "readMessages",
+    );
+  });
+
+  it("is exported by neither of them", async () => {
+    expect(Object.keys(await import("../src/index.ts"))).not.toContain("readMessages");
+    expect(Object.keys(await import("../src/node/index.ts"))).not.toContain("readMessages");
+  });
+});

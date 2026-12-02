@@ -1,0 +1,233 @@
+// `@loadsheet/kit/messages`: the walk that hands a session's messages to the local program that
+// called it, and the types its readers are written against. An entry of its own: the kit's root and
+// `@loadsheet/kit/node` export none of it, so the scan, its worker and the CLI cannot reach it, and
+// `vp lint` refuses the import there. It reads on this thread, through no cache, and writes no file.
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
+import { threadHash, type Place } from "../index.ts";
+import type {
+  Message,
+  MessageContext,
+  MessageFormat,
+  MessageLine,
+  MessagesSummary,
+  SessionMessages,
+  SkippedLines,
+} from "../messages.ts";
+import { readTranscript, type LineFormat } from "./reader.ts";
+
+export type * from "../messages.ts";
+
+/** @experimental */
+export interface ReadMessagesOptions {
+  /** The machine to read: its home and environment, as a scan takes them. */
+  readonly place: Place;
+  /** The readers to walk with, such as `claudeMessages` from `@loadsheet/harnesses/messages`. */
+  readonly formats: readonly MessageFormat[];
+  /** The window's start: a message written at this instant is in. */
+  readonly since: Date | number;
+  /** The window's end: a message written at this instant is out. Default: when the walk starts. */
+  readonly until?: Date | number;
+  /**
+   * The longest line decoded, in bytes. Default 64 MB, eight times what a scan decodes, since a
+   * prompt with pasted screenshots is one line that can pass a scan's 8 MB.
+   */
+  readonly maxLineBytes?: number;
+}
+
+const UNKNOWN = "unknown";
+/** How long before `since` a file may have last been written and still be read. */
+const MTIME_MARGIN_MS = 60 * 60_000;
+const MAX_LINE_BYTES = 64 * 1024 * 1024;
+
+const isGone = (error: unknown): boolean =>
+  error instanceof Error && "code" in error && error.code === "ENOENT";
+
+/**
+ * The `.jsonl` and `.jsonl.zst` files under `dir` last written at or after `since`, less the
+ * margin. A folder or a file that is gone holds nothing; one that
+ * cannot be listed or stat'd throws, naming its path.
+ */
+const listFiles = async (dir: string, since: number, found: Set<string>): Promise<void> => {
+  let entries;
+  try {
+    entries = await NodeFSP.readdir(dir, { withFileTypes: true });
+  } catch (cause) {
+    if (isGone(cause)) return;
+    throw new Error(`readMessages: cannot list ${dir}`, { cause });
+  }
+  for (const entry of entries) {
+    const path = NodePath.join(dir, entry.name);
+    if (entry.isDirectory()) await listFiles(path, since, found);
+    else if (entry.name.endsWith(".jsonl") || entry.name.endsWith(".jsonl.zst")) {
+      let stats;
+      try {
+        stats = await NodeFSP.stat(path);
+      } catch (cause) {
+        if (isGone(cause)) continue;
+        throw new Error(`readMessages: cannot read ${path}`, { cause });
+      }
+      // A harness stamps a line as it writes it, so a file's mtime can sit just before its last
+      // line's time; a file last written a whole margin before the window holds nothing in it.
+      if (stats.mtimeMs >= since - MTIME_MARGIN_MS) found.add(path);
+    }
+  }
+};
+
+/** Whether `path` is still there, when a read of it failed. */
+const exists = async (path: string): Promise<boolean> => {
+  try {
+    await NodeFSP.stat(path);
+    return true;
+  } catch (error) {
+    return !isGone(error);
+  }
+};
+
+/**
+ * Reads the messages written in `[since, until)` from the transcripts of each format, and yields
+ * them one session at a time, with the last text the agent wrote in the window. A subagent's
+ * conversation is a session of its own, marked `child`.
+ *
+ * What it returns is the text of prompts, notifications, agent replies, and a subagent's brief
+ * and result. It is handed to the caller in memory and kept nowhere: the walk reads in this
+ * process, with no worker and no cache, writes no file, and zeroes its read buffer after each
+ * file. What the caller does with the text is the caller's to answer for. No loadsheet command
+ * calls this.
+ *
+ * **The window is on each line's own timestamp, and two back-to-back windows can miss a line.**
+ * loadsheet stores no cursor; the caller keeps its own mark. A harness stamps a line before it
+ * writes it, sometimes minutes before, so each of these is in neither `[a, b)` nor `[b, c)`:
+ *
+ * - a line stamped before `b` that reaches the disk after the first walk read its file;
+ * - a file created after the first walk listed its folder, holding lines stamped before `b`;
+ * - a last line half-written at the first walk, which skips it, and completed later.
+ *
+ * So a caller that must not lose a message overlaps its windows: it starts each walk some time
+ * before its mark, by as much as it judges a harness may write late, and drops the messages whose
+ * `id` it has already seen. Every message and reply has an `id` that is the same in every walk.
+ * A line with no timestamp is in no window, however the windows are laid. Whether a message is in
+ * the window is decided on its own timestamp alone, after the reader has said what each line is,
+ * and nothing a walk returns depends on what an earlier walk read.
+ *
+ * **Which files are read.** Those last written since an hour before `since`, each from its start;
+ * every line is then kept or left by its own timestamp. The hour is a margin: a file's mtime can
+ * sit slightly before the time its last line carries. A file older than that is not opened.
+ *
+ * **What is not returned.** Text the user types into a tool's dialog sits in that tool's result
+ * line, and no tool result is read but a subagent's: the feedback given when denying a
+ * permission, an answer to a question the agent asked, the feedback on a rejected plan.
+ *
+ * **One thread can come back more than once in a walk.** Sessions are grouped per file, so a
+ * thread whose messages are in several files is several `SessionMessages`; a caller merges them
+ * by `harness`, `thread`, `child` and `agent`. On a `result`, `call` is the call that carried the
+ * brief: the `brief` with the same `call`, in the same parent conversation.
+ *
+ * **A read that fails throws; it never looks like an empty window.** A root that does not exist
+ * holds nothing, and so does a file deleted during the walk. A root or folder that cannot be
+ * listed, or a listed file that is still there and cannot be read, makes the walk throw an error
+ * that names the path and nothing of its content. The caller moves its mark forward only when the
+ * walk returns normally. What it returns then is a `MessagesSummary`, which `for await` does not
+ * show, so a caller that cares reads the generator's last `value`. Its `skippedLines` counts the
+ * lines longer than `maxLineBytes` (64 MB unless told), which are not decoded, a last line with
+ * no newline among them; `skipped` says which file's thread each is in, so the caller can hold
+ * its mark for that session alone.
+ *
+ * @experimental The shape may change in any release while it is used by one program.
+ */
+export async function* readMessages(
+  options: ReadMessagesOptions,
+): AsyncGenerator<SessionMessages, MessagesSummary, undefined> {
+  const since = Number(options.since);
+  const until = options.until === undefined ? Date.now() : Number(options.until);
+  if (Number.isNaN(since) || Number.isNaN(until)) {
+    throw new TypeError("readMessages: since and until must be valid times");
+  }
+  const maxLineBytes = options.maxLineBytes ?? MAX_LINE_BYTES;
+  let files = 0;
+  let skippedLines = 0;
+  const skipped: SkippedLines[] = [];
+  for (const format of options.formats) {
+    const paths = new Set<string>();
+    for (const root of format.roots(options.place))
+      await listFiles(NodePath.resolve(root), since, paths);
+    for (const path of [...paths].sort()) {
+      const source = format.fromPath?.(path);
+      const context: Omit<MessageContext, "lineIndex"> = {
+        place: options.place,
+        ...(source === undefined ? {} : { source }),
+        file: threadHash(path),
+      };
+      const lineFormat: LineFormat<unknown, MessageLine> = {
+        markers: format.markers,
+        initial: () => format.initial(),
+        parse: (line, state, _place, _parentNames, lineIndex = 0) =>
+          format.parse(line, state, { ...context, lineIndex }),
+      };
+      const read = await readTranscript(path, lineFormat, undefined, { wipe: true, maxLineBytes });
+      if (!read) {
+        if (await exists(path)) throw new Error(`readMessages: cannot read ${path}`);
+        continue;
+      }
+      files += 1;
+      const lines = read.skippedLines + (read.skippedTail ? 1 : 0);
+      skippedLines += lines;
+      if (lines > 0 && source?.thread !== undefined) {
+        skipped.push({
+          harness: format.harness,
+          child: source.child,
+          thread: source.thread,
+          ...(source.agent === undefined ? {} : { agent: source.agent }),
+          lines,
+        });
+      }
+      const sessions = new Map<
+        string,
+        { -readonly [K in keyof SessionMessages]: SessionMessages[K] } & { messages: Message[] }
+      >();
+      // The ids of the messages of this file that are in the window. A reader gives two records
+      // one id where the harness says they are one message; prefer a non-fallback in the window.
+      const handed = new Set<string>();
+      // An unterminated last line that parses is whole; one that does not gives no record.
+      const records = [...read.records, ...read.tail];
+      const primary = new Set<string>();
+      if (records.some((line) => line.fallback)) {
+        for (const { message, fallback } of records) {
+          if (!fallback && message !== undefined && message.at >= since && message.at < until) {
+            primary.add(message.id);
+          }
+        }
+      }
+      for (const line of records) {
+        const said = line.message ?? line.reply;
+        if (said === undefined || !(said.at >= since && said.at < until)) continue;
+        if (line.message !== undefined) {
+          if (handed.has(line.message.id) || (line.fallback && primary.has(line.message.id)))
+            continue;
+          handed.add(line.message.id);
+        }
+        const { child } = line;
+        const thread = line.thread ?? UNKNOWN;
+        const agent = child ? line.agent : undefined;
+        const key = JSON.stringify([child, thread, agent]);
+        let session = sessions.get(key);
+        if (session === undefined) {
+          session = {
+            harness: format.harness,
+            via: line.via,
+            project: line.project,
+            child,
+            thread,
+            ...(agent === undefined ? {} : { agent }),
+            messages: [],
+          };
+          sessions.set(key, session);
+        }
+        if (line.message !== undefined) session.messages.push(line.message);
+        else if (line.reply !== undefined) session.lastReply = line.reply;
+      }
+      yield* sessions.values();
+    }
+  }
+  return { files, skippedLines, skipped };
+}
