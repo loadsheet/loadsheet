@@ -1,0 +1,4 @@
+{"type":"session","id":"00000000-0000-4000-8000-00000000000c","timestamp":"2026-02-10T13:00:00.000Z","cwd":"/home/user/site"}
+{"type":"message","timestamp":"2026-02-10T13:00:01.000Z","message":{"role":"user","content":"CANARY-LS-legacy check the header","timestamp":1770728401000}}
+{"type":"message","timestamp":"2026-02-10T13:00:01.000Z","message":{"role":"user","content":"CANARY-LS-legacy check the header","timestamp":1770728401000}}
+{"type":"message","timestamp":"2026-02-10T13:00:01.000Z","message":{"role":"assistant","content":[{"type":"text","text":"CANARY-LS-legacy-reply the header is fine"}],"api":"anthropic-messages","provider":"anthropic","model":"claude-sonnet-4-5","usage":{"input":100,"output":20,"cacheRead":0,"cacheWrite":0,"totalTokens":120,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"stop","timestamp":1770728401000}}
