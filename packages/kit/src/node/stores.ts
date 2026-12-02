@@ -292,7 +292,7 @@ export const readStore = (
  * not be listed, or undefined when it does not exist.
  */
 export type DriverRead =
-  | { readonly sessions: DrivenSession[] }
+  | { readonly sessions: readonly DrivenSession[] }
   | { readonly unread: true }
   | undefined;
 
@@ -301,7 +301,19 @@ export type DriverRead =
  * a transcript of any age is relabeled by its record. A record that cannot be read or used is
  * left out. The sessions come in record order, so a scan does not depend on which read finished first.
  */
-export const readDriver = async (driver: SessionDriver, place: Place): Promise<DriverRead> => {
+export const readDriver = async (
+  driver: SessionDriver,
+  place: Place,
+  sinceMs: number,
+): Promise<DriverRead> => {
+  if ("query" in driver) {
+    const rows = await querySqlite(driver.path(place), driver.query, {
+      $since: new Date(sinceMs).toISOString(),
+    });
+    if (rows === "missing") return undefined;
+    if (rows === "unread") return { unread: true };
+    return { sessions: driver.readRows(rows, place) };
+  }
   const root = driver.root(place);
   const info = await stat(root).catch(() => undefined);
   if (!info?.isDirectory()) return undefined;

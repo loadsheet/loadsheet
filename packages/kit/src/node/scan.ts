@@ -20,6 +20,7 @@ import {
   relabelTally,
   sumTallies,
   threadHash,
+  type DrivenSession,
   type Files,
   type Harness,
   type HarnessScan,
@@ -29,7 +30,6 @@ import {
   type PullLink,
   type SessionDriver,
   type SessionStore,
-  type StoreFact,
   type Tally,
   type TranscriptFormat,
   type UsageAgentFact,
@@ -347,6 +347,7 @@ interface TranscriptPlan {
    * memory: never in a Scan or the cache.
    */
   readonly ids: Set<string>;
+  readonly idsWithSessions: Set<string>;
   /** Bytes of the files the cache holds unchanged, and of the parts of others it holds. */
   readonly cachedBytes: number;
   readonly tallies: Tally[];
@@ -428,6 +429,7 @@ const planTranscripts = async (
   const fromCacheDriven: DrivenCached[] = [];
   const toRead: ToRead[] = [];
   const ids = new Set<string>();
+  const idsWithSessions = new Set<string>();
   const drivenByThread = new Map([...(driven ?? [])].map(([id, via]) => [threadHash(id), via]));
   let cachedBytes = 0;
   for (const file of files) {
@@ -445,7 +447,10 @@ const planTranscripts = async (
       cached.mtimeMs === file.mtimeMs &&
       cached.ctimeMs === file.ctimeMs;
     if (cached && unchanged && !cached.hasTail) {
-      if (id !== undefined) ids.add(id);
+      if (id !== undefined) {
+        ids.add(id);
+        if (cached.tally.sessions.length) idsWithSessions.add(id);
+      }
       kept.set(key!, cached);
       const fallback = format.threadFallback?.(cached.position.state, listed);
       const counted = fallback
@@ -484,6 +489,7 @@ const planTranscripts = async (
     fromCacheDriven,
     toRead,
     ids,
+    idsWithSessions,
     cachedBytes,
     tallies: [],
     sidecar: sidecarFacts.length ? foldFacts(harness, sidecarFacts) : undefined,
@@ -591,6 +597,9 @@ const readPlans = async (
       if (id !== undefined) plan.ids.add(id);
       const committed =
         result.resumed && resume ? sumTallies([resume.tally, result.fresh]) : result.fresh;
+      if (id !== undefined && (committed.sessions.length || result.tail.sessions.length)) {
+        plan.idsWithSessions.add(id);
+      }
       const fallback = plan.format.threadFallback?.(result.position.state, plan.listed);
       // The cache keeps the transcript's own via; a driver's is the Scan's alone.
       const counted = [committed, result.tail].map((tally) => {
@@ -744,7 +753,7 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
     );
     inventoried.catch(() => {});
     // The drivers' records are small and few, and the plans route by them, so they come first.
-    const driven = await readDrivers(options.drivers ?? [], place);
+    const driven = await readDrivers(options.drivers ?? [], place, usage.sinceMs);
     const concurrency = options.concurrency ?? 16;
     // Every harness is listed at once. All settle before any failure is thrown, so no listing
     // opens the pool after the `finally` below has closed it.
@@ -778,7 +787,10 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
     const storesRead = reading.then(async () => {
       await pool?.close();
       const native = new Map([...plans].map(([harness, plan]) => [harness, plan.ids]));
-      return readStores(machines, options.stores ?? [], place, usage, native, driven);
+      const withSessions = new Map(
+        [...plans].map(([harness, plan]) => [harness, plan.idsWithSessions]),
+      );
+      return readStores(machines, options.stores ?? [], place, usage, native, withSessions, driven);
     });
     storesRead.catch(() => {});
 
@@ -930,18 +942,21 @@ type Usage = NonNullable<Scan["usage"]>;
  */
 interface DriversRead {
   readonly ids: Map<string, Map<string, string>>;
-  readonly facts: { readonly harness: string; readonly facts: readonly StoreFact[] }[];
+  readonly sessions: DrivenSession[];
   readonly unread: Map<string, string[]>;
 }
 
 const readDrivers = async (
   drivers: readonly SessionDriver[],
   place: Place,
+  sinceMs: number,
 ): Promise<DriversRead> => {
   const reads = await Promise.all(
-    drivers.map((driver) => readDriver(driver, place).catch(() => ({ unread: true }) as const)),
+    drivers.map((driver) =>
+      readDriver(driver, place, sinceMs).catch(() => ({ unread: true }) as const),
+    ),
   );
-  const read: DriversRead = { ids: new Map(), facts: [], unread: new Map() };
+  const read: DriversRead = { ids: new Map(), sessions: [], unread: new Map() };
   reads.forEach((each, index) => {
     const driver = drivers[index]!;
     if (!each) return;
@@ -956,7 +971,7 @@ const readDrivers = async (
         read.ids.set(session.harness, ids);
       }
       for (const id of session.ids) ids.set(id, session.via);
-      read.facts.push({ harness: session.harness, facts: session.facts });
+      read.sessions.push(session);
     }
   });
   return read;
@@ -988,6 +1003,7 @@ const readStores = async (
   place: Place,
   usageWindow: { window: readonly [Day, Day]; sinceMs: number },
   listed: ReadonlyMap<string, ReadonlySet<string>>,
+  withSessions: ReadonlyMap<string, ReadonlySet<string>>,
   driven: DriversRead,
 ): Promise<StoresRead> => {
   const [firstDay, lastDay] = usageWindow.window;
@@ -1027,8 +1043,19 @@ const readStores = async (
       )
       .map(({ harness }) => harness.id),
   );
-  for (const { harness, facts } of driven.facts) {
-    if (readHere.has(harness)) continue;
+  const accounted = new Map<string, Set<string>>();
+  for (const { harness, ids, facts, fallback } of driven.sessions) {
+    if (fallback === "missing-transcript") {
+      if (!facts.length) continue;
+      let seen = accounted.get(harness);
+      if (!seen) {
+        seen = new Set(withSessions.get(harness));
+        accounted.set(harness, seen);
+      }
+      const already = ids.some((id) => seen.has(id));
+      for (const id of ids) seen.add(id);
+      if (already) continue;
+    } else if (readHere.has(harness)) continue;
     for (const fact of facts) counters.fact(harness, fact);
   }
   reads.forEach((read, index) => {

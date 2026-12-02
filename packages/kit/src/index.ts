@@ -690,6 +690,8 @@ export interface DrivenSession {
    * loadsheet reads no transcripts or stores of, which would count the session themselves.
    */
   readonly facts: readonly StoreFact[];
+  /** Use these facts if no transcript accounted for these ids, even when a reader exists. */
+  readonly fallback?: "missing-transcript";
 }
 
 /**
@@ -697,7 +699,7 @@ export interface DrivenSession {
  * reads every `.json` file `depth` folders below the root and passes its text to `read`. The ids
  * it returns stay in memory: never in a Scan or the cache.
  */
-export interface SessionDriver {
+export interface JsonSessionDriver {
   /** Its name in `Coverage.unread`, such as `paseo-agents`: never a path. */
   readonly name: string;
   /** The id its Coverage row takes when it cannot be read. */
@@ -717,6 +719,19 @@ export interface SessionDriver {
   /** The session a record's text describes; undefined, or a throw, for one it cannot use. */
   read(text: string, place: Place, input?: unknown): DrivenSession | undefined;
 }
+
+/** A driver that records its provider sessions in a read-only SQLite database. */
+export interface SqliteSessionDriver {
+  readonly kind: "sqlite";
+  readonly name: string;
+  readonly harness: string;
+  path(place: Place): string;
+  /** One SELECT, with `$since` bound to the first instant of the usage window as ISO 8601. */
+  readonly query: string;
+  readRows(rows: readonly StoreRow[], place: Place): readonly DrivenSession[];
+}
+
+export type SessionDriver = JsonSessionDriver | SqliteSessionDriver;
 
 /**
  * A folder's repository as a harness remembers it: a project under `prefix`, a path keyed as the

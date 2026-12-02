@@ -1,5 +1,6 @@
-// Pi (the pi coding agent, `pi`): what is installed for the user. loadsheet reads none of its
-// transcripts, so it declares every usage signal `none`.
+// Pi (the pi coding agent, `pi`): what is installed for the user, and from its session files
+// (`pi-transcripts.ts`) each session's turns, tools, models and tokens. That reader stands in until
+// @agntn/sessions reads Pi's sessions (https://github.com/agntn/sessions/issues/248).
 //
 // Source: https://github.com/earendil-works/pi, `packages/coding-agent/docs/configuration.md`,
 // `docs/skills.md` and `docs/mcp.md`, and `packages/coding-agent/src/config.ts` (`getAgentDir`,
@@ -30,14 +31,25 @@ import {
   xmlListedChars,
   type FoundSkill,
 } from "./inventory.ts";
+import { envDir } from "./dirs.ts";
 import { agentLocations } from "./locations.ts";
 import { skillsLockPath } from "./managed.ts";
 import { packInventory } from "./pack.ts";
+import { piSessionId, piTranscripts } from "./pi-transcripts.ts";
 
 const HARNESS = "pi";
 
 /** Pi's agent folder: `PI_CODING_AGENT_DIR`, else `~/.pi/agent`. */
 const agentDir = (place: Place) => agentLocations(HARNESS, place).home;
+
+/**
+ * Where Pi keeps its sessions: `PI_CODING_AGENT_SESSION_DIR`, else `<agent dir>/sessions`. The
+ * `sessionDir` setting and `--session-dir` move them too, but a root is fixed before any setting
+ * is read.
+ */
+const sessionDir = (place: Place) =>
+  envDir(place, "PI_CODING_AGENT_SESSION_DIR", place.cwd ?? place.home) ??
+  `${agentDir(place)}/sessions`;
 
 /**
  * The agent folder's context files, the first that exists loaded, and the files that replace and
@@ -113,10 +125,20 @@ const machineInventory = async (files: Files, given?: Place): Promise<Item[]> =>
   return items;
 };
 
-/** Pi: what it has installed for the user; inventory only. */
+/** Pi: what it has installed for the user, and its sessions' usage. */
 export const pi = defineHarness({
   id: HARNESS,
-  signals: NO_USAGE,
+  signals: {
+    ...NO_USAGE,
+    // Every assistant message carries its model and usage, cache reads and writes apart.
+    tokens: "exact",
+    usage: "exact",
+    // A turn runs from a prompt to its last answer; an answer stopped by the user says `aborted`.
+    turns: "exact",
+    hours: "exact",
+    // Tool calls are named; only Pi's built-in tools keep their names.
+    tools: "exact",
+  },
   inventory: (files: Files) =>
     packInventory(files, {
       harness: HARNESS,
@@ -138,5 +160,9 @@ export const pi = defineHarness({
       ];
     },
     inventory: machineInventory,
+    installRoots: (place) => [agentDir(place)],
+    roots: (place) => [sessionDir(place)],
+    sessionId: piSessionId,
+    transcripts: piTranscripts,
   },
 });

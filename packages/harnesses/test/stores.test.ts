@@ -12,6 +12,7 @@ import {
   codex,
   grok,
   opencode,
+  pi,
   PULL_KEYS_QUERY,
   sessionDrivers,
   sessionStores,
@@ -45,10 +46,37 @@ const write = async (path: string, value: unknown) => {
   await NodeFSP.writeFile(path, typeof value === "string" ? value : JSON.stringify(value));
 };
 
-const scan = (harnesses: Harness[], stores: typeof sessionStores | [] = []) =>
+/** A Pi session file of one answer at `at`, under `~/.pi/agent/sessions`; returns its path. */
+const piSession = async (id: string, at: Date, root = `${home}/.pi/agent/sessions`) => {
+  const cwd = `${home}/code/app`;
+  const timestamp = at.toISOString();
+  const path = `${root}/--code-app--/${timestamp.replace(/[:.]/gu, "-")}_${id}.jsonl`;
+  const lines = [
+    { type: "session", version: 3, id, timestamp, cwd },
+    {
+      type: "message",
+      id: "id-canary-entry",
+      parentId: null,
+      timestamp: new Date(at.getTime() + 1000).toISOString(),
+      message: {
+        role: "assistant",
+        content: [{ type: "text", text: SECRET }],
+        model: "pi-model",
+        usage: { input: 30, output: 3, cacheRead: 0, cacheWrite: 0 },
+        stopReason: "stop",
+      },
+    },
+  ];
+  await write(path, lines.map((line) => `${JSON.stringify(line)}\n`).join(""));
+  await NodeFSP.utimes(path, at, at);
+  return path;
+};
+
+const scan = (harnesses: Harness[], stores: typeof sessionStores | [] = [], drivers = false) =>
   scanMachine({
     harnesses,
     stores,
+    ...(drivers ? { drivers: sessionDrivers } : {}),
     days: 7,
     // Bounded as `loadsheet usage --days 7` bounds it, so a row before the window is not read.
     usageDays: 7,
@@ -301,9 +329,9 @@ CREATE TABLE orchestration_v2_projection_provider_threads (provider_thread_id TE
   thread_id TEXT, provider TEXT, payload_json TEXT);
 CREATE TABLE orchestration_v2_projection_provider_turns (provider_turn_id TEXT PRIMARY KEY,
   thread_id TEXT, provider_thread_id TEXT, started_at TEXT, completed_at TEXT, status TEXT,
-  payload_json TEXT);
+  payload_json TEXT, run_attempt_id TEXT);
 CREATE TABLE orchestration_v2_projection_turn_items (item_id TEXT PRIMARY KEY, thread_id TEXT,
-  provider_thread_id TEXT, type TEXT, payload_json TEXT);
+  provider_thread_id TEXT, type TEXT, payload_json TEXT, provider_turn_id TEXT);
 CREATE INDEX provider_turns_thread_idx ON orchestration_v2_projection_provider_turns(thread_id);
 CREATE INDEX turn_items_thread_type_idx ON orchestration_v2_projection_turn_items(thread_id, type);
 CREATE UNIQUE INDEX provider_turns_provider_thread_idx
@@ -313,6 +341,8 @@ CREATE TABLE provider_session_runtime (thread_id TEXT PRIMARY KEY, provider_name
   resume_cursor_json TEXT, runtime_payload_json TEXT);
 CREATE TABLE orchestration_v2_projection_runs (run_id TEXT PRIMARY KEY, thread_id TEXT,
   ordinal INTEGER, provider TEXT, requested_at TEXT, payload_json TEXT);
+CREATE TABLE orchestration_v2_projection_run_attempts (attempt_id TEXT PRIMARY KEY,
+  thread_id TEXT, run_id TEXT);
 CREATE UNIQUE INDEX runs_thread_ordinal_idx ON orchestration_v2_projection_runs(thread_id, ordinal);
 CREATE TABLE orchestration_events (sequence INTEGER PRIMARY KEY AUTOINCREMENT, aggregate_kind TEXT,
   stream_id TEXT, event_type TEXT, payload_json TEXT);
@@ -331,6 +361,14 @@ const usage = (input: number, cached: number, output: number, reasoning: number,
     tokenUsage: { inputTokens: 999_999 },
   });
 
+const piRef = (nativeId: string) => ({ nativeThreadRef: { driver: "pi", nativeId } });
+const piUsage = (file: string, inputTokens: number, outputTokens: number, model?: string) =>
+  JSON.stringify({
+    ...piRef(file),
+    model,
+    tokenUsage: { inputTokens, cachedInputTokens: 25, outputTokens, usedTokens: 999_999 },
+  });
+
 const makeT3 = async () => {
   const db = await sqlite(`${home}/.t3/userdata/statev2.sqlite`, T3_SCHEMA);
   const project = db.prepare("INSERT INTO projection_projects VALUES (?,?,?)");
@@ -342,10 +380,10 @@ const makeT3 = async () => {
     "INSERT INTO orchestration_v2_projection_provider_threads VALUES (?,?,?,?)",
   );
   const turn = db.prepare(
-    "INSERT INTO orchestration_v2_projection_provider_turns VALUES (?,?,?,?,?,?,?)",
+    "INSERT INTO orchestration_v2_projection_provider_turns (provider_turn_id,thread_id,provider_thread_id,started_at,completed_at,status,payload_json) VALUES (?,?,?,?,?,?,?)",
   );
   const itemRow = db.prepare(
-    "INSERT INTO orchestration_v2_projection_turn_items VALUES (?,?,?,?,?)",
+    "INSERT INTO orchestration_v2_projection_turn_items (item_id,thread_id,provider_thread_id,type,payload_json) VALUES (?,?,?,?,?)",
   );
   const item = (id: string, threadId: string, type: string, payloadJson: string) =>
     itemRow.run(id, threadId, `${threadId}-pt`, type, payloadJson);
@@ -434,8 +472,9 @@ const makeT3 = async () => {
     providerThreadId?: string,
   ) => {
     runs += 1;
+    const id = `id-canary-run-${runs}`;
     runRow.run(
-      `id-canary-run-${runs}`,
+      id,
       threadId,
       runs,
       provider,
@@ -448,6 +487,7 @@ const makeT3 = async () => {
         ...(providerThreadId ? { providerThreadId } : {}),
       }),
     );
+    return id;
   };
   return { db, add, addProviderThread, item, run };
 };
@@ -508,6 +548,144 @@ describe("T3 Code's database", () => {
     );
     expect(result.usage?.titles).toEqual([
       { harness: "antigravity", id: threadHash(id), title: "Old T3 thread" },
+    ]);
+  });
+
+  it("credits native Pi usage to T3 and keeps T3 usage for files outside the scanned root", async () => {
+    const { db, add } = await makeT3();
+    const session = "id-canary-pi-session";
+    const file = await piSession(session, IN);
+    await piSession("id-canary-pi-standalone", IN);
+    const offRoot = await piSession("id-canary-pi-off-root", IN, `${home}/other-pi-sessions`);
+    add(
+      "id-canary-pi-thread",
+      "pi-custom",
+      IN.toISOString(),
+      {},
+      "id-canary-p1",
+      [["2026-11-22T10:05:00.000Z", piUsage(file, 5000, 500)]],
+      piRef(file),
+    );
+    add(
+      "id-canary-off-root-thread",
+      "pi-custom",
+      IN.toISOString(),
+      {},
+      "id-canary-p1",
+      [["2026-11-22T10:05:00.000Z", piUsage(offRoot, 5000, 500)]],
+      piRef(offRoot),
+    );
+    db.prepare(
+      "UPDATE orchestration_v2_projection_threads SET title=?, updated_at=? WHERE thread_id=?",
+    ).run("Pi thread", IN.toISOString(), "id-canary-pi-thread");
+    db.close();
+
+    const result = await scan([pi], sessionStores, true);
+
+    expect(sessionRows(result)["pi cli 2026-11-22 ~/code/app main"]).toEqual([1, 0, 0]);
+    expect(sessionRows(result)["pi t3-code 2026-11-22 ~/code/app main"]).toEqual([2, 0, 0]);
+    expect(Object.keys(sessionRows(result)).some((key) => key.startsWith("pi-custom "))).toBe(
+      false,
+    );
+    expect(tokenRows(result).filter(({ key }) => key.startsWith("pi "))).toEqual([
+      { key: "pi cli 2026-11-22 ~/code/app main pi-model", counts: [1, 30, 3, 0, 0, 0] },
+      { key: "pi t3-code 2026-11-22 ~/code/app main pi-model", counts: [1, 30, 3, 0, 0, 0] },
+      { key: "pi t3-code 2026-11-22 ~/code/app main unknown", counts: [1, 4975, 500, 0, 25, 0] },
+    ]);
+    expect(result.usage?.titles).toEqual([
+      { harness: "pi", id: threadHash(session), title: "Pi thread" },
+    ]);
+  });
+
+  it("keeps historical Pi sessions after a provider switch and native file replacement", async () => {
+    const { db, add, addProviderThread, run } = await makeT3();
+    const oldId = "id-canary-pi-old";
+    const old = await piSession(oldId, new Date("2026-11-20T10:00:00Z"), `${home}/outside`);
+    const current = await piSession("id-canary-pi-current", IN);
+    const app = "id-canary-switched-app";
+    const providerThread = "id-canary-reused-pt";
+    const beforeLink = "2026-11-21T11:00:00.000Z";
+    const afterLink = "2026-11-22T11:00:00.000Z";
+    add(
+      app,
+      "codex",
+      "2026-11-19T10:00:00.000Z",
+      {
+        pullRequests: [
+          {
+            host: "github.com",
+            repository: "acme/app",
+            number: 54,
+            source: "agent",
+            linkedAt: "2026-11-21T11:03:00.000Z",
+            snapshot: { state: "open", syncedAt: NOW.toISOString() },
+          },
+        ],
+      },
+      "id-canary-p1",
+      [],
+    );
+    addProviderThread(
+      app,
+      providerThread,
+      "pi",
+      {
+        ...piRef(current),
+        createdAt: "2026-11-19T11:00:00.000Z",
+      },
+      [
+        ["2026-11-21T11:05:00.000Z", piUsage(old, 125, 10, "pi-recorded"), beforeLink],
+        ["2026-11-22T11:05:00.000Z", piUsage(current, 999, 99), afterLink],
+      ],
+    );
+    const linkingRun = run(app, "pi", beforeLink, "pi-requested", beforeLink, providerThread);
+    const laterRun = run(app, "pi", afterLink, "pi-model", afterLink, providerThread);
+    const attempt = db.prepare(
+      "INSERT INTO orchestration_v2_projection_run_attempts VALUES (?,?,?)",
+    );
+    const linkTurn =
+      db.prepare(`UPDATE orchestration_v2_projection_provider_turns SET run_attempt_id = ?
+      WHERE provider_thread_id = ? AND started_at = ? RETURNING provider_turn_id`);
+    attempt.run("old-attempt", app, linkingRun);
+    attempt.run("later-attempt", app, laterRun);
+    const oldTurn = linkTurn.get("old-attempt", providerThread, beforeLink)!;
+    linkTurn.get("later-attempt", providerThread, afterLink);
+    db.prepare(`INSERT INTO orchestration_v2_projection_turn_items VALUES (?,?,?,?,?,?)`).run(
+      "id-canary-compaction",
+      app,
+      providerThread,
+      "compaction",
+      '{"status":"completed"}',
+      oldTurn.provider_turn_id!,
+    );
+    const pullRows = db.prepare(t3Pulls.query);
+    const readPull = () =>
+      t3Pulls.facts(pullRows.all({ $since: "2026-11-18", $github: "[]" }), { home, env: {} });
+    expect.soft(readPull()).toEqual([expect.objectContaining({ threadId: threadHash(oldId) })]);
+    const moveAttempt = db.prepare(
+      "UPDATE orchestration_v2_projection_run_attempts SET run_id = ? WHERE attempt_id = ?",
+    );
+    moveAttempt.run(linkingRun, "later-attempt");
+    expect.soft(readPull()).toEqual([expect.not.objectContaining({ threadId: expect.anything() })]);
+    moveAttempt.run(laterRun, "later-attempt");
+    linkTurn.get(null, providerThread, beforeLink);
+    expect.soft(readPull()).toEqual([expect.not.objectContaining({ threadId: expect.anything() })]);
+    db.close();
+
+    const result = await scan([pi], sessionStores, true);
+    expect
+      .soft(
+        Object.fromEntries(
+          Object.entries(sessionRows(result)).filter(([key]) => key.startsWith("pi ")),
+        ),
+      )
+      .toEqual({
+        "pi t3-code 2026-11-20 ~/code/app main": [1, 1, 1],
+        "pi t3-code 2026-11-22 ~/code/app main": [1, 0, 0],
+      });
+    expect(tokenRows(result).filter(({ key }) => key.startsWith("pi "))).toEqual([
+      { key: "pi t3-code 2026-11-21 ~/code/app main pi-recorded", counts: [1, 100, 10, 0, 25, 0] },
+      { key: "pi t3-code 2026-11-22 ~/code/app main pi-model", counts: [1, 30, 3, 0, 0, 0] },
     ]);
   });
 
@@ -810,7 +988,7 @@ describe("T3 Code's database", () => {
       [["2026-11-21T09:30:00.000Z", usage(9000, 0, 900, 0)]],
       claudeRef("id-canary-gone-1"),
     );
-    db.prepare("INSERT INTO orchestration_v2_projection_turn_items VALUES (?,?,?,?,?)").run(
+    db.prepare("INSERT INTO orchestration_v2_projection_turn_items VALUES (?,?,?,?,?,NULL)").run(
       "id-canary-i9",
       "id-canary-c1",
       "id-canary-c1-pt",
@@ -1585,13 +1763,39 @@ describe("T3 Code's database", () => {
       "id-canary-known-a",
     );
     run("id-canary-legacy", "claudeAgent", "2026-11-20T09:30:00.000Z", "claude-x");
+    const piId = "id-canary-pull-pi-session";
+    const file = await piSession(piId, IN);
+    add(
+      "id-canary-pull-pi-app",
+      "pi-custom",
+      "2026-11-20T08:00:00.000Z",
+      {
+        pullRequests: [link(53)],
+      },
+      null,
+      [],
+      { nativeThreadRef: { driver: "pi", nativeId: file } },
+    );
+    run(
+      "id-canary-pull-pi-app",
+      "pi-custom",
+      "2026-11-20T09:30:00.000Z",
+      "pi-model",
+      undefined,
+      "id-canary-pull-pi-app-pt",
+    );
     try {
       const rows = db
         .prepare(t3Pulls.query)
         .all({ $since: "2026-11-18T00:00:00.000Z", $github: "[]" }) as Record<string, unknown>[];
       const facts = t3Pulls.facts(rows as never, { home, env: {} });
-      expect(facts.map((fact) => ("threadId" in fact ? fact.threadId : undefined)).sort()).toEqual(
-        [threadHash("id-canary-known-a-native"), undefined].sort(),
+      expect(facts).toHaveLength(3);
+      expect(facts.map((fact) => ("threadId" in fact ? fact.threadId : undefined))).toEqual(
+        expect.arrayContaining([
+          threadHash("id-canary-known-a-native"),
+          threadHash(piId),
+          undefined,
+        ]),
       );
     } finally {
       db.close();
@@ -2159,6 +2363,7 @@ describe("Paseo's agent records", () => {
     sessionId: string | null,
     root = `${home}/.paseo`,
     createdAt = IN.toISOString(),
+    nativeHandle = sessionId,
   ) => {
     const id = `id-canary-agent-${provider}-${sessionId ?? "none"}`;
     await write(`${root}/agents/home-code-app/${id}.json`, {
@@ -2171,7 +2376,7 @@ describe("Paseo's agent records", () => {
       labels: { note: SECRET },
       config: { model: "m" },
       runtimeInfo: { provider, sessionId, model: "m" },
-      persistence: sessionId ? { provider, sessionId, nativeHandle: sessionId } : null,
+      persistence: sessionId ? { provider, sessionId, nativeHandle } : null,
       internal: false,
     });
   };
@@ -2471,6 +2676,40 @@ describe("Paseo's agent records", () => {
     expect(result.usage!.tokens).toEqual([]);
     expect(result.coverage.find((row) => row.harness === "paseo")).toBeUndefined();
     expect(findCanary(result, [tmp, SECRET, "id-canary"])).toEqual([]);
+  });
+
+  it("credits the Pi sessions it drove, from Pi's own files, and counts none twice", async () => {
+    const file = await piSession("id-canary-pi-driven", IN);
+    const offRoot = await piSession("id-canary-pi-off-root", IN, `${home}/other-pi-sessions`);
+    await agent("pi", "id-canary-pi-driven", undefined, undefined, file);
+    await agent("pi", "id-canary-pi-off-root", undefined, undefined, offRoot);
+
+    const result = await paseoScan([pi]);
+
+    expect(parseScan(result)).toEqual(result);
+    expect(sessionRows(result)).toEqual({ "pi paseo 2026-11-22 ~/code/app main": [2, 0, 0] });
+    expect(tokenRows(result)).toEqual([
+      { key: "pi paseo 2026-11-22 ~/code/app main pi-model", counts: [1, 30, 3, 0, 0, 0] },
+    ]);
+    expect(findCanary(result, [tmp, SECRET, "id-canary"])).toEqual([]);
+  });
+
+  it("prefers Paseo attribution for a native Pi transcript also listed by T3", async () => {
+    const { db, add } = await makeT3();
+    const id = "id-canary-pi-shared";
+    const file = await piSession(id, IN);
+    add("id-canary-pi-app", "pi", IN.toISOString(), {}, "id-canary-p1", [], {
+      nativeThreadRef: { driver: "pi", nativeId: file },
+    });
+    db.close();
+    await agent("pi", id, undefined, undefined, file);
+
+    const result = await paseoScan([pi]);
+
+    expect(sessionRows(result)).toEqual({ "pi paseo 2026-11-22 ~/code/app main": [1, 0, 0] });
+    expect(tokenRows(result)).toEqual([
+      { key: "pi paseo 2026-11-22 ~/code/app main pi-model", counts: [1, 30, 3, 0, 0, 0] },
+    ]);
   });
 
   it("finds PASEO_HOME as Paseo does, and is unread when its agents cannot be listed", async () => {

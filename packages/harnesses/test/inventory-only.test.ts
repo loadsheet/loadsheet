@@ -90,7 +90,7 @@ const inventoryOf = (harness: Harness, record: Record<string, string>, place?: P
 
 describe("the inventory-only harnesses", () => {
   it("declares every usage signal none and reads no transcripts", () => {
-    for (const harness of [pi, cursor, gemini, kiro, windsurf] as Harness[]) {
+    for (const harness of [cursor, gemini, kiro, windsurf] as Harness[]) {
       expect(harness.signals).toEqual(NO_USAGE);
       expect(Object.values(harness.signals).every((grade) => grade === "none")).toBe(true);
       expect(harness.machine && "stores" in harness.machine).toBe(false);
@@ -98,7 +98,7 @@ describe("the inventory-only harnesses", () => {
     // Grok and OpenCode tell their usage from their session stores, and nothing else.
     expect(grok.signals).toEqual({ ...NO_USAGE, usage: "exact" });
     expect(opencode.signals).toEqual({ ...NO_USAGE, usage: "inferred" });
-    for (const harness of [grok, pi, opencode, cursor, gemini, kiro, windsurf] as Harness[]) {
+    for (const harness of [grok, opencode, cursor, gemini, kiro, windsurf] as Harness[]) {
       expect(harness.machine?.transcripts).toBeUndefined();
       expect(harness.machine && "roots" in harness.machine).toBe(false);
     }
@@ -752,7 +752,7 @@ describe("an inventory-only scan of a machine", () => {
     ]);
   });
 
-  it("covers Pi with no sessions and every signal none, and counts a shared folder once", async () => {
+  it("covers Pi with no sessions yet and the usage its sessions give, and counts a shared folder once", async () => {
     await write(".agents/skills/shared-skill/SKILL.md", SHARED[SHARED_PATH]);
     await write(".pi/agent/AGENTS.md", "Plan first.\n");
     await write(".cursor/mcp.json", JSON.stringify({ mcpServers: { cup: {} } }));
@@ -773,7 +773,14 @@ describe("an inventory-only scan of a machine", () => {
         installed: true,
         sessions: 0,
         versions: [],
-        signals: NO_USAGE,
+        signals: {
+          ...NO_USAGE,
+          hours: "exact",
+          tokens: "exact",
+          tools: "exact",
+          turns: "exact",
+          usage: "exact",
+        },
       },
     ]);
     expect(scan.sessions).toEqual([]);
