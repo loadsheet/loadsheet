@@ -163,6 +163,8 @@ export interface RunRow {
   agent: string | null;
   /** The subagent's type, such as `Explore`, when the call that started it said. */
   agentType: string | null;
+  /** The key of the subagent that opened this one, as another run's `agent`; null for the main conversation and for a subagent the thread itself opened. */
+  parent: string | null;
   model: string;
   first: number;
   last: number;
@@ -309,6 +311,7 @@ const RUN_COLUMNS = {
   id: "text",
   agent: "text",
   agentType: "text",
+  parent: "text",
   model: "text",
   first: "integer",
   last: "integer",
@@ -453,12 +456,19 @@ export const queryTables = (
         each.type,
       ]),
     );
+    const openers = new Map(
+      (tally.usage?.agentTree ?? []).map((each) => [
+        [each.harness, each.id, each.agent].join(" "),
+        each.parent,
+      ]),
+    );
     for (const cell of tally.spend ?? []) {
       if (!wanted(cell.harness)) continue;
       const { via, project, id, model } = cell;
       const agent = cell.agent ?? null;
-      const agentType =
-        agent === null ? null : (types.get([cell.harness, id, agent].join(" ")) ?? null);
+      const key = [cell.harness, id, agent].join(" ");
+      const agentType = types.get(key) ?? null;
+      const parent = openers.get(key) ?? null;
       for (let index = 0; index + 5 < cell.runs.length; index += 6) {
         const [first, last, requests, tokens, context, since] = cell.runs.slice(index, index + 6);
         const day = new Date(first! * 1000).toISOString().slice(0, 10);
@@ -472,6 +482,7 @@ export const queryTables = (
           id,
           agent,
           agentType,
+          parent,
           model,
           first: first!,
           last: last!,

@@ -164,6 +164,17 @@ const attachment = (side: boolean, body: object) =>
     ...at,
   });
 const tool = (name: string, input: object = {}) => ({ type: "tool_use", id: "t", name, input });
+/** A subagent's answer to the call `t`, ending as Claude Code ends one, or without that line. */
+const answered = (side: boolean, text: string) =>
+  user(side, [{ type: "tool_result", tool_use_id: "t", content: [{ type: "text", text }] }], {
+    agentId: "a0780ba1b25e12d91",
+  });
+// A subagent that asked for a subagent and has no answer yet.
+STATES["pending subagent"] = (() => {
+  const pending = state({ day, via: "cli", started: true, tokens: true, ...usage });
+  claudeTranscripts.parse(assistant(true, [tool("Agent", { subagent_type: "Plan" })]), pending);
+  return pending;
+})();
 
 const ATTACHMENTS = [
   { type: "skill_listing", names: ["b"], content: "- b: does b" },
@@ -206,6 +217,8 @@ const CRAFTED = [
         toolUseResult: { stdout: NESTED },
       },
     ),
+    answered(side, "done\nagentId: a1b2c3d4e5f6 (x)\n<usage>x</usage>"),
+    answered(side, "done"),
     user(side, "<command-message>a</command-message>\n<command-name>/a</command-name>"),
     user(side, "<command-message>clear</command-message>\n<command-name>/clear</command-name>"),
     user(side, [{ type: "text", text: "expanded" }], { isMeta: true }),
@@ -443,6 +456,12 @@ describe("claudeTranscripts.skip", () => {
         STATES["pending mcp"]!,
       ),
     ).toBe(false);
+    // What a subagent opened is read from the answer to its call, and only while one is open.
+    const opened = answered(true, "done\nagentId: a1b2c3d4e5f6 (x)\n<usage>x</usage>");
+    expect(STATES["pending subagent"]!.agents).toBeDefined();
+    expect(skipped(opened, STATES["pending subagent"]!)).toBe(false);
+    expect(skipped(answered(true, "done"), STATES["pending subagent"]!)).toBe(true);
+    expect(skipped(opened, settled)).toBe(true);
     expect(skipped(assistant(false, [tool("Bash")]), STATES["started, no tokens"]!)).toBe(false);
     // Every tool call counts, a subagent's too.
     expect(skipped(assistant(true, [tool("Bash")]), STATES["not started"]!)).toBe(false);

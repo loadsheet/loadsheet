@@ -257,6 +257,21 @@ const cachedFile = (seed: number): CachedFile => ({
       ],
       agents: [
         { harness: "fake", id: "0123456789abcdef", agent: `agent-${seed}`, type: "Explore" },
+        { harness: "fake", id: "0123456789abcdef", agent: `nested-${seed}`, type: "Plan" },
+      ],
+      agentTree: [
+        {
+          harness: "fake",
+          id: "0123456789abcdef",
+          agent: `nested-${seed}`,
+          parent: `agent-${seed}`,
+        },
+        {
+          harness: "fake",
+          id: "0123456789abcdef",
+          agent: `untyped-${seed}`,
+          parent: `nested-${seed}`,
+        },
       ],
       limits: [
         { day: "2026-11-22", harness: "fake", windowMinutes: 0, reached: seed },
@@ -465,6 +480,25 @@ describe("the scan cache file", () => {
     const text = await NodeFSP.readFile(cacheFile(), "utf8");
     await NodeFSP.writeFile(cacheFile(), text.replace('"layout":17', '"layout":16'));
     expect((await open()).get("one")).toBeUndefined();
+  });
+
+  it("reads an entry saved before a subagent's opener was kept, without one", async () => {
+    await (await open()).save(new Map([["one", cachedFile(1)]]));
+    const stored = await readStored();
+    const entry = stored.files.one!;
+    const tally = entry[8] as unknown[];
+    expect(tally).toHaveLength(20);
+    // Such an entry's tally ended at its wakes.
+    await writeStored({ ...stored, files: { one: entry.with(8, tally.slice(0, 19)) } });
+    const file = cachedFile(1);
+    const { agentTree: _agentTree, ...usage } = file.tally.usage!;
+    expect((await open()).get("one")).toEqual({
+      ...file,
+      tally: {
+        ...file.tally,
+        usage,
+      },
+    });
   });
 
   it("opens empty a file another tool version saved, renamed to this one", async () => {

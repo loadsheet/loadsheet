@@ -56,8 +56,12 @@ export interface CodexState {
   turn: string[];
   /** Whether the session is a subagent's conversation. */
   thread?: "main" | "subagent";
-  /** The thread its requests count in, as `threadHash` gives it: a subagent's is its parent's. */
+  /**
+   * The thread its requests count in, as `threadHash` gives it: a subagent's is the thread at the
+   * root of its tree, the one that opened it when the rollout names no root.
+   */
   threadId?: string;
+  nestedOpener?: string;
   /** A subagent's own conversation, as `threadHash` gives it; absent for a main one. */
   agent?: string;
   /** The project, as a usage Fact names it: `owner/repo`, `~/...`, an absolute path outside the home, or `unknown`. */
@@ -751,8 +755,10 @@ export interface CodexSession {
   since: number;
   thread: "main" | "subagent";
   project: string;
-  /** The thread its requests count in, as `threadHash` gives it: a subagent's is its parent's. */
+  /** The thread for the message walk: a subagent's is the thread that opened it. */
   threadId?: string;
+  /** A nested subagent's proposed usage root, subject to the scan's rollout listing. */
+  rootThreadId?: string;
   /** A subagent's own conversation, as `threadHash` gives it; absent for a main one. */
   agent?: string;
   /** The role its spawn named, trimmed; empty when it named none. */
@@ -772,10 +778,18 @@ export const codexSession = (
   const thread = spawned || payload.thread_source === "subagent" ? "subagent" : "main";
   const spawn = record(record(record(source)?.subagent)?.thread_spawn);
   // A subagent names its parent in its spawn, else in the thread it was forked from.
-  const parent =
-    spawn?.parent_thread_id ?? (thread === "subagent" ? payload.forked_from_id : undefined);
-  const own = typeof payload.id === "string" && payload.id ? payload.id : undefined;
-  const id = typeof parent === "string" && parent ? parent : own;
+  const named = (value: unknown) => (typeof value === "string" && value ? value : undefined);
+  const opener = named(
+    spawn?.parent_thread_id ?? (thread === "subagent" ? payload.forked_from_id : undefined),
+  );
+  const own = named(payload.id);
+  const session = named(payload.session_id);
+  const nested = typeof spawn?.depth === "number" && spawn.depth > 1;
+  const root =
+    nested && opener !== undefined && own !== undefined && session !== undefined && session !== own
+      ? session
+      : opener;
+  const id = opener ?? own;
   return {
     day,
     via: codexVia(payload.originator, source, spawned),
@@ -784,6 +798,7 @@ export const codexSession = (
     thread,
     project: projectOf(payload, place),
     ...(id ? { threadId: threadHash(id) } : {}),
+    ...(root !== undefined && root !== opener ? { rootThreadId: threadHash(root) } : {}),
     ...(id !== own && own ? { agent: threadHash(own) } : {}),
     role: typeof spawn?.agent_role === "string" ? spawn.agent_role.trim() : "",
   };
@@ -858,6 +873,12 @@ const promptFacts = (text: string | undefined, state: CodexState, time: number):
  * carries the rate-limit windows' readings.
  */
 export const codexTranscripts: TranscriptFormat<CodexState> = {
+  threadFallback(state, listed) {
+    const { threadId, nestedOpener } = state;
+    if (threadId && nestedOpener && !listed.has(threadId))
+      return { from: threadId, to: nestedOpener };
+    return undefined;
+  },
   markers: [
     '"session_meta"',
     '"world_state"',
@@ -909,7 +930,7 @@ export const codexTranscripts: TranscriptFormat<CodexState> = {
       if (state.started) return [];
       const session = codexSession(payload, value.timestamp, place);
       if (session === undefined) return [];
-      const { day, via, thread, project, role } = session;
+      const { day, via, thread, project, role, threadId, rootThreadId } = session;
       state.started = true;
       state.day = day;
       state.via = via;
@@ -917,17 +938,22 @@ export const codexTranscripts: TranscriptFormat<CodexState> = {
       state.since = session.since;
       state.thread = thread;
       state.project = project;
-      if (session.threadId) state.threadId = session.threadId;
-      if (session.agent) state.agent = session.agent;
+      const usageThreadId = rootThreadId ?? threadId;
+      if (usageThreadId) state.threadId = usageThreadId;
+      const parent = rootThreadId === undefined ? undefined : threadId;
+      const agent = session.agent ?? parent;
+      if (agent) state.agent = agent;
+      if (parent) state.nestedOpener = parent;
       const version = payload.cli_version;
       return [
-        ...(state.agent && state.threadId && AGENT_ROLE.test(role)
+        ...(state.agent && state.threadId && (AGENT_ROLE.test(role) || parent !== undefined)
           ? [
               {
                 type: "usage-agent" as const,
                 threadId: state.threadId,
                 agent: state.agent,
-                agentType: role,
+                ...(AGENT_ROLE.test(role) ? { agentType: role } : {}),
+                ...(parent === undefined ? {} : { parent }),
               },
             ]
           : []),
