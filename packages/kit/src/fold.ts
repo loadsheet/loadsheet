@@ -1,5 +1,6 @@
 // From Facts to a Scan's counters, and Scans of one machine back into one. Every step is a sum or
 // a union, so folding sessions A and B together equals merging the Scan of A with the Scan of B.
+import { retainUsageAgents } from "@loadsheet/schema";
 import type {
   Backfill,
   Cell,
@@ -334,7 +335,7 @@ export const buildScan = (input: {
     ...(total.usage
       ? {
           usage: namedUsage(
-            total.usage,
+            closeAgentTree(total.usage),
             new Set([
               ...named,
               ...input.harnesses.flatMap((part) =>
@@ -345,6 +346,11 @@ export const buildScan = (input: {
         }
       : {}),
   };
+};
+
+const closeAgentTree = (usage: Usage): Usage => {
+  if (!usage.agentTree) return usage;
+  return { ...usage, ...retainUsageAgents(usage.agents ?? [], usage.agentTree, () => true) };
 };
 
 /**
@@ -473,6 +479,6 @@ export const mergeScans = (first: Scan, ...rest: Scan[]): Scan => {
     ).map(asOf),
     sessions: total.sessions,
     cells: total.cells,
-    ...(total.usage ? { usage: total.usage } : {}),
+    ...(total.usage ? { usage: closeAgentTree(total.usage) } : {}),
   };
 };

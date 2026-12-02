@@ -34,6 +34,24 @@ const validators = new Map(
   ]),
 );
 
+it("keeps v1 agent types required while allowing untyped nodes in ancestry", () => {
+  const { usage: original, ...scan } = parseScan(example("scan.example.json"));
+  const node = { harness: "codex", id: "thread", agent: "child" };
+  const usage = {
+    sessions: [],
+    tokens: [],
+    ...original,
+    agents: [{ ...node, type: "worker" }],
+    agentTree: [
+      { ...node, parent: "opener" },
+      { ...node, agent: "opener" },
+    ],
+  };
+  expect(parseScan({ ...scan, usage }).usage?.agentTree).toEqual(usage.agentTree);
+  expect(validators.get("scan.v1.json")!({ ...scan, usage })).toBe(true);
+  expect(() => parseScan({ ...scan, usage: { ...usage, agents: [node] } })).toThrow(/type/u);
+});
+
 describe.each([
   ["report.example.json", "report.v1.json", parseReport],
   ["report.pack.example.json", "report.v1.json", parseReport],

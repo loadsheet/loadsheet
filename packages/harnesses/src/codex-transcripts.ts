@@ -49,8 +49,12 @@ export interface CodexState {
   turn: string[];
   /** Whether the session is a subagent's conversation. */
   thread?: "main" | "subagent";
-  /** The thread its requests count in, as `threadHash` gives it: a subagent's is its parent's. */
+  /**
+   * The thread its requests count in, as `threadHash` gives it: a subagent's is the thread at the
+   * root of its tree, the one that opened it when the rollout names no root.
+   */
   threadId?: string;
+  nestedOpener?: string;
   /** A subagent's own conversation, as `threadHash` gives it; absent for a main one. */
   agent?: string;
   /** The project, as a usage Fact names it: `owner/repo`, `~/...`, an absolute path outside the home, or `unknown`. */
@@ -777,6 +781,12 @@ const promptFacts = (text: string | undefined, state: CodexState, time: number):
  * carries the rate-limit windows' readings.
  */
 export const codexTranscripts: TranscriptFormat<CodexState> = {
+  threadFallback(state, listed) {
+    const { threadId, nestedOpener } = state;
+    if (threadId && nestedOpener && !listed.has(threadId))
+      return { from: threadId, to: nestedOpener };
+    return undefined;
+  },
   markers: [
     '"session_meta"',
     '"world_state"',
@@ -845,23 +855,41 @@ export const codexTranscripts: TranscriptFormat<CodexState> = {
       state.thread = thread;
       state.project = project;
       const spawn = record(record(record(source)?.subagent)?.thread_spawn);
-      // A subagent names its parent in its spawn, else in the thread it was forked from.
-      const parent =
-        spawn?.parent_thread_id ?? (thread === "subagent" ? payload.forked_from_id : undefined);
-      const own = typeof payload.id === "string" && payload.id ? payload.id : undefined;
-      const id = typeof parent === "string" && parent ? parent : own;
+      const named = (value: unknown) => (typeof value === "string" && value ? value : undefined);
+      // A subagent names the thread that opened it in its spawn, else in the thread it was forked
+      // from.
+      const opener = named(
+        spawn?.parent_thread_id ?? (thread === "subagent" ? payload.forked_from_id : undefined),
+      );
+      const own = named(payload.id);
+      // A subagent a subagent opened (`depth` over 1) still counts in the thread the user started:
+      // `session_id` proposes the root; the scan checks it against its rollout listing.
+      const session = named(payload.session_id);
+      const nested = typeof spawn?.depth === "number" && spawn.depth > 1;
+      const root =
+        nested &&
+        opener !== undefined &&
+        own !== undefined &&
+        session !== undefined &&
+        session !== own
+          ? session
+          : opener;
+      const id = root ?? own;
       if (id) state.threadId = threadHash(id);
       if (id !== own && own) state.agent = threadHash(own);
       const role = typeof spawn?.agent_role === "string" ? spawn.agent_role.trim() : "";
+      const parent = opener !== undefined && opener !== root ? threadHash(opener) : undefined;
+      if (parent) state.nestedOpener = parent;
       const version = payload.cli_version;
       return [
-        ...(state.agent && state.threadId && AGENT_ROLE.test(role)
+        ...(state.agent && state.threadId && (AGENT_ROLE.test(role) || parent !== undefined)
           ? [
               {
                 type: "usage-agent" as const,
                 threadId: state.threadId,
                 agent: state.agent,
-                agentType: role,
+                ...(AGENT_ROLE.test(role) ? { agentType: role } : {}),
+                ...(parent === undefined ? {} : { parent }),
               },
             ]
           : []),

@@ -1283,9 +1283,40 @@
               }
             },
             "required": ["harness", "id", "agent", "type"],
-            "description": "A subagent's type, as its parent conversation named it."
+            "description": "A subagent whose type is known."
           },
-          "description": "The types of the subagents in `activity` whose parent named one."
+          "description": "Known types of subagents in `activity` and of their openers."
+        },
+        "agentTree": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "harness": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The harness id."
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The thread, as a thread cell's `id`."
+              },
+              "agent": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The subagent, as an activity cell's `agent`."
+              },
+              "parent": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The subagent that opened it, as that one's `agent`; absent when the thread itself opened it, or when the transcript does not say."
+              }
+            },
+            "required": ["harness", "id", "agent"],
+            "description": "A node in a thread's known subagent ancestry."
+          },
+          "description": "Known subagent ancestry. Each parent names another node of the same harness and thread."
         },
         "subagents": {
           "type": "array",
