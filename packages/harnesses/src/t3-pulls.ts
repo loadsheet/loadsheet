@@ -37,7 +37,7 @@ import {
 import { trimSlash } from "./inventory.ts";
 import { piSessionId } from "./pi-transcripts.ts";
 import { count, instantOf, modelName } from "./store-facts.ts";
-import { PI_REFS, T3_CODE, harnessOf, isPiProvider, nativeId } from "./t3-code.ts";
+import { PI_REFS, T3_CODE, harnessOf, isPiProvider, nativeId, t3StatePath } from "./t3-code.ts";
 
 /** A GitHub repository as T3 names it: `owner/repo`. */
 const REPOSITORY = /^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+$/u;
@@ -276,7 +276,7 @@ export const t3Pulls: SqliteStore & { readonly harness: string } = {
   kind: "sqlite",
   harness: T3_CODE,
   name: "statev2.sqlite",
-  path: (place) => `${trimSlash(place.home)}/.t3/userdata/statev2.sqlite`,
+  path: t3StatePath,
   inputs: [{ param: "$github", path: githubPullsPath, read: githubRows }],
   query: PULLS_QUERY,
   since: "iso",

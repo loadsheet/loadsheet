@@ -496,6 +496,7 @@ describe("codexMessages", () => {
           project: "~/site",
           child: false,
           copying: false,
+          recordsTurnErrors: true,
           since: Date.parse(at("10:00:00")) / 1000,
           thread: threadHash(MAIN),
           own: threadHash(MAIN),
@@ -543,7 +544,7 @@ describe("the end of Codex's turn", () => {
     },
   });
   const working = [
-    meta(),
+    meta({ cli_version: "0.160.0" }),
     started("10:00:00"),
     user("10:00:01", "rename the footer links"),
     replies("10:00:02"),
@@ -610,6 +611,27 @@ describe("the end of Codex's turn", () => {
     expect(waits(found!)).toBe(false);
   });
 
+  it.each(["0.140.0", "0.159.1", "0.160.0-alpha.1", undefined])(
+    "does not infer success from an ambiguous completion (version %s)",
+    async (cli_version) => {
+      const legacy = [meta({ cli_version }), ...working.slice(1)];
+      const found = await session([...legacy, complete("10:00:03")]);
+      expect(found).toMatchObject({ turnAt: DONE.at });
+      expect(found).not.toHaveProperty("turnEnd");
+      expect(waits(found!)).toBe(false);
+    },
+  );
+
+  it("reports the next task's start even when it is the only record in the window", async () => {
+    const records = [...finished, started("10:05:00")];
+    expect((await session(records, "10:00:03", "10:04:59"))?.turnEnd).toEqual(DONE);
+    expect(await session(records, "10:04:59", "10:05:00")).toBeUndefined();
+    const next = await session(records, "10:05:00");
+    expect(next).toMatchObject({ thread: threadHash(MAIN), turnAt: Date.parse(at("10:05:00")) });
+    expect(next?.messages).toEqual([]);
+    expect(next).not.toHaveProperty("turnEnd");
+  });
+
   it("does not wait when a notification is the last line, with a task of its own or with none", async () => {
     const notice = user("10:05:01", "<subagent_notification>invented</subagent_notification>");
     const woken = await session([...finished, started("10:05:00"), notice]);
@@ -632,7 +654,7 @@ describe("the end of Codex's turn", () => {
 
   it("takes an end only of a task of the session's own", () => {
     const read = reader();
-    read(meta());
+    read(meta({ cli_version: "0.160.0" }));
     // An end with no task before it, as a resumed rollout can hold.
     expect(read(complete("10:00:00"))).toEqual([]);
     expect(read(started("10:00:01"))).toMatchObject([{ turn: { state: "open" } }]);

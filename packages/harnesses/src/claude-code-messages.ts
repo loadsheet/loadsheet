@@ -65,7 +65,6 @@ const DELIVERED = [
   "stored_at_idle",
   "written_at_exit",
 ];
-const BACKGROUND_HANDOFF = "carried_to_background";
 /**
  * The status of an `Agent` or `Task` tool result whose subagent ran to its end. Claude Code 2.1
  * writes it on every such result; the others say the subagent started and tell the agent how to
@@ -278,8 +277,8 @@ const dropped = (record: Json, driven: boolean): Authored | undefined => {
  * A message dropped from the queue undelivered comes out too, as `kind: "queued"`, from the
  * `remove` record that holds its text, at the time it was dropped. Its `id` hashes its name in
  * the queue (`commandUuid`). A text-bearing attachment hashes the same name (`source_uuid`),
- * and a background worker can reuse it as its user line's `uuid`. A handoff removal is a
- * fallback: the reason alone does not confirm delivery. Within a file, the walk prefers a
+ * and a background worker can reuse it as its user line's `uuid`. A removal is an undelivered
+ * fallback: it does not confirm delivery. Within a file, the walk prefers a
  * matching delivery in the window. Across files, callers can deduplicate by `id`. A textless
  * attachment has a separate ID so it cannot hide the fallback or the replay.
  *
@@ -369,9 +368,9 @@ export const claudeMessages: MessageFormat<ClaudeMessagesState> = {
       ...(agent === undefined ? {} : { agent }),
     };
     const driven = viaT3(state.via);
-    const said = (written: Written, id: string): MessageLine => {
+    const said = (written: Written, id: string, undelivered?: true): MessageLine => {
       const message: Message = Array.isArray(written)
-        ? { ...written[0], id, at, text: written[1] }
+        ? { ...written[0], id, at, text: written[1], ...(undelivered && { undelivered }) }
         : { ...(written as Extract<MessageBy, { by: "harness" }>), id, at };
       return { ...where, message };
     };
@@ -399,9 +398,9 @@ export const claudeMessages: MessageFormat<ClaudeMessagesState> = {
         ? threadHash(Array.isArray(written) ? name : `queued-metadata|${name}`)
         : threadHash(key);
     if (written !== undefined) {
-      const line = said(written, id);
+      const line = said(written, id, queue ? true : undefined);
       // A message that left the queue undelivered reached no agent.
-      if (queue) return [record.reason === BACKGROUND_HANDOFF ? { ...line, fallback: true } : line];
+      if (queue) return [{ ...line, fallback: true }];
       return marked(line, starts(written));
     }
     const message = isRecord(record.message) ? record.message : undefined;

@@ -80,7 +80,11 @@ interface Said {
  */
 export type Message = Said &
   (
-    | (Exclude<MessageBy, { readonly by: "harness" }> & { readonly text: string })
+    | (Exclude<MessageBy, { readonly by: "harness" }> & {
+        readonly text: string;
+        /** The text was dropped from a queue or its delivery was not confirmed. */
+        readonly undelivered?: true;
+      })
     | Extract<MessageBy, { readonly by: "harness" }>
   );
 
@@ -227,18 +231,25 @@ export interface SessionMessages {
    */
   readonly lastReply?: Reply;
   /**
+   * When the last turn mark in this window was written, even if it is the only record for the
+   * session. For short, successive windows, replace the saved `turnEnd` (or clear it if absent)
+   * when `turnAt` is present. A window with no mark does not change the saved end.
+   */
+  readonly turnAt?: number;
+  /**
    * How the agent's last turn in the window ended. Absent when the transcript does not say: the
    * last line of the window that speaks of a turn shows the agent at work, the window holds no
    * such line, or the harness writes none. It is never guessed from how long the agent has been
    * quiet.
    *
    * A session that is no `child` waits on the user when `turnEnd.how` is `done` and `messages`
-   * holds no prompt, queued message or notification (`by: "user"` with `kind` `prompt` or
-   * `queued`, `by: "agent"` with `kind: "prompt"`, `by: "wake"`) whose `at` is `turnEnd.at` or
-   * later: such a message has answered the turn, or woken the agent, and the agent has written
+   * holds no delivered prompt, queued message or notification (`by: "user"` with `kind` `prompt`
+   * or `queued`, `by: "agent"` with `kind: "prompt"`, `by: "wake"`, excluding `undelivered`)
+   * whose `at` is `turnEnd.at` or later: such a message has answered the turn, or woken the
+   * agent, and the agent has written
    * nothing since. A command the user typed starts no turn by itself. For a child it is the
    * subagent's turn, which waits on its parent. A turn that ended before the window is in no walk
-   * of it; a caller whose windows are short keeps the last `turnEnd` it was given for the session.
+   * of it; use `turnAt` to track changes across windows.
    */
   readonly turnEnd?: TurnEnd;
 }

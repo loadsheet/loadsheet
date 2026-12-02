@@ -74,6 +74,10 @@ import {
 /** The id under which T3 Code's database is listed in a Coverage when it cannot be read. */
 export const T3_CODE = "t3-code";
 
+/** T3 Code's state database. */
+export const t3StatePath = (place: Place): string =>
+  `${trimSlash(place.home)}/.t3/userdata/statev2.sqlite`;
+
 /** T3's provider ids that are loadsheet harnesses by another name. */
 const HARNESS_OF: Readonly<Record<string, string>> = {
   claudeAgent: "claude-code",
@@ -102,10 +106,11 @@ const USAGE = (field: string) => `json_extract(pt.payload_json, '$.turnTokenUsag
 
 export const nativeId = (alias: string) =>
   `json_extract(${alias}.payload_json, '$.nativeThreadRef.nativeId')`;
-/** T3's provider column is an instance ID. Older records can name only the default Pi instance. */
-export const isPiProvider = (alias: string) =>
-  `(coalesce(json_extract(${alias}.payload_json, '$.nativeThreadRef.driver'),
-    json_extract(${alias}.payload_json, '$.driver'), ${alias}.provider) = 'pi')`;
+/** T3's provider column is an instance ID; older records can omit the driver. */
+const providerDriver = (alias: string) =>
+  `coalesce(json_extract(${alias}.payload_json, '$.nativeThreadRef.driver'),
+    json_extract(${alias}.payload_json, '$.driver'), ${alias}.provider)`;
+export const isPiProvider = (alias: string) => `(${providerDriver(alias)} = 'pi')`;
 const CURRENT_PI = `EXISTS (SELECT 1 FROM orchestration_v2_projection_provider_threads pi
   WHERE pi.thread_id = t.thread_id AND pi.provider = t.default_provider AND ${isPiProvider("pi")})`;
 const NATIVE_ID = nativeId("pth");
@@ -117,6 +122,15 @@ const CLAUDE_THREAD_ID = `coalesce((SELECT ${nativeId("parent")}
     AND ${nativeId("parent")} IS NOT NULL
   ORDER BY json_extract(parent.payload_json, '$.createdAt') DESC, parent.provider_thread_id DESC
   LIMIT 1), ${NATIVE_ID})`;
+
+/**
+ * The Claude session each T3 thread's runtime last resumed, which can be one no provider thread
+ * names: `id`, with the T3 `thread_id` and the runtime's payload.
+ */
+export const RESUMED_SESSIONS = `SELECT json_extract(resume_cursor_json, '$.resume') AS id, thread_id,
+  runtime_payload_json
+FROM provider_session_runtime
+WHERE provider_name = '${CLAUDE}' AND json_valid(resume_cursor_json)`;
 
 const CACHED = (field: string) => `json_extract(value, '$.${field}') AS ${field}`;
 /** How Claude Code names a project's folder under `projects/`: every other character is `-`. */
@@ -153,10 +167,8 @@ known AS MATERIALIZED (SELECT c.id, min(c.cwd) AS cwd, max(c.subagent) AS subage
     WHERE ti.thread_id = c.thread_id AND ti.type = 'compaction'
       AND ti.provider_thread_id = c.provider_thread_id)) AS compactions
 FROM claude c WHERE c.id IN (SELECT s FROM cached) GROUP BY c.id),
-resumed AS MATERIALIZED (SELECT json_extract(resume_cursor_json, '$.resume') AS id,
-  min(json_extract(runtime_payload_json, '$.cwd')) AS cwd
-FROM provider_session_runtime
-WHERE provider_name = '${CLAUDE}' AND json_valid(resume_cursor_json) AND json_valid(runtime_payload_json)
+resumed AS MATERIALIZED (SELECT id, min(json_extract(runtime_payload_json, '$.cwd')) AS cwd
+FROM (${RESUMED_SESSIONS} AND json_valid(runtime_payload_json))
 GROUP BY 1),
 folders AS MATERIALIZED (SELECT ${FOLDER("root")} AS dir, min(root) AS cwd
 FROM (SELECT workspace_root AS root FROM projection_projects
@@ -365,7 +377,7 @@ export const t3Code: SqliteStore & { readonly harness: string } = {
   name: "statev2.sqlite",
   native: "claude-code",
   supplies: ["claude-code"],
-  path: (place) => `${trimSlash(place.home)}/.t3/userdata/statev2.sqlite`,
+  path: t3StatePath,
   inputs: [
     {
       param: "$scanCache",
@@ -448,7 +460,7 @@ export const t3Pi: SqliteSessionDriver = {
   kind: "sqlite",
   name: t3Code.name,
   harness: T3_CODE,
-  path: (place) => `${trimSlash(place.home)}/.t3/userdata/statev2.sqlite`,
+  path: t3StatePath,
   query: PI_SESSIONS,
   readRows(rows, place) {
     const sessions = new Map<string, DrivenSession & { facts: StoreFact[] }>();
@@ -494,20 +506,30 @@ export const t3Pi: SqliteSessionDriver = {
   },
 };
 
-// Each T3 thread's title, for the thread its harness keeps: a Claude Code or Codex provider thread
-// by the session id its transcript names, a Pi one by the id in the name of the session file T3
-// records, any other by T3's own thread id, as the usage above keys it. A T3 thread holds several provider threads after a provider switch; each gets the
-// title. The latest thread updated wins where two name the same session.
-const TITLES = `WITH ${PI_REFS}
-SELECT pth.provider AS provider, ${NATIVE_ID} AS id, t.title AS title, t.updated_at AS at
-FROM orchestration_v2_projection_provider_threads pth
-JOIN orchestration_v2_projection_threads t ON t.thread_id = pth.thread_id
-WHERE pth.provider IN ('${CLAUDE}', 'codex') AND NOT ${isPiProvider("pth")}
-  AND ${NATIVE_ID} IS NOT NULL AND t.title IS NOT NULL
-UNION ALL
-SELECT DISTINCT 'pi', ref.file, t.title, t.updated_at FROM pi_refs ref
-JOIN orchestration_v2_projection_threads t ON t.thread_id = ref.app
-WHERE ref.file IS NOT NULL AND t.title IS NOT NULL
+/**
+ * The sessions a harness keeps of its own, each with the T3 thread (`app`) it is a provider thread
+ * of: a Claude Code or Codex provider thread by the session id its transcript names (`id`), a Pi
+ * one by the session file T3 records. A T3 thread holds several provider threads after a provider
+ * switch, so it has a row for each. Reads `pi_refs`, so `PI_REFS` comes first in the WITH.
+ */
+export const NATIVE_THREADS = `native_threads AS (
+ SELECT ${providerDriver("pth")} AS provider, ${NATIVE_ID} AS id, pth.thread_id AS app
+ FROM orchestration_v2_projection_provider_threads pth
+ WHERE ${providerDriver("pth")} IN ('${CLAUDE}', 'codex')
+   AND ${NATIVE_ID} IS NOT NULL
+ UNION
+ SELECT 'pi', ref.file, ref.app FROM pi_refs ref WHERE ref.file IS NOT NULL
+)`;
+
+// Each T3 thread's title, for the thread its harness keeps: a native session's by the id
+// `NATIVE_THREADS` gives it, any other by T3's own thread id, as the usage above keys it. Each
+// provider thread of a T3 thread gets the title. The latest thread updated wins where two name the
+// same session.
+const TITLES = `WITH ${PI_REFS}, ${NATIVE_THREADS}
+SELECT n.provider AS provider, n.id AS id, t.title AS title, t.updated_at AS at
+FROM native_threads n
+JOIN orchestration_v2_projection_threads t ON t.thread_id = n.app
+WHERE t.title IS NOT NULL
 UNION ALL
 SELECT t.default_provider, t.thread_id, t.title, t.updated_at
 FROM orchestration_v2_projection_threads t
@@ -521,7 +543,7 @@ export const t3Titles: SqliteStore & { readonly harness: string } = {
   harness: T3_CODE,
   name: "statev2.sqlite-titles",
   titles: true,
-  path: (place) => `${trimSlash(place.home)}/.t3/userdata/statev2.sqlite`,
+  path: t3StatePath,
   query: TITLES,
   since: "none",
   facts: (rows) =>

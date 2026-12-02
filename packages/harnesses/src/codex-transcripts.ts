@@ -709,18 +709,29 @@ const compaction = (state: CodexState): Fact[] => {
 };
 
 /**
- * How a task ended, for the event that ends one: `done` a `task_complete`, `error` one that names
- * the error that ended it (only that it has one is read), `interrupted` a `turn_aborted` the user
- * caused, `aborted` one with any other reason. Undefined for any other event.
+ * How a task ended: `error` for an explicit terminal error, `done` for a completion from a
+ * producer known to record terminal errors, `unknown` for an ambiguous completion, and
+ * `interrupted` or `aborted` for a user stop or another abort. Undefined for other events.
  */
 export const taskEnded = (
   payload: Record<string, unknown>,
-): "done" | "error" | "interrupted" | "aborted" | undefined => {
+  recordsTurnErrors = false,
+): "done" | "error" | "unknown" | "interrupted" | "aborted" | undefined => {
   if (payload.type === "turn_aborted") {
     return payload.reason === "interrupted" ? "interrupted" : "aborted";
   }
   if (payload.type !== "task_complete") return undefined;
-  return record(payload.error) === undefined ? "done" : "error";
+  if (record(payload.error) !== undefined) return "error";
+  return payload.error === null || (recordsTurnErrors && payload.error === undefined)
+    ? "done"
+    : "unknown";
+};
+
+/** 0.160.0 is a verified stable producer of terminal errors on `task_complete`. */
+export const recordsTurnErrors = (version: unknown): boolean => {
+  if (typeof version !== "string") return false;
+  const parts = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u.exec(version);
+  return parts !== null && (Number(parts[1]) > 0 || Number(parts[2]) >= 160);
 };
 
 /**

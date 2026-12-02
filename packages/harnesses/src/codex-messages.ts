@@ -18,6 +18,7 @@ import {
   endsCopy,
   isSpawnAgent,
   record,
+  recordsTurnErrors,
   requestOf,
   SPAWN_AGENT,
   taskEnded,
@@ -53,6 +54,7 @@ export interface CodexMessagesState {
   done?: string[];
   /** A task of the session's own started and has not ended: the usage reader's turn in progress. */
   task?: true;
+  recordsTurnErrors?: boolean;
 }
 
 /** How a `compacted` line starts. It holds the history it replaced, megabytes of it, and is not decoded. */
@@ -196,10 +198,11 @@ const activity = (item: Record<string, unknown>, state: CodexMessagesState): voi
  *
  * A turn is a task, as usage counts it: a `task_started` of the session's own is a mark that the
  * agent is at work, and the `task_complete` or `turn_aborted` that ends that task is a mark of how
- * (`taskEnded` in `codex-transcripts.ts`): `done`, `error` when the `task_complete` names the
- * error that ended it, `interrupted` when the user stopped it. An abort with any other reason says
- * no more than that the task is over, and leaves the session with no `turnEnd`. An end with no
- * task of the session's own before it, a copied one among them, is no mark.
+ * (`taskEnded` in `codex-transcripts.ts`): `done` for an explicit null `error` or when stable
+ * Codex 0.160.0 or later omits it, `error` when a completion names a terminal error,
+ * and `interrupted` when the user stopped it. An ambiguous completion or another abort leaves
+ * the session with no `turnEnd`. An end with no task of the session's own before it,
+ * a copied one among them, is no mark.
  *
  * A rollout's path names its own thread and nothing of its parent, so `fromPath` cannot tell a
  * subagent's file: the walk's `skipped` lists one under its own id as `thread`, not `child`.
@@ -242,6 +245,7 @@ export const codexMessages: MessageFormat<CodexMessagesState> = {
       const session = codexSession(payload, value.timestamp, place);
       if (session === undefined) return [];
       state.started = true;
+      state.recordsTurnErrors = recordsTurnErrors(payload.cli_version);
       state.via = session.via;
       state.project = session.project;
       state.child = session.thread === "subagent";
@@ -278,13 +282,12 @@ export const codexMessages: MessageFormat<CodexMessagesState> = {
         state.task = true;
         return mark("open");
       }
-      const ended = taskEnded(payload);
+      const ended = taskEnded(payload, state.recordsTurnErrors);
       if (ended !== undefined) {
         // A copied end is the parent's, and an end with no task of its own ends no turn.
         if (state.copying || !state.task) return [];
         delete state.task;
-        // An abort that names no user's stop ended the turn, and says no more of it.
-        return mark(ended === "aborted" ? "open" : ended);
+        return mark(ended === "aborted" || ended === "unknown" ? "open" : ended);
       }
       const item = payload.type === "item_completed" ? record(payload.item) : undefined;
       if (item?.type === ACTIVITY && !state.copying) activity(item, state);

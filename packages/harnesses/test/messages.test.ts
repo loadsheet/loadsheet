@@ -516,7 +516,7 @@ describe("a prompt in Claude Code's queue", () => {
     const messages = await read();
     expect(messages.map(told)).toEqual([
       [USER, "start"],
-      [QUEUED_BY_USER, "run checks"],
+      [{ ...QUEUED_BY_USER, undelivered: true }, "run checks"],
       [QUEUED_BY_USER, "run checks"],
     ]);
     expect(messages.map((message) => message.at).slice(1)).toEqual([
@@ -583,7 +583,9 @@ describe("a prompt in Claude Code's queue", () => {
     const first = await read("2026-01-10T11:00:05.000Z", "2026-01-10T11:01:00.000Z");
     const second = await read("2026-01-10T11:01:00.000Z", "2026-01-10T12:00:00.000Z");
     expect(first.map(told)).toEqual([[QUEUED_BY_USER, "also fix the typo"]]);
-    expect(second.map(told)).toEqual([[QUEUED_BY_USER, "also fix the typo"]]);
+    expect(second.map(told)).toEqual([
+      [{ ...QUEUED_BY_USER, undelivered: true }, "also fix the typo"],
+    ]);
     expect(first[0]!.at).toBe(Date.parse("2026-01-10T11:00:10.000Z"));
     expect(second[0]!.at).toBe(Date.parse("2026-01-10T11:02:00.000Z"));
     expect(new Set([both[0]!.id, first[0]!.id, second[0]!.id]).size).toBe(1);
@@ -632,9 +634,9 @@ describe("a prompt in Claude Code's queue", () => {
     const attachment = delivery("2026-01-10T11:00:10.000Z", "keep working", ONE);
     const since = "2026-01-10T11:00:05.000Z";
     const [recovered] = await written({ [FILE]: [START, handoff] })(since);
-    expect(recovered).toMatchObject({ ...QUEUED_BY_USER, text: "keep working" });
+    expect(recovered).toMatchObject({ ...QUEUED_BY_USER, text: "keep working", undelivered: true });
     const both = await written({ [FILE]: [START, handoff, attachment] })(since);
-    expect(both).toEqual([{ ...recovered, at: AT }]);
+    expect(both).toEqual([{ ...QUEUED_BY_USER, text: "keep working", id: recovered!.id, at: AT }]);
   });
 
   it("identifies a background replay and its foreground fallback as the same prompt", async () => {
@@ -818,6 +820,7 @@ const waits = ({ turnEnd, messages }: SessionMessages) =>
   !messages.some(
     (message) =>
       message.at >= turnEnd.at &&
+      !("undelivered" in message && message.undelivered) &&
       (message.by === "wake" ||
         (message.by === "user" && message.kind !== "command") ||
         (message.by === "agent" && message.kind === "prompt")),
@@ -970,6 +973,8 @@ describe("the end of Claude Code's turn", () => {
       "user",
     ]);
     expect(found!.turnEnd).toEqual(DONE);
+    expect(found!.messages.at(-1)).toMatchObject({ undelivered: true });
+    expect(waits(found!)).toBe(true);
   });
 
   it("is absent in the window that cuts a turn before its end, and present in the one after", async () => {
@@ -1179,10 +1184,12 @@ describe("@loadsheet/harnesses/messages", () => {
       expect(source, file).not.toContain("claudeMessages");
       expect(source, file).not.toContain("codexMessages");
       expect(source, file).not.toContain("piMessages");
+      expect(source, file).not.toContain("t3Threads");
     }
     const entry = NodeFS.readFileSync(NodePath.join(dist, "messages.mjs"), "utf8");
     expect(entry).toContain("claudeMessages");
     expect(entry).toContain("codexMessages");
     expect(entry).toContain("piMessages");
+    expect(entry).toContain("t3Threads");
   });
 });
