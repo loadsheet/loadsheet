@@ -232,13 +232,13 @@ export interface SessionMessages {
    * such line, or the harness writes none. It is never guessed from how long the agent has been
    * quiet.
    *
-   * A session that is no `child` waits on the user when `turnEnd.how` is `done` and `messages` holds no prompt,
-   * queued message or notification (`by: "user"` with `kind` `prompt` or `queued`, `by: "agent"`
-   * with `kind: "prompt"`, `by: "wake"`) whose `at` is `turnEnd.at` or later: such a message has
-   * answered the turn, or woken the agent, and the agent has written nothing since. A command the
-   * user typed starts no turn by itself. For a child it is the subagent's turn, which waits on
-   * its parent. A turn that ended before the window is in no walk of it; a caller whose windows
-   * are short keeps the last `turnEnd` it was given for the session.
+   * A session that is no `child` waits on the user when `turnEnd.how` is `done` and `messages`
+   * holds no prompt, queued message or notification (`by: "user"` with `kind` `prompt` or
+   * `queued`, `by: "agent"` with `kind: "prompt"`, `by: "wake"`) whose `at` is `turnEnd.at` or
+   * later: such a message has answered the turn, or woken the agent, and the agent has written
+   * nothing since. A command the user typed starts no turn by itself. For a child it is the
+   * subagent's turn, which waits on its parent. A turn that ended before the window is in no walk
+   * of it; a caller whose windows are short keeps the last `turnEnd` it was given for the session.
    */
   readonly turnEnd?: TurnEnd;
 }
