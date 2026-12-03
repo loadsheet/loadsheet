@@ -97,6 +97,12 @@ await check("an HTML GET of /mcp is not the check page any more", async () => {
   assert.ok(!html.includes("Does your MCP server work in every client?"));
 });
 
+await check("published MCP diagnostic links redirect to the replacement docs", async () => {
+  const res = await get("/docs/reference/mcp#mcp0003");
+  assert.equal(res.status, 301);
+  assert.equal(res.headers.get("location"), "https://ismcpok.dev/docs/reference/mcp");
+});
+
 await check("/mcp still answers MCP clients as the docs MCP server", async () => {
   const res = await fetch(`${base}/mcp`, {
     method: "POST",
