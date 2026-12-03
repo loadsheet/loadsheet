@@ -832,6 +832,61 @@
   justify-self: end;
   gap: 8px;
 }
+/* The share dialog (components/ShareDialog.vue): what the link holds and leaves out, then the link and its copy button. */
+:where(.loadsheet) .share-dialog {
+  width: min(30rem, calc(100% - 2rem));
+}
+:where(.loadsheet) .share-dialog [data-slot="dialog-description"] code {
+  padding: 1px 4px;
+  border-radius: var(--r-b);
+  background: var(--muted);
+  color: var(--foreground);
+  font: 400 0.92em var(--font-mono);
+}
+:where(.loadsheet) .sh-what {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px 16px;
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 6px;
+  background: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+:where(.loadsheet) .sh-what dt {
+  color: var(--muted-foreground);
+}
+:where(.loadsheet) .sh-what dd {
+  margin: 0;
+  text-wrap: pretty;
+}
+:where(.loadsheet) .sh-note {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+:where(.loadsheet) .sh-link {
+  display: flex;
+  gap: 8px;
+}
+:where(.loadsheet) .sh-link [data-slot="button"] {
+  min-width: 8.25rem;
+}
+:where(.loadsheet) .sh-link .inp {
+  flex: 1;
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+}
+@media (max-width: 480px) {
+  :where(.loadsheet) .sh-what {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+  :where(.loadsheet) .sh-what dd + dt {
+    margin-top: 8px;
+  }
+}
 :where(.loadsheet) .bar .harness {
   justify-self: center;
   border-radius: 9px;

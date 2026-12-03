@@ -149,6 +149,12 @@ export const COPY = {
       mostUsed: "most used",
       heaviest: "heaviest unused",
       perChat: "{n} tokens",
+      pop: {
+        uses: "uses",
+        none: "none in {days} {days|day|days}",
+        lastUsed: "last used",
+        perChat: "tokens per chat",
+      },
     },
     doctor: {
       side: "tokens you can free up in every {harness} chat.",

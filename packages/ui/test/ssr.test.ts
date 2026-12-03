@@ -196,6 +196,12 @@ describe("the views on a server", () => {
     expect(await render("/report/usage", undefined, none)).not.toContain('href="/wrapped"');
   });
 
+  it("render Share in the header, its dialog closed until pressed", async () => {
+    const html = await render("/report");
+    expect(html).toMatch(/<button[^>]*aria-haspopup="dialog"[^>]*>[\s\S]*?Share\s*<\/button>/);
+    expect(html).not.toContain("https://loadsheet.dev/report#r=");
+  });
+
   it("render the Skills page without asking for files", async () => {
     // Skills is a page in the header, after Usage, and the one marked on its own route.
     const nav = (html: string) => html.match(/<nav class="pages"[^]*?<\/nav>/)?.[0] ?? "";

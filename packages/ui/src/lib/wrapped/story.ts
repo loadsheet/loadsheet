@@ -135,6 +135,8 @@ const CSS = `
 #story .cc .label .s{opacity:.66}
 #story .t.mid{transform:translate(-50%,-50%);text-align:center}
 #story .hit.round,#story .hit.round::after{border-radius:50%}
+#story .hit.dot::after{inset:var(--di)}
+#story .hit.dot.on:not(:focus-visible)::after{box-shadow:0 0 0 calc(var(--u)*1.5) var(--ink)}
 `;
 
 const MARK_SVG = `<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M7 3h10v26H7a4 4 0 0 1-4-4V7a4 4 0 0 1 4-4Z" fill="currentColor"/><path d="M19 3h6a4 4 0 0 1 4 4v7H19Z" fill="${P.mcp}"/><rect x="19" y="16" width="4.5" height="13" fill="${P.instr}"/><path d="M25.5 16H29v9a4 4 0 0 1-3.5 4Z" fill="${P.skill}"/></svg>`;
@@ -1926,13 +1928,29 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
         ].filter((p) => p.list.length);
         const blocks: Record<string, any> = {},
           parts: any[] = [],
-          text: any[] = [];
+          text: any[] = [],
+          hits: any[] = [];
+        // each dot is a target as wide as its pitch, so the pile has no gaps to fall through
+        const reach = Math.min(px * CW, py * CH) / 2,
+          last = D.window.report[1];
         for (const p of piles) {
           p.list.forEach((s, i) => {
             const x = p.x + ((i % cols) + 0.5) * px,
               y = BASE - (Math.floor(i / cols) + 0.5) * py;
             if (i < p.ids.length) blocks[p.ids[i]!] = { dot: [x, y, d], c: p.c, z: 3, from: "c" };
             else parts.push({ x, y, d, c: p.c });
+            hits.push({
+              round: { x: x * CW, y: y * CH, r: reach / 0.92 },
+              dot: (d * U) / 2,
+              html:
+                `<div class="pd">${esc(s.name)}</div>` +
+                popRow(
+                  esc(C.pop.uses),
+                  s.uses ? comma(s.uses) : fill(C.pop.none, { days: sheetDays }),
+                ) +
+                (s.lastUsed ? popRow(esc(C.pop.lastUsed), esc(longDateIn(s.lastUsed, last))) : "") +
+                popRow(esc(C.pop.perChat), comma(s.tokens)),
+            });
           });
         }
         const x0 = piles[0]!.x,
@@ -2022,7 +2040,16 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
             }),
           },
         );
-        return { name: "quadrant", bg: "paper", fg: "ink", verb: "dots", blocks, text, parts };
+        return {
+          name: "quadrant",
+          bg: "paper",
+          fg: "ink",
+          verb: "dots",
+          blocks,
+          text,
+          parts,
+          hits,
+        };
       },
     ],
     // 11 — doctor: dots grow back into one window bar
@@ -2800,7 +2827,9 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
     return h + groups.map((g) => '<div class="ps"></div>' + g).join("");
   }
   function showPop(el: HTMLElement, html: string) {
+    popFor?.classList.remove("on");
     popFor = el;
+    el.classList.add("on");
     popEl.innerHTML = html;
     cells?.highlight(el.dataset.cell ? +el.dataset.cell : null);
     popEl.setAttribute("aria-hidden", "false");
@@ -2814,7 +2843,9 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
     );
     let x = clamp(+r.cx! - pw / 2, m, W - pw - m),
       y = +r.top! - ph - 12 * U;
-    if (y < chartTop) {
+    // a skill dot's pile has open space above it, and the lists beside it would be covered
+    const overDot = el.classList.contains("dot") && y >= m;
+    if (y < chartTop && !overDot) {
       const cx = +r.cx!,
         hw = +(r.hw || 0),
         side = 16 * U + hw,
@@ -2841,6 +2872,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
   }
   function hidePop(el?: HTMLElement) {
     if (el && el !== popFor) return;
+    popFor?.classList.remove("on");
     popFor = null;
     cells?.highlight(null);
     popEl.setAttribute("aria-hidden", "true");
@@ -2875,7 +2907,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
       )
       .join(", ");
   }
-  // a hit is a busiest-day column (`r`, a grid rect) or a project cell (`round`, a stage circle)
+  // a hit is a busiest-day column (`r`, a grid rect), or a stage circle (`round`): a project cell or a skill dot (`dot`)
   function enterHits(S: any) {
     for (const h of S.hits || []) {
       const el = div("hit", hitsEl);
@@ -2890,7 +2922,12 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
         el.dataset.cx = String(x);
         el.dataset.hw = String(r);
         el.dataset.top = String(y - r);
-        el.dataset.cell = String(h.cell);
+        if (h.cell != null) el.dataset.cell = String(h.cell);
+        // a skill dot has no cell to light, so its ring hugs the dot, a little outside it
+        if (h.dot) {
+          el.classList.add("dot");
+          el.style.setProperty("--di", r - h.dot - 3 * U + "px");
+        }
         html = h.html;
       } else {
         const bar = gridRect(h.r, h.gap * U),
