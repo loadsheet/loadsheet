@@ -187,7 +187,7 @@ The npm bin. `cli.ts` routes to one of five places:
 
 - `fleet …` prints a shell-independent hint to replace `loadsheet fleet` with `npx fleetrc` and leave the original arguments as typed, then exits 2. It loads nothing else.
 - `usage query …` goes to `query.ts` (see Queries under [The usage dataset](#the-usage-dataset)). It prints a named query's answer as text or `--json`, or with `--sql` one SELECT's columns and rows; a refused statement exits 2.
-- `build`, `--ui` and `wrapped` go to `ui.ts`. It inlines the Report into the `apps/page` build (copied into `dist/web` by `scripts/copy-web.ts`) and writes it to a folder or serves it on 127.0.0.1; `wrapped` serves it and prints the `#/wrapped` address. The local server answers `GET /skill-files.json` from `skill-files.ts`, reading file contents from disk on every request. Without a query, `readSkillMains` sends the SKILL.md (or single file) of each skill listed in the Report and discovered by the local inventory, keyed by its Line `path`. With `?path=`, `readSkillFolder` sends the files for one such skill; other paths, including fleet-only skills, get 404. It skips hidden names and `node_modules`, follows a link only inside the folder, sends no text for a binary file or one over 256 KiB, and stops at 200 files a folder and 32 MiB an answer. A request from another site (`Sec-Fetch-Site` other than `same-origin` or `none`) gets 403. `build` writes no such file.
+- `build`, `--ui` and `wrapped` go to `ui.ts`. It inlines the Report into the `apps/page` build (copied into `dist/web` by the `build:done` hook in `packages/loadsheet/tsdown.config.ts`) and writes it to a folder or serves it on 127.0.0.1; `wrapped` serves it and prints the `#/wrapped` address. The local server answers `GET /skill-files.json` from `skill-files.ts`, reading file contents from disk on every request. Without a query, `readSkillMains` sends the SKILL.md (or single file) of each skill listed in the Report and discovered by the local inventory, keyed by its Line `path`. With `?path=`, `readSkillFolder` sends the files for one such skill; other paths, including fleet-only skills, get 404. It skips hidden names and `node_modules`, follows a link only inside the folder, sends no text for a binary file or one over 256 KiB, and stops at 200 files a folder and 32 MiB an answer. A request from another site (`Sec-Fetch-Site` other than `same-origin` or `none`) gets 403. `build` writes no such file.
 - A text report (unless `--json`, `--scan`, `--full` or `--no-cache`) writes that same single HTML file as a private snapshot under `reports/` in the cache folder (`page.ts`), retaining the ten newest. It ends with a box that links to the snapshot, whose embedded starting route opens the view the text showed, even without a fragment. With the page linked, the default overview shows one line and a savings estimate per harness where supported, points decision-only findings to the harness breakdown, and prints a prompt to read the snapshot's JSON and preview and verify exact fixes before applying only those the person accepts. The box writes the path with `~`; on a terminal the path is an OSC 8 link to the file's URL, so piped text never holds the absolute home path.
 - Everything else goes to `main.ts`, which parses flags and config. It then either scans and builds a Report, prints `--scan`, or weighs a pack. `usage`, as the first word, prints the same Report through `renderUsage`; `--json` and `--scan` print what they always do. `--github` first refreshes the GitHub cache (`github.ts`).
 
@@ -208,7 +208,7 @@ Every function that writes beside the user's files or reads a program's folders 
 
 The watchdog aborts the run's signal and rejects the sync without exiting the caller. Async host callbacks (`load`, `targets`, `beforeReport`) get that signal to stop their work, and sync waits for them to settle before it releases its lock. `beforeReport` runs under the lock, before `report.run` and hub posting, and not in a preview; fleetrc records its fleet there. Reports keep the caller's name and version in `program`, separate from the report's schema `version`, and `legacyVersionKey` adds the version under one more top-level key.
 
-The library writes only when its caller asks. CI's `fleetrc downstream` job builds the fleetrc cutover candidate against the packages built here (`scripts/fleetrc-overrides.ts`).
+The library writes only when its caller asks.
 
 ### `@loadsheet/resolve` (`packages/resolve`)
 
@@ -226,7 +226,7 @@ The Vue views (`Landing`, `ReportShell`, `Report`, `Fixes`, `Pack`) and their co
 ### Test and build support
 
 - `@loadsheet/fixtures` sanitizes real transcripts into fixtures, and plants canary text that a test fails on if it reaches a Scan, a Report or the cache. Text classification needs words, which a sanitized fixture has none of, so `packages/harnesses/test/fixtures/messages` holds invented sessions written by hand, Claude Code's under `projects`, Codex's under `codex` and Pi's under `pi`.
-- `scripts/check-tarballs.ts` checks what each published package ships.
+- `test/tarballs.ts` checks what each published package ships.
 - `examples/*.json` are one valid document of each type. Tests parse them, and the UI draws `report.example.json` on the landing page.
 
 ## Adding a harness
@@ -238,7 +238,7 @@ The Vue views (`Landing`, `ReportShell`, `Report`, `Fixes`, `Pack`) and their co
 
 ## Adding a rule
 
-1. Add its id to `RULES`, its options to the standalone `ConfigSchema`, its types in `types.ts`, and its defaults in `DEFAULT_RULES`. In `schema/src/schemas.ts`, make the new rule entry optional in `ResolvedConfigSchema`, which validates the resolved config embedded in a Report. New reports can include the defaults, but `parseReport` must still accept older v1 reports and share links without the new `config.rules` entry. Run `pnpm --filter @loadsheet/schema generate`.
+1. Add its id to `RULES`, its options to the standalone `ConfigSchema`, its types in `types.ts`, and its defaults in `DEFAULT_RULES`. In `schema/src/schemas.ts`, make the new rule entry optional in `ResolvedConfigSchema`, which validates the resolved config embedded in a Report. New reports can include the defaults, but `parseReport` must still accept older v1 reports and share links without the new `config.rules` entry. Run `vp test schema -u` to regenerate `packages/schema/schema/*.json`.
 2. Write `core/src/rules/<id>.ts` with `defineRule` and add it to `rules/index.ts`.
 3. Give it its words in `core/src/text.ts`, `core/src/summary.ts` and `ui/src/lib/report.ts`.
 4. Document it in `apps/site/content/docs/reference/rules.md` and in `examples/loadsheet.config.example.json`.

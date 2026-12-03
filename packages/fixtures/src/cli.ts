@@ -4,7 +4,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { CANARY, findCanary, sanitizeJsonl, type Policy } from "../src/index.ts";
+import { CANARY, findCanary, sanitizeJsonl, type Policy } from "./index.ts";
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,

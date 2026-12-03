@@ -1,13 +1,20 @@
+import { copyFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineNuxtConfig } from "nuxt/config";
 import viteHubNuxt from "vite-hub/nuxt";
-import { writeSchemas } from "./scripts/schema.ts";
 
 const uiFonts = join(
   dirname(fileURLToPath(import.meta.resolve("@loadsheet/ui/styles.css"))),
   "../fonts",
 );
+
+/** Each name served under /schema/ and the `@loadsheet/schema` file it serves, at the URL its `$id` names. */
+const schemaFiles = {
+  "v1.json": "report.v1.json",
+  "scan.v1.json": "scan.v1.json",
+  "config.v1.json": "config.v1.json",
+};
 
 export default defineNuxtConfig({
   compatibilityDate: "2026-11-01",
@@ -107,7 +114,12 @@ export default defineNuxtConfig({
     // Not under .nuxt, which a fresh build clears after this hook runs.
     "nitro:config"(config) {
       const dir = join(import.meta.dirname, "node_modules/.cache/loadsheet-schema");
-      writeSchemas(dir);
+      mkdirSync(dir, { recursive: true });
+      for (const [name, source] of Object.entries(schemaFiles))
+        copyFileSync(
+          fileURLToPath(new URL(`../../packages/schema/schema/${source}`, import.meta.url)),
+          join(dir, name),
+        );
       (config.publicAssets ??= []).push({ dir, baseURL: "/schema", maxAge: 300 });
     },
   },

@@ -1,5 +1,5 @@
-// Builds the JSON Schema files from the valibot schemas. generate.ts writes them; the drift test
-// compares them with the committed files.
+// Builds the JSON Schema files from the valibot schemas. The schema test compares them with the
+// committed files in schema/ and regenerates them: `vp test schema -u`.
 import { toJsonSchema } from "@valibot/to-json-schema";
 import type { GenericSchema } from "valibot";
 import { ConfigSchema, ReportSchema, ScanSchema } from "../src/schemas.ts";

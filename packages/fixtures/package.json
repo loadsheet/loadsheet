@@ -9,7 +9,7 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "sanitize": "node scripts/sanitize.ts"
+    "sanitize": "node src/cli.ts"
   },
   "engines": {
     "node": ">=22.18.0"
