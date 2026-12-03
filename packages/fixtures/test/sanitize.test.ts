@@ -351,7 +351,7 @@ describe("findCanaryInDir", () => {
   });
 });
 
-describe("sanitize script", () => {
+describe("sanitize CLI", () => {
   let dir: string;
   beforeEach(async () => {
     dir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "loadsheet-sanitize-"));
@@ -361,7 +361,7 @@ describe("sanitize script", () => {
   });
 
   it("sanitizes a JSONL file with a policy module", async () => {
-    const script = fileURLToPath(new URL("../scripts/sanitize.ts", import.meta.url));
+    const script = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
     await NodeFSP.writeFile(
       NodePath.join(dir, "in.jsonl"),
       '{"type":"user","text":"private"}\n{"type":"assistant","text":"more private"}\n',

@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { Ajv } from "ajv";
 import formats from "ajv-formats";
+import { format } from "vite-plus/fmt";
 import { describe, expect, it } from "vite-plus/test";
 import {
   defaultConfig,
@@ -16,7 +17,7 @@ import {
   type Report,
   type Scan,
 } from "../src/index.ts";
-import { jsonSchemas } from "../scripts/json-schema.ts";
+import { jsonSchemas } from "./json-schema.ts";
 
 const read = (path: string): unknown =>
   JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
@@ -71,10 +72,12 @@ describe.each([
 });
 
 describe("JSON Schema files", () => {
-  it("match the valibot schemas (run `pnpm --filter @loadsheet/schema generate` when this fails)", () => {
-    for (const [name, schema] of Object.entries(jsonSchemas())) {
-      expect(committed(name), name).toEqual(schema);
-    }
+  // `vp test schema -u` rewrites the files after a change to src/schemas.ts. They are formatted
+  // here, with the formatter `vp fmt` runs, so that the committed bytes pass `vp check` too.
+  it.each(Object.entries(jsonSchemas()))("%s matches the valibot schemas", async (name, schema) => {
+    const { code, errors } = await format(name, JSON.stringify(schema, null, 2));
+    expect(errors).toEqual([]);
+    await expect(code).toMatchFileSnapshot(`../schema/${name}`);
   });
 
   it("describe every field with a doc comment from types.ts", () => {

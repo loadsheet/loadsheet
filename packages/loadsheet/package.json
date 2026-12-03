@@ -25,7 +25,7 @@
     "provenance": true
   },
   "scripts": {
-    "build": "tsdown && node scripts/copy-web.ts",
+    "build": "tsdown",
     "prepack": "pnpm --filter loadsheet... build"
   },
   "dependencies": {

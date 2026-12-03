@@ -2,7 +2,7 @@
 // them together with npm into an empty project and runs the CLI from there. Build first: the
 // packages are packed as built, without their prepack scripts.
 //
-//   node scripts/check-tarballs.ts [--keep]
+//   node test/tarballs.ts [--keep]
 import { execFileSync, spawnSync, type SpawnSyncOptions } from "node:child_process";
 import {
   cpSync,
