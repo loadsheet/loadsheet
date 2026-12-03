@@ -20,6 +20,7 @@
     "@nuxt/ui": "^4.13.1",
     "@ui-sdk/core": "catalog:",
     "@ui-sdk/vue": "catalog:",
+    "@vite-hub/blob": "0.7.0",
     "@vite-hub/cms": "0.7.0",
     "@vite-hub/comments": "0.7.0",
     "@vite-hub/docs": "0.7.0",

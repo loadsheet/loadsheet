@@ -31,6 +31,8 @@ export default defineNuxtConfig({
     publicUrl: "https://loadsheet.dev",
     console: true,
     health: true,
+    // The files and Highlight screenshots that people attach to a comment.
+    blob: { driver: "cloudflare", binding: "BLOB", bucketName: "loadsheet-blob" },
     // /api/resolve takes 30 sources a minute per address.
     rateLimit: true,
     // `vitehub deploy` requests these after an upload, with the health route.
