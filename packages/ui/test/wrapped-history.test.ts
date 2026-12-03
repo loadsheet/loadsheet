@@ -7,19 +7,32 @@ import { Wrapped, createLoadsheet, exampleReport } from "../src/index";
 
 // The story itself needs a real browser; a stand-in keeps the slide it is on and reports moves the way it does.
 const story = vi.hoisted(() => ({
-  opt: undefined as WrappedOptions | undefined,
   slide: 0,
+  sharing: false,
   next: () => {},
+  prev: () => {},
+  openShare: () => {},
+  closeShare: () => {},
 }));
 vi.mock("../src/lib/wrapped/story", () => ({
   mountWrapped: (_host: HTMLElement, _data: unknown, opt: WrappedOptions) => {
-    story.opt = opt;
+    story.sharing = opt.share ?? false;
+    story.openShare = () => {
+      opt.onShare?.();
+      story.sharing = true;
+    };
+    story.closeShare = () => {
+      if (!story.sharing) return;
+      story.sharing = false;
+      opt.onShareClose?.();
+    };
     const go = (n: number) => {
       if (n === story.slide) return;
       story.slide = n;
       opt.onSlide?.(n);
     };
     story.next = () => go(story.slide + 1);
+    story.prev = () => go(story.slide - 1);
     go(opt.slide ?? 1);
     return {
       api: {
@@ -30,7 +43,10 @@ vi.mock("../src/lib/wrapped/story", () => ({
           return story.slide;
         },
       },
-      openShare: () => {},
+      openShare: (open: boolean) => {
+        if (open) story.sharing = true;
+        else story.closeShare();
+      },
       destroy: () => {},
     };
   },
@@ -108,6 +124,88 @@ describe("Wrapped and the browser's history", () => {
     router.back();
     await settle();
     expect(router.currentRoute.value.name).toBe("home");
+  });
+
+  it("keeps intermediate entries when moves overlap, including a return to the current URL", async () => {
+    const { router, slideInUrl } = await mount("/wrapped");
+    story.next();
+    story.next();
+    await settle();
+    expect(slideInUrl()).toBe("3");
+
+    story.prev();
+    story.next();
+    await settle();
+    expect(slideInUrl()).toBe("3");
+    expect(story.slide).toBe(3);
+
+    router.back();
+    await settle();
+    expect(slideInUrl()).toBe("2");
+    expect(story.slide).toBe(2);
+
+    router.back();
+    await settle();
+    expect(slideInUrl()).toBe("3");
+    router.back();
+    await settle();
+    expect(slideInUrl()).toBe("2");
+  });
+
+  it("closes Share on Back and does not leave a duplicate slide when dismissed after Forward", async () => {
+    const { router, slideInUrl } = await mount("/wrapped");
+    story.next();
+    await settle();
+    story.openShare();
+    await settle();
+    expect(router.currentRoute.value.hash).toBe("#share");
+
+    router.back();
+    await settle();
+    expect(story.sharing).toBe(false);
+    expect(slideInUrl()).toBe("2");
+
+    router.forward();
+    await settle();
+    expect(story.sharing).toBe(true);
+    story.closeShare();
+    await settle();
+    expect(router.currentRoute.value.hash).toBe("");
+    expect(slideInUrl()).toBe("2");
+
+    router.back();
+    await settle();
+    expect(slideInUrl()).toBe("1");
+    expect(story.slide).toBe(1);
+  });
+
+  it("dismisses a direct Share link without leaving Wrapped", async () => {
+    const { router, slideInUrl } = await mount("/wrapped?slide=2#share");
+    expect(story.sharing).toBe(true);
+    story.closeShare();
+    await settle();
+    expect(router.currentRoute.value.hash).toBe("");
+    expect(slideInUrl()).toBe("2");
+
+    router.back();
+    await settle();
+    expect(router.currentRoute.value.name).toBe("home");
+  });
+
+  it("keeps a slide step taken immediately after dismissing Share", async () => {
+    const { router, slideInUrl } = await mount("/wrapped");
+    story.openShare();
+    story.closeShare();
+    story.next();
+    await settle();
+    expect(story.sharing).toBe(false);
+    expect(story.slide).toBe(2);
+    expect(slideInUrl()).toBe("2");
+
+    router.back();
+    await settle();
+    expect(slideInUrl()).toBe("1");
+    expect(router.currentRoute.value.hash).toBe("");
   });
 
   it("follows an address it is sent to", async () => {

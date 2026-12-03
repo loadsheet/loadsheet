@@ -11,8 +11,8 @@ import { mountWrapped } from "../lib/wrapped/story";
 
 /**
   loadsheet Wrapped: the user's last days with their agents as a story, from the report's usage. `?slide=` holds the
-  slide on screen, and the story follows it on Back and Forward; `#share` holds the open share card. A shared report carries no usage, and the example is not the
-  user's, so both get the command to run instead.
+  slide on screen, and the story follows it on Back and Forward; `#share` holds the open share card. A shared report
+  carries no usage, and the example is not the user's, so both get the command to run instead.
 */
 const { report, shared, isExample } = useLoadsheet();
 const route = useRoute();
@@ -24,21 +24,72 @@ const host = ref<HTMLElement>();
 const empty = ref(false);
 let story: ReturnType<typeof mountWrapped> | undefined;
 
-// Each slide the reader steps to is a history entry, so Back and Forward walk the slides. The first slide, a slide
-// the address asked for and auto-play take the entry they are on. While the story's own writes are under way, a
-// change of `?slide=` is their echo, not Back or Forward.
+/** Serializes history writes: a new router push would otherwise cancel a push still in flight. */
+const pending: (() => Promise<void>)[] = [];
 let started = false,
   following = false,
-  writing = 0;
-function write(to: RouteLocationRaw, push: boolean) {
-  writing++;
-  void (push ? router.push(to) : router.replace(to)).finally(() => writing--);
+  draining = false,
+  target: string | undefined;
+function enqueue(work: () => Promise<void>) {
+  pending.push(work);
+  if (!draining) void drain();
+}
+async function drain() {
+  draining = true;
+  try {
+    while (pending.length) await pending.shift()!();
+  } finally {
+    pending.length = 0;
+    draining = false;
+  }
+}
+async function write(to: RouteLocationRaw, push: boolean) {
+  target = router.resolve(to).fullPath;
+  try {
+    if (target === route.fullPath) return;
+    if (await (push ? router.push(to) : router.replace(to))) pending.length = 0;
+  } finally {
+    target = undefined;
+  }
 }
 function onSlide(slide: number) {
-  const step = started && !following && route.query.auto !== "1";
+  const step = started && route.query.auto !== "1";
   started = true;
-  if (route.query.slide === String(slide)) return;
-  write({ query: { ...route.query, slide: String(slide) }, hash: route.hash }, step);
+  if (following) return;
+  enqueue(() => write({ query: { ...route.query, slide: String(slide) }, hash: route.hash }, step));
+}
+
+/** A history-state marker survives Forward, unlike a flag tied to the open dialog. */
+function onShare() {
+  enqueue(() =>
+    write(
+      { query: route.query, hash: "#share", state: { wrappedShareFrom: route.fullPath } },
+      true,
+    ),
+  );
+}
+function onShareClose() {
+  if (following) return;
+  enqueue(async () => {
+    if (route.hash !== "#share") return;
+    const from = router.options.history.state.wrappedShareFrom;
+    if (typeof from !== "string") {
+      await write({ query: route.query, hash: "" }, false);
+      return;
+    }
+    target = from;
+    try {
+      await new Promise<void>((resolve) => {
+        const off = router.afterEach(() => {
+          off();
+          resolve();
+        });
+        router.back();
+      });
+    } finally {
+      target = undefined;
+    }
+  });
 }
 
 onMounted(() => {
@@ -56,30 +107,33 @@ onMounted(() => {
     auto: route.query.auto === "1",
     share: route.hash === "#share",
     onSlide,
-    onShare: () => write({ query: route.query, hash: "#share" }, true),
-    onShareClose: () => {
-      if (route.hash === "#share") write({ query: route.query, hash: "" }, false);
-    },
+    onShare,
+    onShareClose,
   });
 });
 watch(
-  () => route.query.slide,
-  (slide) => {
-    const n = Number(slide);
-    if (!story || !started || writing || !Number.isInteger(n) || n === story.api.slide) return;
+  router.currentRoute,
+  (to, from) => {
+    const ownWrite = to.fullPath === target;
+    if (!ownWrite) pending.length = 0;
+    if (!story || to.matched.at(-1) !== from.matched.at(-1)) return;
     following = true;
     try {
-      story.api.go(n);
+      const slide = Number(to.query.slide ?? 1);
+      if ((!ownWrite || !pending.length) && Number.isInteger(slide) && slide !== story.api.slide) {
+        story.api.go(slide);
+      }
+      if (to.hash !== from.hash) story.openShare(to.hash === "#share");
     } finally {
       following = false;
     }
   },
+  { flush: "sync" },
 );
-watch(
-  () => route.hash,
-  (hash) => story?.openShare(hash === "#share"),
-);
-onBeforeUnmount(() => story?.destroy());
+onBeforeUnmount(() => {
+  pending.length = 0;
+  story?.destroy();
+});
 </script>
 
 <template>
