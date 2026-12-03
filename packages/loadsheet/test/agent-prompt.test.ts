@@ -3,7 +3,7 @@ import type { Fix } from "@loadsheet/schema";
 import { describe, expect, it } from "vite-plus/test";
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
-const doc = read("../../../docs/agent-prompt.md");
+const doc = read("../../../apps/site/content/docs/guide/fixes.md");
 const prompt = /```text\n([\s\S]*?)```/u.exec(doc)?.[1] ?? "";
 
 // Typed so that an action added to or taken from the schema's Fix fails the typecheck here.
@@ -36,9 +36,9 @@ const keyFamilies = () => {
   return [...families];
 };
 
-describe("docs/agent-prompt.md", () => {
+describe("the agent prompt in the fixes guide", () => {
   it("is linked from the README", () => {
-    expect(read("../../../README.md")).toContain("docs/agent-prompt.md");
+    expect(read("../../../README.md")).toContain("loadsheet.dev/docs/guide/fixes#the-prompt");
   });
 
   it("holds a prompt short enough to paste", () => {

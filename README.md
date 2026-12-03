@@ -25,7 +25,7 @@ npx loadsheet --json   # the Report as JSON
 npx loadsheet usage    # sessions, tokens and pull requests per project and model
 ```
 
-To have your agent apply the fixes you accept, paste it the prompt in [`docs/agent-prompt.md`](docs/agent-prompt.md).
+To have your agent apply the fixes you accept, paste it [the prompt in the docs](https://loadsheet.dev/docs/guide/fixes#the-prompt).
 
 ## Development
 

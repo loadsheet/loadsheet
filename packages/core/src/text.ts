@@ -5,8 +5,7 @@ import { harnessTokens, setupTokens } from "./setup.ts";
 import { tokens as short } from "./usage-view.ts";
 
 /** Where the prompt a person pastes into their agent lives. */
-export const PROMPT_DOC =
-  "https://github.com/words-with-agents/loadsheet/blob/main/docs/agent-prompt.md";
+export const PROMPT_DOC = "https://loadsheet.dev/docs/guide/fixes";
 
 /** Lines shown per sheet: the heaviest, with one line for the rest. */
 export const SHEET_ROWS = 10;
