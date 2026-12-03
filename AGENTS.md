@@ -47,6 +47,7 @@ Real transcripts are private. Read them a few lines at a time. Make a fixture wi
 - Every public package shares one version, because the release runs in lockstep.
 - A merge into `main` opens a `release/v*` pull request; merging it publishes to npm through trusted publishing. CI on that bot pull request waits for approval: `gh api -X POST repos/words-with-agents/loadsheet/actions/runs/<id>/approve`.
 - A new public package needs its npm name claimed with a trusted publisher before its first release.
+- If a change contradicts a statement in AGENTS.md or SPEC.md, fix that statement in the same commit. Docs describe the current state.
 
 ## Tracking
 
