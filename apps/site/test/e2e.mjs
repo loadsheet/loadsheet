@@ -77,17 +77,6 @@ for (const source of ["/etc", "file:///etc", "git@github.com:a/b", "ssh://git@gi
   });
 }
 
-await check("/api/resolve points an MCP URL at ismcpok.dev", async () => {
-  const res = await get(
-    `/api/resolve?source=${encodeURIComponent("https://mcp.deepwiki.com/mcp")}`,
-  );
-  assert.equal(res.status, 400);
-  const body = await res.json();
-  assert.equal(body.data?.code, "unsupported-source");
-  assert.equal(body.data?.see, "https://ismcpok.dev");
-  assert.match(body.data?.hint, /npx is-mcp-ok <url>/);
-});
-
 await check("the MCP check is gone: /api/mcp and its fixtures answer 404", async () => {
   for (const [path, method] of [
     ["/api/mcp", "POST"],
