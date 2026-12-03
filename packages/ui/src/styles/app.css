@@ -276,13 +276,13 @@
     transform 0.2s cubic-bezier(0.2, 0, 0, 1),
     filter 0.2s cubic-bezier(0.2, 0, 0, 1);
 }
-:where(.loadsheet) .ci .b,
-:where(.loadsheet) .ci.done .a {
+:where(.loadsheet) .ci .ci-b,
+:where(.loadsheet) .ci.done .ci-a {
   opacity: 0;
   transform: scale(0.25);
   filter: blur(4px);
 }
-:where(.loadsheet) .ci.done .b {
+:where(.loadsheet) .ci.done .ci-b {
   opacity: 1;
   transform: none;
   filter: none;
