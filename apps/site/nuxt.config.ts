@@ -31,7 +31,8 @@ export default defineNuxtConfig({
     publicUrl: "https://loadsheet.dev",
     console: true,
     health: true,
-    comments: false,
+    // The files and Highlight screenshots that people attach to a comment.
+    blob: { driver: "cloudflare", binding: "BLOB", bucketName: "loadsheet-blob" },
     // /api/resolve takes 30 sources a minute per address.
     rateLimit: true,
     // `vitehub deploy` requests these after an upload, with the health route.
@@ -39,7 +40,6 @@ export default defineNuxtConfig({
   },
   docs: {
     site: { name: "loadsheet", url: "https://loadsheet.dev" },
-    comments: false,
     // The app's pages, next to every docs page. The pack pages are the ones the home page links to; the skill pages are
     // the reviewed packs in app/skills/packs.json.
     sitemap: [

@@ -10,7 +10,7 @@ catalog:
   "@ui-sdk/vue": 0.1.0-beta.17
   "@valibot/to-json-schema": ^1.8.0
   "@vueuse/core": ^15.1.0
-  "@vite-hub/kit": 0.6.1
+  "@vite-hub/kit": 0.7.0
   ajv: ^8.20.0
   ajv-formats: ^3.0.1
   jsonc-parser: 3.3.1
@@ -37,33 +37,33 @@ allowBuilds:
 minimumReleaseAgeExclude:
   - "@ui-sdk/core@0.1.0-beta.17"
   - "@ui-sdk/vue@0.1.0-beta.17"
-  - "@vite-hub/kit@0.6.1"
+  - "@vite-hub/kit@0.7.0"
   - "@nuxt/kit-nightly@5.0.0-2611251439-b19192b"
   - "@nuxt/nitro-server-nightly@5.0.0-2611251439-b19192b"
   - "@nuxt/schema-nightly@5.0.0-2611251439-b19192b"
   - "@nuxt/vite-builder-nightly@5.0.0-2611251439-b19192b"
   - "@nuxt/vite-server-nightly@5.0.0-2611251439-b19192b"
-  - "@vite-hub/auth@0.6.1"
-  - "@vite-hub/blob@0.6.1"
-  - "@vite-hub/bundle@0.6.1"
-  - "@vite-hub/cms@0.6.1"
+  - "@vite-hub/auth@0.7.0"
+  - "@vite-hub/blob@0.7.0"
+  - "@vite-hub/bundle@0.7.0"
+  - "@vite-hub/cms@0.7.0"
   - "drizzle-kit@1.0.0-rc.6"
-  - "@vite-hub/cli@0.6.1"
-  - "@vite-hub/comments@0.6.1"
-  - "@vite-hub/content@0.6.1"
-  - "@vite-hub/database@0.6.1"
-  - "@vite-hub/docs@0.6.1"
-  - "@vite-hub/env@0.6.1"
-  - "@vite-hub/forge@0.6.1"
-  - "@vite-hub/markdown-template@0.6.1"
-  - "@vite-hub/rate-limit@0.6.1"
-  - "@vite-hub/realtime@0.6.1"
-  - "@vite-hub/runtime@0.6.1"
-  - "@vite-hub/sandbox@0.6.1"
-  - "@vite-hub/source@0.6.1"
-  - "@vite-hub/ui@0.6.1"
-  - "@vite-hub/web-container@0.6.1"
-  - "@vite-hub/workspace@0.6.1"
+  - "@vite-hub/cli@0.7.0"
+  - "@vite-hub/comments@0.7.0"
+  - "@vite-hub/content@0.7.0"
+  - "@vite-hub/database@0.7.0"
+  - "@vite-hub/docs@0.7.0"
+  - "@vite-hub/env@0.7.0"
+  - "@vite-hub/forge@0.7.0"
+  - "@vite-hub/markdown-template@0.7.0"
+  - "@vite-hub/rate-limit@0.7.0"
+  - "@vite-hub/realtime@0.7.0"
+  - "@vite-hub/runtime@0.7.0"
+  - "@vite-hub/sandbox@0.7.0"
+  - "@vite-hub/source@0.7.0"
+  - "@vite-hub/ui@0.7.0"
+  - "@vite-hub/web-container@0.7.0"
+  - "@vite-hub/workspace@0.7.0"
   - nuxt-nightly@5.0.0-2611251439-b19192b
-  - vite-hub@0.6.1
+  - vite-hub@0.7.0
   - vite-doctor@0.3.2
