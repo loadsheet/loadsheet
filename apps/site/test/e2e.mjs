@@ -77,75 +77,39 @@ for (const source of ["/etc", "file:///etc", "git@github.com:a/b", "ssh://git@gi
   });
 }
 
-await check("/api/resolve points an MCP URL at /mcp", async () => {
+await check("/api/resolve points an MCP URL at ismcpok.dev", async () => {
   const res = await get(
     `/api/resolve?source=${encodeURIComponent("https://mcp.deepwiki.com/mcp")}`,
   );
   assert.equal(res.status, 400);
   const body = await res.json();
   assert.equal(body.data?.code, "unsupported-source");
-  assert.equal(body.data?.see, "/mcp");
+  assert.equal(body.data?.see, "https://ismcpok.dev");
+  assert.match(body.data?.hint, /npx is-mcp-ok <url>/);
 });
 
-const postMcp = (body) =>
-  fetch(`${base}/api/mcp`, {
-    method: "POST",
-    headers: { "content-type": "application/json", accept: "application/json" },
-    body: JSON.stringify(body),
-  });
-
-await check("/api/mcp checks a pasted tools/list, uncached", async () => {
-  const toolList = JSON.parse(
-    await readFile(
-      new URL("../../../packages/mcp/test/fixtures/context7.json", import.meta.url),
-      "utf8",
-    ),
-  );
-  const res = await postMcp({ toolList });
-  assert.equal(res.status, 200);
-  assert.equal(res.headers.get("cache-control"), "no-store");
-  const body = await res.json();
-  assert.equal(body.toolCount, toolList.tools.length);
-  assert.ok(body.diagnostics.length > 0, "no diagnostics");
+await check("the MCP check is gone: /api/mcp and its fixtures answer 404", async () => {
+  for (const [path, method] of [
+    ["/api/mcp", "POST"],
+    ["/api/fixtures/mcp/x", "GET"],
+  ]) {
+    const res = await fetch(`${base}${path}`, {
+      method,
+      headers: { "content-type": "application/json", accept: "application/json" },
+      ...(method === "POST" ? { body: "{}" } : {}),
+    });
+    assert.equal(res.status, 404, `${method} ${path}`);
+  }
 });
 
-for (const [url, code] of [
-  ["http://mcp.deepwiki.com/mcp", "not-https"],
-  ["https://127.0.0.1/mcp", "private-host"],
-  ["https://localhost/mcp", "private-host"],
-]) {
-  await check(`/api/mcp refuses ${url} as ${code}`, async () => {
-    const res = await postMcp({ url });
-    assert.equal(res.status, 400);
-    assert.equal((await res.json()).error, code);
-  });
-}
-
-await check(
-  "/mcp renders its form and title on the server, and the header links to it",
-  async () => {
-    const res = await get("/mcp");
-    assert.equal(res.status, 200);
-    const html = await res.text();
-    assert.match(html, /<title>Check an MCP server in every client · loadsheet<\/title>/);
-    assert.ok(withoutScripts(html).includes("Does your MCP server work in every client?"));
-    assert.ok(withoutScripts(await (await get("/")).text()).includes('href="/mcp"'));
-    assert.match(res.headers.get("vary") ?? "", /accept/i);
-  },
-);
-
-await check("/mcp?url= renders the page for that server, ready to check it", async () => {
-  const res = await get(`/mcp?url=${encodeURIComponent("https://nuxt.com/mcp")}`);
-  assert.equal(res.status, 200);
+await check("an HTML GET of /mcp is not the check page any more", async () => {
+  const res = await get("/mcp");
   const html = withoutScripts(await res.text());
-  // Unhead escapes the slash in a title.
-  assert.match(html, /<title>nuxt\.com(\/|&#x2F;)mcp in every MCP client · loadsheet<\/title>/);
-  assert.ok(html.includes('value="https://nuxt.com/mcp"'), "the input isn't filled");
-  assert.ok(html.includes("Reading tools/list from nuxt.com"), "the check isn't pending");
+  assert.ok(!html.includes("Does your MCP server work in every client?"));
 });
 
 await check("/mcp still answers MCP clients as the docs MCP server", async () => {
-  const res = await fetch(`${base}/mcp?url=${encodeURIComponent("https://nuxt.com/mcp")}`, {
+  const res = await fetch(`${base}/mcp`, {
     method: "POST",
     headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
     body: JSON.stringify({

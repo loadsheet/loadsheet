@@ -18,7 +18,6 @@ The dependencies in each `package.json` are the layering, and `vp lint` rejects 
 - `@loadsheet/schema`, `@loadsheet/core`, kit's `.` and `@loadsheet/harnesses` run in the browser. Only `@loadsheet/kit/node` touches the disk; a harness adapter receives `Files` from it.
 - `@loadsheet/ui` renders in Nuxt SSR and in the CLI's single HTML file, so it reads `document` or `location` only inside handlers and never imports Nuxt.
 - `@loadsheet/resolve` runs in a Cloudflare Worker: `fetch` is injected, and there is no git or `child_process`.
-- `@loadsheet/mcp` runs in a Worker and the browser. It imports no Node builtin, no other loadsheet package and no Ajv at runtime, and it never compiles code with `eval` or `new Function`.
 - `loadsheet` is the only package that parses argv.
 - `@loadsheet/fleet` is a library: `/io`, `/definitions`, `/hosts` and `/sync`, one per folder of `src/`, and no CLI. fleetrc, the CLI built on it, lives in its own repository.
 - The core never names fleetrc; fleetrc passes its names in `Places`. Every name the core writes (scratch files, records, git refs, `<PROGRAM>_*` variables, `hosts.json`) comes from them. Each folder imports nothing outside the four, and `test/core-boundary.test.ts` checks it.

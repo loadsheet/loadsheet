@@ -43,7 +43,7 @@ export default defineHandler(async (event) => {
     return report;
   } catch (error) {
     if (!(error instanceof ResolveError)) throw error;
-    // An https URL off GitHub is most likely an MCP server someone wants checked, which /mcp does.
+    // An https URL off GitHub is most likely an MCP server someone wants checked, which is-mcp-ok does.
     const mcp = error.code === "unsupported-source" && looksLikeMcpUrl(source);
     throw new HTTPError({
       status: STATUS[error.code],
@@ -51,7 +51,10 @@ export default defineHandler(async (event) => {
       data: {
         code: error.code,
         ...(mcp
-          ? { see: "/mcp", hint: "To check an MCP server, open /mcp or POST { url } to /api/mcp." }
+          ? {
+              see: "https://ismcpok.dev",
+              hint: "To check an MCP server, open https://ismcpok.dev or run `npx is-mcp-ok <url>`.",
+            }
           : {}),
       },
     });

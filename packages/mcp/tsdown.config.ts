@@ -1,3 +1,0 @@
-import { definePackage } from "../../tsdown.shared.ts";
-
-export default definePackage({ entry: ["src/index.ts", "src/fixtures.ts"] });
