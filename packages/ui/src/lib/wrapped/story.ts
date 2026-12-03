@@ -317,6 +317,12 @@ export interface WrappedApi {
   share: ShareModal;
 }
 
+declare global {
+  interface Window {
+    wrapped?: WrappedApi;
+  }
+}
+
 /** Mounts the story into `host` and starts it. */
 export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOptions) {
   const COPY = opt.copy;
@@ -3579,7 +3585,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
     count: slides.length,
     share: SHARE,
   };
-  (window as any).wrapped = api;
+  window.wrapped = api;
   const requestedSlide = opt.slide ?? 1;
   const startAt = Number.isInteger(requestedSlide)
     ? clamp(requestedSlide - 1, 0, slides.length - 1)
@@ -3621,7 +3627,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
       html.style.overflow = before.htmlOverflow;
       delete html.dataset.slide;
       delete html.dataset.done;
-      if ((window as any).wrapped === api) delete (window as any).wrapped;
+      if (window.wrapped === api) delete window.wrapped;
     },
   };
 }
