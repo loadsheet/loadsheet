@@ -30,12 +30,6 @@ The CLI's linked web page is a private HTML snapshot under `reports/` in the cac
 
 `loadsheet build` writes the web page into the folder you name. See [The report as a web page](/docs/guide/web-page).
 
-## MCP answer checks
-
-To check what an MCP server's answers cost, loadsheet reads the answers themselves: a session file you give `loadsheet mcp`, a result piped to `loadsheet mcp check-result`, or the answers to the calls it makes with `--call`. On loadsheet.dev, a pasted session and the answers to sample calls are read in your browser tab. Either way, the answers stay on your machine or in that tab. loadsheet.dev's server rejects a request that holds calls, and it never calls a tool. loadsheet calls only tools the server marks read-only, and writes no answer to disk or to its cache.
-
-A report on answers keeps counts, rule ids, JSON pointers and key names that look like identifiers. It never keeps a value from an answer, such as an id or a name, the arguments of a call, or the text of an error. A key name that looks like a UUID or a number, or holds other characters, shows only as a count.
-
 ## Reading is not keeping
 
 loadsheet's library has one function that returns what you and your agents wrote: `readMessages`, in `@loadsheet/kit/messages`, with the readers in `@loadsheet/harnesses/messages`: one each for Claude Code, Codex and Pi. A program on your machine calls it to get each session's messages in a span of time, such as a queue of the prompts you wrote since it last looked. It returns the text of prompts, commands you typed, notifications, agent replies, and what a subagent was asked and answered (Pi has no subagents, so its reader returns neither); of a line your agent's harness wrote itself, such as a command's output, it returns only the kind. Where the reader provides turn marks, it also says, with no text, whether the agent's last turn finished, was stopped or failed, and when, so the program can list the sessions that wait on you. The text goes from the transcript to that program, in memory. loadsheet writes it to no file and no cache.
@@ -54,6 +48,5 @@ The readers' entry also has `t3Threads`, for a program that wants to know which 
 - A Share link from the web page holds the Report after the `#` of the URL, which browsers do not send to loadsheet.dev. The link drops every description, usage with its thread titles, backfill dates and counts, and custom settings paths and their exact edits.
 - `npx loadsheet <GitHub URL>` downloads that repository's archive from GitHub.
 - A pack page on loadsheet.dev downloads a public GitHub repository. It takes no token and stores nothing.
-- [The MCP check](/mcp) on loadsheet.dev reads the `tools/list` of the MCP server you paste, once. It never stores the URL and keeps only a daily count of checks. When a server needs you to sign in, your browser tab reads it with the token, and loadsheet.dev never sees the token.
 
 Nothing else does. loadsheet sends no telemetry.

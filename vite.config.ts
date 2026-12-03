@@ -75,15 +75,6 @@ const workerImports = {
   patterns: [{ group: ["loadsheet/*", "@loadsheet/fleet/*"], message: workerMessage }],
 };
 
-// mcp runs in a Cloudflare Worker and the browser, where code can't be compiled at runtime: no Node
-// builtins, no other loadsheet package, and no eval. Its Ajv validators are compiled ahead of time.
-const mcpMessage =
-  "@loadsheet/mcp runs in Workers and the browser: no Node builtins, Ajv or other loadsheet packages.";
-const mcpImports = {
-  paths: [...builtinModules, "loadsheet", "ajv"].map((name) => ({ name, message: mcpMessage })),
-  patterns: [{ group: ["node:*", "@loadsheet/*", "loadsheet/*", "ajv/*"], message: mcpMessage }],
-};
-
 // The loadsheet CLI runs on a fleet through fleet's hosts entry; the rest of fleet is fleetrc's.
 const loadsheetMessage =
   "loadsheet imports @loadsheet/fleet/hosts, no other @loadsheet/fleet entry.";
@@ -120,9 +111,6 @@ const withMessagesGuard = (base: {
   paths: [...base.paths, ...messagesImports.paths],
   patterns: [...base.patterns, ...messagesImports.patterns],
 });
-
-// Written by packages/mcp/scripts/generate.ts.
-const generated = ["packages/mcp/src/generated/**"];
 
 export default defineConfig({
   run: {
@@ -180,9 +168,9 @@ export default defineConfig({
   staged: {
     "*": "vp check --fix",
   },
-  fmt: { ignorePatterns: ["**/dist/**", ...nuxtOutput, ...generated] },
+  fmt: { ignorePatterns: ["**/dist/**", ...nuxtOutput] },
   lint: {
-    ignorePatterns: ["**/dist/**", ...nuxtOutput, ...generated],
+    ignorePatterns: ["**/dist/**", ...nuxtOutput],
     options: { typeAware: true, typeCheck: false },
     overrides: [
       {
@@ -230,14 +218,6 @@ export default defineConfig({
       {
         files: ["apps/page/src/**", "apps/site/app/**", "apps/site/server/**"],
         rules: { "no-restricted-imports": ["error", messagesImports] },
-      },
-      {
-        files: ["packages/mcp/src/**"],
-        rules: {
-          "no-restricted-imports": ["error", mcpImports],
-          "no-eval": "error",
-          "no-new-func": "error",
-        },
       },
     ],
   },

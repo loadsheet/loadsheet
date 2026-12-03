@@ -54,11 +54,6 @@ Usage: loadsheet [options]                     Scan this machine's sessions: how
                                                spend-share; \`loadsheet usage query --help\`
        loadsheet usage audit [options]         Run every named query, each with its join coverage
        loadsheet <dir | GitHub URL> [options]  Weigh a skill pack, with no usage data
-       loadsheet mcp <url | file> [options]    Check an MCP server's tools/list against what each
-                                               client does with it; \`loadsheet mcp --help\`
-       loadsheet mcp check-result --tool <name>
-                                               Check one tools/call result piped on stdin;
-                                               \`loadsheet mcp check-result --help\`
        loadsheet build [--out <dir>] [options] Write the report as a web page to <dir>
                                                (default ./loadsheet-report)
        loadsheet --ui [--port <n>] [options]   Serve the report as a web page on 127.0.0.1
@@ -68,7 +63,7 @@ Usage: loadsheet [options]                     Scan this machine's sessions: how
 
   <harness>           A harness id, or the part before its dash, such as claude for claude-code.
   <dir | GitHub URL>  A URL is https://github.com/<owner>/<repo>[/tree/<ref>[/<folder>]].
-                      A pack in a folder named fleet, build, mcp, usage, wrapped or a harness is ./<folder>.
+                      A pack in a folder named fleet, build, usage, wrapped or a harness is ./<folder>.
 
 Options:
   --fleet[=<hosts>]     Also ask every other machine of this machine's fleet for its Scan, over
