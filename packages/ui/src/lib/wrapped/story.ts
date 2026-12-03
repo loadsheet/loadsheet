@@ -135,7 +135,8 @@ const CSS = `
 #story .cc .label .s{opacity:.66}
 #story .t.mid{transform:translate(-50%,-50%);text-align:center}
 #story .hit.round,#story .hit.round::after{border-radius:50%}
-#story .hit.dot::after{inset:var(--di)}
+#story .hit.dot{border-radius:0}
+#story .hit.dot::after{inset:var(--di);border-radius:50%}
 #story .hit.dot.on:not(:focus-visible)::after{box-shadow:0 0 0 calc(var(--u)*1.5) var(--ink)}
 `;
 
@@ -1930,7 +1931,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
           parts: any[] = [],
           text: any[] = [],
           hits: any[] = [];
-        // each dot is a target as wide as its pitch, so the pile has no gaps to fall through
+        // square hit targets fill the pitch, even between round dots
         const reach = Math.min(px * CW, py * CH) / 2,
           last = D.window.report[1];
         for (const p of piles) {
@@ -2915,7 +2916,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
       if (h.round) {
         const { x, y } = h.round,
           r = h.round.r * 0.92;
-        el.classList.add("round");
+        el.classList.add(h.dot ? "dot" : "round");
         el.style.left = x - r + "px";
         el.style.top = y - r + "px";
         el.style.width = el.style.height = 2 * r + "px";
@@ -2924,10 +2925,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
         el.dataset.top = String(y - r);
         if (h.cell != null) el.dataset.cell = String(h.cell);
         // a skill dot has no cell to light, so its ring hugs the dot, a little outside it
-        if (h.dot) {
-          el.classList.add("dot");
-          el.style.setProperty("--di", r - h.dot - 3 * U + "px");
-        }
+        if (h.dot) el.style.setProperty("--di", r - h.dot - 3 * U + "px");
         html = h.html;
       } else {
         const bar = gridRect(h.r, h.gap * U),
@@ -3466,6 +3464,11 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
   /* ---------- input ---------- */
   listen(window, "keydown", (e: KeyboardEvent) => {
     if (shareOpen()) return; // the card handles its own keys, Escape included
+    if (e.key === "Escape" && popFor?.classList.contains("dot")) {
+      e.preventDefault();
+      hidePop();
+      return;
+    }
     const target = e.target as Element | null;
     if (target?.closest && target.closest("button, a") && (e.key === " " || e.key === "Enter"))
       return;

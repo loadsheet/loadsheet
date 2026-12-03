@@ -35,10 +35,28 @@ describe("the share dialog", () => {
     const url = new URL(input.value);
     expect(url.origin + url.pathname).toBe("https://loadsheet.dev/");
     const code = url.hash.split("r=")[1]!;
-    expect((await fromShareCode(code)).sheet.length).toBe(report.sheet.length);
+    const shared = await fromShareCode(code);
+    expect(shared.sheet.length).toBe(report.sheet.length);
+    expect(shared.usage).toBeUndefined();
+    const lines = shared.sheet.flatMap((sheet) => sheet.lines);
+    expect(lines).toContainEqual(
+      expect.objectContaining({
+        item: "instructions:monorepo/CLAUDE.md",
+        path: "~/work/monorepo/CLAUDE.md",
+      }),
+    );
+    expect(lines).toContainEqual(
+      expect.objectContaining({
+        item: "skill:commit-style",
+        use: { byModel: 259, byUser: 14, lastUsed: "2026-11-23" },
+      }),
+    );
     const dialog = document.querySelector('[role="dialog"]')!;
     expect(dialog.textContent).toContain("Nothing is uploaded");
     expect(dialog.textContent).toContain("anyone with the link can read it");
+    expect(dialog.textContent).toContain("can identify projects");
+    expect(dialog.textContent).toContain("use counts and last-used dates");
+    expect(dialog.textContent).toContain("project activity and chat history");
     app.unmount();
     root.remove();
   });

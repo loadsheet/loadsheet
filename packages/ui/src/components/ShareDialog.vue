@@ -68,11 +68,14 @@ async function show() {
       <dl class="sh-what">
         <dt>In the link</dt>
         <dd>
-          The names of skills, MCP servers, instruction files and subagents, their tokens, the
-          fixes, machine names and harness versions.
+          Setup item names and paths, token costs, use counts and last-used dates, suggested fixes
+          (including paths and commands), machine names and harness versions. Names and paths can
+          identify projects.
         </dd>
         <dt>Left out</dt>
-        <dd>Descriptions, usage, projects, chat titles and memory.</dd>
+        <dd>
+          Item descriptions, project activity and chat history (including titles), and auto memory.
+        </dd>
       </dl>
       <p class="sh-note">It’s compressed, not encrypted: anyone with the link can read it.</p>
       <div class="sh-link">
