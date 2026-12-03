@@ -58,7 +58,7 @@ It answers one question: how much of the window a session started now uses befor
 
 ## The report's pages and usage
 
-The report header (`views/ReportShell.vue`) holds the logo and the pages (`nav.pages`) left, the harness switch centred, and "See your Wrapped", Share and the theme right. The pages are Setup (the report and its fixes), Usage, Activity and Skills. Usage, Activity and Skills appear when the report holds their data, and the nav shows when there is more than one page. The harness switch shows only on Setup, its fixes and Skills. Under 760px the pages and the harness switch take a second row and Wrapped reads "Wrapped"; under 420px the switch shows only the marks.
+The report header (`views/ReportShell.vue`) holds the logo and the pages (`nav.pages`) left, the harness switch centred, and "See your Wrapped", Share and the theme right. Share opens `components/ShareDialog.vue`, the kit Dialog: it says what the link holds and leaves out (what `shareableReport` keeps), and gives the link with a solid "Copy link". The pages are Setup (the report and its fixes), Usage, Activity and Skills. Usage, Activity and Skills appear when the report holds their data, and the nav shows when there is more than one page. The harness switch shows only on Setup, its fixes and Skills. Under 760px the pages and the harness switch take a second row and Wrapped reads "Wrapped"; under 420px the switch shows only the marks.
 
 Usage (`views/Usage.vue`) asks one question per tab, with the `@ui-sdk/vue` Tabs kept in `?tab=`: Projects, Threads, and more as their data lands. A tab shows only when it has rows. Each tab is a pixel headline that changes with it, at most one chart, and one table.
 

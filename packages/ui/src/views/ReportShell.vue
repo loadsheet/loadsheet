@@ -7,9 +7,9 @@ import {
 import { useResizeObserver } from "@vueuse/core";
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import CopyIcon from "../components/CopyIcon.vue";
 import HarnessMark, { hasMark } from "../components/HarnessMark.vue";
 import Logo from "../components/Logo.vue";
+import ShareDialog from "../components/ShareDialog.vue";
 import StateBox from "../components/StateBox.vue";
 import ThemeToggle from "../components/ThemeToggle.vue";
 import CopyButton from "../components/CopyButton.vue";
@@ -18,7 +18,6 @@ import { useHarness } from "../lib/harness";
 import { usePickReport } from "../lib/open";
 import { harnessName, shareLink, sharePath } from "../lib/report";
 import { useLoadsheet } from "../lib/state";
-import { copied, copy } from "../lib/ui";
 
 const h = useHarness();
 const route = useRoute();
@@ -138,19 +137,15 @@ watch(
   () => [shown.value.map((x) => x.id).join(), pages.value.length, wrapped.value, running.value],
   () => void nextTick(fit),
 );
-async function share() {
-  copy(
-    await shareLink(
-      report.value,
-      shareBase(),
-      sharePath(route, router.resolve({ name: "report" }).path),
-      typeof route.query.h === "string" ? route.query.h : undefined,
-      shareForm,
-    ),
-    "Link copied. The report travels in the link itself",
-    "share",
+/** The link to the page on screen, the report compressed into its fragment. */
+const link = () =>
+  shareLink(
+    report.value,
+    shareBase(),
+    sharePath(route, router.resolve({ name: "report" }).path),
+    typeof route.query.h === "string" ? route.query.h : undefined,
+    shareForm,
   );
-}
 </script>
 
 <template>
@@ -191,9 +186,7 @@ async function share() {
       <RouterLink v-if="wrapped" data-slot="button" data-size="sm" :to="{ name: 'wrapped' }"
         ><span><span class="wl">See your </span>Wrapped</span></RouterLink
       >
-      <button type="button" data-slot="button" data-size="sm" class="share" @click="share">
-        <CopyIcon v-if="copied.key === 'share'" done />Share
-      </button>
+      <ShareDialog :link="link" />
       <ThemeToggle />
     </div>
   </header>
