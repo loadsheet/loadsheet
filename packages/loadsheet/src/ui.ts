@@ -5,6 +5,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync, rmdirSync, rmSync } f
 import { mkdir, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { homedir } from "node:os";
 import { dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseReport, type Report } from "@loadsheet/schema";
@@ -27,6 +28,14 @@ build writes only into a folder that is missing, empty or one it wrote before.
 `;
 
 const fail: (message: string) => never = usageError("loadsheet build");
+
+const buildLocation = (path: string) => {
+  if (!isAbsolute(path)) return { path };
+  const fromHome = relative(homedir(), path);
+  if (isAbsolute(fromHome) || fromHome === ".." || fromHome.startsWith(`..${sep}`)) return { path };
+  const fromCwd = relative(process.cwd(), path);
+  return isAbsolute(fromCwd) ? { path: fromHome, relativeTo: "home" } : { path: fromCwd };
+};
 
 /**
  * The Report as the body of `<script type="application/json" id="report">`. A name comes from the
@@ -401,11 +410,11 @@ export async function run(argv: string[]): Promise<void> {
   if (build) {
     const dir = out ?? "loadsheet-report";
     await writeBuild(resolve(dir), web, html);
-    const path = tildify(join(dir, "index.html"));
+    const path = join(dir, "index.html");
     process.exitCode = answer(
       reader.profile.format === "json"
-        ? `${JSON.stringify({ path })}\n`
-        : `Wrote the report to ${path}\n`,
+        ? `${JSON.stringify(buildLocation(path))}\n`
+        : `Wrote the report to ${tildify(path)}\n`,
     );
   } else {
     // The skills of this machine's own scan, not the Report's lines: a fleet's are other machines'.
