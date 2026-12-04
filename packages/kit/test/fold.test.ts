@@ -618,6 +618,45 @@ describe("foldFacts", () => {
     ]);
   });
 
+  it("counts compactions per thread and subagent, and the manual ones, only for facts that name a thread", () => {
+    const compaction = (agent?: string, manual = false, threadId = "thread-a"): Fact => ({
+      type: "compaction",
+      day: "2026-11-20",
+      via: "cli",
+      project: "unknown",
+      thread: agent ? "subagent" : "main",
+      manual,
+      first: false,
+      ...(threadId ? { threadId } : {}),
+      ...(agent ? { agent } : {}),
+    });
+    const facts = [
+      compaction(),
+      compaction(undefined, true),
+      compaction("worker"),
+      { ...compaction(), threadId: undefined } as Fact,
+    ];
+    const tally = foldFacts("h", facts);
+    expect(
+      tally.threadCompactions!.map(({ agent, compactions, manual }) => [
+        agent,
+        compactions,
+        manual,
+      ]),
+    ).toEqual([
+      [undefined, 2, 1],
+      ["worker", 1, 0],
+    ]);
+    const [a, b] = [facts.slice(0, 1), facts.slice(1)].map((part) => foldFacts("h", part)) as [
+      Tally,
+      Tally,
+    ];
+    expect(sumTallies([a, b]).threadCompactions).toEqual(tally.threadCompactions);
+    expect(
+      sumTallies([tally], false, ["2026-11-21", "2026-11-22"]).threadCompactions,
+    ).toBeUndefined();
+  });
+
   it("relabels every via, sums the cells that then share a key and keeps every counter", () => {
     const inputs: Fact[] = [
       ...all,

@@ -56,6 +56,14 @@ export interface TallyPart {
       readonly calls: number;
       readonly errors: number;
     }[];
+    readonly threadCompactions?: readonly {
+      readonly day: Day;
+      readonly harness: string;
+      readonly id: string;
+      readonly agent?: string;
+      readonly compactions: number;
+      readonly manual: number;
+    }[];
     readonly firsts?: readonly {
       readonly day: Day;
       readonly harness: string;
@@ -259,6 +267,17 @@ export interface ThreadToolRow {
   errors: number;
 }
 
+/** Compactions of one conversation on one day, and how many the user asked for. */
+export interface ThreadCompactionRow {
+  day: Day;
+  harness: string;
+  id: string;
+  /** A subagent's own key; null for the main conversation. */
+  agent: string | null;
+  compactions: number;
+  manual: number;
+}
+
 /** A thread's title, as its harness names it, cut to 120 characters. */
 export interface TitleRow {
   harness: string;
@@ -320,6 +339,7 @@ export interface QueryTables {
   pulls: PullLinkRow[];
   threadTokens: ThreadTokenRow[];
   threadTools: ThreadToolRow[];
+  threadCompactions: ThreadCompactionRow[];
   titles: TitleRow[];
 }
 
@@ -478,6 +498,15 @@ const THREAD_TOOL_COLUMNS = {
   errors: "integer",
 } as const satisfies Record<keyof ThreadToolRow, ColumnType>;
 
+const THREAD_COMPACTION_COLUMNS = {
+  day: "text",
+  harness: "text",
+  id: "text",
+  agent: "text",
+  compactions: "integer",
+  manual: "integer",
+} as const satisfies Record<keyof ThreadCompactionRow, ColumnType>;
+
 const TITLE_COLUMNS = {
   harness: "text",
   id: "text",
@@ -497,6 +526,7 @@ export const QUERY_TABLES = [
   { name: "pulls", key: "pulls", columns: PULL_COLUMNS },
   { name: "thread_tokens", key: "threadTokens", columns: THREAD_TOKEN_COLUMNS },
   { name: "thread_tools", key: "threadTools", columns: THREAD_TOOL_COLUMNS },
+  { name: "thread_compactions", key: "threadCompactions", columns: THREAD_COMPACTION_COLUMNS },
   { name: "titles", key: "titles", columns: TITLE_COLUMNS },
 ] as const satisfies readonly {
   name: string;
@@ -608,6 +638,18 @@ const addThreads = (tables: QueryTables, tally: TallyPart["tally"], keep: Keep) 
     const { day, harness, id, tool, calls, errors } = cell;
     tables.threadTools.push({ day, harness, id, agent: cell.agent ?? null, tool, calls, errors });
   }
+  for (const cell of tally.threadCompactions ?? []) {
+    if (!keep.inRange(cell.day) || !keep.wanted(cell.harness)) continue;
+    const { day, harness, id, compactions, manual } = cell;
+    tables.threadCompactions.push({
+      day,
+      harness,
+      id,
+      agent: cell.agent ?? null,
+      compactions,
+      manual,
+    });
+  }
 };
 
 /** The token, conversation and skill-call rows of one harness's usage, added to `tables`. */
@@ -693,6 +735,7 @@ export const queryTables = (
     pulls: [],
     threadTokens: [],
     threadTools: [],
+    threadCompactions: [],
     titles: [],
   };
   for (const pull of stores.pulls) {

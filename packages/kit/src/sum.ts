@@ -32,6 +32,7 @@ import type {
   SkillListed,
   SpendCell,
   Tally,
+  ThreadCompactionCell,
   ThreadTokenCell,
   ThreadToolCell,
   VersionSeen,
@@ -51,6 +52,7 @@ import {
   sessionKey,
   sortedBy,
   type Span,
+  threadCompactionKey,
   threadTokenKey,
   threadToolKey,
   titleKey,
@@ -164,6 +166,7 @@ export class Accumulator {
   readonly #spend = new Map<string, SpendCell>();
   readonly #threadTokens = new Map<string, ThreadTokenCell>();
   readonly #threadTools = new Map<string, ThreadToolCell>();
+  readonly #threadCompactions = new Map<string, ThreadCompactionCell>();
   /** Each thread's first request: the earliest one wins. */
   readonly #firsts = new Map<string, FirstTurn>();
   readonly #wakes = new Map<string, WakeCell>();
@@ -401,6 +404,24 @@ export class Accumulator {
     cell.errors += errors;
   }
 
+  addThreadCompactions(
+    from: Omit<ThreadCompactionCell, "compactions" | "manual">,
+    counts: Pick<ThreadCompactionCell, "compactions" | "manual">,
+  ): void {
+    const { day, harness, id, agent } = from;
+    const blank: ThreadCompactionCell = {
+      day,
+      harness,
+      id,
+      ...(agent === undefined ? {} : { agent }),
+      compactions: 0,
+      manual: 0,
+    };
+    const cell = cellIn(this.#threadCompactions, threadCompactionKey(blank), blank);
+    cell.compactions += counts.compactions;
+    cell.manual += counts.manual;
+  }
+
   /** Notes a thread's first request; of two, the earlier one wins, then the larger. */
   first(first: FirstTurn): void {
     if (!this.keepUsage(first.day)) return;
@@ -633,6 +654,8 @@ export class Accumulator {
       if (this.keepUsage(cell.day)) this.addThreadTokens(cell);
     for (const cell of tally.threadTools ?? [])
       if (this.keepUsage(cell.day)) this.addThreadTools(cell, cell.calls, cell.errors);
+    for (const cell of tally.threadCompactions ?? [])
+      if (this.keepUsage(cell.day)) this.addThreadCompactions(cell, cell);
     for (const first of tally.firsts ?? []) this.first(first);
     for (const cell of tally.wakes ?? []) this.addWakes(cell, cell.wakes);
   }
@@ -670,6 +693,9 @@ export class Accumulator {
         : {}),
       ...(this.#threadTools.size
         ? { threadTools: sortedBy(this.#threadTools.values(), threadToolKey) }
+        : {}),
+      ...(this.#threadCompactions.size
+        ? { threadCompactions: sortedBy(this.#threadCompactions.values(), threadCompactionKey) }
         : {}),
       ...(this.#firsts.size ? { firsts: sortedBy(this.#firsts.values(), firstKey) } : {}),
       ...(this.#wakes.size ? { wakes: sortedBy(this.#wakes.values(), wakeKey) } : {}),

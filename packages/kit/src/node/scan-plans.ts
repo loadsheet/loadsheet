@@ -74,6 +74,7 @@ const usageOnly = (tally: Tally): Tally => ({
   ...(tally.spend ? { spend: tally.spend } : {}),
   ...(tally.threadTokens ? { threadTokens: tally.threadTokens } : {}),
   ...(tally.threadTools ? { threadTools: tally.threadTools } : {}),
+  ...(tally.threadCompactions ? { threadCompactions: tally.threadCompactions } : {}),
   ...(tally.firsts ? { firsts: tally.firsts } : {}),
   ...(tally.wakes ? { wakes: tally.wakes } : {}),
 });
@@ -260,6 +261,7 @@ const fallbackThread = (tally: Tally, { from, to }: { from: string; to: string }
     ...(tally.spend ? { spend: tally.spend.map(rekey) } : {}),
     ...(tally.threadTokens ? { threadTokens: tally.threadTokens.map(rekey) } : {}),
     ...(tally.threadTools ? { threadTools: tally.threadTools.map(rekey) } : {}),
+    ...(tally.threadCompactions ? { threadCompactions: tally.threadCompactions.map(rekey) } : {}),
     ...(usage
       ? {
           usage: {

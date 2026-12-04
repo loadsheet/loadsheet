@@ -159,6 +159,8 @@ export interface ThreadStats {
     errorsTracked: boolean;
     rows: { tool: string; main: number; subagent: number; errors: number }[];
   };
+  /** Compactions, automatic and manual, of the main conversation and of subagents. */
+  compactions: { main: number; subagent: number; manual: number };
   wakes: Record<string, number>;
   pulls: Record<string, number>;
 }
@@ -188,6 +190,12 @@ export const threadStats = (
   }
   const toolRows = [...calls].map(([tool, entry]) => ({ tool, ...entry }));
   toolRows.sort((a, b) => b.main + b.subagent - a.main - a.subagent || compare(a.tool, b.tool));
+  const compactions = { main: 0, subagent: 0, manual: 0 };
+  for (const row of tables.threadCompactions) {
+    if (row.harness !== harness || row.id !== id) continue;
+    compactions[row.agent === null ? "main" : "subagent"] += row.compactions;
+    compactions.manual += row.manual;
+  }
   const wakes: Record<string, number> = {};
   for (const row of tables.wakes)
     if (row.harness === harness && row.id === id)
@@ -230,6 +238,7 @@ export const threadStats = (
       errorsTracked: harness === "claude-code",
       rows: toolRows,
     },
+    compactions,
     wakes,
     pulls,
   };
@@ -259,6 +268,9 @@ const usdText = (value: number) =>
   value >= 100 ? `$${Math.round(value)}` : `$${value.toFixed(2)}`;
 const shortModel = (model: string) => model.replace(/^claude-/u, "");
 
+const compactionsText = ({ main, subagent, manual }: ThreadStats["compactions"]) =>
+  `${main} main, ${subagent} in subagents, ${manual} manual`;
+
 const row = (name: string, values: Record<string, string | number | null>): QueryRow => ({
   name,
   ...values,
@@ -282,6 +294,7 @@ export const threadAnswer = (stats: ThreadStats, full: boolean): QueryAnswer => 
         row("Last request", { value: utc(stats.last) }),
         row("Wall span", { value: duration(stats.wallSeconds) }),
         row("Active time", { value: duration(stats.activeSeconds) }),
+        row("Compactions", { value: compactionsText(stats.compactions) }),
       ],
     },
     {

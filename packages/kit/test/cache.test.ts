@@ -388,6 +388,20 @@ describe("the scan cache file", () => {
     expect(back?.threadTools).toEqual(tally.threadTools);
   });
 
+  it("round-trips compactions per thread", async () => {
+    const file = cachedFile(1);
+    const key = { day: "2026-11-22", harness: "fake", id: "session" };
+    const tally = {
+      ...file.tally,
+      threadCompactions: [
+        { ...key, compactions: 3, manual: 1 },
+        { ...key, agent: "worker", compactions: 2, manual: 0 },
+      ],
+    };
+    await (await open()).save(new Map([["one", { ...file, tally }]]));
+    expect((await open()).get("one")?.tally.threadCompactions).toEqual(tally.threadCompactions);
+  });
+
   it("gives back the CachedFiles it saved, state included", async () => {
     const first = await open();
     const one = cachedFile(1);
@@ -525,7 +539,7 @@ describe("the scan cache file", () => {
     const stored = await readStored();
     const entry = stored.files.one!;
     const tally = entry[8] as unknown[];
-    expect(tally).toHaveLength(22);
+    expect(tally).toHaveLength(23);
     // Such an entry's tally ended at its wakes.
     await writeStored({ ...stored, files: { one: entry.with(8, tally.slice(0, 19)) } });
     const file = cachedFile(1);

@@ -105,6 +105,16 @@ export interface ThreadToolCell {
   errors: number;
 }
 
+/** Compactions of one conversation on one UTC day, and how many the user asked for. */
+export interface ThreadCompactionCell {
+  readonly day: Day;
+  readonly harness: string;
+  readonly id: string;
+  readonly agent?: string;
+  compactions: number;
+  manual: number;
+}
+
 /** The input tokens of one thread's first request, and when it was made, in seconds since the epoch. */
 export interface FirstTurn {
   readonly day: Day;
@@ -163,6 +173,8 @@ export interface Tally {
   readonly threadTokens?: ThreadTokenCell[];
   /** Tool calls per conversation and day; kept by the usage window. Never in a Scan. */
   readonly threadTools?: ThreadToolCell[];
+  /** Compactions per conversation and day; kept by the usage window. Never in a Scan. */
+  readonly threadCompactions?: ThreadCompactionCell[];
   /** Each thread's first request; kept by the usage window. Never in a Scan. */
   readonly firsts?: FirstTurn[];
   /** Turns a notification started; kept by the usage window. Never in a Scan. */

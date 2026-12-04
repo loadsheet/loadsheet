@@ -125,6 +125,9 @@ export interface CompactionFact extends FactOfThread {
   /** Whether the user asked for it. */
   readonly manual: boolean;
   readonly first: boolean;
+  /** The thread and the subagent that compacted, as on `UsageTokensFact`, when the parser knows them. */
+  readonly threadId?: string;
+  readonly agent?: string;
 }
 
 /**

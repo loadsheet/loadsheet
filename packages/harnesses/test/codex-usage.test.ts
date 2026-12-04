@@ -665,9 +665,13 @@ describe("codex usage", () => {
 
   it("counts a compaction on the session's day, the first one flagged, none as the user's", () => {
     const { facts } = parseAll(SESSION);
+    const [{ threadId }] = facts.filter((fact) => fact.type === "usage-tokens") as [
+      { threadId: string },
+    ];
+    const id = { threadId };
     expect(facts.filter((fact) => fact.type === "compaction")).toEqual([
-      { type: "compaction", day: "2026-11-10", ...base, manual: false, first: true },
-      { type: "compaction", day: "2026-11-10", ...base, manual: false, first: false },
+      { type: "compaction", day: "2026-11-10", ...base, ...id, manual: false, first: true },
+      { type: "compaction", day: "2026-11-10", ...base, ...id, manual: false, first: false },
     ]);
   });
 
@@ -762,7 +766,12 @@ describe("codex usage", () => {
       ]);
       expect(usageOf(facts)).toMatchObject([{ input: 100, cacheRead: 300, output: 10 }]);
       expect(facts.filter((fact) => fact.type === "compaction")).toMatchObject([
-        { thread: "subagent", first: true },
+        {
+          thread: "subagent",
+          first: true,
+          threadId: threadHash("parent-id"),
+          agent: threadHash("session-id-1234"),
+        },
       ]);
     });
 

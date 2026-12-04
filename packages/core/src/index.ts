@@ -89,6 +89,7 @@ export {
   type TableRange,
   type TallyPart,
   type ThreadTokenRow,
+  type ThreadCompactionRow,
   type ThreadToolRow,
   type TitleRow,
   type TokenRow,

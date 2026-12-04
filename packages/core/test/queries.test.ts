@@ -560,6 +560,23 @@ describe("one thread's stats", () => {
         },
         { ...base, ...counts, day: "2026-11-21", id: "bbbbbbbbbbbbbbbb", first: t0, last: t0 },
       ],
+      threadCompactions: [
+        {
+          day: "2026-11-21",
+          harness: "claude-code",
+          id: "aaaaaaaaaaaaaaaa",
+          compactions: 2,
+          manual: 1,
+        },
+        {
+          day: "2026-11-21",
+          harness: "claude-code",
+          id: "aaaaaaaaaaaaaaaa",
+          agent: "w1",
+          compactions: 3,
+          manual: 0,
+        },
+      ],
       threadTools: [
         {
           day: "2026-11-21",
@@ -622,12 +639,14 @@ describe("one thread's stats", () => {
     expect(stats.tools).toMatchObject({ total: 7, main: 4, subagent: 3, errors: 3 });
     expect(stats.tools.rows[0]).toMatchObject({ tool: "Bash", errors: 3 });
     expect(stats.pulls).toEqual({ merged: 1 });
+    expect(stats.compactions).toEqual({ main: 2, subagent: 3, manual: 1 });
     const text = renderQuery(findQuery("spend-share")!, threadAnswer(stats, false), {
       tool: "loadsheet",
       range: "r",
     });
     expect(text).toContain("Subagents (1)");
     expect(text).toContain("Bash");
+    expect(text).toContain("2 main, 3 in subagents, 1 manual");
     expect(text).toContain("errors");
   });
 

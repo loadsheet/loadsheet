@@ -184,6 +184,8 @@ export const compaction = (state: CodexState): Fact[] => {
       via,
       project: state.project ?? "unknown",
       thread: state.thread ?? "main",
+      ...(state.threadId ? { threadId: state.threadId } : {}),
+      ...(state.agent ? { agent: state.agent } : {}),
       manual: false,
       first,
     },
