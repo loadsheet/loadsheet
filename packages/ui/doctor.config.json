@@ -6,7 +6,7 @@
     {
       "ruleId": "vue/security/restrict-v-html",
       "file": "src/components/Overlays.vue",
-      "reason": "The tip's HTML comes from showTip() and tipUnder(), whose callers build it from fixed markup and esc() of every value."
+      "reason": "The tip's HTML comes from showTip() and tipBeside(), whose callers build it from fixed markup and esc() of every value."
     },
     {
       "ruleId": "vue/lifecycle/require-cleanup",

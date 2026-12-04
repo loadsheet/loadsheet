@@ -1,10 +1,10 @@
 import { NO_REPOSITORY } from "@loadsheet/core";
 import type { Coverage as Reading, ResolvedConfig, Sheet, Usage } from "@loadsheet/schema";
-import { costOn, itemName } from "./report";
-import { projectOf, skillLinks } from "./sunburst";
+import { costOn, itemName, projectOf } from "./report";
+import { skillLinks } from "./sunburst";
 
 /** A project column of the grid: its sessions in the harnesses on view, and the skill calls made in it. */
-export interface CoverageProject {
+interface CoverageProject {
   id: string;
   sessions: number;
   calls: number;
@@ -37,7 +37,7 @@ export interface CoverageSkill {
   narrow: boolean;
 }
 
-export interface CoverageCell {
+interface CoverageCell {
   n: number;
   by: Map<string, number>;
 }
@@ -54,7 +54,7 @@ export interface Coverage {
 }
 
 /** Projects calling a skill at most this many times count as narrow. */
-export const NARROW = 2;
+const NARROW = 2;
 export const LEVELS = [32, 50, 72, 100] as const;
 
 const key = (a: string, b: string) => `${a}\u0000${b}`;
@@ -113,8 +113,8 @@ export function coverage(
 
   const projectSessions = new Map<string, number>();
   const everySession = new Map<string, number>();
-  /** Main sessions by harness and project that could have recorded a skill call: what a move's savings count. */
-  const sessions = new Map<string, number>();
+  /** Main sessions by harness, then project, that could have recorded a skill call: what a move's savings count. */
+  const sessions = new Map<string, Map<string, number>>();
   /** Projects by harness with sessions of any thread a store filled in, whose skill calls are unknown. */
   const unknown = new Map<string, Set<string>>();
   for (const c of usage?.sessions ?? []) {
@@ -125,30 +125,32 @@ export function coverage(
     if (c.thread !== "main") continue;
     add(everySession, p, c.sessions);
     if (onView(c.harness)) add(projectSessions, p, c.sessions);
-    if (seen(c.harness, c.day)) add(sessions, key(c.harness, p), c.sessions);
+    if (!seen(c.harness, c.day)) continue;
+    let byProject = sessions.get(c.harness);
+    if (!byProject) sessions.set(c.harness, (byProject = new Map()));
+    add(byProject, p, c.sessions);
   }
   const everyCall = new Map<string, number>();
   for (const l of links) add(everyCall, l.p, l.n);
 
   const cells = new Map<string, CoverageCell>();
   const bySkill = new Map<string, Map<string, number>>();
+  const projectCalls = new Map<string, number>();
+  /** How many skills were called in each project: one per cell. */
+  const projectSkills = new Map<string, number>();
   for (const l of shown) {
     const k = key(l.s, l.p);
-    const c = cells.get(k) ?? { n: 0, by: new Map() };
+    let c = cells.get(k);
+    if (!c) {
+      cells.set(k, (c = { n: 0, by: new Map() }));
+      add(projectSkills, l.p, 1);
+    }
     c.n += l.n;
     add(c.by, l.h, l.n);
-    cells.set(k, c);
+    add(projectCalls, l.p, l.n);
     const m = bySkill.get(l.s) ?? new Map<string, number>();
     add(m, l.p, l.n);
     bySkill.set(l.s, m);
-  }
-
-  const projectCalls = new Map<string, number>();
-  const projectSkills = new Map<string, number>();
-  for (const [k, c] of cells) {
-    const p = k.split("\u0000")[1]!;
-    add(projectCalls, p, c.n);
-    add(projectSkills, p, 1);
   }
   const projects = [...new Set(links.map((l) => l.p))]
     .map((id) => ({
@@ -196,10 +198,7 @@ export function coverage(
     let saves = 0;
     for (const h of global) {
       const tok = Math.max(...every.filter((i) => i.global && i.h === h).map((i) => i.tokens));
-      for (const [k, n] of sessions) {
-        const [hh, p] = k.split("\u0000") as [string, string];
-        if (hh === h && !reach.has(p)) saves += n * tok;
-      }
+      for (const [p, n] of sessions.get(h) ?? []) if (!reach.has(p)) saves += n * tok;
     }
     saves = Math.round(saves);
     return {

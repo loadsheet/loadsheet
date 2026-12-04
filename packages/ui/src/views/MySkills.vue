@@ -83,10 +83,16 @@ const bodyOf = (r: Row) => mainOf(r)?.replace(FRONT_MATTER, "") ?? "";
 
 type Col = "uses" | "last" | "tokens" | "runs";
 const { sort, by } = useSort<Col>(counted.value ? "uses" : "tokens");
-const st = reactive({
+const st = reactive<{
+  q: string;
+  src: string;
+  use: "all" | "used" | "never";
+  open: string;
+  show: number;
+}>({
   q: "",
   src: "all",
-  use: "all" as "all" | "used" | "never",
+  use: "all",
   open: "",
   show: 40,
 });
@@ -104,11 +110,12 @@ const folder = useOpenFolder(
   computed(() => openRow.value?.line.path),
   computed(() => mains.value.state === "ok"),
 );
-const source = computed(() =>
-  folder.value?.state === "ok" && openRow.value
-    ? folderSource(openRow.value.line.path!, folder.value.folder, openRow.value)
-    : undefined,
-);
+const source = computed(() => {
+  const path = openRow.value?.line.path;
+  return folder.value?.state === "ok" && openRow.value && path
+    ? folderSource(path, folder.value.folder, openRow.value)
+    : undefined;
+});
 
 const sources = computed(() => {
   const n = new Map<string, number>();
@@ -160,7 +167,8 @@ const hit = (text: string) => {
 
 function toggle(r: Row, e: MouseEvent) {
   // Selecting a description's text is not a click.
-  if ((e.target as HTMLElement).closest(".sk-what") && getSelection()?.toString()) return;
+  const at = e.target as HTMLElement; // a click lands on an element
+  if (at.closest(".sk-what") && getSelection()?.toString()) return;
   st.open = st.open === r.name ? "" : r.name;
 }
 /** Escape empties the search first; only an empty one lets the key go on. */
@@ -180,7 +188,8 @@ function showAll() {
 
 const search = useTemplateRef<HTMLInputElement>("search");
 const slash = (e: KeyboardEvent) => {
-  if (e.key !== "/" || /^(INPUT|TEXTAREA|SELECT)$/.test((e.target as HTMLElement).tagName)) return;
+  const at = e.target as HTMLElement; // keydown fires on the focused element
+  if (e.key !== "/" || /^(INPUT|TEXTAREA|SELECT)$/.test(at.tagName)) return;
   e.preventDefault();
   search.value?.focus();
 };

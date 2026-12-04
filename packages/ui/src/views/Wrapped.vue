@@ -94,8 +94,7 @@ function onShareClose() {
 
 onMounted(() => {
   if (!hasUsage.value || !host.value) return;
-  // the checks feed fixed data and copy through these two globals
-  const w = window as { __DATA_OVERRIDE?: WrappedData; __COPY_OVERRIDE?: object };
+  const w = window as { __DATA_OVERRIDE?: WrappedData; __COPY_OVERRIDE?: object }; // the checks feed fixed data and copy through these two globals
   const data = w.__DATA_OVERRIDE ?? wrappedData(report.value, { icons: ICONS });
   if (!data) {
     empty.value = true;

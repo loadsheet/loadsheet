@@ -230,6 +230,10 @@ export default defineConfig({
           "apps/site/server/**",
           "apps/site/scripts/**",
           "packages/harnesses/src/**",
+          "packages/ui/src/index.ts",
+          "packages/ui/src/lib/*.ts",
+          "packages/ui/src/components/**",
+          "packages/ui/src/views/**",
         ],
         rules: {
           "typescript/no-explicit-any": "error",

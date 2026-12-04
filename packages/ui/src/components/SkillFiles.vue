@@ -21,14 +21,14 @@ const skillMd = (dir: string) => (dir ? `${dir}/SKILL.md` : "SKILL.md");
 
 const tree = computed<FileNode[]>(() => {
   const root: FileNode[] = [];
-  const dirs = new Map<string, FileNode>();
+  const dirs = new Map<string, FileNode & { children: FileNode[] }>();
   for (const { path } of props.source.files) {
     const parts = path.split("/");
     let level = root;
-    for (let i = 0; i < parts.length; i++) {
+    for (const [i, label] of parts.entries()) {
       const value = parts.slice(0, i + 1).join("/");
       if (i === parts.length - 1) {
-        level.push({ value, label: parts[i]! });
+        level.push({ value, label });
         break;
       }
       let dir = dirs.get(value);
@@ -36,14 +36,14 @@ const tree = computed<FileNode[]>(() => {
         const s = skillAt.value.get(value);
         dir = {
           value,
-          label: parts[i]!,
+          label,
           children: [],
           ...(s ? { skill: { tokens: s.tokens, long: s.long } } : {}),
         };
         dirs.set(value, dir);
         level.push(dir);
       }
-      level = dir.children!;
+      level = dir.children;
     }
   }
   // Folders first, then files, as an editor lists them.

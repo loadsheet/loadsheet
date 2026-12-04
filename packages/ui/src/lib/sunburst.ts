@@ -1,6 +1,5 @@
-import { NO_REPOSITORY } from "@loadsheet/core";
 import type { Sheet, Usage } from "@loadsheet/schema";
-import { costOn, isDead, itemName } from "./report";
+import { costOn, isDead, itemName, projectOf } from "./report";
 
 /** A ring of the sunburst: harness, project or skill. */
 export type Ring = "h" | "p" | "s";
@@ -36,11 +35,6 @@ export interface SunNode extends Arc {
 }
 
 export const TAU = Math.PI * 2;
-
-const isRepository = (project: string) =>
-  project !== "unknown" && !project.startsWith("~") && !project.startsWith("/");
-/** A usage project as the usage table names it: its repository, or "no repository". */
-export const projectOf = (project: string) => (isRepository(project) ? project : NO_REPOSITORY);
 
 /** Every skill call in the usage, summed by harness, project and skill. */
 export function skillLinks(usage: Usage | undefined): SkillLink[] {

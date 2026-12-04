@@ -18,7 +18,7 @@ export interface Sort<K extends string = string> {
 
 /** A table's sort, heaviest first; picking the column it sorts by again flips the direction. */
 export function useSort<K extends string>(key: K) {
-  const sort = reactive({ key, dir: "desc" }) as Sort<K>;
+  const sort = reactive<Sort<K>>({ key, dir: "desc" });
   const by = (next: K) => {
     if (sort.key === next) sort.dir = sort.dir === "desc" ? "asc" : "desc";
     else Object.assign(sort, { key: next, dir: "desc" });
@@ -37,6 +37,12 @@ export const dropGoneFilter = <K extends string>(
   watch(counts, (count) => {
     if (filter.value !== "all" && !count[filter.value]) filter.value = "all";
   });
+
+/** Whether a list of `n` rows folds after its first `top`: a single row past them shows rather than fold. */
+export const folds = (n: number, top: number) => n > top + 1;
+/** The rows a folding list shows: its first `top`, or all of them once `open` or when it doesn't fold. */
+export const foldList = <T>(rows: T[], top: number, open: boolean) =>
+  open || !folds(rows.length, top) ? rows : rows.slice(0, top);
 
 /** Compares two rows by a number in the sort's direction; ties keep their order. */
 export const compareBy =
