@@ -1,7 +1,5 @@
 // Reading the JSON harnesses write, where a line or file that is not JSON counts as absent.
-
-export const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
+import { isRecord } from "@loadsheet/kit";
 
 /** A JSON value when it is an object. */
 export const recordOf = (value: unknown): Record<string, unknown> | undefined =>

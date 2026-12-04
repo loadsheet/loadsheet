@@ -6,6 +6,7 @@ import type { WakeKind } from "./tone.ts";
 export {
   ACTIVE_GAP_SECONDS,
   activeGap,
+  isRecord,
   lengthsPassed,
   memoryFiles,
   requestHours,
