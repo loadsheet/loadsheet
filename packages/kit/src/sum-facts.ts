@@ -181,8 +181,10 @@ export const addFact = (sum: Accumulator, harness: string, fact: Fact): void => 
         sum.addThreadTools(
           { day, harness, id, ...(agent === undefined ? {} : { agent }), tool },
           fact.calls ?? 1,
+          fact.errors,
         );
       }
+      if (fact.calls === 0) return;
       sum.addUsageTool({ ...fact, harness }, fact.calls ?? 1, fact.unattributedMcp);
       return;
     case "usage-skill":

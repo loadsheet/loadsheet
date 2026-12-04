@@ -37,7 +37,7 @@
 //   threadTokens:  day, harness, id, agent ("" for the main conversation), via, project, model,
 //                  requests, input, output, reasoning, cacheRead, cacheWrite, cacheWrite5m,
 //                  cacheWrite1h, unsplit, activeSeconds, first, last, ...
-//   threadTools:   day, harness, id, agent ("" for the main conversation), tool, calls, ...
+//   threadTools:   day, harness, id, agent ("" for the main conversation), tool, calls, errors, ...
 //                  an entry written before `openers`, `threadTokens` or `threadTools` has no such
 //                  part, and reads as none
 // Within each tuple the strings come first. `SECTIONS` holds every part but `cells`, in order.
@@ -642,11 +642,12 @@ const threadTokens: Section = {
 };
 
 const threadTools: Section = {
-  fields: tupleFields(["day", "text", "text", "text", "text"], 1),
+  fields: tupleFields(["day", "text", "text", "text", "text"], 2),
   encode: (tally, ref) =>
     (tally.threadTools ?? []).flatMap((cell) => [
       ...[cell.day, cell.harness, cell.id, cell.agent ?? "", cell.tool].map(ref),
       cell.calls,
+      cell.errors,
     ]),
   add(sum, tuple) {
     const day = tuple.text(0);
@@ -661,6 +662,7 @@ const threadTools: Section = {
         tool: tuple.text(4),
       },
       tuple.at(5),
+      tuple.at(6),
     );
   },
 };

@@ -93,7 +93,7 @@ export type ThreadTokenCell = {
   last: number;
 } & { [K in (typeof THREAD_TOKEN_COUNTS)[number]]: number };
 
-/** Calls of one tool by one conversation on one UTC day. `tool` is a `toolName`. */
+/** Calls of one tool by one conversation on one UTC day, and how many failed. `tool` is a `toolName`. */
 export interface ThreadToolCell {
   readonly day: Day;
   readonly harness: string;
@@ -101,6 +101,8 @@ export interface ThreadToolCell {
   readonly agent?: string;
   readonly tool: string;
   calls: number;
+  /** The calls that returned an error. */
+  errors: number;
 }
 
 /** The input tokens of one thread's first request, and when it was made, in seconds since the epoch. */

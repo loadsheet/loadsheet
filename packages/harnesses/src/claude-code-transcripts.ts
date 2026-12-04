@@ -89,6 +89,8 @@ export interface ClaudeState {
    * empty one for a subagent's own call that named a type that is no plain name.
    */
   agents?: Record<string, string>;
+  /** The tool of each of the latest calls, by a hash of its call's id, to count the ones that fail; at most `PENDING_CALLS`. */
+  calls?: [call: string, tool: string][];
   /** When the user last prompted the main conversation, in whole seconds since the epoch. */
   since?: number;
 }

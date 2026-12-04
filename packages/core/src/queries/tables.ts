@@ -54,6 +54,7 @@ export interface TallyPart {
       readonly agent?: string;
       readonly tool: string;
       readonly calls: number;
+      readonly errors: number;
     }[];
     readonly firsts?: readonly {
       readonly day: Day;
@@ -246,7 +247,7 @@ export interface ThreadTokenRow {
   usd: number | null;
 }
 
-/** Calls of one tool by one conversation on one day. `tool` is a built-in tool's name or `mcp:<server>`. */
+/** Calls of one tool by one conversation on one day, and how many returned an error. `tool` is a built-in tool's name or `mcp:<server>`. */
 export interface ThreadToolRow {
   day: Day;
   harness: string;
@@ -255,6 +256,7 @@ export interface ThreadToolRow {
   agent: string | null;
   tool: string;
   calls: number;
+  errors: number;
 }
 
 /** A thread's title, as its harness names it, cut to 120 characters. */
@@ -473,6 +475,7 @@ const THREAD_TOOL_COLUMNS = {
   agent: "text",
   tool: "text",
   calls: "integer",
+  errors: "integer",
 } as const satisfies Record<keyof ThreadToolRow, ColumnType>;
 
 const TITLE_COLUMNS = {
@@ -602,8 +605,8 @@ const addThreads = (tables: QueryTables, tally: TallyPart["tally"], keep: Keep) 
   }
   for (const cell of tally.threadTools ?? []) {
     if (!keep.inRange(cell.day) || !keep.wanted(cell.harness)) continue;
-    const { day, harness, id, tool, calls } = cell;
-    tables.threadTools.push({ day, harness, id, agent: cell.agent ?? null, tool, calls });
+    const { day, harness, id, tool, calls, errors } = cell;
+    tables.threadTools.push({ day, harness, id, agent: cell.agent ?? null, tool, calls, errors });
   }
   for (const { harness, id, title } of tally.usage?.titles ?? [])
     if (keep.wanted(harness)) tables.titles.push({ harness, id, title });

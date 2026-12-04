@@ -255,6 +255,8 @@ export interface UsageToolFact {
   readonly thread: Thread;
   readonly tool: string;
   readonly calls?: number;
+  /** Calls of the tool that returned an error; a fact with `calls: 0` only adds these, to the thread's tool cell. */
+  readonly errors?: number;
   readonly unattributedMcp?: number;
   /** The thread the call belongs to and the subagent that made it, as on `UsageTokensFact`. */
   readonly threadId?: string;

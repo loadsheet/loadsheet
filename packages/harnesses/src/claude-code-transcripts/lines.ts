@@ -15,7 +15,7 @@ import { stringList } from "../json.ts";
 import { SKILL_NAME } from "../skill-md.ts";
 import { toneCounts } from "../transcript-usage.ts";
 import type { ClaudeState, OpenTurn } from "../claude-code-transcripts.ts";
-import { agentType, openedAgents, usageTokens } from "./agents.ts";
+import { agentType, failedCalls, openedAgents, PENDING_CALLS, usageTokens } from "./agents.ts";
 import {
   API_ERROR,
   BUILT_IN_AGENTS,
@@ -237,6 +237,7 @@ export const readUser = (read: LineRead) => {
   if (side && threadId && agent !== undefined && state.agents) {
     facts.push(...openedAgents(record.message, threadId, agent, state));
   }
+  if (state.calls) facts.push(...failedCalls(read));
   if (open && stopsTurn(record)) {
     extend(read, open);
     turnFact(read, open, { interrupted: 1 });
@@ -379,6 +380,13 @@ export const readAssistant = (read: LineRead, message: Json) => {
     if (!isRecord(block) || block.type !== "tool_use" || typeof block.name !== "string") continue;
     const input = isRecord(block.input) ? block.input : {};
     const server = knownServer(block.name, state.knownMcp, side ? parentNames : undefined);
+    const tool = toolName(
+      server !== undefined
+        ? `mcp:${server}`
+        : BUILT_IN_TOOLS.has(block.name)
+          ? block.name
+          : undefined,
+    );
     facts.push({
       type: "usage-tool",
       day: moment?.day ?? day,
@@ -386,14 +394,12 @@ export const readAssistant = (read: LineRead, message: Json) => {
       ...(threadId === undefined ? {} : { threadId }),
       ...(agent === undefined ? {} : { agent }),
       ...(server === undefined && block.name.startsWith("mcp__") ? { unattributedMcp: 1 } : {}),
-      tool: toolName(
-        server !== undefined
-          ? `mcp:${server}`
-          : BUILT_IN_TOOLS.has(block.name)
-            ? block.name
-            : undefined,
-      ),
+      tool,
     });
+    if (typeof block.id === "string")
+      state.calls = [...(state.calls ?? []), [idHash(block.id), tool] as [string, string]].slice(
+        -PENDING_CALLS,
+      );
     if (open) {
       const spawns = (block.name === "Agent" || block.name === "Task") && !open.subagents;
       if (spawns) open.subagents = true;

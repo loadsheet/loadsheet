@@ -378,8 +378,8 @@ describe("the scan cache file", () => {
         { ...key, agent: "worker", via: "cli", project: "unknown", model: "model", ...counts },
       ],
       threadTools: [
-        { ...key, tool: "Bash", calls: 7 },
-        { ...key, agent: "worker", tool: "Read", calls: 2 },
+        { ...key, tool: "Bash", calls: 7, errors: 2 },
+        { ...key, agent: "worker", tool: "Read", calls: 2, errors: 0 },
       ],
     };
     await (await open()).save(new Map([["one", { ...file, tally }]]));
@@ -508,7 +508,7 @@ describe("the scan cache file", () => {
   it("opens empty a file saved in another layout", async () => {
     await (await open()).save(new Map([["one", cachedFile(1)]]));
     const file = await readFile();
-    expect(file.layout).toBe(18);
+    expect(file.layout).toBe(19);
     // Layout 2 kept the document's fields beside its sum.
     await NodeFSP.writeFile(cacheFile(), JSON.stringify({ layout: 2, ...file.doc, sum: file.sum }));
     expect((await open()).get("one")).toBeUndefined();
@@ -516,7 +516,7 @@ describe("the scan cache file", () => {
     await NodeFSP.writeFile(cacheFile(), JSON.stringify(file));
     expect((await open()).get("one")).toEqual(cachedFile(1));
     const text = await NodeFSP.readFile(cacheFile(), "utf8");
-    await NodeFSP.writeFile(cacheFile(), text.replace('"layout":18', '"layout":17'));
+    await NodeFSP.writeFile(cacheFile(), text.replace('"layout":19', '"layout":18'));
     expect((await open()).get("one")).toBeUndefined();
   });
 

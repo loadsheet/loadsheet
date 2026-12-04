@@ -556,6 +556,7 @@ describe("foldFacts", () => {
       tool("worker"),
       tool("worker"),
       { type: "usage-tool", day: "2026-11-20", thread: "main", tool: "Bash" },
+      { ...tool("worker"), calls: 0, errors: 1 },
     ];
     const tally = foldFacts("h", facts);
     expect(tally.threadTokens).toHaveLength(2);
@@ -569,10 +570,14 @@ describe("foldFacts", () => {
     });
     expect(tally.threadTokens![0]).not.toHaveProperty("agent");
     expect(tally.threadTokens![1]).toMatchObject({ agent: "worker", input: 3, cacheRead: 300 });
-    expect(tally.threadTools!.map(({ agent, tool, calls }) => [agent, tool, calls])).toEqual([
-      [undefined, "Bash", 1],
-      ["worker", "Bash", 2],
+    expect(
+      tally.threadTools!.map(({ agent, tool, calls, errors }) => [agent, tool, calls, errors]),
+    ).toEqual([
+      [undefined, "Bash", 1, 0],
+      ["worker", "Bash", 2, 1],
     ]);
+    // An error alone is no call of its own in the aggregate.
+    expect(tally.usage?.tools?.find((cell) => cell.thread === "subagent")?.calls).toBe(2);
     // Summed in any grouping, and cut by the usage window like the rest of usage.
     const [a, b] = [facts.slice(0, 4), facts.slice(4)].map((part) => foldFacts("h", part)) as [
       Tally,

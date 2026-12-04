@@ -18,6 +18,7 @@ import {
   API_ERROR_TOKEN,
   INTERRUPTED,
   INTERRUPTED_TOKEN,
+  IS_ERROR_TOKEN,
   TOOL_RESULT_TOKEN,
   bytesHash,
 } from "./records.ts";
@@ -303,6 +304,7 @@ export const skip = (line: LineBytes, state: ClaudeState): boolean => {
           ? state.agents === undefined ||
             (!line.includes(RESUME_HINT_TOKEN) && !line.includes(ASYNC_LAUNCH_TOKEN))
           : !line.includes(AGENT_ID_TOKEN)) &&
+        !(state.calls && line.includes(IS_ERROR_TOKEN)) &&
         !line.includes(INTERRUPTED_TOKEN) &&
         !line.includes(INTERRUPTED) &&
         !line.includes(COMMAND_MESSAGE)

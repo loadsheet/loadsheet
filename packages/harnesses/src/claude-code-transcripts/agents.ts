@@ -4,6 +4,7 @@ import type { Thread } from "@loadsheet/schema";
 import { NAME } from "../claude-code-machine.ts";
 import { activeSince, timelineAt } from "../transcript-usage.ts";
 import type { ClaudeState } from "../claude-code-transcripts.ts";
+import type { LineRead } from "./lines.ts";
 import { type Json, MINUTE_MS, REWRITE_MINUTES, count, idHash } from "./records.ts";
 
 /**
@@ -173,6 +174,48 @@ export const openedAgents = (
       ...(asked ? { agentType: asked } : {}),
       parent,
     });
+  }
+  return facts;
+};
+
+/** The latest calls kept to match a result with its tool; the oldest are forgotten first. */
+export const PENDING_CALLS = 16;
+
+/**
+ * A usage-tool fact with no call and one error for each `tool_result` block of the line marked
+ * `is_error` that answers a call the state remembers. A result with no error changes nothing, so
+ * `skip` can pass over it.
+ */
+export const failedCalls = ({
+  record,
+  state,
+  threadId,
+  agent,
+  thread,
+  moment,
+  day,
+}: LineRead): Fact[] => {
+  const content =
+    isRecord(record.message) && Array.isArray(record.message.content) ? record.message.content : [];
+  const facts: Fact[] = [];
+  for (const block of content) {
+    if (!isRecord(block) || block.type !== "tool_result" || typeof block.tool_use_id !== "string")
+      continue;
+    const call = idHash(block.tool_use_id);
+    const pending = state.calls?.find(([id]) => id === call);
+    if (pending && block.is_error === true && threadId !== undefined) {
+      state.calls = state.calls!.filter((each) => each !== pending);
+      facts.push({
+        type: "usage-tool",
+        day: moment?.day ?? day,
+        thread,
+        threadId,
+        ...(agent === undefined ? {} : { agent }),
+        tool: pending[1],
+        calls: 0,
+        errors: 1,
+      });
+    }
   }
   return facts;
 };

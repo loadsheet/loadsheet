@@ -567,6 +567,7 @@ describe("one thread's stats", () => {
           id: "aaaaaaaaaaaaaaaa",
           tool: "Bash",
           calls: 4,
+          errors: 1,
         },
         {
           day: "2026-11-21",
@@ -575,6 +576,7 @@ describe("one thread's stats", () => {
           agent: "w1",
           tool: "Bash",
           calls: 3,
+          errors: 2,
         },
       ],
     },
@@ -606,7 +608,8 @@ describe("one thread's stats", () => {
     expect(stats.models.map((each) => each.thread)).toEqual(["main", "subagent"]);
     expect(stats.subagents.count).toBe(1);
     expect(stats.subagents.rows[0]).toMatchObject({ agent: "w1", type: "Explore" });
-    expect(stats.tools).toMatchObject({ total: 7, main: 4, subagent: 3 });
+    expect(stats.tools).toMatchObject({ total: 7, main: 4, subagent: 3, errors: 3 });
+    expect(stats.tools.rows[0]).toMatchObject({ tool: "Bash", errors: 3 });
     expect(stats.pulls).toEqual({ merged: 1 });
     const text = renderQuery(findQuery("spend-share")!, threadAnswer(stats, false), {
       tool: "loadsheet",
@@ -614,5 +617,6 @@ describe("one thread's stats", () => {
     });
     expect(text).toContain("Subagents (1)");
     expect(text).toContain("Bash");
+    expect(text).toContain("errors");
   });
 });

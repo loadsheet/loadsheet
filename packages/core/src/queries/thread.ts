@@ -154,7 +154,9 @@ export interface ThreadStats {
     total: number;
     main: number;
     subagent: number;
-    rows: { tool: string; main: number; subagent: number }[];
+    /** Calls that returned an error, all tools. */
+    errors: number;
+    rows: { tool: string; main: number; subagent: number; errors: number }[];
   };
   wakes: Record<string, number>;
   pulls: Record<string, number>;
@@ -175,11 +177,12 @@ export const threadStats = (
     rows.filter((row) => row.agent !== null),
     (row) => row.agent!,
   );
-  const calls = new Map<string, { main: number; subagent: number }>();
+  const calls = new Map<string, { main: number; subagent: number; errors: number }>();
   for (const row of tables.threadTools) {
     if (row.harness !== harness || row.id !== id) continue;
-    const entry = calls.get(row.tool) ?? { main: 0, subagent: 0 };
+    const entry = calls.get(row.tool) ?? { main: 0, subagent: 0, errors: 0 };
     entry[row.agent === null ? "main" : "subagent"] += row.calls;
+    entry.errors += row.errors;
     calls.set(row.tool, entry);
   }
   const toolRows = [...calls].map(([tool, entry]) => ({ tool, ...entry }));
@@ -222,6 +225,7 @@ export const threadStats = (
       total: toolRows.reduce((sum, row) => sum + row.main + row.subagent, 0),
       main: toolRows.reduce((sum, row) => sum + row.main, 0),
       subagent: toolRows.reduce((sum, row) => sum + row.subagent, 0),
+      errors: toolRows.reduce((sum, row) => sum + row.errors, 0),
       rows: toolRows,
     },
     wakes,
@@ -346,8 +350,11 @@ export const threadAnswer = (stats: ThreadStats, full: boolean): QueryAnswer => 
       { key: "name", label: "" },
       { key: "main", label: "main", format: "count" },
       { key: "subagent", label: "subagents", format: "count" },
+      { key: "errors", label: "errors", format: "count" },
     ],
-    rows: tools.map((each) => row(each.tool, { main: each.main, subagent: each.subagent })),
+    rows: tools.map((each) =>
+      row(each.tool, { main: each.main, subagent: each.subagent, errors: each.errors }),
+    ),
   });
   const linked = [
     ...Object.entries(stats.wakes).map(([kind, count]) => row(`wake: ${kind}`, { count })),

@@ -846,6 +846,48 @@ describe("Claude Code turns, hours, tools and limits", () => {
     expect(call).not.toHaveProperty("agent");
   });
 
+  it("counts a failed tool call against its tool, by hashed call id, once", () => {
+    const answer = (timestamp: string, id: string, error?: true) =>
+      line({
+        type: "user",
+        timestamp,
+        sessionId: "session-one",
+        message: {
+          role: "user",
+          content: [
+            { type: "tool_result", tool_use_id: id, content: "secret output", is_error: error },
+          ],
+        },
+        toolUseResult: "secret output",
+      });
+    const { facts, state } = parseLines(
+      [
+        prompt("2026-03-02T10:00:00Z", "Run it", { sessionId: "session-one" }),
+        reply(
+          "a",
+          "2026-03-02T10:00:02Z",
+          [
+            { ...use("Bash"), id: "toolu_one" },
+            { ...use("Read"), id: "toolu_two" },
+          ],
+          { sessionId: "session-one" },
+        ),
+        answer("2026-03-02T10:00:03Z", "toolu_one", true),
+        answer("2026-03-02T10:00:04Z", "toolu_two"),
+        answer("2026-03-02T10:00:05Z", "toolu_unknown", true),
+        answer("2026-03-02T10:00:06Z", "toolu_one", true),
+      ],
+      jo,
+    );
+    const failed = ofType(facts, "usage-tool").filter((fact) => fact.errors);
+    expect(failed).toMatchObject([
+      { tool: "Bash", calls: 0, errors: 1, threadId: threadHash("session-one") },
+    ]);
+    expect(ofType(facts, "usage-tool").filter((fact) => fact.calls !== 0)).toHaveLength(2);
+    expect(state.calls).toHaveLength(1);
+    expect(JSON.stringify(facts)).not.toContain("toolu_");
+  });
+
   it("starts a fresh turn for a prompt that begins with markup", () => {
     const { facts } = parseLines(
       [
