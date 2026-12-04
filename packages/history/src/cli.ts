@@ -2,6 +2,7 @@
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import { parseArgs } from "node:util";
+import { createOut, FailureError, resolveProfile } from "readerly";
 import { readHistory } from "./index.ts";
 
 const USAGE = `Usage: loadsheet-history [--since 7d] [--until <date>] [--out <file>]
@@ -14,6 +15,21 @@ one row per line, oldest first. Piped, it writes to stdout; in a terminal, to hi
   --until  Where to stop, the same way. Default now.
   --out    A new file to write (existing paths are refused); - for stdout.`;
 
+const argv = process.argv.slice(2);
+/** stdout is the JSONL, so readerly says everything else on stderr. */
+const reader = createOut({ tool: "loadsheet-history", argv, stderrOnly: true });
+
+/** readerly's own flags, which it reads from argv itself; the parser takes them so they are no unknown option. */
+const READER_OPTIONS = {
+  format: { type: "string" },
+  "max-chars": { type: "string" },
+  json: { type: "boolean" },
+  color: { type: "boolean" },
+  "no-color": { type: "boolean" },
+  verbose: { type: "boolean" },
+  quiet: { type: "boolean" },
+} as const;
+
 const DAY = 24 * 60 * 60_000;
 
 /** `30d`, `12h` or anything `Date.parse` reads, as epoch milliseconds. */
@@ -25,16 +41,27 @@ const parseWhen = (value: string, now: number): number => {
   return at;
 };
 
-const main = async () => {
+const main = async (): Promise<number> => {
+  // readerly keeps a bad flag until the run ends, and a text run never ends it.
+  try {
+    resolveProfile({ tool: "loadsheet-history", argv, detection: reader.profile.detection });
+  } catch (error) {
+    if (error instanceof FailureError) return reader.fail(error);
+    throw error;
+  }
   const { values } = parseArgs({
     options: {
+      ...READER_OPTIONS,
       since: { type: "string", default: "7d" },
       until: { type: "string" },
       out: { type: "string" },
       help: { type: "boolean", short: "h" },
     },
   });
-  if (values.help) return console.log(USAGE);
+  if (values.help) {
+    console.log(USAGE);
+    return 0;
+  }
   const now = Date.now();
   const since = parseWhen(values.since, now);
   const until = values.until === undefined ? now : parseWhen(values.until, now);
@@ -55,10 +82,16 @@ const main = async () => {
 
   const prompts = rows.filter((row) => row.kind !== "reply").length;
   const where = out === "-" ? "" : ` to ${out}`;
-  console.error(`Wrote ${prompts} prompts and ${rows.length - prompts} replies${where}.`);
+  reader.set({ prompts, replies: rows.length - prompts });
+  reader.log(`Wrote ${prompts} prompts and ${rows.length - prompts} replies${where}.`);
+  return reader.profile.format === "text" ? 0 : reader.end();
 };
 
-main().catch((error: unknown) => {
-  console.error(error instanceof Error ? error.message : error);
-  process.exitCode = 1;
-});
+main().then(
+  (code) => {
+    process.exitCode = code;
+  },
+  (error: unknown) => {
+    process.exitCode = reader.fail(error);
+  },
+);
