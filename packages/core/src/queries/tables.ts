@@ -383,8 +383,8 @@ interface Keep {
   inRange: (day: Day) => boolean;
 }
 
-/** One row per run in the harness's spend, with the agent type and opener its usage names. */
-const runRows = (tally: TallyPart["tally"], keep: Keep): RunRow[] => {
+/** Add one row per run in the harness's spend, with the agent type and opener its usage names. */
+const addRuns = (tables: QueryTables, tally: TallyPart["tally"], keep: Keep) => {
   const types = new Map(
     (tally.usage?.agents ?? []).map((each) => [
       [each.harness, each.id, each.agent].join(" "),
@@ -397,7 +397,6 @@ const runRows = (tally: TallyPart["tally"], keep: Keep): RunRow[] => {
       each.parent,
     ]),
   );
-  const rows: RunRow[] = [];
   for (const cell of tally.spend ?? []) {
     if (!keep.wanted(cell.harness)) continue;
     const { via, project, id, model } = cell;
@@ -409,7 +408,7 @@ const runRows = (tally: TallyPart["tally"], keep: Keep): RunRow[] => {
       const [first, last, requests, tokens, context, since] = cell.runs.slice(index, index + 6);
       const day = new Date(first! * 1000).toISOString().slice(0, 10);
       if (!keep.inRange(day)) continue;
-      rows.push({
+      tables.runs.push({
         day,
         harness: cell.harness,
         via,
@@ -429,7 +428,6 @@ const runRows = (tally: TallyPart["tally"], keep: Keep): RunRow[] => {
       });
     }
   }
-  return rows;
 };
 
 /** The token, conversation and skill-call rows of one harness's usage, added to `tables`. */
@@ -559,7 +557,7 @@ export const queryTables = (
       const { day, via, project, id, kind, wakes } = cell;
       tables.wakes.push({ day, harness: cell.harness, via, project, id, kind, wakes });
     }
-    tables.runs.push(...runRows(tally, keep));
+    addRuns(tables, tally, keep);
     if (tally.usage) addUsage(tables, part, tally.usage, keep);
   }
   return tables;
