@@ -1558,6 +1558,11 @@
   position: absolute;
   margin-left: 4px;
 }
+:where(.loadsheet) .ctable th > .dhelp:first-child {
+  /* Before a sort button, whose hidden arrow would push a hanging ? over the next column. */
+  position: static;
+  margin: 0 4px 0 0;
+}
 :where(.loadsheet) .note {
   margin-left: 10px;
   color: var(--ui-text-dimmed);

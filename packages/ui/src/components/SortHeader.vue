@@ -11,7 +11,12 @@ defineEmits<{ sort: [col: string] }>();
     :class="{ r: right }"
     :aria-sort="sort.key === col ? (sort.dir === 'desc' ? 'descending' : 'ascending') : undefined"
   >
-    <button type="button" class="sh" :class="{ on: sort.key === col }" @click="$emit('sort', col)">
+    <slot name="help" /><button
+      type="button"
+      class="sh"
+      :class="{ on: sort.key === col }"
+      @click="$emit('sort', col)"
+    >
       <slot /><svg
         class="sa"
         :class="{ up: sort.key === col && sort.dir === 'asc' }"
@@ -30,6 +35,5 @@ defineEmits<{ sort: [col: string] }>();
         />
       </svg>
     </button>
-    <slot name="help" />
   </th>
 </template>
