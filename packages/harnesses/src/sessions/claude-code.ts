@@ -48,7 +48,8 @@ export const readClaudeCodeSession = (text: string): Session => {
     string,
     { place: Pick<SessionModelUsage, "model" | "thread" | "agent">; tokens: SessionUsage }
   >();
-  let first = true;
+  let main = false;
+  let subagent = false;
   for (const record of records) {
     const at = typeof record.timestamp === "string" ? Date.parse(record.timestamp) : Number.NaN;
     if (!Number.isNaN(at)) {
@@ -60,8 +61,8 @@ export const readClaudeCodeSession = (text: string): Session => {
     session.version ??= stringOf(record.version);
     if (record.type !== "user" && record.type !== "assistant") continue;
     const thread: Thread = record.isSidechain === true ? "subagent" : "main";
-    if (first) session.thread = thread;
-    first = false;
+    if (thread === "main") main = true;
+    else subagent = true;
     const agent = thread === "subagent" ? stringOf(record.agentId) : undefined;
     const place = {
       ...(Number.isNaN(at) ? {} : { at }),
@@ -105,8 +106,8 @@ export const readClaudeCodeSession = (text: string): Session => {
       let error: SessionError | undefined;
       if (failed) error = { kind: "error", message: userText(message) };
       else if (message.stop_reason === "refusal") error = { kind: "refused" };
-      if (error === undefined) delete session.error;
-      else session.error = error;
+      if (error !== undefined) session.error = error;
+      else if (model !== SYNTHETIC_MODEL) delete session.error;
     }
     for (const block of content) {
       if (!isRecord(block)) continue;
@@ -116,6 +117,7 @@ export const readClaudeCodeSession = (text: string): Session => {
       if (step.type === "tool" && step.id !== undefined) calls.set(step.id, step);
     }
   }
+  if (subagent && !main) session.thread = "subagent";
   for (const { place, tokens } of requests.values()) addUsage(session.usage, place, tokens);
   return session;
 };

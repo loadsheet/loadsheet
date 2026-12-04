@@ -264,4 +264,43 @@ describe("readClaudeCodeSession", () => {
       ["claude-sonnet-5-5", 2],
     ]);
   });
+
+  it("keeps an interrupt over a synthetic notice that follows it", () => {
+    const read = readClaudeCodeSession(
+      jsonl(
+        { ...base, type: "user", message: { role: "user", content: "go" } },
+        {
+          ...base,
+          type: "user",
+          message: {
+            role: "user",
+            content: [{ type: "text", text: "[Request interrupted by user]" }],
+          },
+        },
+        {
+          ...base,
+          type: "assistant",
+          message: {
+            id: "n",
+            model: "<synthetic>",
+            content: [{ type: "text", text: "No response requested." }],
+          },
+        },
+      ),
+    );
+    expect(read.error).toEqual({ kind: "aborted" });
+  });
+
+  it("marks the file a subagent's only when it holds no main conversation", () => {
+    const side = {
+      ...base,
+      type: "assistant",
+      isSidechain: true,
+      agentId: "a1",
+      message: { id: "s", model: "claude-opus-5-5", content: [] },
+    };
+    const prompt = { ...base, type: "user", message: { role: "user", content: "go" } };
+    expect(readClaudeCodeSession(jsonl(side, prompt)).thread).toBe("main");
+    expect(readClaudeCodeSession(jsonl(side)).thread).toBe("subagent");
+  });
 });
