@@ -1,6 +1,12 @@
 import type { Finding, Id, Where } from "@loadsheet/schema";
 import { defineRule } from "./rule.ts";
 
+/** Where a skill is installed, and its digests by machine. */
+interface Seen {
+  where: Where[];
+  digests: Map<string, Set<string>>;
+}
+
 /**
  * In fleet mode, a skill whose copies differ between machines: the same id with different digests.
  * Each machine holds the set of digests every harness there loads, and machines are compared by
@@ -14,11 +20,11 @@ export const drift = defineRule({
   enough: (sheet) => sheet.machines.length > 0,
   run: ({ mode, sheets }) => {
     if (mode !== "fleet") return [];
-    const found = new Map<Id, { where: Where[]; digests: Map<string, Set<string>> }>();
+    const found = new Map<Id, Seen>();
     for (const sheet of sheets) {
       for (const line of sheet.lines) {
         if (line.ref.kind !== "skill") continue;
-        const known = found.get(line.item) ?? { where: [] as Where[], digests: new Map() };
+        const known: Seen = found.get(line.item) ?? { where: [], digests: new Map() };
         for (const { machine, item } of sheet.installs(line.item)) {
           known.digests.set(machine, (known.digests.get(machine) ?? new Set()).add(item.digest));
           const last = known.where.at(-1);

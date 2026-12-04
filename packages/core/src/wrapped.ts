@@ -38,6 +38,7 @@ export const shareableWrapped = (data: WrappedData): WrappedData => {
   };
   let json = JSON.stringify(copy);
   for (const name of hidden) json = json.split(name).join(PRIVATE_PROJECT);
+  // Renaming a project changes text only, so the JSON is still the WrappedData it was.
   return JSON.parse(json) as WrappedData;
 };
 

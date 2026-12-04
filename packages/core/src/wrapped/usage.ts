@@ -319,6 +319,7 @@ export const toneOf = (
   let swore = 0;
   let thanked = 0;
   for (const [harness, count] of [...counts].sort(([a], [b]) => (a < b ? -1 : 1))) {
+    // Object.keys types its keys as strings; `total` has WrappedToneCount's keys and no other.
     for (const key of Object.keys(total) as (keyof WrappedToneCount)[]) total[key] += count[key];
     const kind = kinds.get(harness);
     shouted += kind?.shouted ?? 0;

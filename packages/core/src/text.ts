@@ -656,7 +656,8 @@ const skippedBlock = (report: Report): string[] => {
  * lets loadsheet see, the findings by rule with every fix in full, and the rules that did not run.
  */
 export const renderText = (exact: Report): string => {
-  // Every string of the Report but a value to set, which is printed as JSON and escaped there.
+  // Every string of the Report but a value to set, which is printed as JSON and escaped there. The
+  // parse gives back the Report it was given, so it is still one.
   const report = JSON.parse(JSON.stringify(exact), (key, value: unknown) =>
     typeof value === "string" && key !== "value" ? visible(value) : value,
   ) as Report;

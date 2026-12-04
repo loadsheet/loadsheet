@@ -121,12 +121,14 @@ const sumInto = <T extends object, C extends keyof T, E extends keyof T>(
       into.set(id, copy);
       continue;
     }
+    // Callers pass counts and extras that are number fields only; TypeScript cannot narrow T[C].
     for (const count of counts) (known[count] as number) += cell[count] as number;
     for (const extra of extras) {
       const n = cell[extra] as number | undefined;
       if (n) (known[extra] as number) = ((known[extra] as number | undefined) ?? 0) + n;
     }
     if ("longer" in cell && Array.isArray(cell.longer)) {
+      // `longer` is the counts of the longer turns, numbers on every cell, and its copy, that has it.
       const from = cell.longer as number[];
       const longer = ((known as { longer?: number[] }).longer ??= from.map(() => 0));
       from.forEach((n, index) => (longer[index]! += n));

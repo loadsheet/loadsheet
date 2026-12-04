@@ -246,7 +246,7 @@ const settingLines = (
       settings.caching === "off" ? undefined : promptCacheDays(usage, { byVia: false })[0]?.stopped;
     return [
       ["prompt cache", cache],
-      ...(stopped ? [["", `5-minute writes stopped ${stopped}`] as [string, string]] : []),
+      ...(stopped ? [["", `5-minute writes stopped ${stopped}`] satisfies [string, string]] : []),
       [
         "subagent cache",
         settings.subagentCacheTtl ? LIFETIME[settings.subagentCacheTtl] : "Claude Code's default",

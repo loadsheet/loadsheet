@@ -547,7 +547,7 @@ const breakdown = (report: Report, sheet: Sheet, style: Style, all: boolean, com
       )
       .flatMap((finding) => linesOf(finding, sheet).map((line) => line.item)),
   );
-  const never = { text: "never", format: "red" as Format };
+  const never: { text: string; format: Format } = { text: "never", format: "red" };
 
   const instructions = installed(sheet, "instructions").sort(heaviest);
   if (instructions.length) {
