@@ -16,7 +16,7 @@ import {
   tok,
 } from "../lib/context";
 import { harnessName } from "../lib/report";
-import { esc, hideTip, showTip } from "../lib/ui";
+import { esc, hideTip, onKey, showTip, tipBeside } from "../lib/ui";
 
 /**
   The same segments as rows. Skills open into where they come from; every list shows its top five and folds the
@@ -146,20 +146,11 @@ function toggle(set: Set<string>, key: string) {
   if (set.has(key)) set.delete(key);
   else set.add(key);
 }
-function onKey(e: KeyboardEvent, go: () => void) {
-  if (e.key !== "Enter" && e.key !== " ") return;
-  e.preventDefault();
-  go();
-}
 const why = (s: Segment, i: CItem) => {
   const file = sourceFile(i);
   const what = s.id === "subagent" ? "hand work to this agent" : "use this skill";
   return `${esc(harnessName(view.harness()))} puts this description in every session so the agent knows when to ${what}.${file ? `<br><span class="dim">From the frontmatter of ${esc(file)}</span>` : ""}`;
 };
-function helpFocus(e: FocusEvent, html: string) {
-  const r = (e.target as HTMLElement).getBoundingClientRect();
-  showTip({ clientX: r.right, clientY: r.bottom } as MouseEvent, html);
-}
 
 /** The map sent you to a row: bring it to the centre and keep it lit until the next press or key. */
 const lit = ref(false);
@@ -323,7 +314,7 @@ watch(
                   @mouseenter="showTip($event, why(r.s, r.i))"
                   @mousemove="showTip($event, why(r.s, r.i))"
                   @mouseleave="hideTip"
-                  @focus="helpFocus($event, why(r.s, r.i))"
+                  @focus="tipBeside($event, why(r.s, r.i))"
                   @blur="hideTip"
                 >
                   ?

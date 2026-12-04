@@ -25,7 +25,7 @@ import {
 } from "../lib/activity";
 import { fmt, harnessName, plural } from "../lib/report";
 import { useLoadsheet } from "../lib/state";
-import { esc, hideTip, showTip } from "../lib/ui";
+import { esc, hideTip, onKey, showTip } from "../lib/ui";
 import { modelName } from "../lib/wrapped/share-input";
 
 /**
@@ -592,11 +592,6 @@ function pick(c: Chat) {
     t1.value = Math.min(act.value.now + span.value * 0.1, c.end + span.value * 0.15);
     clamp();
   }
-}
-function onKey(e: KeyboardEvent, go: () => void) {
-  if (e.key !== "Enter" && e.key !== " ") return;
-  e.preventDefault();
-  go();
 }
 
 const retheme = () => {

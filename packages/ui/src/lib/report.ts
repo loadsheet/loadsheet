@@ -137,11 +137,11 @@ export const shortName = (l: Line) =>
 
 export type Kind = "mcp" | "instr" | "skill" | "agent";
 /** In the order the map, the legend and the filters show them. */
-const KINDS: { id: Kind; one: string; many: string }[] = [
-  { id: "mcp", one: "MCP server", many: "MCP servers" },
-  { id: "instr", one: "Instruction file", many: "Instruction files" },
-  { id: "skill", one: "Skill", many: "Skills" },
-  { id: "agent", one: "Subagent", many: "Subagents" },
+const KINDS: { id: Kind; many: string }[] = [
+  { id: "mcp", many: "MCP servers" },
+  { id: "instr", many: "Instruction files" },
+  { id: "skill", many: "Skills" },
+  { id: "agent", many: "Subagents" },
 ];
 // A memory index is never a line; were one to reach the page, it reads as the instructions it is.
 const KIND_OF = {
