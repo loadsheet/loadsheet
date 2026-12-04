@@ -14,9 +14,19 @@
 import { activeGap, threadHash, toolName, type Fact, type TranscriptFormat } from "@loadsheet/kit";
 import type { Day, Thread } from "@loadsheet/schema";
 import { mcpToolName } from "./claude-code-machine.ts";
-import { isRecord, jsonRecord } from "./json.ts";
+import { isRecord, jsonRecord, stringOf } from "./json.ts";
 import { SKILL_NAME } from "./skill-md.ts";
-import { count, instantOf, modelName, projectOfCwd, tokensOf } from "./store-facts.ts";
+import {
+  count,
+  instantOf,
+  modelIdOf,
+  projectOfCwd,
+  sessionStart,
+  tokensOf,
+  turnEnd,
+  turnFact,
+  turnStart,
+} from "./store-facts.ts";
 
 /** What the reader remembers within one events file: numbers, days and hashes only. */
 export interface CopilotState {
@@ -42,7 +52,6 @@ export interface CopilotState {
 
 const VIA = "cli";
 const VERSION = /^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/u;
-const MODEL = /^[\w.:/@-]{1,128}$/u;
 const MAX_TOOLS = 512;
 const SKILLS_OPEN = "<available_skills>\n";
 const SKILLS_CLOSE = "</available_skills>";
@@ -85,13 +94,11 @@ export const skillListing = (text: string): { name: string; chars: number; bare:
   return found.filter(({ name }) => SKILL_NAME.test(name));
 };
 
-const text = (value: unknown) => (typeof value === "string" ? value : undefined);
-
 /** A tool call's name: `mcp:<server>` for an MCP tool, a built-in's own name, else `other`. */
 const callTool = (data: Record<string, unknown>, state: CopilotState) => {
-  const server = text(data.mcpConfigServerName) ?? text(data.mcpServerName);
+  const server = stringOf(data.mcpConfigServerName) ?? stringOf(data.mcpServerName);
   if (server !== undefined) return toolName(server ? `mcp:${mcpToolName(server)}` : undefined);
-  const name = text(data.toolName);
+  const name = stringOf(data.toolName);
   return name !== undefined && state.tools.includes(name) ? toolName(name) : "other";
 };
 
@@ -101,19 +108,8 @@ const closeTurn = (state: CopilotState, interrupted: boolean): Fact[] => {
   if (turn === undefined || state.via === undefined) return [];
   state.turn = undefined;
   if (turn.end === undefined && !interrupted) return [];
-  return [
-    {
-      type: "usage-turn",
-      day: turn.day,
-      via: state.via,
-      project: state.project ?? "unknown",
-      thread: "main",
-      ...(interrupted ? { interrupted: 1 } : {}),
-      ...(turn.end === undefined
-        ? {}
-        : { timed: 1, durationMs: Math.max(0, turn.end - turn.start) }),
-    },
-  ];
+  const ended = turnEnd(turn.start, turn.end, interrupted);
+  return [turnFact(turn.day, state.via, state.project ?? "unknown", ended)];
 };
 
 /**
@@ -157,7 +153,7 @@ export const copilotTranscripts: TranscriptFormat<CopilotState> = {
     if (type === "session.start") {
       if (state.day !== undefined) return [];
       const started = instantOf(data.startTime) ?? moment;
-      const id = text(data.sessionId);
+      const id = stringOf(data.sessionId);
       if (started === undefined || !id) return [];
       const context = isRecord(data.context) ? data.context : {};
       state.day = started.day;
@@ -167,12 +163,9 @@ export const copilotTranscripts: TranscriptFormat<CopilotState> = {
       state.project = projectOfCwd(context.cwd, place);
       // A rotated journal's head replays the start it continues; the archive counts the session.
       if (event.checkpoint === true) return [];
-      const version = text(data.copilotVersion);
-      const base = { day: started.day, via: VIA } as const;
-      return [
-        { type: "session", ...base, ...(version && VERSION.test(version) ? { version } : {}) },
-        { type: "usage-session", ...base, project: state.project, thread: "main" },
-      ];
+      const version = stringOf(data.copilotVersion);
+      const known = version && VERSION.test(version) ? version : undefined;
+      return sessionStart(started.day, VIA, state.project, known);
     }
     const { day, via } = state;
     if (day === undefined || via === undefined || event.checkpoint === true) return [];
@@ -185,7 +178,7 @@ export const copilotTranscripts: TranscriptFormat<CopilotState> = {
       const usage = isRecord(data.usage) ? data.usage : undefined;
       if (usage === undefined) return [];
       const accounting = isRecord(usage.accounting) ? usage.accounting : {};
-      const source = text(accounting.sourceSessionId);
+      const source = stringOf(accounting.sourceSessionId);
       if (source !== undefined && threadHash(source) !== state.threadId) return [];
       const tokens = tokensOf({
         input: count(usage.inputTokens),
@@ -197,7 +190,6 @@ export const copilotTranscripts: TranscriptFormat<CopilotState> = {
       const key = conversation(event);
       const active = activeGap(state.at[key], moment.ms);
       if (state.at[key] === undefined || moment.ms > state.at[key]) state.at[key] = moment.ms;
-      const model = text(usage.model);
       const facts: Fact[] = [
         {
           type: "usage-tokens",
@@ -205,7 +197,7 @@ export const copilotTranscripts: TranscriptFormat<CopilotState> = {
           via,
           project,
           thread: on,
-          model: model && MODEL.test(model) ? modelName(model) : "unknown",
+          model: modelIdOf(usage.model) ?? "unknown",
           ...tokens,
           activeSeconds: active,
           ...(state.threadId ? { threadId: state.threadId } : {}),
@@ -223,7 +215,7 @@ export const copilotTranscripts: TranscriptFormat<CopilotState> = {
 
     if (type === "system.message") {
       if (state.listed || on !== "main" || data.role !== "system") return [];
-      const content = text(data.content);
+      const content = stringOf(data.content);
       if (content === undefined || !content.includes(SKILLS_OPEN)) return [];
       state.listed = true;
       const seen = new Set<string>();
@@ -237,7 +229,7 @@ export const copilotTranscripts: TranscriptFormat<CopilotState> = {
     if (type === "session.tool_baseline") {
       const tools = Array.isArray(data.tools) ? data.tools : [];
       for (const tool of tools) {
-        const name = isRecord(tool) ? text(tool.name) : undefined;
+        const name = isRecord(tool) ? stringOf(tool.name) : undefined;
         if (name && state.tools.length < MAX_TOOLS && !state.tools.includes(name)) {
           state.tools.push(name);
         }
@@ -251,10 +243,7 @@ export const copilotTranscripts: TranscriptFormat<CopilotState> = {
       }
       const facts = closeTurn(state, false);
       state.turn = { day: moment.day, start: moment.ms, subagents: false };
-      facts.push(
-        { type: "usage-turn", day: moment.day, via, project, thread: "main", turns: 1 },
-        { type: "usage-hour", day: moment.day, hour: moment.hour, thread: "main", turns: 1 },
-      );
+      facts.push(...turnStart(moment, via, project));
       return facts;
     }
 
@@ -271,14 +260,7 @@ export const copilotTranscripts: TranscriptFormat<CopilotState> = {
         { type: "usage-tool", day: moment.day, thread: on, tool: callTool(data, state) },
       ];
       if (on === "main" && state.turn !== undefined) {
-        facts.push({
-          type: "usage-turn",
-          day: state.turn.day,
-          via,
-          project,
-          thread: "main",
-          toolCalls: 1,
-        });
+        facts.push(turnFact(state.turn.day, via, project, { toolCalls: 1 }));
       }
       return facts;
     }
@@ -287,14 +269,7 @@ export const copilotTranscripts: TranscriptFormat<CopilotState> = {
       const facts: Fact[] = [{ type: "usage-session", day, via, project, thread: "subagent" }];
       if (on === "main" && state.turn !== undefined && !state.turn.subagents) {
         state.turn.subagents = true;
-        facts.push({
-          type: "usage-turn",
-          day: state.turn.day,
-          via,
-          project,
-          thread: "main",
-          withSubagents: 1,
-        });
+        facts.push(turnFact(state.turn.day, via, project, { withSubagents: 1 }));
       }
       return facts;
     }
@@ -306,8 +281,8 @@ export const copilotTranscripts: TranscriptFormat<CopilotState> = {
           : data.trigger === "agent-invoked"
             ? "model"
             : undefined;
-      const name = text(data.name);
-      const plugin = text(data.pluginName);
+      const name = stringOf(data.name);
+      const plugin = stringOf(data.pluginName);
       if (by === undefined || !name) return [];
       const qualified = plugin ? `${plugin}:${name}` : name;
       if (!SKILL_NAME.test(qualified)) return [];

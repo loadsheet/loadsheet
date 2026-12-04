@@ -29,7 +29,17 @@ import {
 import type { Day, Thread } from "@loadsheet/schema";
 import { mcpToolName } from "./claude-code-machine.ts";
 import { isRecord, jsonRecord } from "./json.ts";
-import { count, instantOf, projectOfCwd, tokensOf } from "./store-facts.ts";
+import {
+  count,
+  instantOf,
+  modelIdOf,
+  projectOfCwd,
+  sessionStart,
+  tokensOf,
+  turnEnd,
+  turnFact,
+  turnStart,
+} from "./store-facts.ts";
 
 /** What the reader keeps of one request: numbers and hashes. */
 export interface ChatRequest {
@@ -70,7 +80,6 @@ export interface CopilotChatState {
 }
 
 const VIA = "vscode";
-const MODEL = /^[\w.:/@-]{1,128}$/u;
 const COMPLETE = 1;
 const CANCELLED = 2;
 const FAILED = 3;
@@ -78,8 +87,7 @@ const FAILED = 3;
 const short = (id: string) => threadHash(id).slice(0, 8);
 
 /** A model id as a request names it, without the `copilot/` vendor prefix. */
-const modelOf = (value: unknown) =>
-  typeof value === "string" && MODEL.test(value) ? value.replace(/^copilot\//u, "") : undefined;
+const modelOf = (value: unknown) => modelIdOf(value)?.replace(/^copilot\//u, "");
 
 /** A `file://` working directory as a project. */
 const projectOfUri = (value: unknown, place?: Place) => {
@@ -210,17 +218,8 @@ const reader = (state: CopilotChatState) => {
       request.ended = true;
       if (request.system) return [];
       const end = instantOf(isRecord(value) ? value.completedAt : undefined);
-      return [
-        {
-          type: "usage-turn",
-          day: request.day,
-          via: VIA,
-          project: project(),
-          thread: "main",
-          ...(settled === CANCELLED ? { interrupted: 1 } : {}),
-          ...(end === undefined ? {} : { timed: 1, durationMs: Math.max(0, end.ms - request.ms) }),
-        },
-      ];
+      const ended = turnEnd(request.ms, end?.ms, settled === CANCELLED);
+      return [turnFact(request.day, VIA, project(), ended)];
     }
     if (name === "isSystemInitiated") {
       request.system ||= value === true;
@@ -255,24 +254,10 @@ const reader = (state: CopilotChatState) => {
           thread: "subagent",
         });
         if (request.subagents.length === 1 && !request.system) {
-          facts.push({
-            type: "usage-turn",
-            day: request.day,
-            via: VIA,
-            project: project(),
-            thread: "main",
-            withSubagents: 1,
-          });
+          facts.push(turnFact(request.day, VIA, project(), { withSubagents: 1 }));
         }
       } else if (!request.system) {
-        facts.push({
-          type: "usage-turn",
-          day: request.day,
-          via: VIA,
-          project: project(),
-          thread: "main",
-          toolCalls: 1,
-        });
+        facts.push(turnFact(request.day, VIA, project(), { toolCalls: 1 }));
       }
     }
     return facts;
@@ -304,19 +289,7 @@ const reader = (state: CopilotChatState) => {
       };
       state.requests[id] = request;
       if (state.at === undefined || start.ms > state.at) state.at = start.ms;
-      if (!request.system) {
-        facts.push(
-          {
-            type: "usage-turn",
-            day: start.day,
-            via: VIA,
-            project: project(),
-            thread: "main",
-            turns: 1,
-          },
-          { type: "usage-hour", day: start.day, hour: start.hour, thread: "main", turns: 1 },
-        );
-      }
+      if (!request.system) facts.push(...turnStart(start, VIA, project()));
     }
     // The result names the model the tokens after it are counted under.
     for (const name of ["modelId", "result", "completionTokens", "modelTotals"]) {
@@ -398,8 +371,7 @@ export const copilotChatTranscripts: TranscriptFormat<CopilotChatState> = {
       state.threadId = threadHash(session.sessionId);
       state.project = projectOfUri(session.workingDirectory, place);
       return [
-        { type: "session", day: start.day, via: VIA },
-        { type: "usage-session", day: start.day, via: VIA, project: state.project, thread: "main" },
+        ...sessionStart(start.day, VIA, state.project),
         ...read.requests(0, session.requests),
       ];
     }

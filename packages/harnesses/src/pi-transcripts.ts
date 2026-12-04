@@ -29,9 +29,18 @@ import {
 } from "@loadsheet/kit";
 import type { Day } from "@loadsheet/schema";
 import { envDir } from "./dirs.ts";
-import { isRecord, jsonRecord } from "./json.ts";
+import { isRecord, jsonRecord, stringOf } from "./json.ts";
 import { agentLocations } from "./locations.ts";
-import { count, instantOf, modelName, projectOfCwd } from "./store-facts.ts";
+import {
+  count,
+  instantOf,
+  modelIdOf,
+  projectOfCwd,
+  sessionStart,
+  turnEnd,
+  turnFact,
+  turnStart,
+} from "./store-facts.ts";
 
 /** What the reader remembers within one session file: numbers, days, names and hashes only. */
 export interface PiState {
@@ -57,7 +66,6 @@ export interface PiState {
 /** Pi's only entrypoint: a session file names none, so every session is the command line's. */
 export const PI_VIA = "cli";
 const VIA = PI_VIA;
-const MODEL = /^[\w.:/@-]{1,128}$/u;
 /** Pi's built-in tools (`src/core/tools`); any other name is an extension's, counted as `other`. */
 const TOOLS: ReadonlySet<string> = new Set([
   "read",
@@ -93,8 +101,6 @@ export const piRoots = (place: Place): string[] => [
     `${agentLocations("pi", place).home}/sessions`,
 ];
 
-const text = (value: unknown) => (typeof value === "string" ? value : undefined);
-
 /**
  * What a `session` header says of its file: the UTC day and the instant it was written, the
  * session's id as `threadHash` gives it, and its working directory's project. Undefined for any
@@ -105,7 +111,7 @@ export const piSession = (
   place?: Place,
 ): { day: Day; since: number; threadId: string; project: string } | undefined => {
   const moment = instantOf(entry.timestamp);
-  const id = text(entry.id);
+  const id = stringOf(entry.id);
   if (entry.type !== "session" || moment === undefined || !id) return undefined;
   return {
     day: moment.day,
@@ -122,28 +128,13 @@ export const piSession = (
 export const piCopied = (ms: number, since: number | undefined): boolean =>
   since !== undefined && ms < since;
 
-const modelOf = (value: unknown): string | undefined => {
-  const model = text(value)?.trim();
-  return model && MODEL.test(model) ? modelName(model) : undefined;
-};
+const modelOf = (value: unknown): string | undefined => modelIdOf(stringOf(value)?.trim());
 
 /** The open turn, closed: timed when an answer ended in it, interrupted when it was stopped. */
 const closed = (state: PiState, project: string): Fact[] => {
   const turn = state.turn;
   if (turn === undefined || (turn.end === undefined && !turn.aborted)) return [];
-  return [
-    {
-      type: "usage-turn",
-      day: turn.day,
-      via: VIA,
-      project,
-      thread: "main",
-      ...(turn.aborted ? { interrupted: 1 } : {}),
-      ...(turn.end === undefined
-        ? {}
-        : { timed: 1, durationMs: Math.max(0, turn.end - turn.start) }),
-    },
-  ];
+  return [turnFact(turn.day, VIA, project, turnEnd(turn.start, turn.end, turn.aborted))];
 };
 
 /** The Facts of one usage record: a request's tokens on the day it was made. */
@@ -225,16 +216,7 @@ export const piTranscripts: TranscriptFormat<PiState> = {
       state.since = session.since;
       state.threadId = session.threadId;
       state.project = session.project;
-      return [
-        { type: "session", day: session.day, via: VIA },
-        {
-          type: "usage-session",
-          day: session.day,
-          via: VIA,
-          project: state.project,
-          thread: "main",
-        },
-      ];
+      return sessionStart(session.day, VIA, session.project);
     }
     const day = state.day;
     if (day === undefined || moment === undefined) return [];
@@ -249,10 +231,7 @@ export const piTranscripts: TranscriptFormat<PiState> = {
         const facts = closed(state, project);
         state.turn = { day: moment.day, start: moment.ms, aborted: false };
         state.prompt = Math.floor(moment.ms / 1000);
-        facts.push(
-          { type: "usage-turn", day: moment.day, via: VIA, project, thread: "main", turns: 1 },
-          { type: "usage-hour", day: moment.day, hour: moment.hour, thread: "main", turns: 1 },
-        );
+        facts.push(...turnStart(moment, VIA, project));
         if (!state.spoke) {
           state.spoke = true;
           facts.push({ type: "usage-spoke", day, via: VIA, project, thread: "main" });
@@ -270,7 +249,7 @@ export const piTranscripts: TranscriptFormat<PiState> = {
       const content = Array.isArray(message.content) ? message.content : [];
       for (const block of content) {
         if (!isRecord(block) || block.type !== "toolCall") continue;
-        const name = text(block.name);
+        const name = stringOf(block.name);
         facts.push({
           type: "usage-tool",
           day: moment.day,
@@ -278,14 +257,7 @@ export const piTranscripts: TranscriptFormat<PiState> = {
           tool: name !== undefined && TOOLS.has(name) ? toolName(name) : "other",
         });
         if (state.turn !== undefined) {
-          facts.push({
-            type: "usage-turn",
-            day: state.turn.day,
-            via: VIA,
-            project,
-            thread: "main",
-            toolCalls: 1,
-          });
+          facts.push(turnFact(state.turn.day, VIA, project, { toolCalls: 1 }));
         }
       }
       if (state.turn !== undefined) {
