@@ -126,7 +126,7 @@ export const planTranscripts = async (
   place: Place,
   since: { listMs: number; windowMs: number },
   options: { tool: string; cacheDir: string | false; concurrency: number },
-  driven: ReadonlyMap<string, string> | undefined,
+  drivenIds: Promise<ReadonlyMap<string, string> | undefined>,
 ): Promise<TranscriptPlan | undefined> => {
   const format = machine.transcripts;
   // An inventory-only harness: no transcripts to read, and no cache to open for it.
@@ -216,6 +216,7 @@ export const planTranscripts = async (
   const toRead: ToRead[] = [];
   const ids = new Set<string>();
   const idsWithSessions = new Set<string>();
+  const driven = await drivenIds;
   const drivenByThread = new Map([...(driven ?? [])].map(([id, via]) => [threadHash(id), via]));
   let cachedBytes = 0;
   for (const file of files) {
