@@ -153,6 +153,16 @@ export interface PullLink {
   readonly linkedAt?: number;
 }
 
+/** A session's T3 Code thread and the thread that opened it, as `UsageLineageFact` says. */
+export interface ThreadLink {
+  readonly harness: string;
+  readonly id: string;
+  readonly thread: string;
+  readonly title?: string;
+  readonly opener?: string;
+  readonly relation?: "subagent" | "fork" | "other";
+}
+
 export interface Tally {
   readonly sessions: SessionCell[];
   readonly cells: Cell[];

@@ -6,6 +6,7 @@ import { threadHash, type Place } from "@loadsheet/kit";
 import { readMessages } from "@loadsheet/kit/messages";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { piMessages, t3Threads } from "../src/messages.ts";
+import { t3Lineage } from "../src/t3-code.ts";
 
 // Every thread below is invented for these tests; nothing comes from a real machine.
 
@@ -296,5 +297,95 @@ describe("t3Threads", () => {
 
     expect(await files()).toEqual(before);
     expect(before.map(([name]) => name)).toContain(".t3/userdata/statev2.sqlite");
+  });
+});
+
+describe("t3Lineage", () => {
+  const read = () => {
+    const db = new DatabaseSync(path, { readOnly: true });
+    try {
+      return t3Lineage.facts(db.prepare(t3Lineage.query).all() as never, place);
+    } finally {
+      db.close();
+    }
+  };
+
+  it("gives each session its T3 thread, title and opener as hashes, as t3Threads does", async () => {
+    await makeT3([
+      {
+        id: "t3-parent",
+        provider: "claudeAgent",
+        title: "Ship the lookup",
+        sessions: [["claudeAgent", "claude-session-1", "claudeAgent"]],
+      },
+      {
+        id: "t3-child",
+        provider: "codex",
+        title: "Review the lookup",
+        lineage: { parentThreadId: "t3-parent", relationshipToParent: "subagent" },
+        sessions: [
+          ["codex", "codex-rollout-1", "codex"],
+          ["codex", "codex-rollout-2", "codex"],
+        ],
+      },
+      {
+        id: "t3-fork",
+        provider: "claudeAgent",
+        title: "",
+        // Older than the relationship, or one this version has no name for.
+        lineage: { parentThreadId: "t3-parent", relationshipToParent: "mystery" },
+        sessions: [["claudeAgent", "claude-session-2"]],
+      },
+      {
+        id: "t3-legacy",
+        provider: "codex",
+        title: "An old child",
+        lineage: { parentThreadId: "t3-child" },
+        sessions: [["codex", "codex-rollout-3"]],
+      },
+    ]);
+
+    const facts = read();
+    const parent = threadHash("t3-parent");
+    expect(facts).toEqual(
+      expect.arrayContaining([
+        {
+          type: "usage-lineage",
+          harness: "claude-code",
+          threadId: threadHash("claude-session-1"),
+          thread: parent,
+          title: "Ship the lookup",
+        },
+        {
+          type: "usage-lineage",
+          harness: "codex",
+          threadId: threadHash("codex-rollout-2"),
+          thread: threadHash("t3-child"),
+          title: "Review the lookup",
+          opener: parent,
+          relation: "subagent",
+        },
+        {
+          type: "usage-lineage",
+          harness: "claude-code",
+          threadId: threadHash("claude-session-2"),
+          thread: threadHash("t3-fork"),
+          opener: parent,
+          relation: "other",
+        },
+        {
+          type: "usage-lineage",
+          harness: "codex",
+          threadId: threadHash("codex-rollout-3"),
+          thread: threadHash("t3-legacy"),
+          title: "An old child",
+          opener: threadHash("t3-child"),
+          relation: "subagent",
+        },
+      ]),
+    );
+    expect(facts).toHaveLength(5);
+    // Hashes and titles only.
+    expect(JSON.stringify(facts)).not.toMatch(/claude-session|codex-rollout|t3-|canary/u);
   });
 });

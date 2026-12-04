@@ -122,6 +122,70 @@ const span = (rows: readonly ThreadTokenRow[]) => ({
   last: Math.max(...rows.map((row) => row.last)),
 });
 
+/** A T3 Code thread another one opened, with what its sessions spent in the range. */
+export interface Delegate extends Sums {
+  /** Its first session's harness and key. */
+  harness: string;
+  id: string;
+  title: string | null;
+  relation: string;
+  /** How many threads sit between it and the one asked about: 1 for a direct child. */
+  depth: number;
+  models: string[];
+}
+
+/**
+ * The T3 Code threads the thread opened, and the ones they opened, each with the tokens of its
+ * sessions and their subagents. A thread is the sessions `thread_links` gives one `thread`.
+ */
+const delegatesOf = (tables: QueryTables, thread: { harness: string; id: string }): Delegate[] => {
+  const own = tables.threadLinks.find(
+    (link) => link.harness === thread.harness && link.id === thread.id,
+  );
+  if (!own) return [];
+  const byThread = groupBy(tables.threadLinks, (link) => link.thread);
+  const children = groupBy(
+    tables.threadLinks.filter((link) => link.opener !== null),
+    (link) => link.opener!,
+  );
+  const delegates: Delegate[] = [];
+  const seen = new Set([own.thread]);
+  let level = [own.thread];
+  for (let depth = 1; level.length > 0; depth += 1) {
+    const next: string[] = [];
+    for (const parent of level) {
+      const opened = [...groupBy(children.get(parent) ?? [], (link) => link.thread)];
+      for (const [child, links] of opened) {
+        if (seen.has(child)) continue;
+        seen.add(child);
+        next.push(child);
+        const sessions = new Set(
+          (byThread.get(child) ?? []).map((link) => keyOf(link.harness, link.id)),
+        );
+        const rows = tables.threadTokens.filter((row) => sessions.has(keyOf(row.harness, row.id)));
+        if (rows.length === 0) continue;
+        const main = links.find((link) =>
+          rows.some((row) => row.harness === link.harness && row.id === link.id),
+        )!;
+        delegates.push({
+          harness: main.harness,
+          id: main.id,
+          title:
+            tables.titles.find((title) => sessions.has(keyOf(title.harness, title.id)))?.title ??
+            links.find((link) => link.title !== null)?.title ??
+            null,
+          relation: main.relation ?? "other",
+          depth,
+          models: [...new Set(rows.map((row) => row.model))].sort(),
+          ...sumRows(rows),
+        });
+      }
+    }
+    level = next;
+  }
+  return delegates.sort((a, b) => a.depth - b.depth || b.usd - a.usd || compare(a.id, b.id));
+};
+
 /** One thread's numbers. Times are whole seconds since the epoch. */
 export interface ThreadStats {
   harness: string;
@@ -161,6 +225,10 @@ export interface ThreadStats {
   };
   /** Compactions, automatic and manual, of the main conversation and of subagents. */
   compactions: { main: number; subagent: number; manual: number };
+  /** T3 Code threads this one opened, and theirs, with what they spent; empty for any other thread. */
+  delegates: Delegate[];
+  /** `totals.usd` and the delegates' USD. */
+  usdWithDelegates: number;
   wakes: Record<string, number>;
   pulls: Record<string, number>;
 }
@@ -190,6 +258,7 @@ export const threadStats = (
   }
   const toolRows = [...calls].map(([tool, entry]) => ({ tool, ...entry }));
   toolRows.sort((a, b) => b.main + b.subagent - a.main - a.subagent || compare(a.tool, b.tool));
+  const delegates = delegatesOf(tables, thread);
   const compactions = { main: 0, subagent: 0, manual: 0 };
   for (const row of tables.threadCompactions) {
     if (row.harness !== harness || row.id !== id) continue;
@@ -239,6 +308,8 @@ export const threadStats = (
       rows: toolRows,
     },
     compactions,
+    delegates,
+    usdWithDelegates: all.usd + delegates.reduce((sum, each) => sum + each.usd, 0),
     wakes,
     pulls,
   };
@@ -314,6 +385,9 @@ export const threadAnswer = (stats: ThreadStats, full: boolean): QueryAnswer => 
           value: totals.cacheHitRate === null ? "–" : `${(totals.cacheHitRate * 100).toFixed(1)}%`,
         }),
         row("USD at list prices", { value: usdText(totals.usd) }),
+        ...(stats.delegates.length
+          ? [row("USD with delegates", { value: usdText(stats.usdWithDelegates) })]
+          : []),
       ],
     },
     {
@@ -358,6 +432,25 @@ export const threadAnswer = (stats: ThreadStats, full: boolean): QueryAnswer => 
       }),
     ),
   });
+  if (stats.delegates.length)
+    sections.push({
+      title: `Delegates (${stats.delegates.length})`,
+      columns: [
+        { key: "name", label: "" },
+        { key: "harness", label: "harness" },
+        { key: "model", label: "model" },
+        { key: "requests", label: "requests", format: "count" },
+        { key: "usd", label: "usd", format: "usd" },
+      ],
+      rows: stats.delegates.map((each) =>
+        row(`${"  ".repeat(each.depth - 1)}${each.id.slice(0, 8)} ${each.title ?? "(no title)"}`, {
+          harness: each.harness,
+          model: each.models.map(shortModel).join(", "),
+          requests: each.requests,
+          usd: each.unpriced === each.requests ? null : each.usd,
+        }),
+      ),
+    });
   const tools = full ? stats.tools.rows : stats.tools.rows.slice(0, TOP_TOOLS);
   sections.push({
     title: `Tools (${stats.tools.total.toLocaleString("en-US")} calls)`,

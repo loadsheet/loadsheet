@@ -34,7 +34,16 @@ type Totals = {
   -readonly [
     Key in keyof Omit<
       UsageTokensFact,
-      "type" | "via" | "project" | "thread" | "threadId" | "agent" | "at" | "model" | "day"
+      | "type"
+      | "via"
+      | "project"
+      | "thread"
+      | "threadId"
+      | "agent"
+      | "at"
+      | "offTimeline"
+      | "model"
+      | "day"
     >
   ]: UsageTokensFact[Key];
 };

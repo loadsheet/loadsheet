@@ -97,6 +97,16 @@ export interface StorePull {
   readonly linkedAt?: number;
 }
 
+/** A session's T3 Code thread and the thread that opened it, all hashes, as a store read them. */
+export interface StoreThreadLink {
+  readonly harness: string;
+  readonly id: string;
+  readonly thread: string;
+  readonly title?: string;
+  readonly opener?: string;
+  readonly relation?: "subagent" | "fork" | "other";
+}
+
 export type ColumnType = "text" | "integer" | "real";
 
 /** One request or several, summed by day, harness, entrypoint, project, thread and model. */
@@ -278,6 +288,22 @@ export interface ThreadCompactionRow {
   manual: number;
 }
 
+/**
+ * A session's T3 Code thread and the T3 thread that opened it, in hash space: `id` is a
+ * `thread_tokens.id`, `thread` the hash of the T3 thread, which every session of it shares, `title` its title, and
+ * `opener` the `thread` of the thread that opened this one. Only T3 Code's own threads have one.
+ */
+export interface ThreadLinkRow {
+  harness: string;
+  id: string;
+  thread: string;
+  /** T3's title of the thread, cut to 120 characters. */
+  title: string | null;
+  opener: string | null;
+  /** `subagent` for a delegate, `fork` for a copy of the opener's conversation, else `other`. */
+  relation: string | null;
+}
+
 /** A thread's title, as its harness names it, cut to 120 characters. */
 export interface TitleRow {
   harness: string;
@@ -340,6 +366,7 @@ export interface QueryTables {
   threadTokens: ThreadTokenRow[];
   threadTools: ThreadToolRow[];
   threadCompactions: ThreadCompactionRow[];
+  threadLinks: ThreadLinkRow[];
   titles: TitleRow[];
 }
 
@@ -507,6 +534,15 @@ const THREAD_COMPACTION_COLUMNS = {
   manual: "integer",
 } as const satisfies Record<keyof ThreadCompactionRow, ColumnType>;
 
+const THREAD_LINK_COLUMNS = {
+  harness: "text",
+  id: "text",
+  thread: "text",
+  title: "text",
+  opener: "text",
+  relation: "text",
+} as const satisfies Record<keyof ThreadLinkRow, ColumnType>;
+
 const TITLE_COLUMNS = {
   harness: "text",
   id: "text",
@@ -527,6 +563,7 @@ export const QUERY_TABLES = [
   { name: "thread_tokens", key: "threadTokens", columns: THREAD_TOKEN_COLUMNS },
   { name: "thread_tools", key: "threadTools", columns: THREAD_TOOL_COLUMNS },
   { name: "thread_compactions", key: "threadCompactions", columns: THREAD_COMPACTION_COLUMNS },
+  { name: "thread_links", key: "threadLinks", columns: THREAD_LINK_COLUMNS },
   { name: "titles", key: "titles", columns: TITLE_COLUMNS },
 ] as const satisfies readonly {
   name: string;
@@ -710,9 +747,11 @@ const addUsage = (tables: QueryTables, { items, tally }: TallyPart, usage: Usage
 export const queryTables = (
   parts: readonly TallyPart[],
   range: TableRange,
-  stores: { readonly pulls: readonly StorePull[]; readonly titles?: readonly TitleRow[] } = {
-    pulls: [],
-  },
+  stores: {
+    readonly pulls: readonly StorePull[];
+    readonly titles?: readonly TitleRow[];
+    readonly threadLinks?: readonly StoreThreadLink[];
+  } = { pulls: [] },
 ): QueryTables => {
   const keep: Keep = {
     wanted: (harness) => !range.harnesses || range.harnesses.includes(harness),
@@ -736,8 +775,21 @@ export const queryTables = (
     threadTokens: [],
     threadTools: [],
     threadCompactions: [],
+    threadLinks: [],
     titles: [],
   };
+  for (const link of stores.threadLinks ?? []) {
+    if (!wanted(link.harness)) continue;
+    const { harness, id, thread } = link;
+    tables.threadLinks.push({
+      harness,
+      id,
+      thread,
+      title: link.title ?? null,
+      opener: link.opener ?? null,
+      relation: link.relation ?? null,
+    });
+  }
   for (const pull of stores.pulls) {
     if (!inRange(pull.day) || !wanted(pull.harness)) continue;
     const { day, harness, via, project, model, state } = pull;

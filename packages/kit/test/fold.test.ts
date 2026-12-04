@@ -618,6 +618,21 @@ describe("foldFacts", () => {
     ]);
   });
 
+  it("keeps an off-timeline request in its thread's tokens, out of its activity and spend", () => {
+    const time = Date.parse("2026-11-20T10:00:00Z") / 1000;
+    const fact: Fact = {
+      ...tokens("2026-11-20", "subagent", 4),
+      threadId: "thread-b",
+      at: time,
+      offTimeline: true,
+    };
+    const tally = foldFacts("h", [fact]);
+    expect(tally.threadTokens).toHaveLength(1);
+    expect(tally.threadTokens![0]).toMatchObject({ id: "thread-b", input: 4, first: time });
+    expect(tally.spend).toBeUndefined();
+    expect(tally.usage?.activity).toBeUndefined();
+  });
+
   it("counts compactions per thread and subagent, and the manual ones, only for facts that name a thread", () => {
     const compaction = (agent?: string, manual = false, threadId = "thread-a"): Fact => ({
       type: "compaction",

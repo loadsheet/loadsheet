@@ -164,6 +164,8 @@ export interface UsageTokensFact extends FactOfThread {
    * requests to the thread's activity runs.
    */
   readonly at?: number;
+  /** With `at`: the request is the thread's own, but kept off its activity runs and spend. */
+  readonly offTimeline?: true;
   /**
    * When the user's prompt that started the turn was written, in whole seconds since the epoch;
    * 0 before the first one. Only the main conversation of a harness that records its prompts
@@ -200,6 +202,25 @@ export interface UsageTitleFact {
   /** The thread, as `threadHash` gives it. */
   readonly threadId: string;
   readonly title: string;
+}
+
+/**
+ * The T3 Code thread a session belongs to, and the T3 thread that opened it. A T3 thread holds one
+ * session per provider thread, and a delegated child is a thread of its own, so a parent and its
+ * children are joined by `thread` and `opener`, not by session. Never in a Scan or the cache.
+ */
+export interface UsageLineageFact {
+  readonly type: "usage-lineage";
+  /** The session, as `threadHash` gives its native id: the key of its tokens. */
+  readonly threadId: string;
+  /** The T3 thread, as `threadHash` gives its id: the same for each session of the thread. */
+  readonly thread: string;
+  /** The T3 thread's title, cut as a Scan cuts one (`threadTitle`). */
+  readonly title?: string;
+  /** The T3 thread that opened it, as `threadHash` gives its id; absent when T3 records none. */
+  readonly opener?: string;
+  /** How it was opened, with `opener`: a delegate, a copy of the opener's conversation, or another relation. */
+  readonly relation?: "subagent" | "fork" | "other";
 }
 
 /**
@@ -354,6 +375,7 @@ export type Fact =
   | UsageLimitFact
   | UsageTitleFact
   | UsagePullFact
+  | UsageLineageFact
   | UsageAgentFact
   | UsageWakeFact;
 
@@ -448,6 +470,7 @@ export type StoreFact = (
   | UsageHourFact
   | UsageTitleFact
   | UsagePullFact
+  | UsageLineageFact
 ) & {
   readonly harness?: string;
 };
@@ -542,7 +565,7 @@ export interface SqliteStore {
   /** JSON files the query reads as parameters of their own. */
   readonly inputs?: readonly StoreInput[];
   /**
-   * It only names threads: one it cannot read, such as a database without the column, leaves no
+   * It only names or links threads: one it cannot read, such as a database without the column, leaves no
    * usage incomplete, so no Coverage lists it as unread.
    */
   readonly titles?: true;

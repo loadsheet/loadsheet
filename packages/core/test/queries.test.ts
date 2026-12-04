@@ -603,6 +603,102 @@ describe("one thread's stats", () => {
     pulls: [{ ...pull, state: "merged", id: "aaaaaaaaaaaaaaaa", linkedAt: t0 }],
   });
 
+  it("rolls the T3 threads a thread opened, and theirs, into its delegates", () => {
+    const codex: TallyPart = {
+      harness: "codex",
+      items: [],
+      tally: {
+        sessions: [],
+        cells: [],
+        threadTokens: [
+          {
+            ...base,
+            ...counts,
+            harness: "codex",
+            day: "2026-11-21",
+            id: "cccccccccccccccc",
+            first: t0,
+            last: t0 + 30,
+          },
+        ],
+      },
+    };
+    const links = [
+      { harness: "claude-code", id: "aaaaaaaaaaaaaaaa", thread: "t3-a", title: "Parent" },
+      {
+        harness: "codex",
+        id: "cccccccccccccccc",
+        thread: "t3-c",
+        title: "Review",
+        opener: "t3-a",
+        relation: "subagent",
+      },
+      // The delegate's own delegate, on another harness.
+      {
+        harness: "claude-code",
+        id: "bbbbbbbbbbbbbbbb",
+        thread: "t3-b",
+        opener: "t3-c",
+        relation: "fork",
+      },
+      // Opened by the parent, but with nothing in the range.
+      {
+        harness: "codex",
+        id: "dddddddddddddddd",
+        thread: "t3-d",
+        opener: "t3-a",
+        relation: "subagent",
+      },
+    ] as const;
+    const linked = queryTables([part, codex], range, { pulls: [], threadLinks: links });
+    expect(linked.threadLinks).toHaveLength(4);
+    const stats = threadStats(linked, { harness: "claude-code", id: "aaaaaaaaaaaaaaaa" });
+    expect(
+      stats.delegates.map(({ harness, id, title, relation, depth, requests }) => ({
+        harness,
+        id,
+        title,
+        relation,
+        depth,
+        requests,
+      })),
+    ).toEqual([
+      {
+        harness: "codex",
+        id: "cccccccccccccccc",
+        title: "Review",
+        relation: "subagent",
+        depth: 1,
+        requests: 2,
+      },
+      {
+        harness: "claude-code",
+        id: "bbbbbbbbbbbbbbbb",
+        // A title the transcript gives wins.
+        title: "Brewery Menu",
+        relation: "fork",
+        depth: 2,
+        requests: 2,
+      },
+    ]);
+    const delegated = stats.delegates.reduce((sum, each) => sum + each.usd, 0);
+    expect(delegated).toBeGreaterThan(0);
+    expect(stats.usdWithDelegates).toBeCloseTo(stats.totals.usd + delegated);
+    const text = renderQuery(findQuery("spend-share")!, threadAnswer(stats, false), {
+      tool: "loadsheet",
+      range: "r",
+    });
+    expect(text).toContain("Delegates (2)");
+    expect(text).toContain("USD with delegates");
+    // A thread with no link, or no delegates, has none.
+    expect(
+      threadStats(threads, { harness: "claude-code", id: "aaaaaaaaaaaaaaaa" }).delegates,
+    ).toEqual([]);
+    expect(
+      threadStats(linked, { harness: "codex", id: "cccccccccccccccc" }).delegates,
+    ).toHaveLength(1);
+  });
+
   it("finds a thread by the hash of its id, an id prefix or a part of its title", () => {
     const ids = (text: string, hash = "no-such-hash") =>
       findThreads(threads, { hash, text }).map((thread) => thread.id);

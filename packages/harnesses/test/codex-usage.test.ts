@@ -665,9 +665,7 @@ describe("codex usage", () => {
 
   it("counts a compaction on the session's day, the first one flagged, none as the user's", () => {
     const { facts } = parseAll(SESSION);
-    const [{ threadId }] = facts.filter((fact) => fact.type === "usage-tokens") as [
-      { threadId: string },
-    ];
+    const { threadId } = usageOf(facts)[0]!;
     const id = { threadId };
     expect(facts.filter((fact) => fact.type === "compaction")).toEqual([
       { type: "compaction", day: "2026-11-10", ...base, ...id, manual: false, first: true },
@@ -791,15 +789,19 @@ describe("codex usage", () => {
       ]);
     });
 
-    it("keeps a subagent with no parent off the timeline, never as a main chat", () => {
+    it("keeps a subagent with no parent off the activity timeline, never as a main chat", () => {
       const { facts } = parseAll([
         meta({ thread_source: "subagent" }),
         started(at("10:00:00")),
         tokens(at("10:00:05"), usage(400, 300, 10), usage(400, 300, 10)),
       ]);
       const [cell] = usageOf(facts);
-      expect(cell).toMatchObject({ thread: "subagent" });
-      expect(cell).not.toHaveProperty("at");
+      // It has the request's time for its own thread's tokens, but no place on the timeline.
+      expect(cell).toMatchObject({
+        thread: "subagent",
+        at: Date.parse(at("10:00:05")) / 1000,
+        offTimeline: true,
+      });
       expect(cell).not.toHaveProperty("agent");
     });
 

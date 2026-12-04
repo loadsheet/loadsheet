@@ -33,6 +33,7 @@ import type {
   SpendCell,
   Tally,
   ThreadCompactionCell,
+  ThreadLink,
   ThreadTokenCell,
   ThreadToolCell,
   VersionSeen,
@@ -171,6 +172,7 @@ export class Accumulator {
   readonly #firsts = new Map<string, FirstTurn>();
   readonly #wakes = new Map<string, WakeCell>();
   readonly #links: PullLink[] = [];
+  readonly #threadLinks: ThreadLink[] = [];
 
   constructor(window?: Span | false, usageWindow?: Span) {
     this.keep = inSpan(window);
@@ -613,6 +615,15 @@ export class Accumulator {
 
   fact(harness: string, fact: Fact): void {
     addFact(this, harness, fact);
+  }
+
+  /** Notes a session's T3 thread and opener. */
+  threadLink(link: ThreadLink): void {
+    this.#threadLinks.push(link);
+  }
+
+  threadLinks(): ThreadLink[] {
+    return [...this.#threadLinks];
   }
 
   /** Notes a pull request a Fact counted, with the thread that linked it. */
