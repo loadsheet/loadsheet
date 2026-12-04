@@ -27,7 +27,8 @@ export const writePage = async (report: Report, route?: string): Promise<string 
     await writeFile(temporary, html, { flag: "wx", mode: 0o600 });
     await rename(temporary, file);
   } catch (error) {
-    await rm(temporary, { force: true }).catch(() => {});
+    // The write's error is the one to report; a temporary file left behind is only litter.
+    await rm(temporary, { force: true }).catch(() => undefined);
     throw error;
   }
   const entries = await readdir(dir, { withFileTypes: true });
