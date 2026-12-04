@@ -133,6 +133,30 @@ export const callTool = (
   return toolName(name !== undefined && BUILT_IN_TOOLS.has(name) ? name : undefined);
 };
 
+/**
+ * The name a thread's tool cell keeps for a listed server's tool, `mcp:<server>/<tool>`, as the
+ * call names it: Codex calls only the tools it declared.
+ */
+export const callThreadTool = (
+  payload: Record<string, unknown>,
+  state: CodexState,
+): string | undefined => {
+  const name = typeof payload.name === "string" ? payload.name : undefined;
+  if (name === undefined) return undefined;
+  const namespace = payload.namespace;
+  let server: string | undefined;
+  let tool = name;
+  if (typeof namespace === "string" && namespace.startsWith("mcp__")) {
+    server = state.servers.includes(namespace.slice(5)) ? namespace.slice(5) : undefined;
+  } else if (name.startsWith("mcp__")) {
+    server = serverOf(name.slice(5), state);
+    tool = name.slice(7 + (server?.length ?? 0));
+  }
+  if (server === undefined || tool === "" || toolName(tool) !== tool) return undefined;
+  const label = `mcp:${server}`;
+  return toolName(label) === label ? `${label}/${tool}` : undefined;
+};
+
 /** A count Codex wrote: a whole number of 0 or more. */
 const counted = (value: unknown): number =>
   typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : 0;

@@ -957,6 +957,51 @@ describe("Claude Code turns, hours, tools and limits", () => {
     expect(findCanary({ facts, state }, ["unlisted_canary", "bad/name", "toolu_"])).toEqual([]);
   });
 
+  it("names an unlisted tool of a verified server once a call of it runs", () => {
+    const { facts, state } = parseLines(
+      [
+        prompt("2026-03-02T10:00:00Z", "Run it", { sessionId: "session-one" }),
+        line({
+          type: "attachment",
+          timestamp: "2026-03-02T10:00:01Z",
+          attachment: { type: "mcp_instructions_delta", addedNames: ["srv"] },
+        }),
+        reply(
+          "a",
+          "2026-03-02T10:00:02Z",
+          [
+            { ...use("mcp__srv__up_front"), id: "toolu_ran" },
+            { ...use("mcp__srv__failed_canary"), id: "toolu_failed" },
+            { ...use("mcp__srv__pending_canary"), id: "toolu_pending" },
+          ],
+          { sessionId: "session-one" },
+        ),
+        toolAnswer("2026-03-02T10:00:03Z", "toolu_ran"),
+        toolAnswer("2026-03-02T10:00:04Z", "toolu_failed", true),
+        reply("b", "2026-03-02T10:00:05Z", [{ ...use("mcp__srv__up_front"), id: "toolu_again" }], {
+          sessionId: "session-one",
+        }),
+      ],
+      jo,
+    );
+    expect(
+      ofType(facts, "usage-tool").map(({ threadTool, named, calls, errors }) => [
+        threadTool ?? named,
+        calls ?? 1,
+        errors ?? 0,
+      ]),
+    ).toEqual([
+      [undefined, 1, 0],
+      [undefined, 1, 0],
+      [undefined, 1, 0],
+      ["mcp:srv/up_front", 0, 0],
+      [undefined, 0, 1],
+      ["mcp:srv/up_front", 1, 0],
+    ]);
+    const saved = JSON.parse(JSON.stringify(state));
+    expect(findCanary({ facts, saved }, ["failed_canary", "pending_canary"])).toEqual([]);
+  });
+
   it("starts a fresh turn for a prompt that begins with markup", () => {
     const { facts } = parseLines(
       [

@@ -283,6 +283,8 @@ export interface UsageToolFact {
   readonly errors?: number;
   /** What the thread's tool cell names instead of `tool`: `mcp:<server>/<tool>` for a verified server's tool. Never in the Scan. */
   readonly threadTool?: string;
+  /** On a `calls: 0` fact, the `threadTool` a call of `tool` turned out to have: the thread's tool cell moves the call to it. */
+  readonly named?: string;
   readonly unattributedMcp?: number;
   /** The thread the call belongs to and the subagent that made it, as on `UsageTokensFact`. */
   readonly threadId?: string;

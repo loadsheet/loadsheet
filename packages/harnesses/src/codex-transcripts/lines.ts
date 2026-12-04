@@ -27,6 +27,7 @@ import {
 } from "./listing.ts";
 import { awaitsPrompt, requestOf } from "./skip.ts";
 import {
+  callThreadTool,
   callTool,
   codexSession,
   endsCopy,
@@ -338,11 +339,13 @@ export const toolCall = (
   const { state, facts, day, via } = read;
   const thread = state.thread ?? "main";
   const callDay = momentOf(timestamp)?.day ?? state.task?.day ?? day;
+  const threadTool = callThreadTool(payload, state);
   facts.push({
     type: "usage-tool",
     day: callDay,
     thread,
     tool: callTool(kind, payload, state),
+    ...(threadTool === undefined ? {} : { threadTool }),
     ...(state.threadId ? { threadId: state.threadId } : {}),
     ...(state.agent ? { agent: state.agent } : {}),
   });

@@ -445,6 +445,10 @@ describe("codex turns, hours, tools and limits", () => {
       spawn_agent: 2,
       local_shell: 1,
     });
+    expect(tools.flatMap((fact) => fact.threadTool ?? [])).toEqual([
+      "mcp:executor/search",
+      "mcp:linear/list_issues",
+    ]);
   });
 
   it("names a listed server's tool by the longest server it starts with", () => {

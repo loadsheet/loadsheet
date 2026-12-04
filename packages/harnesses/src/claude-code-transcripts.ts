@@ -51,6 +51,7 @@ export interface ClaudeState {
   /** MCP servers seen in this turn's attachments, and their characters, until the turn starts. */
   mcp: Record<string, number>;
   knownMcp?: Partial<Record<Id, true>>;
+  /** MCP tool labels a `deferred_tools_delta` listed or a call ran, so later calls count by their name. */
   listedMcpTools?: Record<string, true>;
   /** Project instruction ids seen in this turn's attachments, and their characters, likewise. */
   project: Record<Id, number>;

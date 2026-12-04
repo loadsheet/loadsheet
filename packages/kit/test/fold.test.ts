@@ -618,6 +618,26 @@ describe("foldFacts", () => {
     ]);
   });
 
+  it("moves a thread's call to the MCP tool name its result verified", () => {
+    const call: Fact = {
+      type: "usage-tool",
+      day: "2026-11-20",
+      thread: "main",
+      tool: "mcp:t3",
+      threadId: "thread-a",
+    };
+    const tally = foldFacts("h", [call, call, { ...call, calls: 0, named: "mcp:t3/wait" }]);
+    expect(tally.threadTools!.map(({ tool, calls }) => [tool, calls])).toEqual([
+      ["mcp:t3", 1],
+      ["mcp:t3/wait", 1],
+    ]);
+    expect(tally.usage?.tools?.map(({ tool, calls }) => [tool, calls])).toEqual([["mcp:t3", 2]]);
+    const moved = foldFacts("h", [call, { ...call, calls: 0, named: "mcp:t3/wait" }]);
+    expect(moved.threadTools!.map(({ tool, calls }) => [tool, calls])).toEqual([
+      ["mcp:t3/wait", 1],
+    ]);
+  });
+
   it("keeps an off-timeline request in its thread's tokens, out of its activity and spend", () => {
     const time = Date.parse("2026-11-20T10:00:00Z") / 1000;
     const fact: Fact = {

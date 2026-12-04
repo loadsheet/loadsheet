@@ -675,6 +675,8 @@ export class Accumulator {
   result(): Tally {
     const cells: Cell[] = [];
     for (const group of this.#groups.values()) for (const cell of group.values()) cells.push(cell);
+    // A call moved to its MCP tool's name can leave its first cell empty.
+    const threadTools = [...this.#threadTools.values()].filter((cell) => cell.calls || cell.errors);
     const tally: Tally = {
       sessions: sortedBy(this.#sessions.values(), sessionKey),
       cells: sortedBy(cells, cellKey),
@@ -703,9 +705,7 @@ export class Accumulator {
       ...(this.#threadTokens.size
         ? { threadTokens: sortedBy(this.#threadTokens.values(), threadTokenKey) }
         : {}),
-      ...(this.#threadTools.size
-        ? { threadTools: sortedBy(this.#threadTools.values(), threadToolKey) }
-        : {}),
+      ...(threadTools.length ? { threadTools: sortedBy(threadTools, threadToolKey) } : {}),
       ...(this.#threadCompactions.size
         ? { threadCompactions: sortedBy(this.#threadCompactions.values(), threadCompactionKey) }
         : {}),
