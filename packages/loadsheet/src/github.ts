@@ -10,10 +10,10 @@ import {
   PULL_KEYS_QUERY,
   type GithubGone,
   type GithubPull,
-  type GithubPulls,
 } from "@loadsheet/harnesses";
 import type { Place } from "@loadsheet/kit";
 import { querySqlite } from "@loadsheet/kit/node";
+import { isRecord, messageOf } from "./common.ts";
 
 /** Pull requests asked about in one GraphQL query: about 16 of GitHub's 5,000 points an hour. */
 const BATCH = 40;
@@ -70,29 +70,25 @@ export interface Refreshed {
 
 const keyOf = (pull: PullKey) => `${pull.repo}#${pull.number}`;
 
-/** Whether `kept` counts more commits than `read`, so it was written from only some of them. */
-const capped = (kept: unknown, read: number) => {
-  const commits = (kept as Partial<GithubPull> | null)?.commits;
-  return typeof commits === "number" && commits > read;
-};
-
 /** The cache file's contents, or an empty cache when it is missing or not one loadsheet wrote. */
 export const readCache = async (path: string): Promise<Cache> => {
   try {
-    const doc = JSON.parse(await readFile(path, "utf8")) as Partial<GithubPulls> & {
-      complete?: unknown;
-    };
-    if (doc.version === 1 && doc.pulls && typeof doc.pulls === "object") {
+    const doc: unknown = JSON.parse(await readFile(path, "utf8"));
+    if (isRecord(doc) && doc.version === 1 && isRecord(doc.pulls)) {
+      // A version 1 file is one loadsheet wrote, so its pulls are what it kept.
       const pulls = { ...(doc.pulls as Record<string, Kept>) };
       const read = doc.complete === 2 ? Infinity : doc.complete === true ? LISTED : COMMITS;
       for (const [key, kept] of Object.entries(pulls)) {
-        if (!capped(kept, read)) continue;
-        const { commits: _commits, after: _after, ...undated } = kept as GithubPull;
+        // Counted from only some of its commits: it counts more than the file's writer read.
+        if (!("commits" in kept) || (kept.commits ?? 0) <= read) continue;
+        const { commits: _commits, after: _after, ...undated } = kept;
         pulls[key] = { ...undated, recount: true };
       }
       return { version: 1, complete: 2, pulls };
     }
-  } catch {}
+  } catch {
+    // No file yet, or one that isn't JSON: start from an empty cache.
+  }
   return { version: 1, complete: 2, pulls: {} };
 };
 
@@ -201,7 +197,8 @@ interface GraphqlError {
  * of it failed; `message` is GitHub's when it refused the request as a whole.
  */
 interface Reply {
-  data?: Record<string, unknown> | null;
+  /** Each alias's repository, holding the pull request asked about or null when not found. */
+  data?: Record<string, { pullRequest?: PullNode | null } | null> | null;
   errors?: GraphqlError[];
   message?: string;
 }
@@ -216,7 +213,7 @@ const askGh: Ask = (query) =>
       ["api", "graphql", "--hostname", "github.com", "-f", `query=${query}`],
       { maxBuffer: 32 * 1024 * 1024 },
       (error, stdout, stderr) => {
-        if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") {
+        if (error?.code === "ENOENT") {
           reject(new Error("the GitHub CLI, gh, is not installed"));
           return;
         }
@@ -229,11 +226,11 @@ const askGh: Ask = (query) =>
     );
   });
 
+const RATE_LIMIT = /rate limit/iu;
 const isRateLimit = (reply: Reply) =>
-  [reply, ...(reply.errors ?? [])].some(
-    (each) =>
-      (each as GraphqlError | null)?.type === "RATE_LIMITED" ||
-      /rate limit/iu.test(each?.message ?? ""),
+  RATE_LIMIT.test(reply.message ?? "") ||
+  (reply.errors ?? []).some(
+    (each) => each?.type === "RATE_LIMITED" || RATE_LIMIT.test(each?.message ?? ""),
   );
 
 /** The errors `reply` names under `alias`. */
@@ -255,7 +252,7 @@ const answerOf = (
   aliases: ReadonlySet<string>,
 ): PullNode | "gone" | undefined => {
   if (failed(reply, alias)) return undefined;
-  const repository = reply.data?.[alias] as { pullRequest?: PullNode | null } | null | undefined;
+  const repository = reply.data?.[alias];
   if (repository?.pullRequest) return repository.pullRequest;
   const errors = reply.errors ?? [];
   if (errorsOf(reply, alias).length) return "gone";
@@ -330,10 +327,7 @@ export const refreshPulls = async (
         const chunk = pages.slice(index, index + BATCH);
         const reply = await send(pageQuery(chunk));
         chunk.forEach((each, at) => {
-          const repository = reply?.data?.[`p${at}`] as {
-            pullRequest?: { commits?: Commits | null } | null;
-          } | null;
-          const commits = repository?.pullRequest?.commits;
+          const commits = reply?.data?.[`p${at}`]?.pullRequest?.commits;
           if (!commits || !reply || failed(reply, `p${at}`)) return;
           const nodes = [...(commits.nodes ?? []), ...(each.node.commits?.nodes ?? [])];
           const totalCount = each.node.commits?.totalCount;
@@ -363,7 +357,7 @@ export const refreshPulls = async (
         });
         await complete(found, checkedAt);
       } catch (error) {
-        stopped = (error as Error).message;
+        stopped = messageOf(error);
         return;
       }
       options.onProgress?.(asked, wanted.length);
@@ -380,7 +374,7 @@ export const refreshPulls = async (
 };
 
 /** The GitHub pull requests T3 Code's agents opened on this machine; none when it has no database. */
-export const t3PullKeys = async (place: Place): Promise<PullKey[]> => {
+const t3PullKeys = async (place: Place): Promise<PullKey[]> => {
   const rows = await querySqlite(`${place.home}/.t3/userdata/statev2.sqlite`, PULL_KEYS_QUERY, {});
   if (typeof rows === "string") return [];
   return rows.flatMap((row) =>
