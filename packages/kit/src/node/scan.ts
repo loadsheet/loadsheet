@@ -702,6 +702,149 @@ interface PoolState {
 }
 
 /**
+ * Grows the pool by a plan's reads. It starts once a listing shows enough to read, and grows by
+ * each next one, so threads start while other harnesses are listed. Starting them before any
+ * listing costs a small first run more than it saves a large one.
+ */
+const growPool = (
+  state: PoolState,
+  plan: TranscriptPlan,
+  options: ScanMachineOptions,
+  maxWorkers: number,
+): void => {
+  state.plannedFiles += plan.toRead.length;
+  state.plannedBytes += plan.toRead.reduce((sum, read) => sum + read.bytes, 0);
+  const size = workersFor(
+    state.plannedFiles,
+    state.plannedBytes,
+    maxWorkers,
+    options.minPooledBytes,
+  );
+  if (!options.worker || size < 1) return;
+  state.pool ??= openTranscriptPool(options.worker);
+  state.pool.grow(size);
+};
+
+interface MachineHarness {
+  readonly harness: Harness;
+  readonly machine: MachineReader<unknown>;
+}
+
+/** What is installed for one harness, and what its files say of its settings and projects. */
+const inventoryOf = async ({ harness, machine }: MachineHarness, place: Place) => {
+  const { installed, files } = await harnessFiles(machine, place);
+  const [items, contextWindow, settings, projects] = files
+    ? await Promise.all([
+        machine.inventory(files, place),
+        machine.contextWindow?.(files, place),
+        machine.settings?.(files, place),
+        machine.projects?.(files, place),
+      ])
+    : [[], undefined, undefined, undefined];
+  return { harness, installed, items, contextWindow, settings, projects };
+};
+
+type Inventory = Awaited<ReturnType<typeof inventoryOf>>;
+
+/**
+ * Lists every harness's transcripts at once and calls `planned` with each plan. All settle before
+ * any failure is thrown, so no listing opens the pool after the scan has closed it.
+ */
+const planAll = async (
+  machines: readonly MachineHarness[],
+  place: Place,
+  since: { listMs: number; windowMs: number },
+  options: { tool: string; cacheDir: string | false; concurrency: number },
+  driven: DriversRead,
+  planned: (plan: TranscriptPlan) => void,
+): Promise<Map<string, TranscriptPlan>> => {
+  const settled = await Promise.allSettled(
+    machines.map(({ harness, machine }) =>
+      planTranscripts(machine, harness.id, place, since, options, driven.ids.get(harness.id)).then(
+        (plan) => {
+          if (plan) planned(plan);
+          return plan;
+        },
+      ),
+    ),
+  );
+  const plans = new Map<string, TranscriptPlan>();
+  for (const result of settled) {
+    if (result.status === "rejected") throw result.reason;
+    if (result.value) plans.set(result.value.harness, result.value);
+  }
+  return plans;
+};
+
+/** The tallies of the files a plan's cache holds unchanged, summed within the windows. */
+const cachedTallies = (
+  plan: TranscriptPlan,
+  window: readonly [Day, Day],
+  usageWindow: readonly [Day, Day],
+): Tally[] => {
+  const { cache } = plan;
+  if (!cache) return [];
+  const tallies: Tally[] = [];
+  if (plan.fromCache.length)
+    tallies.push(
+      inheritActivityVia(cache.sum(plan.fromCache, window, usageWindow), plan.drivenByThread),
+    );
+  if (plan.fromCacheOld.length)
+    tallies.push(
+      inheritActivityVia(cache.sum(plan.fromCacheOld, false, usageWindow), plan.drivenByThread),
+    );
+  // Summed once per via and age, then relabeled.
+  const groups = new Map<string, { via: string; old: boolean; files: CachedFile[] }>();
+  for (const { file, old, via } of plan.fromCacheDriven) {
+    const group = groups.get(`${old} ${via}`);
+    if (group) group.files.push(file);
+    else groups.set(`${old} ${via}`, { via, old, files: [file] });
+  }
+  for (const { via, old, files } of groups.values()) {
+    tallies.push(relabelTally(cache.sum(files, old ? false : window, usageWindow), via));
+  }
+  return tallies;
+};
+
+/** One harness's part of the Scan: its Items, and its transcripts' and stores' tallies. */
+const harnessPart = (
+  { harness, installed, items, contextWindow, settings }: Inventory,
+  plan: TranscriptPlan | undefined,
+  stored: StoresRead,
+  window: readonly [Day, Day],
+  usageWindow: readonly [Day, Day],
+): HarnessScan => {
+  const tallies = plan ? [...plan.tallies, ...cachedTallies(plan, window, usageWindow)] : [];
+  return {
+    harness: harness.id,
+    installed,
+    signals: harness.signals,
+    items,
+    tally: sumTallies(plan?.sidecar ? [...tallies, plan.sidecar] : tallies, window, usageWindow),
+    ...(contextWindow === undefined ? {} : { contextWindow }),
+    ...(settings === undefined ? {} : { settings }),
+    ...(stored.unread.has(harness.id) ? { unread: stored.unread.get(harness.id) } : {}),
+    ...(stored.backfill.has(harness.id) ? { backfill: stored.backfill.get(harness.id) } : {}),
+  };
+};
+
+/**
+ * A row for each store no harness owns, only to say it could not be read. It is not installed, so
+ * no sheet is made for it.
+ */
+const unownedParts = (parts: readonly HarnessScan[], stored: StoresRead): HarnessScan[] =>
+  [...stored.unread]
+    .filter(([harness]) => !parts.some((part) => part.harness === harness))
+    .map(([harness, unread]) => ({
+      harness,
+      installed: false,
+      signals: NO_SIGNALS,
+      items: [],
+      tally: EMPTY,
+      unread,
+    }));
+
+/**
  * Scans this machine: for each harness with a `machine` reader, whether it is installed, what is
  * installed for it, the counters of its sessions that started in the last `days` days, and its
  * usage over the last `usageDays` days, or every day it has a record of. Only the cache directory
@@ -713,30 +856,13 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
   const cacheDir = options.cacheDir ?? defaultCacheDir(place);
   const maxWorkers = options.workers ?? availableParallelism() - 1;
   const { window, sinceMs } = scanWindow(now, options.days);
-  const usage =
+  const usage: { window: [Day, Day]; sinceMs: number } =
     options.usageDays === undefined
-      ? { window: [dayOf(0), window[1]] as [Day, Day], sinceMs: 0 }
+      ? { window: [dayOf(0), window[1]], sinceMs: 0 }
       : scanWindow(now, options.usageDays);
   const since = { listMs: Math.min(sinceMs, usage.sinceMs), windowMs: sinceMs };
 
-  // Started once a listing shows enough to read, and grown by each next one, so threads start
-  // while other harnesses are listed. Starting them before any listing costs a small first run
-  // more than it saves a large one.
   const state: PoolState = { pool: undefined, plannedFiles: 0, plannedBytes: 0 };
-  const growPool = (plan: TranscriptPlan) => {
-    state.plannedFiles += plan.toRead.length;
-    state.plannedBytes += plan.toRead.reduce((sum, read) => sum + read.bytes, 0);
-    const size = workersFor(
-      state.plannedFiles,
-      state.plannedBytes,
-      maxWorkers,
-      options.minPooledBytes,
-    );
-    if (!options.worker || size < 1) return;
-    state.pool ??= openTranscriptPool(options.worker);
-    state.pool.grow(size);
-  };
-
   const machines = options.harnesses.flatMap((harness) =>
     harness.machine ? [{ harness, machine: harness.machine }] : [],
   );
@@ -747,46 +873,20 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
   try {
     // What is installed for every harness is read at once, beside the listing and the reads: it
     // waits on the disk, and once the stores are being read this thread is seldom free.
-    const inventoried = Promise.all(
-      machines.map(async ({ harness, machine }) => {
-        const { installed, files } = await harnessFiles(machine, place);
-        const [items, contextWindow, settings, projects] = files
-          ? await Promise.all([
-              machine.inventory(files, place),
-              machine.contextWindow?.(files, place),
-              machine.settings?.(files, place),
-              machine.projects?.(files, place),
-            ])
-          : [[], undefined, undefined, undefined];
-        return { harness, installed, items, contextWindow, settings, projects };
-      }),
-    );
+    const inventoried = Promise.all(machines.map((machine) => inventoryOf(machine, place)));
+    // Awaited below; this only keeps a rejection before then from going unhandled.
     inventoried.catch(() => {});
     // The drivers' records are small and few, and the plans route by them, so they come first.
     const driven = await readDrivers(options.drivers ?? [], place, usage.sinceMs);
     const concurrency = options.concurrency ?? 16;
-    // Every harness is listed at once. All settle before any failure is thrown, so no listing
-    // opens the pool after the `finally` below has closed it.
-    const planned = await Promise.allSettled(
-      machines.map(({ harness, machine }) =>
-        planTranscripts(
-          machine,
-          harness.id,
-          place,
-          since,
-          { tool: options.tool, cacheDir, concurrency },
-          driven.ids.get(harness.id),
-        ).then((plan) => {
-          if (plan) growPool(plan);
-          return plan;
-        }),
-      ),
+    const plans = await planAll(
+      machines,
+      place,
+      since,
+      { tool: options.tool, cacheDir, concurrency },
+      driven,
+      (plan) => growPool(state, plan, options, maxWorkers),
     );
-    const plans = new Map<string, TranscriptPlan>();
-    for (const result of planned) {
-      if (result.status === "rejected") throw result.reason;
-      if (result.value) plans.set(result.value.harness, result.value);
-    }
     // Every harness's transcripts are read at once, while this thread reads what is installed.
     const reading = readPlans([...plans.values()], {
       concurrency,
@@ -802,6 +902,7 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
       );
       return readStores(machines, options.stores ?? [], place, usage, native, withSessions, driven);
     });
+    // Awaited below; this only keeps a rejection before then from going unhandled.
     storesRead.catch(() => {});
 
     // The cache is saved while the stores are read.
@@ -812,6 +913,7 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
         ),
       ),
     );
+    // Awaited below; this only keeps a rejection before then from going unhandled.
     saved.catch(() => {});
     const inventories = await inventoried;
     for (const { projects } of inventories) hints.push(...(projects ?? []));
@@ -823,69 +925,14 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
     );
 
     stored = await storesRead;
-    for (const { harness, installed, items, contextWindow, settings } of inventories) {
-      const plan = plans.get(harness.id);
-      const tallies = plan ? plan.tallies : [];
-      if (plan?.cache && plan.fromCache.length)
-        tallies.push(
-          inheritActivityVia(
-            plan.cache.sum(plan.fromCache, window, usage.window),
-            plan.drivenByThread,
-          ),
-        );
-      if (plan?.cache && plan.fromCacheOld.length)
-        tallies.push(
-          inheritActivityVia(
-            plan.cache.sum(plan.fromCacheOld, false, usage.window),
-            plan.drivenByThread,
-          ),
-        );
-      if (plan?.cache) {
-        // Summed once per via and age, then relabeled.
-        const groups = new Map<string, { via: string; old: boolean; files: CachedFile[] }>();
-        for (const { file, old, via } of plan.fromCacheDriven) {
-          const group = groups.get(`${old} ${via}`);
-          if (group) group.files.push(file);
-          else groups.set(`${old} ${via}`, { via, old, files: [file] });
-        }
-        for (const { via, old, files } of groups.values()) {
-          tallies.push(
-            relabelTally(plan.cache.sum(files, old ? false : window, usage.window), via),
-          );
-        }
-      }
-      parts.push({
-        harness: harness.id,
-        installed,
-        signals: harness.signals,
-        items,
-        tally: sumTallies(
-          plan?.sidecar ? [...tallies, plan.sidecar] : tallies,
-          window,
-          usage.window,
-        ),
-        ...(contextWindow === undefined ? {} : { contextWindow }),
-        ...(settings === undefined ? {} : { settings }),
-        ...(stored.unread.has(harness.id) ? { unread: stored.unread.get(harness.id) } : {}),
-        ...(stored.backfill.has(harness.id) ? { backfill: stored.backfill.get(harness.id) } : {}),
-      });
+    for (const inventory of inventories) {
+      const plan = plans.get(inventory.harness.id);
+      parts.push(harnessPart(inventory, plan, stored, window, usage.window));
     }
     // Files no longer listed, deleted or older than the usage window, leave the cache with their
     // counters.
     await saved;
-    // A store no harness owns gets a row only to say it could not be read. It is not installed,
-    // so no sheet is made for it.
-    for (const [harness, unread] of stored.unread) {
-      if (parts.some((part) => part.harness === harness)) continue;
-      parts.push({
-        harness,
-        installed: false,
-        signals: NO_SIGNALS,
-        items: [],
-        tally: EMPTY,
-        unread,
-      });
-    }
+    parts.push(...unownedParts(parts, stored));
   } finally {
     await state.pool?.close();
   }
@@ -1008,7 +1055,7 @@ interface StoresRead {
  * a driver that cannot be read is unread on its own row.
  */
 const readStores = async (
-  machines: readonly { harness: Harness; machine: MachineReader<unknown> }[],
+  machines: readonly MachineHarness[],
   extra: readonly MachineStore[],
   place: Place,
   usageWindow: { window: readonly [Day, Day]; sinceMs: number },
