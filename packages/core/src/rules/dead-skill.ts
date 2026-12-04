@@ -42,7 +42,7 @@ export const deadSkill = defineRule({
         },
         savesTokens: tokensOf(group),
         fixes: uniqueFixes(
-          group.flatMap(({ sheet, line }) => removeFixes(sheet, line, unfiltered)),
+          group.flatMap(({ sheet, line }) => removeFixes(sheet, line, unfiltered, "listed")),
         ),
       });
     }

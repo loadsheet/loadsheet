@@ -243,15 +243,17 @@ const sheetLines = (installs: Map<Id, Install[]>, usage: Map<Id, Usage>, session
   );
   const lines: Line[] = [];
   for (const id of ids) {
-    const install = installs.get(id)?.[0]?.item;
+    const copies = installs.get(id) ?? [];
+    const first = copies[0]?.item;
+    const listed =
+      first?.ref.kind === "skill" ? copies.find(({ item }) => item.modelInvocable)?.item : first;
+    const install = listed ?? first;
     const used = usage.get(id);
-    const machines = new Set([
-      ...(installs.get(id) ?? []).map(({ machine }) => machine),
-      ...(used?.machines ?? []),
-    ]);
+    const machines = new Set([...copies.map(({ machine }) => machine), ...(used?.machines ?? [])]);
     // An item installed nowhere, or whose install measured no listing (an MCP server's size is not
     // on disk), is measured by what its sessions held.
     const chars = install ? { ...install.chars } : { listed: 0, body: 0 };
+    if (first?.ref.kind === "skill" && !listed) chars.listed = 0;
     if (chars.listed === 0 && used?.sessions && (!install || install.modelInvocable))
       chars.listed = Math.round(used.chars / used.sessions);
     const line: Line = {

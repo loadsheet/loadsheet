@@ -363,6 +363,50 @@ describe("dead-skill", () => {
     expect(line.tokens.value).toBe(0);
   });
 
+  it.each([
+    ["a-laptop", "z-desktop"],
+    ["z-laptop", "a-desktop"],
+  ])(
+    "counts and cuts only the visible skill when %s hides it and %s lists it",
+    (hiddenMachine, visibleMachine) => {
+      const hidden = skill("idle", { modelInvocable: false, chars: { listed: 0, body: 900 } });
+      const visible = skill("idle", { chars: { listed: 160, body: 900 } });
+      const built = report(
+        [
+          scan(hiddenMachine, { items: [hidden], cells: [cell("idle", 25)] }),
+          scan(visibleMachine, { items: [visible], cells: [cell("idle", 25)] }),
+        ],
+        only("dead-skill"),
+      );
+      expect(built.sheet[0]!.lines).toMatchObject([{ item: "skill:idle", tokens: { value: 40 } }]);
+      expect(built.findings).toMatchObject([
+        {
+          id: "dead-skill:skill:idle",
+          savesTokens: { value: 40 },
+          fixes: [{ machine: visibleMachine, action: "remove" }],
+        },
+      ]);
+    },
+  );
+
+  it("hides a visible fleetrc skill locally if removal would unlink a hidden copy", () => {
+    const linked = skill("idle", { managedBy: "fleetrc", pack: "acme/kit" });
+    const hidden = { ...linked, modelInvocable: false, chars: { listed: 0, body: 900 } };
+    const built = report(
+      [
+        scan("laptop", { items: [linked], cells: [cell("idle", 25)] }),
+        scan("desktop", { items: [hidden] }),
+      ],
+      only("dead-skill"),
+    );
+    expect(built.findings).toMatchObject([
+      {
+        id: "dead-skill:skill:idle",
+        fixes: [{ machine: "laptop", action: "hide-from-model" }],
+      },
+    ]);
+  });
+
   it("removes a hand-made skill with its path and a command, and saves its listing", () => {
     const { findings } = findingsOf(
       [scan("laptop", { items: [skill("idle")], cells: [cell("idle", 25)] })],
@@ -894,6 +938,28 @@ describe("dead-pack", () => {
     expect(both(long).map((f) => f.id)).toEqual(["dead-pack:acme/kit"]);
     expect(both(kit(NAMES, {}, ["c"])).map((f) => f.id)).toEqual(
       ["a", "b", "d", "e"].map((name) => `dead-skill:skill:${name}`),
+    );
+  });
+
+  it("keeps the individual cut when only one historically listed pack skill still lists", () => {
+    const built = kit();
+    built.items = [
+      packed("a"),
+      ...NAMES.slice(1).map((name) =>
+        packed(name, { modelInvocable: false, chars: { listed: 0, body: 900 } }),
+      ),
+    ];
+    expect(both(built).map((finding) => finding.id)).toEqual(["dead-skill:skill:a"]);
+  });
+
+  it("does not cut a pack when a hidden member was invoked", () => {
+    const built = kit([...NAMES, "f"], {}, ["f"]);
+    built.items[built.items.length - 1] = packed("f", {
+      modelInvocable: false,
+      chars: { listed: 0, body: 900 },
+    });
+    expect(both(built).map((finding) => finding.id)).toEqual(
+      NAMES.map((name) => `dead-skill:skill:${name}`),
     );
   });
 

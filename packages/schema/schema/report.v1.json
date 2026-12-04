@@ -731,7 +731,7 @@
               }
             },
             "required": ["value", "basis"],
-            "description": "Tokens a session starts with now: averaged over the newest days of the last 7 that hold 20 sessions that reported them, or of the whole window when none in those days did; absent when none did."
+            "description": "Tokens a session starts with now: averaged over whole days, newest first, until they hold at least 20 measurements or all 7 recent days are included. When those days have no measurements, uses the whole window; absent when no session reported them."
           },
           "contextWindow": {
             "type": "integer",
