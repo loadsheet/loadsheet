@@ -1357,6 +1357,20 @@ const LineSchema = v.pipe(
       ),
     ),
     machines: strings("Machines where it is installed or was seen; empty in pack mode."),
+    listings: v.optional(
+      describe(
+        v.array(
+          v.object({
+            machine: name("The machine with this install."),
+            scope: ScopeSchema,
+            path: inventoryPath("The file or folder of this install."),
+            listed: count("Characters in the listing."),
+            pack: v.optional(name("Where it came from.")),
+          }),
+        ),
+        "Machine-local listing measurements used for fleet projections.",
+      ),
+    ),
     path: v.optional(
       inventoryPath(
         "Its file or folder, relative to the home directory or the project; absent when it is no longer installed on any machine read.",

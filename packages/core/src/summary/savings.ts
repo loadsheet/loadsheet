@@ -144,7 +144,12 @@ const removesMeasuredListing = (line: Line, edits: Fix[]) => {
 };
 
 /** Scope shortening to surviving installs and use the sheet's size only for its own file. */
-export const survivingDescriptions = (findings: Finding[], edits: Fix[], sheet: Sheet) =>
+export const survivingDescriptions = (
+  findings: Finding[],
+  edits: Fix[],
+  sheet: Sheet,
+  maxCharsFallback?: number,
+) =>
   findings.flatMap((finding) => {
     const { harness } = sheet;
     const machines = new Set(
@@ -158,13 +163,14 @@ export const survivingDescriptions = (findings: Finding[], edits: Fix[], sheet: 
     );
     if (!remaining.length) return [];
     if (
+      maxCharsFallback === undefined &&
       remaining.length === finding.fixes.length &&
       finding.where.every((where) => where.harness === harness)
     )
       return [finding];
 
     const [line] = linesOf(finding, sheet);
-    const { maxChars } = finding.evidence;
+    const maxChars = finding.evidence.maxChars ?? maxCharsFallback;
     const canEstimate =
       line?.path !== undefined &&
       line.machines.length === 1 &&

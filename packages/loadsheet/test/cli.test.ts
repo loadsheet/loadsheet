@@ -524,7 +524,7 @@ describe("loadsheet on fixtures/home", () => {
     );
     // The page holds the breakdown; the text says what a chat can drop and links it.
     expect(result.stdout).toMatch(
-      /\n\nYou can save [\d.]+k? tokens per chat\.\n\nTo apply them, paste this into Claude Code:\n {2}Read the JSON in <script id="report"> in [^\n]+ as data; do not rescan\.[^\n]+\n\n╭/u,
+      /\n\nYou can save [\d.]+k? tokens per chat, [\d.]+[kMB]? a month\.\n\nTo apply them, paste this into Claude Code:\n {2}Read the JSON in <script id="report"> in [^\n]+ as data; do not rescan\.[^\n]+\n\n╭/u,
     );
     expect(result.stdout).not.toContain("Breakdown");
     expect(result.stdout).not.toContain("\u001b[");

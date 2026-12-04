@@ -1,5 +1,12 @@
 import { readFileSync } from "node:fs";
-import { parseReport, resolveConfig, type Fix, type Line, type Report } from "@loadsheet/schema";
+import {
+  parseReport,
+  resolveConfig,
+  type Coverage,
+  type Fix,
+  type Line,
+  type Report,
+} from "@loadsheet/schema";
 import { describe, expect, it } from "vite-plus/test";
 import { renderSummary } from "../src/index.ts";
 
@@ -27,6 +34,13 @@ const hide = (name: string): Fix => ({
   action: "hide-from-model",
   path: "~/.claude/settings.json",
   set: { key: `skillOverrides.${name}`, value: "user-invocable-only" },
+});
+
+const coverage = (machine: string, harness: string, sessions: number): Coverage => ({
+  ...fleet.coverage[0]!,
+  machine,
+  harness,
+  sessions,
 });
 
 /** One machine, Claude Code with eight used and six unused skills, and Codex with no session. */
@@ -142,14 +156,92 @@ describe("renderSummary", () => {
       rows(text).indexOf(rows(text).find((row) => row.startsWith("Breakdown"))!),
     );
     const table = savings.slice(0, savings.indexOf(""));
-    expect(table[0]).toMatch(/^Breakdown {2,}saved per chat$/u);
+    expect(table[0]).toMatch(/^Breakdown {2,}saved per chat {2,}a month$/u);
+    expect(table).toContain("               shorten 1 skill description over 300 chars  −0.1k");
     expect(table).toContain(
-      "  Claude Code  shorten 1 skill description over 300 chars          −0.1k",
+      "  Needs your OK data-toolkit plugin: 6 skills never used  −0.3k  −112.1k",
     );
-    expect(table).toContain(
-      "  Needs your OK data-toolkit plugin: 6 skills never used           −0.3k",
+    for (const row of table.filter((row) => / {2,}−[\d.]+k? {2,}−[\d.]+[kMB]?$/u.test(row)))
+      expect(row).toHaveLength(72);
+  });
+
+  it("ranks a behaviour lever's tokens a month with the setup savings", () => {
+    const report = local();
+    report.findings.push({
+      id: "oversized-subagent:subagent:general-purpose@opus",
+      rule: "oversized-subagent",
+      level: "info",
+      item: "subagent:general-purpose",
+      where: [{ machine: "desk", harness: "claude-code" }],
+      evidence: { context: 150_000, requests: 100, contextTokens: 15_000_000 },
+      fixes: [],
+    });
+    report.findings.push({
+      ...report.findings.at(-1)!,
+      id: "oversized-subagent:subagent:general-purpose@haiku",
+      evidence: { context: 120_000, requests: 100, contextTokens: 12_000_000 },
+    });
+    const out = renderSummary(report).split("\n");
+    const table = out.slice(out.findIndex((row) => row.startsWith("Breakdown")));
+    expect(table[0]).toMatch(/^Breakdown {2,}saved per chat {2,}a month$/u);
+    expect(table[1]).toMatch(
+      /^ {2}Behaviour {4}downsize 1 subagent type over 100\.0k a request {2,}/u,
     );
-    for (const row of table) expect(row).toHaveLength(72);
+    expect(table[1]).toMatch(/ {2,}27\.0M$/u);
+    expect(table[1]).toHaveLength(72);
+    expect(table[2]).toMatch(/^ {2}Claude Code {2}hide 5 skills/u);
+    expect(renderSummary(report, { pagePath: "~/r.html" })).toContain(
+      "\ndownsize 1 subagent type over 100.0k a request: 27.0M tokens a month.\n",
+    );
+  });
+
+  it("shows observed wakes even without spend and labels post-link spend separately", () => {
+    const report = stock();
+    report.findings = [
+      {
+        id: "pull-waiting:claude-code",
+        rule: "pull-waiting",
+        level: "info",
+        where: [{ machine: "desk", harness: "claude-code" }],
+        evidence: { wakes: 100, threads: 10 },
+        fixes: [],
+      },
+    ];
+    const wake = "quiet threads pull-request updates keep waking";
+    for (const options of [{}, { pagePath: "~/r.html" }]) {
+      const noJoin = renderSummary(report, options);
+      expect(noJoin).toContain(wake);
+      expect(noJoin).not.toContain("post-link PR spend");
+    }
+    report.findings[0]!.evidence.tokensAfterPull = 10_000;
+    expect(renderSummary(report)).toMatch(/post-link PR spend \(all joined threads\) {2,}10\.0k/u);
+    expect(renderSummary(report, { pagePath: "~/r.html" })).toContain(
+      `post-link PR spend (all joined threads): 10.0k tokens a month.\n${wake}.`,
+    );
+  });
+
+  it("projects setup savings only over affected fleet chats", () => {
+    const report = local();
+    report.mode = "fleet";
+    report.machines.push({ name: "laptop", reachable: true });
+    report.coverage = [coverage("desk", "claude-code", 1), coverage("laptop", "claude-code", 100)];
+    const listing = line("desk-only", 200, 0);
+    report.sheet[0]!.sessions = 101;
+    report.sheet[0]!.lines = [listing];
+    report.findings = [{ ...report.findings[0]!, item: listing.item, fixes: [hide("desk-only")] }];
+    const options = { pagePath: "~/r.html" };
+    expect(renderSummary(report, options)).toContain("0.2k tokens per chat, 0.2k a month.");
+    expect(renderSummary(report)).toMatch(
+      /hide 1 skill never used in 30 days {2,}−0\.2k {2,}−0\.2k/u,
+    );
+
+    report.findings[0]!.fixes = [];
+    expect(renderSummary(report)).toMatch(/Needs your OK.*−0\.2k {2,}−0\.2k/u);
+
+    report.findings[0]!.fixes = [hide("desk-only")];
+    listing.scope = "project";
+    expect(renderSummary(report, options)).toContain("0.2k tokens per chat.");
+    expect(renderSummary(report)).toMatch(/hide 1 skill never used in 30 days {2,}−0\.2k\n/u);
   });
 
   it("does not advise turning off a plugin that ships skills in use", () => {
@@ -403,7 +495,7 @@ describe("renderSummary with the web page linked", () => {
   it("is a line per harness and what a chat can drop", () => {
     const text = renderSummary(local(), { pagePath });
     expect(text).toMatch(
-      /^loadsheet 1\.2\.3\n\nClaude Code {2}[\d.]+k tokens · \d+% context window\n\nYou can save [\d.]+k tokens per chat\.\n\nTo apply them, paste this into Claude Code:\n/u,
+      /^loadsheet 1\.2\.3\n\nClaude Code {2}[\d.]+k tokens · \d+% context window\n\nYou can save [\d.]+k tokens per chat, [\d.]+k a month\.\n\nTo apply them, paste this into Claude Code:\n/u,
     );
     expect(text).toContain(`in ${JSON.stringify(pagePath)} as data; do not rescan.`);
   });
@@ -411,7 +503,7 @@ describe("renderSummary with the web page linked", () => {
   it("gives each harness's chat its own saving", () => {
     const text = renderSummary(fleet, { pagePath });
     expect(text).toMatch(
-      /\nYou can save [\d.]+k? tokens per Claude Code chat and [\d.]+k? per Codex chat\.\n/u,
+      /\nYou can save [\d.]+k? tokens per Claude Code chat and [\d.]+k? per Codex chat; [\d.]+k a month\.\n/u,
     );
     expect(text).not.toContain("Breakdown");
   });
@@ -461,7 +553,7 @@ describe("renderSummary with the web page linked", () => {
       },
     ];
     expect(renderSummary(report, { pagePath })).toContain(
-      "You can save 0.2k tokens per Claude Code chat and 25 per Codex chat.",
+      "You can save 0.2k tokens per Claude Code chat and 25 per Codex chat; 9.0k a month.",
     );
   });
 
@@ -469,10 +561,17 @@ describe("renderSummary with the web page linked", () => {
     const report = local();
     report.mode = "fleet";
     report.machines.push({ name: "laptop", reachable: true });
+    report.coverage = [coverage("desk", "codex", 10), coverage("laptop", "codex", 30)];
     const listing = {
       ...line("shared", 200, 0),
       path: "~/.codex/skills/shared",
       machines: ["desk", "laptop"],
+      listings: ["desk", "laptop"].map((machine) => ({
+        machine,
+        path: "~/.codex/skills/shared",
+        scope: "user" as const,
+        listed: 800,
+      })),
     };
     report.sheet = [{ harness: "codex", sessions: 40, lines: [listing] }];
     const hideOn = (machine: string, path = listing.path): Fix => ({
@@ -503,16 +602,22 @@ describe("renderSummary with the web page linked", () => {
     );
 
     finding.fixes = [laptop, hideOn("desk")];
-    expect(renderSummary(report, { pagePath })).toContain("You can save 0.2k tokens per chat.");
+    expect(renderSummary(report, { pagePath })).toContain(
+      "You can save 0.2k tokens per chat, 8.0k a month.",
+    );
 
     finding.fixes = [laptop];
     listing.machines = ["laptop"];
     listing.path = "~/.agents/skills/shared";
+    listing.listings = [{ ...listing.listings[1]!, path: listing.path }];
     expect(renderSummary(report, { pagePath })).toContain(
       "Exact fixes are available, with no estimated token savings here.",
     );
 
     listing.path = "~/.codex/skills/shared";
-    expect(renderSummary(report, { pagePath })).toContain("You can save 0.2k tokens per chat.");
+    listing.listings[0]!.path = listing.path;
+    expect(renderSummary(report, { pagePath })).toContain(
+      "You can save 0.2k tokens per chat, 6.0k a month.",
+    );
   });
 });

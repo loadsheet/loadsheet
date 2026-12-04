@@ -168,6 +168,41 @@ const only = (rule: string): Config => ({
   rules: Object.fromEntries(RULES.filter((id) => id !== rule).map((id) => [id, false])),
 });
 
+it.each([
+  { scope: "user", month: "31.0k" },
+  { scope: "project", month: "1.0k" },
+] as const)(
+  "projects same-path fleet listings with $scope scope separately",
+  ({ scope, month }) => {
+    const built = report(
+      [
+        scan("desk", {
+          items: [skill("long", { chars: { listed: 700, body: 2_000 } })],
+          sessions: sessions(10),
+        }),
+        scan("laptop", {
+          items: [skill("long", { scope, chars: { listed: 1_500, body: 2_000 } })],
+          sessions: sessions(100),
+        }),
+      ],
+      {
+        rules: {
+          ...only("expensive-description").rules,
+          "expensive-description": { maxChars: 300 },
+        },
+      },
+    );
+    expect(renderSummary(built, { pagePath: "~/report.html" })).toContain(`${month} a month.`);
+    expect(renderSummary(built)).toMatch(
+      new RegExp(
+        `shorten 1 skill description over 300 chars +−0\\.3k +−${month.replace(".", "\\.")}$`,
+        "mu",
+      ),
+    );
+    expect(shareableReport(built).sheet[0]!.lines[0]!.listings).toBeUndefined();
+  },
+);
+
 it.each([{ include: ["cli"] }, { exclude: ["paseo"] }])(
   "does not advise disabling a plugin when entrypoint filter %j hides sibling usage",
   (via) => {
@@ -2804,6 +2839,10 @@ describe("buildReport", () => {
         scope: "user",
         managedBy: "hand",
         machines: ["laptop", "server"],
+        listings: [
+          { machine: "laptop", scope: "user", path: "~/.claude/skills/tool", listed: 120 },
+          { machine: "server", scope: "user", path: "~/.claude/skills/tool", listed: 140 },
+        ],
         path: "~/.claude/skills/tool",
         chars: { listed: 120, body: 900 },
         tokens: { value: 30, basis: "estimated" },
@@ -3294,18 +3333,21 @@ describe("rules over the usage queries", () => {
       "oversized-subagent:subagent:general-purpose@claude-opus-5-5": {
         context: 150507,
         requests: 165620,
+        contextTokens: 24926986851,
         maxContext: 100000,
         minRequests: 500,
       },
       "oversized-subagent:subagent:general-purpose@claude-haiku-5-5": {
         context: 100725,
         requests: 3283,
+        contextTokens: 330679435,
         maxContext: 100000,
         minRequests: 500,
       },
       "oversized-subagent:subagent:agent-1@claude-opus-5-5": {
         context: 118187,
         requests: 1280,
+        contextTokens: 151279622,
         maxContext: 100000,
         minRequests: 500,
       },

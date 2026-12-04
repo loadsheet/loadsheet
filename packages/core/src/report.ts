@@ -167,8 +167,11 @@ const keptSessions = (
   let firstDay: Day | undefined;
   let lastDay: Day | undefined;
   const usage = new Map<Id, Usage>();
+  const listingUsage = new Map<string, Map<Id, { sessions: number; chars: number }>>();
   const skillLoads = new Map<string, Map<Id, number>>();
   for (const scan of scans) {
+    const localUsage = listingUsage.get(scan.machine) ?? new Map();
+    listingUsage.set(scan.machine, localUsage);
     const loads = skillLoads.get(scan.machine) ?? new Map<Id, number>();
     skillLoads.set(scan.machine, loads);
     for (const cell of scan.sessions) {
@@ -192,6 +195,10 @@ const keptSessions = (
     }
     for (const cell of scan.cells) {
       if (cell.harness !== harness || !keep(cell)) continue;
+      const local = localUsage.get(cell.item) ?? { sessions: 0, chars: 0 };
+      local.sessions += cell.sessions;
+      local.chars += cell.chars;
+      localUsage.set(cell.item, local);
       const known = usage.get(cell.item) ?? {
         sessions: 0,
         bare: 0,
@@ -229,7 +236,17 @@ const keptSessions = (
       : measured > 0
         ? Math.round(fixedTokens / measured)
         : undefined;
-  return { sessions, perMachine, firstOn, firstDay, lastDay, usage, skillLoads, startsWith };
+  return {
+    sessions,
+    perMachine,
+    firstOn,
+    firstDay,
+    lastDay,
+    usage,
+    listingUsage,
+    skillLoads,
+    startsWith,
+  };
 };
 
 /**
@@ -237,7 +254,12 @@ const keptSessions = (
  * that project's sessions, which the sheet does not split by, so it is no line of the setup: the
  * memory rules read it from `itemsOn`.
  */
-const sheetLines = (installs: Map<Id, Install[]>, usage: Map<Id, Usage>, sessions: number) => {
+const sheetLines = (
+  installs: Map<Id, Install[]>,
+  usage: Map<Id, Usage>,
+  sessions: number,
+  listingUsage: ReturnType<typeof keptSessions>["listingUsage"],
+) => {
   const ids = new Set(
     [...installs.keys(), ...usage.keys()].filter((id) => !id.startsWith("memory:")),
   );
@@ -280,6 +302,18 @@ const sheetLines = (installs: Map<Id, Install[]>, usage: Map<Id, Usage>, session
       if (install.pack !== undefined) line.pack = install.pack;
       line.managedBy = install.managedBy;
       line.path = install.path;
+      line.listings = copies.map(({ machine, item }) => {
+        const local = listingUsage.get(machine)?.get(id);
+        const listed =
+          item.chars.listed || (local?.sessions ? Math.round(local.chars / local.sessions) : 0);
+        return {
+          machine,
+          scope: item.scope,
+          path: item.path,
+          listed,
+          ...(item.pack === undefined ? {} : { pack: item.pack }),
+        };
+      });
     }
     lines.push(line);
   }
@@ -295,9 +329,18 @@ const buildSheet = (
   omitPullSpend: boolean,
 ): { sheet: Sheet; rules: RuleSheet } => {
   const { installs, itemsOn } = harnessInstalls(harness, scans);
-  const { sessions, perMachine, firstOn, firstDay, lastDay, usage, skillLoads, startsWith } =
-    keptSessions(harness, scans, keep, last);
-  const lines = sheetLines(installs, usage, sessions);
+  const {
+    sessions,
+    perMachine,
+    firstOn,
+    firstDay,
+    lastDay,
+    usage,
+    listingUsage,
+    skillLoads,
+    startsWith,
+  } = keptSessions(harness, scans, keep, last);
+  const lines = sheetLines(installs, usage, sessions, listingUsage);
 
   const coverage = scans.flatMap((scan) => scan.coverage.filter((c) => c.harness === harness));
   const active = coverage.filter((c) => c.installed || c.sessions > 0);
