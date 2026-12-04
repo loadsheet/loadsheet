@@ -74,7 +74,7 @@ export const cachedColumns = (fields: readonly (keyof ScanCacheRow)[]) =>
 export const standaloneCacheRows = (value: unknown, sinceMs: number): StoreRow[] => {
   if (!Array.isArray(value)) return [];
   const since = new Date(sinceMs).toISOString().slice(0, 10);
-  return (value as ScanCacheRow[])
+  return (value as ScanCacheRow[]) // `value` is what reduceScanCache returned, as `read` gave it.
     .filter(({ day }) => day >= since)
     .map((row) => ({
       kind: row.start ? "thread" : row.hour === undefined ? "cached" : "hour",
@@ -160,7 +160,8 @@ const decode = (
   provider: string,
 ): Usage | undefined => {
   if (!Array.isArray(row) || row.length < 11) return undefined;
-  const [at, modelIndex, , u, c, w, o, r, key, , , , , w1h, calls] = row as unknown[];
+  const fields: readonly unknown[] = row;
+  const [at, modelIndex, , u, c, w, o, r, key, , , , , w1h, calls] = fields;
   const model = typeof modelIndex === "number" ? models[modelIndex] : undefined;
   if (typeof at !== "number" || !Number.isFinite(at) || typeof model !== "string") return undefined;
   if (provider === "claude" && model === SYNTHETIC) return undefined;

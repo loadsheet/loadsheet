@@ -384,7 +384,7 @@ export const t3Code: SqliteStore & { readonly harness: string } = {
       path: (place) => t3ScanCachePath(trimSlash(place.home)),
       open: openScanCache,
       read: (document, native) =>
-        reduceScanCache(document as OpenedScanCache, {
+        reduceScanCache(document as OpenedScanCache /* what `open` returned */, {
           provider: "claude",
           file: claudeCacheFile,
           native,
