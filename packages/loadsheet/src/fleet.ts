@@ -1,6 +1,6 @@
 import type { RunResult } from "@loadsheet/fleet/hosts";
 import { parseScan, ScanSchema, type Machine, type Scan } from "@loadsheet/schema";
-import { isRecord } from "./common.ts";
+import { fieldsOf } from "./common.ts";
 
 /**
  * Why a host gave no Scan. Only these phrases reach the Report: what a host prints, other than a
@@ -14,17 +14,19 @@ export type Unread = "offline" | "timed out" | "loadsheet failed there" | "sent 
  * build added would reach it.
  */
 const known = (schema: unknown, value: unknown): unknown => {
-  if (value === null || typeof value !== "object" || !isRecord(schema)) return value;
-  const { type, entries, item, items, wrapped } = schema;
-  if (isRecord(entries))
+  const shape = fieldsOf(schema);
+  if (value === null || typeof value !== "object" || !shape) return value;
+  const { type, item, items, wrapped } = shape;
+  const entries = fieldsOf(shape.entries);
+  if (entries)
     return Object.fromEntries(
       Object.entries(entries)
         .filter(([key]) => Reflect.get(value, key) !== undefined)
         .map(([key, entry]) => [key, known(entry, Reflect.get(value, key))]),
     );
-  if (type === "record" && schema.value)
+  if (type === "record" && shape.value)
     return Object.fromEntries(
-      Object.entries(value).map(([key, entry]) => [key, known(schema.value, entry)]),
+      Object.entries(value).map(([key, entry]) => [key, known(shape.value, entry)]),
     );
   if (Array.isArray(value) && item) return value.map((entry) => known(item, entry));
   if (Array.isArray(value) && Array.isArray(items))

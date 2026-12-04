@@ -9,7 +9,7 @@ import { dirname, extname, isAbsolute, join, relative, resolve, sep } from "node
 import { fileURLToPath } from "node:url";
 import { parseReport, type Report } from "@loadsheet/schema";
 import pkg from "../package.json" with { type: "json" };
-import { exit, isRecord, messageOf, usageError } from "./common.ts";
+import { exit, fieldsOf, messageOf, usageError } from "./common.ts";
 import { localSkills, readSkillFolder, readSkillMains, type LocalSkills } from "./skill-files.ts";
 
 /** The file `build` leaves in its folder: the files it wrote, so a later build replaces only those. */
@@ -167,8 +167,7 @@ export const writeBuild = async (out: string, web: string, html: string) => {
         const found = lstatSync(marker);
         link = found.isSymbolicLink();
         if (!found.isFile()) throw new Error("no marker file");
-        const doc: unknown = JSON.parse(readFileSync(marker, "utf8"));
-        const listed = isRecord(doc) ? doc.files : undefined;
+        const listed = fieldsOf(JSON.parse(readFileSync(marker, "utf8")))?.files;
         // A build lists relative paths inside its folder, and no path holds a NUL: a list with
         // anything else is not a build's, and none of it is replaced.
         const path = (file: unknown) =>

@@ -13,7 +13,7 @@ import {
 } from "@loadsheet/harnesses";
 import type { Place } from "@loadsheet/kit";
 import { querySqlite } from "@loadsheet/kit/node";
-import { isRecord, messageOf } from "./common.ts";
+import { fieldsOf, messageOf } from "./common.ts";
 
 /** Pull requests asked about in one GraphQL query: about 16 of GitHub's 5,000 points an hour. */
 const BATCH = 40;
@@ -73,10 +73,11 @@ const keyOf = (pull: PullKey) => `${pull.repo}#${pull.number}`;
 /** The cache file's contents, or an empty cache when it is missing or not one loadsheet wrote. */
 export const readCache = async (path: string): Promise<Cache> => {
   try {
-    const doc: unknown = JSON.parse(await readFile(path, "utf8"));
-    if (isRecord(doc) && doc.version === 1 && isRecord(doc.pulls)) {
+    const doc = fieldsOf(JSON.parse(await readFile(path, "utf8")));
+    const listed = fieldsOf(doc?.pulls);
+    if (doc?.version === 1 && listed) {
       // A version 1 file is one loadsheet wrote, so its pulls are what it kept.
-      const pulls = { ...(doc.pulls as Record<string, Kept>) };
+      const pulls = listed as Record<string, Kept>;
       const read = doc.complete === 2 ? Infinity : doc.complete === true ? LISTED : COMMITS;
       for (const [key, kept] of Object.entries(pulls)) {
         // Counted from only some of its commits: it counts more than the file's writer read.
