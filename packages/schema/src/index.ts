@@ -63,17 +63,17 @@ export const joinRuns = (...lists: readonly (readonly number[])[]): number[] => 
     }
   }
   runs.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-  const joined: number[] = [];
-  for (const [first, last, requests] of runs) {
-    const end = joined.length - 2;
-    if (joined.length && first - joined[end]! <= RUN_GAP_SECONDS) {
-      joined[end] = Math.max(joined[end]!, last);
-      joined[end + 1]! += requests;
+  const joined: [number, number, number][] = [];
+  for (const run of runs) {
+    const previous = joined.at(-1);
+    if (previous && run[0] - previous[1] <= RUN_GAP_SECONDS) {
+      previous[1] = Math.max(previous[1], run[1]);
+      previous[2] += run[2];
     } else {
-      joined.push(first, last, requests);
+      joined.push(run);
     }
   }
-  return joined;
+  return joined.flat();
 };
 export { ConfigSchema, ReportSchema, RULES, SIGNALS, ScanSchema, TURN_LENGTH_SECONDS };
 export { isProjectKey, isRepositoryKey } from "./schemas.ts";
@@ -96,8 +96,9 @@ export const retainUsageAgents = (
       if (!each.parent) break;
       const opener = { harness: each.harness, id: each.id, agent: each.parent };
       const openerKey = key(opener);
-      if (!known.has(openerKey)) known.set(openerKey, opener);
-      each = known.get(openerKey)!;
+      let parent = known.get(openerKey);
+      if (!parent) known.set(openerKey, (parent = opener));
+      each = parent;
     }
   }
   const types = agents.filter((agent) => ran(agent) || kept.has(key(agent)));
@@ -204,25 +205,26 @@ export const parseConfig: (input: unknown) => Config = parser(ConfigSchema, "con
 /** A piece of context's id, `${kind}:${name}`. */
 export const refId = (ref: Ref): Id => `${ref.kind}:${ref.name}`;
 
-const KINDS: readonly string[] = [
+const KINDS = [
   "skill",
   "instructions",
   "mcp",
   "subagent",
   "memory",
-] satisfies Kind[];
+] as const satisfies readonly Kind[];
+const isKind = (kind: string): kind is Kind => KINDS.some((each) => each === kind);
 
 /** Splits an id into its kind and name; throws when the kind is unknown or the name is empty. */
 export const parseId = (id: Id): Ref => {
   const colon = id.indexOf(":");
   const kind = id.slice(0, colon);
   const name = id.slice(colon + 1);
-  if (colon === -1 || !KINDS.includes(kind) || name === "") {
+  if (colon === -1 || !isKind(kind) || name === "") {
     throw new Error(
       `Invalid id ${JSON.stringify(id)}: expected kind:name, where kind is ${KINDS.join(", ")}`,
     );
   }
-  return { kind: kind as Kind, name };
+  return { kind, name };
 };
 
 /** The organisation a usage project belongs to: the owner of `owner/repo`, else the first folder of its key. */
