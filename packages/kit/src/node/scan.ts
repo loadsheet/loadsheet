@@ -451,6 +451,7 @@ export const recentActivity = (scan: Scan, now: Date): Scan => {
   };
 };
 
+// fromEntries keys by string; SIGNALS lists every Signal.
 const NO_SIGNALS = Object.fromEntries(SIGNALS.map((signal) => [signal, "none"])) as Record<
   Signal,
   Grade

@@ -37,7 +37,7 @@ const expandSource = async (source: string): Promise<{ source: string; globRoot?
   if (star === -1) return [{ source }];
   const parent = source.slice(0, star);
   const rest = source.slice(star + 2);
-  const names = await readdir(parent).catch(() => [] as string[]);
+  const names = await readdir(parent).catch((): string[] => []);
   return names.sort().map((name) => ({ source: `${parent}/${name}${rest}`, globRoot: parent }));
 };
 
@@ -65,12 +65,13 @@ const sourceFiles = async (sources: readonly string[], home: string): Promise<Fi
       const key = homeKey(source, home);
       if (info?.isDirectory()) {
         const files = await dirFiles(source).catch(() => undefined);
-        return (files?.paths ?? []).map((path) => [
+        if (!files) return [];
+        return files.paths.map((path) => [
           `${key}/${path}`,
           {
-            text: () => files!.text(path).catch(() => undefined),
-            size: () => files!.size!(path).catch(() => undefined),
-            modified: () => files!.modified!(path).catch(() => undefined),
+            text: () => files.text(path).catch(() => undefined),
+            size: () => files.size(path).catch(() => undefined),
+            modified: () => files.modified(path).catch(() => undefined),
             ...(globRoot === undefined
               ? {}
               : { isDirect: () => directFrom(globRoot, `${source}/${path}`) }),

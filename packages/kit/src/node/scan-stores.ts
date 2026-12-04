@@ -36,17 +36,17 @@ export const readDrivers = async (
   sinceMs: number,
 ): Promise<DriversRead> => {
   const reads = await Promise.all(
-    drivers.map((driver) =>
-      readDriver(driver, place, sinceMs).catch(() => ({ unread: true }) as const),
-    ),
+    drivers.map(async (driver) => ({
+      driver,
+      each: await readDriver(driver, place, sinceMs).catch(() => ({ unread: true }) as const),
+    })),
   );
   const read: DriversRead = { ids: new Map(), sessions: [], unread: new Map() };
-  reads.forEach((each, index) => {
-    const driver = drivers[index]!;
-    if (!each) return;
+  for (const { driver, each } of reads) {
+    if (!each) continue;
     if (!("sessions" in each)) {
       read.unread.set(driver.harness, [...(read.unread.get(driver.harness) ?? []), driver.name]);
-      return;
+      continue;
     }
     for (const session of each.sessions) {
       let ids = read.ids.get(session.harness);
@@ -57,7 +57,7 @@ export const readDrivers = async (
       for (const id of session.ids) ids.set(id, session.via);
       read.sessions.push(session);
     }
-  });
+  }
   return read;
 };
 
@@ -100,12 +100,12 @@ export const readStores = async (
   // Stores that read one JSON input share its parse.
   const documents: InputDocuments = new Map();
   const reads = await Promise.all(
-    stores.map(({ store }) => {
+    stores.map(async ({ harness, store }) => {
       const native = store.kind === "sqlite" && store.native ? listed.get(store.native) : undefined;
       const ids =
         store.kind === "sqlite" && store.driven ? driven.ids.get(store.driven) : undefined;
       const drivenIds: DrivenId[] = [...(ids ?? [])].map(([id, via]) => ({ id, via }));
-      return readStore(
+      const read = await readStore(
         store,
         place,
         usageWindow.sinceMs,
@@ -113,6 +113,7 @@ export const readStores = async (
         documents,
         drivenIds,
       ).catch(() => ({ unread: true }) as const);
+      return { harness, store, read };
     }),
   );
   const counters = new Accumulator();
@@ -142,15 +143,14 @@ export const readStores = async (
     } else if (readHere.has(harness)) continue;
     for (const fact of facts) counters.fact(harness, fact);
   }
-  reads.forEach((read, index) => {
-    const { harness, store } = stores[index]!;
-    if (!read) return;
+  for (const { harness, store, read } of reads) {
+    if (!read) continue;
     const supplies = new Set(store.kind === "sqlite" ? (store.supplies ?? []) : []);
     if (read.unread && !(store.kind === "sqlite" && store.titles)) {
       for (const about of new Set([harness, ...[...supplies].filter((id) => listed.has(id))]))
         unread.set(about, [...new Set([...(unread.get(about) ?? []), store.name])]);
     }
-    if (!("facts" in read)) return;
+    if (!("facts" in read)) continue;
     const added = new Map<string, Backfill>();
     for (const fact of read.facts) {
       const about = fact.harness ?? harness;
@@ -175,7 +175,7 @@ export const readStores = async (
       counters.fact(about, fact);
     }
     for (const [about, each] of added) backfill.set(about, [...(backfill.get(about) ?? []), each]);
-  });
+  }
   const usage = counters.usageResult();
   const pulls = counters.pullLinks();
   return {

@@ -177,7 +177,7 @@ const gunzip = (bytes: Uint8Array, limit: number, source: string) => {
   try {
     return gunzipSync(bytes, { maxOutputLength: limit });
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ERR_BUFFER_TOO_LARGE") {
+    if (error instanceof Error && "code" in error && error.code === "ERR_BUFFER_TOO_LARGE") {
       throw new ArchiveTooLargeError(source, limit);
     }
     throw error;

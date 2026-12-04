@@ -14,7 +14,7 @@ const SKIPPED_DIRS = new Set([".git", "node_modules"]);
 export const dirFiles = async (
   dir: string,
   { maxBytes = MAX_FILE_BYTES }: { maxBytes?: number } = {},
-): Promise<Files> => {
+): Promise<Files & Required<Pick<Files, "size" | "modified">>> => {
   const root = resolve(dir);
   const paths: string[] = [];
 

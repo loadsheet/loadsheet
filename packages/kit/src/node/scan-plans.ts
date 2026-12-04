@@ -196,12 +196,12 @@ export const planTranscripts = async (
       cached?.size === file.size &&
       cached.mtimeMs === file.mtimeMs &&
       cached.ctimeMs === file.ctimeMs;
-    if (cached && unchanged && !cached.hasTail) {
+    if (cached && key !== undefined && unchanged && !cached.hasTail) {
       if (id !== undefined) {
         ids.add(id);
         if (cached.tally.sessions.length) idsWithSessions.add(id);
       }
-      kept.set(key!, cached);
+      kept.set(key, cached);
       const fallback = format.threadFallback?.(cached.position.state, listed);
       const counted = fallback
         ? { ...cached, tally: fallbackThread(cached.tally, fallback) }
@@ -286,10 +286,7 @@ const drivenVia = (
 };
 
 /** Attribute undriven transcripts' subagent lanes to the driver of their Activity parent. */
-const inheritActivityVia = (
-  tally: Tally,
-  drivenByThread: ReadonlyMap<string, string>,
-): Tally => {
+const inheritActivityVia = (tally: Tally, drivenByThread: ReadonlyMap<string, string>): Tally => {
   const usage = tally.usage;
   if (!drivenByThread.size || !usage?.activity) return tally;
   const activity = usage.activity.map((cell) => {
