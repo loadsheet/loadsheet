@@ -136,7 +136,7 @@ function clamp() {
   t1.value = Math.min(Math.max(t1.value, since + span.value - HOUR), now + span.value * 0.5);
 }
 /** The time at a pixel across the canvases. */
-const T = (x: number) => t1.value - span.value + (x / box.w) * span.value;
+const T = (x: number) => tOf({ w: box.w, t1: t1.value, span: span.value }, x);
 function zoomAt(f: number, px: number) {
   const t = T(px);
   span.value *= f;

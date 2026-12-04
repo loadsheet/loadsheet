@@ -79,10 +79,13 @@ export interface Frame {
   C: Palette;
 }
 
+/** The width and time range a pixel-to-time conversion needs. */
+type Span = Pick<Frame, "w" | "t1" | "span">;
+
 /** Where a time falls across the frame, in pixels. */
-const xOf = (f: Frame, t: number) => ((t - (f.t1 - f.span)) / f.span) * f.w;
+const xOf = (f: Span, t: number) => ((t - (f.t1 - f.span)) / f.span) * f.w;
 /** The time at a pixel across the frame. */
-export const tOf = (f: Frame, x: number) => f.t1 - f.span + (x / f.w) * f.span;
+export const tOf = (f: Span, x: number) => f.t1 - f.span + (x / f.w) * f.span;
 
 /** The axis ticks: the smallest round step at least 64 pixels apart, on local time. */
 function ticks(f: Frame) {
