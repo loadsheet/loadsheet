@@ -1,5 +1,6 @@
 import type { RunResult } from "@loadsheet/fleet/hosts";
 import { parseScan, ScanSchema, type Machine, type Scan } from "@loadsheet/schema";
+import { isRecord } from "./common.ts";
 
 /**
  * Why a host gave no Scan. Only these phrases reach the Report: what a host prints, other than a
@@ -7,40 +8,29 @@ import { parseScan, ScanSchema, type Machine, type Scan } from "@loadsheet/schem
  */
 export type Unread = "offline" | "timed out" | "loadsheet failed there" | "sent no Scan";
 
-/** The parts of a valibot schema `known` walks. */
-interface Shape {
-  type: string;
-  entries?: Record<string, Shape>;
-  item?: Shape;
-  items?: Shape[];
-  wrapped?: Shape;
-  value?: Shape;
-}
-
 /**
- * `value`, which validated against `shape`, with only the keys the schema names. parseScan keeps
- * keys it does not know, and the Report copies some objects whole, so a key another build added
- * would reach it.
+ * `value`, which validated against the valibot `schema`, with only the keys the schema names.
+ * parseScan keeps keys it does not know, and the Report copies some objects whole, so a key another
+ * build added would reach it.
  */
-const known = (shape: Shape, value: unknown): unknown => {
-  if (value === undefined || value === null || typeof value !== "object") return value;
-  if (shape.entries) {
-    const record = value as Record<string, unknown>;
+const known = (schema: unknown, value: unknown): unknown => {
+  if (value === null || typeof value !== "object" || !isRecord(schema)) return value;
+  const { type, entries, item, items, wrapped } = schema;
+  if (isRecord(entries))
     return Object.fromEntries(
-      Object.entries(shape.entries)
-        .filter(([key]) => record[key] !== undefined)
-        .map(([key, entry]) => [key, known(entry, record[key])]),
+      Object.entries(entries)
+        .filter(([key]) => Reflect.get(value, key) !== undefined)
+        .map(([key, entry]) => [key, known(entry, Reflect.get(value, key))]),
     );
-  }
-  if (shape.type === "record" && shape.value)
+  if (type === "record" && schema.value)
     return Object.fromEntries(
-      Object.entries(value).map(([key, entry]) => [key, known(shape.value!, entry)]),
+      Object.entries(value).map(([key, entry]) => [key, known(schema.value, entry)]),
     );
-  const list = value as unknown[];
-  if (shape.item) return list.map((entry) => known(shape.item!, entry));
-  if (shape.items) return list.map((entry, index) => known(shape.items![index]!, entry));
-  if (shape.wrapped) return known(shape.wrapped, value);
-  throw new Error(`known: no rule for a ${shape.type} schema`);
+  if (Array.isArray(value) && item) return value.map((entry) => known(item, entry));
+  if (Array.isArray(value) && Array.isArray(items))
+    return value.map((entry, index) => known(items[index], entry));
+  if (wrapped) return known(wrapped, value);
+  throw new Error(`known: no rule for a ${String(type)} schema`);
 };
 
 /** A host's Scan, or why there is none; nothing else of what it printed. */
@@ -52,7 +42,8 @@ export const scanOf = (result: RunResult): Scan | Unread => {
   // The end of an output that was cut is not what the host printed, even when it reads as a Scan.
   if (result.truncated) return "sent no Scan";
   try {
-    return known(ScanSchema as unknown as Shape, parseScan(JSON.parse(result.stdout))) as Scan;
+    // known only drops keys from what parseScan already returned as a Scan.
+    return known(ScanSchema, parseScan(JSON.parse(result.stdout))) as Scan;
   } catch {
     return "sent no Scan";
   }
