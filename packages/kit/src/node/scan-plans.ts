@@ -12,7 +12,7 @@ import {
   type TranscriptFormat,
   type UsageAgentFact,
 } from "../index.ts";
-import { openCache, type CachedFile, type HarnessCache } from "./cache.ts";
+import { openCache, type CachedFile, type HarnessCache, type SidecarEntry } from "./cache.ts";
 import {
   listTranscriptFiles,
   readParentContext,
@@ -36,8 +36,16 @@ const eachLimited = async <T>(
 };
 
 /** Every transcript file under `roots` changed since `sinceMs`, each once. */
-const transcriptFiles = async (roots: readonly string[], sinceMs: number) => {
-  const listed = await Promise.all(roots.map((root) => listTranscriptFiles(root, sinceMs)));
+const transcriptFiles = async (
+  roots: readonly string[],
+  sinceMs: number,
+  sidecar: TranscriptFormat<unknown>["sidecar"],
+) => {
+  const listed = await Promise.all(
+    roots.map((root) =>
+      listTranscriptFiles(root, sinceMs, sidecar && ((file) => sidecar.path(file))),
+    ),
+  );
   const files = new Map<string, TranscriptFile>();
   for (const { files: found } of listed) for (const file of found) files.set(file.path, file);
   return [...files.values()];
@@ -89,6 +97,7 @@ export interface TranscriptPlan {
   readonly cache: HarnessCache | undefined;
   readonly kept: Map<string, CachedFile>;
   readonly keptParents: Map<string, ParentContext>;
+  readonly keptSidecars: Map<string, SidecarEntry>;
   /** Files the cache holds unchanged that changed in the window, and those that did not. */
   readonly fromCache: CachedFile[];
   readonly fromCacheOld: CachedFile[];
@@ -126,7 +135,7 @@ export const planTranscripts = async (
     options.cacheDir === false
       ? undefined
       : openCache(options.cacheDir, harness, options.tool, format),
-    transcriptFiles(machine.roots(place), format.threadFallback ? 0 : since.listMs),
+    transcriptFiles(machine.roots(place), format.threadFallback ? 0 : since.listMs, format.sidecar),
   ]);
   const files = format.threadFallback
     ? allFiles.filter((file) => file.mtimeMs >= since.listMs)
@@ -134,18 +143,41 @@ export const planTranscripts = async (
   const kept = new Map<string, CachedFile>();
   const keptParents = new Map<string, ParentContext>();
   const listed = new Set<string>();
+  const keptSidecars = new Map<string, SidecarEntry>();
   const sidecarFacts: UsageAgentFact[] = [];
   const sidecar = format.sidecar;
   if (sidecar) {
-    await eachLimited(files, options.concurrency, async ({ path }) => {
-      const source = sidecar.path(path);
-      if (!source) return;
-      const info = await lstat(source).catch(() => undefined);
-      if (!info?.isFile() || info.size > 64 * 1024) return;
-      const text = await readFile(source, "utf8").catch(() => undefined);
-      const fact = text === undefined ? undefined : sidecar.fact(path, text);
+    // The listing saw which sidecars exist; one is read only when its stat stamp is not the cache's.
+    const found = new Map<string, UsageAgentFact | undefined>();
+    await eachLimited(
+      files.filter((file) => file.hasSidecar),
+      options.concurrency,
+      async ({ path }) => {
+        const source = sidecar.path(path)!;
+        const info = await lstat(source).catch(() => undefined);
+        if (!info?.isFile()) return;
+        const key = cache?.key(path);
+        const stamp = JSON.stringify([info.size, info.mtimeMs, info.ctimeMs]);
+        const prior = key === undefined ? undefined : cache?.getSidecar(key);
+        let entry: SidecarEntry;
+        if (prior?.stamp === stamp) entry = prior;
+        else {
+          const text =
+            info.size > 64 * 1024
+              ? undefined
+              : await readFile(source, "utf8").catch(() => undefined);
+          const fact = text === undefined ? undefined : sidecar.fact(path, text);
+          entry = { stamp, ...(fact ? { fact } : {}) };
+        }
+        if (key !== undefined) keptSidecars.set(key, entry);
+        found.set(path, entry.fact);
+      },
+    );
+    // In the order of the files, so the sum is the same every run.
+    for (const { path } of files) {
+      const fact = found.get(path);
       if (fact) sidecarFacts.push(fact);
-    });
+    }
   }
   if (format.threadFallback) {
     for (const file of allFiles) {
@@ -163,11 +195,12 @@ export const planTranscripts = async (
       const source = parent.path(file.path);
       if (source) sources.add(source);
     }
+    const byPath = new Map(allFiles.map((file) => [file.path, file]));
     const contexts = new Map<string, { key?: string; context: ParentContext }>();
     await eachLimited([...sources], options.concurrency, async (source) => {
       const key = cache?.key(source);
       const prior = key === undefined ? undefined : cache?.getParent(key);
-      const context = await readParentContext(source, parent, undefined, prior);
+      const context = await readParentContext(source, parent, undefined, prior, byPath);
       contexts.set(source, { ...(key === undefined ? {} : { key }), context });
     });
     // In the order the files name them, so the cache is written the same way every run.
@@ -202,7 +235,7 @@ export const planTranscripts = async (
     if (cached && key !== undefined && unchanged && !cached.hasTail) {
       if (id !== undefined) {
         ids.add(id);
-        if (cached.tally.sessions.length) idsWithSessions.add(id);
+        if (cached.hasSessions) idsWithSessions.add(id);
       }
       kept.set(key, cached);
       const fallback = format.threadFallback?.(cached.position.state, listed);
@@ -242,6 +275,7 @@ export const planTranscripts = async (
     cache,
     kept,
     keptParents,
+    keptSidecars,
     fromCache,
     fromCacheOld,
     fromCacheDriven,
@@ -378,6 +412,7 @@ export const readPlans = async (
           ctimeMs: file.ctimeMs,
           hasTail:
             result.tailFacts || (!file.path.endsWith(".zst") && result.position.offset < file.size),
+          hasSessions: committed.sessions.length > 0,
           position: result.position,
           tally: committed,
         });
