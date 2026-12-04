@@ -619,7 +619,20 @@ describe("renderSummary with the web page linked", () => {
     expect(renderSummary(report, { harness: "codex" })).toContain(
       "−0.2k  hide 1 skill only you invoke",
     );
-    listing.listings[0]!.path = listing.path;
+
+    // A smaller copy on laptop: a chat there saves only that much.
+    const listings = listing.listings;
+    listings[1]!.listed = 400;
+    expect(renderSummary(report, { pagePath })).toContain(
+      "You can save 0.1k tokens per chat, 5.0k a month.",
+    );
+    // The laptop copy already hidden from the model: its chats save nothing.
+    listing.listings = [listings[0]!];
+    finding.fixes = [hideOn("desk", "~/.agents/skills/shared")];
+    expect(renderSummary(report, { pagePath })).toContain("You can save 2.0k a month.");
+    listing.listings = listings;
+    listings[1]!.listed = 800;
+    listings[0]!.path = listing.path;
 
     finding.fixes = [laptop];
     listing.machines = ["laptop"];

@@ -99,7 +99,8 @@ export const unionSavings = (findings: Finding[], sheet: Sheet, { exactRemovals 
         : undefined;
       for (const line of lines) {
         if (edits !== undefined && !removesMeasuredListing(line, edits)) continue;
-        items.set(line.item, Math.max(items.get(line.item) ?? 0, line.tokens.value));
+        const saves = edits === undefined ? line.tokens.value : removedPerChat(line);
+        items.set(line.item, Math.max(items.get(line.item) ?? 0, saves));
       }
     } else if (finding.item !== undefined) {
       const saves = finding.savesTokens?.value ?? 0;
@@ -133,6 +134,21 @@ const removesListing = (
     default:
       return false;
   }
+};
+
+/** What every chat saves when a line's listing goes: the smallest machine's, none where the model never sees it. */
+const removedPerChat = (line: Line) => {
+  const { listings } = line;
+  if (listings === undefined) return line.tokens.value;
+  const local = line.machines.map((machine) =>
+    Math.max(
+      0,
+      ...listings
+        .filter((listing) => listing.machine === machine)
+        .map(({ listed }) => estimateTokens(listed)),
+    ),
+  );
+  return Math.min(line.tokens.value, ...local);
 };
 
 const removesMeasuredListing = (line: Line, edits: Fix[]) => {
