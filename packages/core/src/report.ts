@@ -35,8 +35,13 @@ export interface BuildReportInput {
 
 const RANK: Record<Grade, number> = { none: 0, inferred: 1, exact: 2 };
 const DAY_MS = 24 * 60 * 60 * 1000;
-/** Days the headline figure, what a session starts with, is averaged over: a setup grows. */
+/** Days the headline figure, what a session starts with, is averaged over at most: a setup grows. */
 export const RECENT_DAYS = 7;
+/**
+ * Measured sessions that settle the headline figure: the newest days are taken until they hold this
+ * many, so a setup trimmed yesterday is not averaged with the heavier days before it.
+ */
+const RECENT_SESSIONS = 20;
 
 /** Each signal at the worst grade among these coverages: a rule needs it from every machine. */
 const worstSignals = (coverage: Coverage[]): Record<Signal, Grade> => {
@@ -155,8 +160,7 @@ const keptSessions = (
   const firstOn = new Map<string, Day>();
   let fixedTokens = 0;
   let measured = 0;
-  let recentTokens = 0;
-  let recentMeasured = 0;
+  const recentByDay = new Map<Day, { tokens: number; measured: number }>();
   const recentSince = new Date(Date.parse(`${last}T00:00:00Z`) - (RECENT_DAYS - 1) * DAY_MS)
     .toISOString()
     .slice(0, 10);
@@ -180,8 +184,10 @@ const keptSessions = (
       fixedTokens += cell.fixedTokens;
       measured += cell.measured;
       if (cell.day >= recentSince) {
-        recentTokens += cell.fixedTokens;
-        recentMeasured += cell.measured;
+        const day = recentByDay.get(cell.day) ?? { tokens: 0, measured: 0 };
+        day.tokens += cell.fixedTokens;
+        day.measured += cell.measured;
+        recentByDay.set(cell.day, day);
       }
     }
     for (const cell of scan.cells) {
@@ -209,7 +215,14 @@ const keptSessions = (
       usage.set(cell.item, known);
     }
   }
-  // The last days' sessions, as the setup is now; the whole window's when none of those reported.
+  // The newest days' sessions, as the setup is now; the whole window's when none of those reported.
+  let recentTokens = 0;
+  let recentMeasured = 0;
+  for (const [, day] of [...recentByDay].sort(([a], [b]) => compare(b, a))) {
+    if (recentMeasured >= RECENT_SESSIONS) break;
+    recentTokens += day.tokens;
+    recentMeasured += day.measured;
+  }
   const startsWith =
     recentMeasured > 0
       ? Math.round(recentTokens / recentMeasured)
@@ -230,16 +243,19 @@ const sheetLines = (installs: Map<Id, Install[]>, usage: Map<Id, Usage>, session
   );
   const lines: Line[] = [];
   for (const id of ids) {
-    const install = installs.get(id)?.[0]?.item;
+    const copies = installs.get(id) ?? [];
+    const first = copies[0]?.item;
+    const listed =
+      first?.ref.kind === "skill" ? copies.find(({ item }) => item.modelInvocable)?.item : first;
+    const install = listed ?? first;
     const used = usage.get(id);
-    const machines = new Set([
-      ...(installs.get(id) ?? []).map(({ machine }) => machine),
-      ...(used?.machines ?? []),
-    ]);
+    const machines = new Set([...copies.map(({ machine }) => machine), ...(used?.machines ?? [])]);
     // An item installed nowhere, or whose install measured no listing (an MCP server's size is not
     // on disk), is measured by what its sessions held.
     const chars = install ? { ...install.chars } : { listed: 0, body: 0 };
-    if (chars.listed === 0 && used?.sessions) chars.listed = Math.round(used.chars / used.sessions);
+    if (first?.ref.kind === "skill" && !listed) chars.listed = 0;
+    if (chars.listed === 0 && used?.sessions && (!install || install.modelInvocable))
+      chars.listed = Math.round(used.chars / used.sessions);
     const line: Line = {
       item: id,
       ref: install ? { ...install.ref } : parseId(id),

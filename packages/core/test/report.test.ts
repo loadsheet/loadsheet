@@ -377,6 +377,59 @@ describe("dead-skill", () => {
     expect(result.skipped).toEqual([]);
   });
 
+  it("holds for a skill already hidden from the model, and counts none of its past listing", () => {
+    const hidden = skill("idle", { modelInvocable: false, chars: { listed: 0, body: 900 } });
+    const input = [scan("laptop", { items: [hidden], cells: [cell("idle", 25)] })];
+    expect(findingsOf(input, "dead-skill").items).toEqual([]);
+    const line = report(input).sheet[0]!.lines.find((each) => each.item === "skill:idle")!;
+    expect(line.tokens.value).toBe(0);
+  });
+
+  it.each([
+    ["a-laptop", "z-desktop"],
+    ["z-laptop", "a-desktop"],
+  ])(
+    "counts and cuts only the visible skill when %s hides it and %s lists it",
+    (hiddenMachine, visibleMachine) => {
+      const hidden = skill("idle", { modelInvocable: false, chars: { listed: 0, body: 900 } });
+      const visible = skill("idle", { chars: { listed: 160, body: 900 } });
+      const built = report(
+        [
+          scan(hiddenMachine, { items: [hidden], cells: [cell("idle", 25)] }),
+          scan(visibleMachine, { items: [visible], cells: [cell("idle", 25)] }),
+        ],
+        only("dead-skill"),
+      );
+      expect(built.sheet[0]!.lines).toMatchObject([{ item: "skill:idle", tokens: { value: 40 } }]);
+      expect(built.findings).toMatchObject([
+        {
+          id: "dead-skill:skill:idle",
+          where: [{ machine: visibleMachine, harness: "claude-code" }],
+          savesTokens: { value: 40 },
+          fixes: [{ machine: visibleMachine, action: "remove" }],
+        },
+      ]);
+    },
+  );
+
+  it("hides a visible fleetrc skill locally if removal would unlink a hidden copy", () => {
+    const linked = skill("idle", { managedBy: "fleetrc", pack: "acme/kit" });
+    const hidden = { ...linked, modelInvocable: false, chars: { listed: 0, body: 900 } };
+    const built = report(
+      [
+        scan("laptop", { items: [linked], cells: [cell("idle", 25)] }),
+        scan("desktop", { items: [hidden] }),
+      ],
+      only("dead-skill"),
+    );
+    expect(built.findings).toMatchObject([
+      {
+        id: "dead-skill:skill:idle",
+        fixes: [{ machine: "laptop", action: "hide-from-model" }],
+      },
+    ]);
+  });
+
   it("removes a hand-made skill with its path and a command, and saves its listing", () => {
     const { findings } = findingsOf(
       [scan("laptop", { items: [skill("idle")], cells: [cell("idle", 25)] })],
@@ -911,6 +964,28 @@ describe("dead-pack", () => {
     );
   });
 
+  it("keeps the individual cut when only one historically listed pack skill still lists", () => {
+    const built = kit();
+    built.items = [
+      packed("a"),
+      ...NAMES.slice(1).map((name) =>
+        packed(name, { modelInvocable: false, chars: { listed: 0, body: 900 } }),
+      ),
+    ];
+    expect(both(built).map((finding) => finding.id)).toEqual(["dead-skill:skill:a"]);
+  });
+
+  it("does not cut a pack when a hidden member was invoked", () => {
+    const built = kit([...NAMES, "f"], {}, ["f"]);
+    built.items[built.items.length - 1] = packed("f", {
+      modelInvocable: false,
+      chars: { listed: 0, body: 900 },
+    });
+    expect(both(built).map((finding) => finding.id)).toEqual(
+      NAMES.map((name) => `dead-skill:skill:${name}`),
+    );
+  });
+
   it("holds only for the machines whose install is the pack's, whatever their names", () => {
     // A sixth skill keeps minSkills listed, since `a`'s listings are not all the pack's.
     const six = [...NAMES, "f"];
@@ -934,6 +1009,20 @@ describe("dead-pack", () => {
         ["dead-pack:acme/kit", ["a-laptop"], six.map(() => "a-laptop")],
       ]);
     }
+  });
+
+  it("lets the pack cut supersede a skill cut when the standalone copy is hidden", () => {
+    const built = report(
+      [
+        kit([...NAMES, "f"]),
+        scan("server", {
+          items: [skill("a", { modelInvocable: false, chars: { listed: 0, body: 900 } })],
+          cells: [cell("a", 30)],
+        }),
+      ],
+      { rules: { ...only("dead-pack").rules, "dead-skill": {} } },
+    );
+    expect(built.findings.map((finding) => finding.id)).toEqual(["dead-pack:acme/kit"]);
   });
 
   it("counts only the listings that are the pack's, not another machine's copies", () => {
@@ -2093,15 +2182,17 @@ describe("fixes", () => {
       managedBy: "fleetrc",
       path: "~/.agents/skills/idle",
     });
-    const fixes = (item: Item) =>
+    const found = (item: Item) =>
       dead([item], {
         coverage: [coverage("laptop", "claude-code"), coverage("laptop", "codex")],
         sessions: [...sessions(30), ...sessions(30, {}, "codex")],
         cells: [cell("idle", 25, { byModel: 2 }), cell("idle", 25, { harness: "codex" })],
-      }).find((f) => f.rule === "dead-skill")!.fixes;
-    expect(fixes(copy).map((fix) => fix.action)).toEqual(["set"]);
-    // Turned off since: past sessions keep the finding, and there is nothing left to turn off.
-    expect(fixes({ ...copy, modelInvocable: false, chars: { listed: 0, body: 900 } })).toEqual([]);
+      }).find((f) => f.rule === "dead-skill");
+    expect(found(copy)!.fixes.map((fix) => fix.action)).toEqual(["set"]);
+    // Turned off since: it is listed no more, so there is no finding left.
+    expect(
+      found({ ...copy, modelInvocable: false, chars: { listed: 0, body: 900 } }),
+    ).toBeUndefined();
   });
 
   it.each([
@@ -2897,6 +2988,20 @@ describe("what a session starts with", () => {
       scan("laptop", { sessions: [cellOn(FIRST, 50_000, 5), cellOn("2026-11-17", 40_000, 5)] }),
     ]);
     expect(old.sheet[0]!.fixedTokens).toEqual({ value: 9_000, basis: "measured" });
+  });
+
+  it("takes the newest days until 20 sessions measured, so a trimmed setup is not averaged with the old one", () => {
+    const built = report([
+      scan("laptop", {
+        sessions: [
+          cellOn("2026-11-17", 60_000 * 10, 10),
+          cellOn("2026-11-18", 40_000 * 20, 20),
+          cellOn("2026-11-19", 30_000 * 10, 10),
+        ],
+      }),
+    ]);
+    // The 19th's 10 sessions and the 18th's 20 are enough; the 17th's heavier 10 are left out.
+    expect(built.sheet[0]!.fixedTokens).toEqual({ value: 36_667, basis: "measured" });
   });
 
   it("gives each sheet the largest context window any machine reports", () => {

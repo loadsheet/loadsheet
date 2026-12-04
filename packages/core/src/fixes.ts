@@ -210,10 +210,12 @@ const removeOne = (
   sheet: RuleSheet,
   { machine, item }: Install,
   unfiltered: Unfiltered,
+  scope: "all" | "listed" = "all",
 ): Fix | undefined => {
+  const alreadyHidden = (copy: Item) =>
+    scope === "listed" && copy.ref.kind === "skill" && !copy.modelInvocable;
+  if (alreadyHidden(item)) return undefined;
   const table = HARNESSES[sheet.harness];
-  // A copy the model may not invoke is hidden or off already, as after this fix was applied: its
-  // finding stays while past sessions count, and there is nothing left to hide.
   const hide = () =>
     table && item.modelInvocable
       ? withMachine(machine, table.hide(item) ?? table.off?.(item, sheet, machine))
@@ -237,6 +239,7 @@ const removeOne = (
   // machine. Hide the skill from this harness, or turn it off here.
   const kept = reach?.some(
     (other) =>
+      alreadyHidden(other) ||
       unfiltered.usedBy(other.id).length > 0 ||
       other.harnesses.some((harness) => !unfiltered.tellsUse(machine, harness)),
   );
@@ -275,6 +278,7 @@ const removeOne = (
             (start) =>
               reachOf(all, start)?.some(
                 (reached) =>
+                  alreadyHidden(reached) ||
                   unfiltered.usedBy(reached.id).length > 0 ||
                   reached.harnesses.some((harness) => !unfiltered.tellsUse(other, harness)),
               ) !== false,
@@ -305,9 +309,16 @@ const removeOne = (
  * Removes a skill from one harness on every machine that has it, or hides it where removing could
  * take it from a harness that uses it. Use is read from the Scans before any filter.
  */
-export const removeFixes = (sheet: RuleSheet, line: Line, unfiltered: Unfiltered): Fix[] =>
+export const removeFixes = (
+  sheet: RuleSheet,
+  line: Line,
+  unfiltered: Unfiltered,
+  scope: "all" | "listed" = "all",
+): Fix[] =>
   uniqueFixes(
-    installsOf(sheet, line).flatMap((install) => removeOne(sheet, install, unfiltered) ?? []),
+    installsOf(sheet, line).flatMap(
+      (install) => removeOne(sheet, install, unfiltered, scope) ?? [],
+    ),
   );
 
 /**
