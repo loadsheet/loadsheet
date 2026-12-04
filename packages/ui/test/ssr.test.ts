@@ -259,21 +259,23 @@ describe("the views on a server", () => {
 
   const source = exampleReport.sheet.find((sheet) => sheet.harness === "claude-code")!;
 
-  it("keeps inventory-only harnesses in the switch but omits empty alternatives", async () => {
+  it("lists harnesses with sessions and the current one, not those known from config alone", async () => {
     const report = {
       ...exampleReport,
       coverage: [],
       sheet: [
-        source,
-        { ...source, harness: "opencode", sessions: 0 },
+        { ...source, sessions: 5 },
+        { ...source, harness: "opencode", sessions: 3 },
+        { ...source, harness: "gemini", sessions: 0 },
         { ...source, harness: "cursor", sessions: 0, lines: [] },
       ],
     };
     const html = await render("/report", undefined, report);
     expect(html).toMatch(/aria-label="Harness"/);
     expect(html).toContain("OpenCode");
+    expect(html).not.toContain("Gemini");
     expect(html).not.toContain("Cursor");
-    expect(await render("/report?h=cursor", undefined, report)).toContain("Cursor");
+    expect(await render("/report?h=gemini", undefined, report)).toContain("Gemini");
   });
 
   it("keeps the actual limit when startup goes over it", async () => {
