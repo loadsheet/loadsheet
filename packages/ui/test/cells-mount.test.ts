@@ -1,0 +1,159 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { type CellSpec, layoutCells, mountCells } from "../src/lib/wrapped/cells.ts";
+
+const shares = [0.4, 0.2, 0.15, 0.1, 0.08, 0.07];
+const fit = { x: 0, y: 0, w: 900, h: 700 };
+const specs: CellSpec[] = [
+  {
+    fill: "#c2410c",
+    ink: "#fff",
+    label: "loadsheet/ui",
+    share: "40%",
+    fav: "data:image/png;base64,AA",
+  },
+  { fill: "#15803d", ink: "#fff", label: "docs", share: "20%", hatch: ["#000", 0.2] },
+  { fill: "#2563eb", ink: "#fff", label: "a-very-long-project-name", share: "15%" },
+  { fill: "#0e7490", ink: "#fff", label: "x", share: "10%" },
+  { fill: "#4338ca", ink: "#fff", label: "ghost", share: "8%", ghost: true },
+  { fill: "#b91c1c", ink: "#fff", label: "tail", share: "7%" },
+];
+
+let frames: FrameRequestCallback[] = [];
+let clock = 0;
+const settle = () => {
+  for (let i = 0; frames.length && i < 600; i++) frames.shift()!((clock += 16));
+};
+// the mount counter is in every id, so a digest ignores it
+// FNV-1a over the text: enough to tell two renders apart, and runs where node:crypto doesn't
+const fnv = (s: string) => {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193) >>> 0;
+  return h.toString(16).padStart(8, "0");
+};
+const digest = (svg: Element) => fnv(svg.outerHTML.replace(/wrapped-cells-\d+/g, "wrapped-cells"));
+
+beforeEach(() => {
+  frames = [];
+  clock = 0;
+  vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => frames.push(cb));
+  vi.stubGlobal("cancelAnimationFrame", () => {
+    frames = [];
+  });
+  vi.spyOn(performance, "now").mockImplementation(() => clock);
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+function mount(start: "grown" | "empty" | "flooded") {
+  const parent = document.createElement("div");
+  document.body.append(parent);
+  const cells = mountCells(parent, {
+    layout: layoutCells(shares, fit),
+    cells: specs,
+    unit: 1,
+    stage: { w: 900, h: 700 },
+    start,
+  });
+  return { parent, cells };
+}
+
+describe("mountCells", () => {
+  it("draws every cell grown, with a chip for the favicon and a label that fits", () => {
+    const { parent, cells } = mount("grown");
+    expect(parent.querySelector("svg")).toBe(cells.svg);
+    expect(cells.count).toBe(specs.length);
+    expect(cells.svg.classList.contains("flood")).toBe(false);
+    expect(cells.svg.querySelectorAll("g.cell")).toHaveLength(specs.length);
+    expect(cells.svg.querySelectorAll("path.shape")).toHaveLength(specs.length - 1);
+    expect(cells.svg.querySelectorAll("rect.chip")).toHaveLength(1);
+    expect(cells.svg.querySelectorAll("pattern")).toHaveLength(1);
+    expect(digest(cells.svg)).toMatchInlineSnapshot(`"6a85139e"`);
+  });
+
+  it("draws nothing at first when empty, and grows a cell on size()", () => {
+    const { cells } = mount("empty");
+    const first = cells.svg.querySelector<SVGGElement>("g.cell")!;
+    expect(first.style.opacity).toBe("0");
+    expect(digest(cells.svg)).toMatchInlineSnapshot(`"4b47d777"`);
+    cells.size(0, true);
+    settle();
+    expect(first.style.opacity).toBe("");
+    expect(digest(cells.svg)).toMatchInlineSnapshot(`"cd3d2668"`);
+    cells.size(0, false);
+    settle();
+    expect(first.style.opacity).toBe("0");
+  });
+
+  it("floods only the ghosts under a membrane that covers the stage, then drains", () => {
+    const { cells } = mount("flooded");
+    expect(cells.svg.classList.contains("flood")).toBe(true);
+    expect(digest(cells.svg)).toMatchInlineSnapshot(`"a09f06ad"`);
+    const done = vi.fn();
+    cells.swell(false, 200, done);
+    settle();
+    expect(done).toHaveBeenCalledTimes(1);
+    expect(digest(cells.svg)).toMatchInlineSnapshot(`"72b00a0b"`);
+    cells.swell(true, 200);
+    settle();
+    expect(digest(cells.svg)).toMatchInlineSnapshot(`"a09f06ad"`);
+    cells.tint(false);
+    expect(cells.svg.classList.contains("flood")).toBe(false);
+  });
+
+  it("measures each cell's distance from one, 0 to 1", () => {
+    const { cells } = mount("grown");
+    const d = cells.distances(0);
+    expect(d[0]).toBe(0);
+    expect(Math.max(...d)).toBe(1);
+    expect(d).toMatchInlineSnapshot(`
+      [
+        0,
+        1,
+        0.9514449178970533,
+        0.8893110227512764,
+        0.8665048018053192,
+        0.845909126310541,
+      ]
+    `);
+  });
+
+  it("measures no distances on an empty layout", () => {
+    const cells = mountCells(document.createElement("div"), {
+      layout: layoutCells([], fit),
+      cells: [],
+      unit: 1,
+      stage: { w: 900, h: 700 },
+      start: "grown",
+    });
+    expect(cells.distances(0)).toEqual([]);
+  });
+
+  it("highlights one cell and takes the highlight back", () => {
+    const { cells } = mount("grown");
+    const g = [...cells.svg.querySelectorAll("g.cell")];
+    cells.highlight(2);
+    expect(g.map((el) => el.classList.contains("hl"))).toEqual([
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+    ]);
+    cells.highlight(null);
+    expect(g.some((el) => el.classList.contains("hl"))).toBe(false);
+  });
+
+  it("gives each mount its own ids and removes its svg on destroy", () => {
+    const a = mount("grown"),
+      b = mount("grown");
+    const ids = (el: Element) => [...el.querySelectorAll("[id]")].map((n) => n.id);
+    expect(ids(a.cells.svg)[0]).not.toBe(ids(b.cells.svg)[0]);
+    a.cells.destroy();
+    expect(a.parent.querySelector("svg")).toBeNull();
+    expect(b.parent.querySelector("svg")).toBe(b.cells.svg);
+  });
+});

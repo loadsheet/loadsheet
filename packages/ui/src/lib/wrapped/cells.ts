@@ -6,14 +6,14 @@
  * World units are stage units (px / U), so the cluster keeps its look on every screen size.
  */
 
-export interface Box {
+interface Box {
   x: number;
   y: number;
   w: number;
   h: number;
 }
 
-export interface CellLayout {
+interface CellLayout {
   /** Centres and radii, in world units. */
   nodes: { x: number; y: number; r: number }[];
   /** World to stage: `stage = cam.x + world * cam.s`, in the fit box's units. */
@@ -46,6 +46,69 @@ const GAP = 4,
   GOO = 10,
   TAU = 96; // ms; a radius closes 16% of its distance per 60 Hz frame
 
+/** `list[i]`; an index outside the list is a RangeError, not an undefined to trip over later. */
+function at<T>(list: readonly T[], i: number): T {
+  const v = list[i];
+  if (v === undefined) throw new RangeError(`index ${i} is outside 0..${list.length - 1}`);
+  return v;
+}
+
+/** A moving cell of the packing run. */
+interface Body {
+  x: number;
+  y: number;
+  px: number;
+  py: number;
+  vx: number;
+  vy: number;
+  r: number;
+}
+
+/** Two bodies that press on each other, the `hard` one never; `sep` breaks a tie between two on the same spot. */
+interface Pair {
+  a: Body;
+  b: Body;
+  hard: boolean;
+  sep: number;
+}
+
+/** Pulls each body towards the centre, with the speed capped, and moves it. */
+function drift(ns: Body[], gx: number, gy: number) {
+  for (const n of ns) {
+    n.vx += (gx - n.x) * GRAVITY;
+    n.vy += (gy - n.y) * GRAVITY;
+    const v = Math.hypot(n.vx, n.vy);
+    if (v > 14) {
+      n.vx *= 14 / v;
+      n.vy *= 14 / v;
+    }
+    n.px = n.x;
+    n.py = n.y;
+    n.x += n.vx;
+    n.y += n.vy;
+  }
+}
+
+/** Pushes two overlapping bodies apart, the smaller one further. */
+function press({ a, b, hard, sep }: Pair) {
+  let dx = b.x - a.x,
+    dy = b.y - a.y,
+    d = Math.hypot(dx, dy);
+  if (d < 0.01) {
+    dx = 0.01 * sep;
+    dy = 0.01;
+    d = Math.hypot(dx, dy);
+  }
+  const min = (a.r + b.r) * (hard ? 1 : 1 - SQUISH) + GAP;
+  if (d >= min) return;
+  const ov = (min - d) * 0.6,
+    wa = (b.r * b.r) / (a.r * a.r + b.r * b.r + 1e-6);
+  a.x -= (dx / d) * ov * wa;
+  a.y -= (dy / d) * ov * wa;
+  b.x += (dx / d) * ov * (1 - wa);
+  b.y += (dy / d) * ov * (1 - wa);
+}
+
 /**
  * Packs one cell per value around the fit box's centre, the first at the middle. Neighbours press into each other a
  * little, except into the `hard` cell, which stays a whole circle so a round block can stand in for it.
@@ -56,49 +119,24 @@ export function layoutCells(values: number[], fit: Box, hard = 0): CellLayout {
     k = (Math.min(fit.w, fit.h) / 2 - PAD - 4) / R,
     gx = fit.x + fit.w / 2,
     gy = fit.y + fit.h / 2;
-  const ns = raw.map((v, j) => {
+  const ns: Body[] = raw.map((v, j) => {
     const a = j * 2.39996,
       d = Math.sqrt(j) * R * k * 0.3,
       x = gx + Math.cos(a) * d,
       y = gy + Math.sin(a) * d;
     return { x, y, px: x, py: y, vx: 0, vy: 0, r: Math.max(MIN_R, v * k) };
   });
+  const pairs = ns.flatMap((a, i) =>
+    ns.slice(i + 1).map((b, o) => ({
+      a,
+      b,
+      hard: i === hard || i + 1 + o === hard,
+      sep: -(o + 1),
+    })),
+  );
   for (let step = 0; step < 700; step++) {
-    for (const n of ns) {
-      n.vx += (gx - n.x) * GRAVITY;
-      n.vy += (gy - n.y) * GRAVITY;
-      const v = Math.hypot(n.vx, n.vy);
-      if (v > 14) {
-        n.vx *= 14 / v;
-        n.vy *= 14 / v;
-      }
-      n.px = n.x;
-      n.py = n.y;
-      n.x += n.vx;
-      n.y += n.vy;
-    }
-    for (let it = 0; it < 3; it++)
-      for (let i = 0; i < ns.length; i++)
-        for (let j = i + 1; j < ns.length; j++) {
-          const a = ns[i]!,
-            b = ns[j]!;
-          let dx = b.x - a.x,
-            dy = b.y - a.y,
-            d = Math.hypot(dx, dy);
-          if (d < 0.01) {
-            dx = 0.01 * (i - j);
-            dy = 0.01;
-            d = Math.hypot(dx, dy);
-          }
-          const min = (a.r + b.r) * (i === hard || j === hard ? 1 : 1 - SQUISH) + GAP;
-          if (d >= min) continue;
-          const ov = (min - d) * 0.6,
-            wa = (b.r * b.r) / (a.r * a.r + b.r * b.r + 1e-6);
-          a.x -= (dx / d) * ov * wa;
-          a.y -= (dy / d) * ov * wa;
-          b.x += (dx / d) * ov * (1 - wa);
-          b.y += (dy / d) * ov * (1 - wa);
-        }
+    drift(ns, gx, gy);
+    for (let it = 0; it < 3; it++) pairs.forEach(press);
     for (const n of ns) {
       n.vx = (n.x - n.px) * 0.8;
       n.vy = (n.y - n.py) * 0.8;
@@ -135,8 +173,7 @@ interface Disc {
 
 // the cell's circle, cut at the power bisector with each neighbour less half the gap, smoothed twice
 function shapeOf(n: Disc, near: Disc[]) {
-  const t = new Float64Array(ANGLES);
-  for (let i = 0; i < ANGLES; i++) {
+  const cut = Array.from({ length: ANGLES }, (_, i) => {
     const th = (i / ANGLES) * Math.PI * 2,
       ux = Math.cos(th),
       uy = Math.sin(th);
@@ -150,38 +187,33 @@ function shapeOf(n: Disc, near: Disc[]) {
         s = (dd * dd + n.r * n.r - m.r * m.r) / (2 * dd) - GAP / 2;
       best = Math.min(best, (s * dd) / ud);
     }
-    t[i] = Math.max(0, best);
-  }
-  let a = t,
-    b = new Float64Array(ANGLES);
-  for (let pass = 0; pass < 2; pass++) {
-    for (let i = 0; i < ANGLES; i++) {
+    return Math.max(0, best);
+  });
+  // a ring: the angle after the last is the first
+  const blur = (t: number[]) =>
+    t.map((_, i) => {
       let s = 0;
-      for (let k = -SMOOTH; k <= SMOOTH; k++) s += a[(i + k + ANGLES) % ANGLES]!;
-      b[i] = Math.min(s / (2 * SMOOTH + 1), n.r);
-    }
-    [a, b] = [b, a];
-  }
-  const pts: Pt[] = [];
-  let mean = 0;
-  for (let i = 0; i < ANGLES; i++) {
+      for (let k = -SMOOTH; k <= SMOOTH; k++) s += at(t, (i + k + ANGLES) % ANGLES);
+      return Math.min(s / (2 * SMOOTH + 1), n.r);
+    });
+  const reach = blur(blur(cut));
+  const pts = reach.map((v, i): Pt => {
     const th = (i / ANGLES) * Math.PI * 2;
-    pts.push([n.x + Math.cos(th) * a[i]!, n.y + Math.sin(th) * a[i]!]);
-    mean += a[i]!;
-  }
-  return { pts, rm: mean / ANGLES };
+    return [n.x + Math.cos(th) * v, n.y + Math.sin(th) * v];
+  });
+  return { pts, rm: reach.reduce((a, b) => a + b, 0) / ANGLES };
 }
 
 // a closed Catmull-Rom curve through the points
 function pathOf(p: Pt[]) {
   const N = p.length,
     f = (v: number) => v.toFixed(1);
-  let d = `M${f(p[0]![0])},${f(p[0]![1])}`;
+  let d = `M${f(at(p, 0)[0])},${f(at(p, 0)[1])}`;
   for (let i = 0; i < N; i++) {
-    const p0 = p[(i - 1 + N) % N]!,
-      p1 = p[i]!,
-      p2 = p[(i + 1) % N]!,
-      p3 = p[(i + 2) % N]!;
+    const p0 = at(p, (i - 1 + N) % N),
+      p1 = at(p, i),
+      p2 = at(p, (i + 1) % N),
+      p3 = at(p, (i + 2) % N);
     d += `C${f(p1[0] + (p2[0] - p0[0]) / 6)},${f(p1[1] + (p2[1] - p0[1]) / 6)} ${f(p2[0] - (p3[0] - p1[0]) / 6)},${f(p2[1] - (p3[1] - p1[1]) / 6)} ${f(p2[0])},${f(p2[1])}`;
   }
   return d + "Z";
@@ -191,44 +223,73 @@ function pathOf(p: Pt[]) {
 const fits = (s: string, rm: number) => s.length * 8.4 <= rm * 1.65;
 const smooth = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 
-let mounts = 0;
+/** What a cell draws unless it is a ghost: its shape, its two-line label, and a chip with the favicon. */
+interface Art {
+  shape: SVGPathElement;
+  text: SVGTextElement;
+  name: SVGTSpanElement;
+  share: SVGTSpanElement;
+  chip: { box: SVGRectElement; img: SVGImageElement } | null;
+}
 
-export type Cells = ReturnType<typeof mountCells>;
+interface CellNode extends Disc {
+  /** The full radius, and the one it is moving to. */
+  base: number;
+  tr: number;
+  spec: CellSpec;
+  g: SVGGElement;
+  rim: SVGCircleElement;
+  mem: SVGCircleElement;
+  art: Art | null;
+}
 
-/**
- * Draws a layout into a new SVG in `parent`. `start` is "grown" for every cell at full size, "empty" for every cell at
- * nothing (`size` grows them), or "flooded" for only the ghosts, under a membrane that covers the stage.
- */
-export function mountCells(
-  parent: HTMLElement,
-  o: {
-    layout: CellLayout;
-    cells: CellSpec[];
-    /** px per world unit. */
-    unit: number;
-    stage: { w: number; h: number };
-    start: "grown" | "empty" | "flooded";
-  },
-) {
-  const doc = parent.ownerDocument,
-    NS = "http://www.w3.org/2000/svg",
-    id = `wrapped-cells-${++mounts}`,
-    { cam } = o.layout,
-    U = o.unit;
-  const mk = (name: string, attrs: Record<string, string | number>, into?: Element) => {
-    const e = doc.createElementNS(NS, name);
-    for (const k in attrs) e.setAttribute(k, String(attrs[k]));
-    into?.append(e);
-    return e;
-  };
-  const svg = mk("svg", { class: "cc", "aria-hidden": "true" }) as SVGSVGElement;
-  svg.classList.toggle("flood", o.start === "flooded");
-  const defs = mk("defs", {}, svg);
-  // the filter region in world units: the stage, with a margin
-  const k = U * cam.s,
+interface Swell {
+  t0: number;
+  ms: number;
+  from: number;
+  to: number;
+  done?: () => void;
+}
+
+/** What moves after the mount: the membrane's flood, a swell in progress, and the animation frame. */
+interface Anim {
+  flood: number;
+  swelling: Swell | null;
+  raf: number;
+  last: number;
+}
+
+interface CellsOptions {
+  layout: CellLayout;
+  cells: CellSpec[];
+  /** px per world unit. */
+  unit: number;
+  stage: { w: number; h: number };
+  /** "grown" is every cell at full size, "empty" every cell at nothing (`size` grows them). */
+  start: "grown" | "empty" | "flooded";
+}
+
+const NS = "http://www.w3.org/2000/svg";
+
+function mk<K extends keyof SVGElementTagNameMap>(
+  doc: Document,
+  name: K,
+  attrs: Record<string, string | number>,
+  into?: Element,
+): SVGElementTagNameMap[K] {
+  const e = doc.createElementNS(NS, name);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v));
+  into?.append(e);
+  return e;
+}
+
+/** The goo filter: a blur, then a contrast that turns it back into a sharp edge. The region is the stage in world units. */
+function addGoo(doc: Document, defs: Element, id: string, o: CellsOptions, k: number) {
+  const { cam } = o.layout,
     vw = o.stage.w / k,
     vh = o.stage.h / k;
   const f = mk(
+    doc,
     "filter",
     {
       id: `${id}-goo`,
@@ -240,16 +301,22 @@ export function mountCells(
     },
     defs,
   );
-  mk("feGaussianBlur", { in: "SourceGraphic", stdDeviation: GOO, result: "b" }, f);
+  mk(doc, "feGaussianBlur", { in: "SourceGraphic", stdDeviation: GOO, result: "b" }, f);
   mk(
+    doc,
     "feColorMatrix",
     { in: "b", mode: "matrix", values: "1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 24 -11" },
     f,
   );
+}
+
+/** Adds a diagonal-line pattern to `defs` per call and returns the paint that fills with it. */
+function hatchMaker(doc: Document, defs: Element, id: string) {
   let hatches = 0;
-  const hatch = (base: string, line: string, op: number) => {
+  return (base: string, line: string, op: number) => {
     const hid = `${id}-h${hatches++}`;
     const p = mk(
+      doc,
       "pattern",
       {
         id: hid,
@@ -260,150 +327,194 @@ export function mountCells(
       },
       defs,
     );
-    mk("rect", { width: 9, height: 9, fill: base }, p);
-    mk("rect", { width: 2, height: 9, fill: line, opacity: op }, p);
+    mk(doc, "rect", { width: 9, height: 9, fill: base }, p);
+    mk(doc, "rect", { width: 2, height: 9, fill: line, opacity: op }, p);
     return `url(#${hid})`;
   };
+}
+
+interface Layers {
+  rim: Element;
+  mem: Element;
+  cells: Element;
+}
+
+function buildNode(
+  doc: Document,
+  p: Disc,
+  spec: CellSpec,
+  start: CellsOptions["start"],
+  layers: Layers,
+  hatch: ReturnType<typeof hatchMaker>,
+): CellNode {
+  const g = mk(doc, "g", { class: "cell" }, layers.cells);
+  const r0 = start === "grown" || (start === "flooded" && spec.ghost) ? p.r : 0;
+  const node: CellNode = {
+    ...p,
+    base: p.r,
+    tr: r0,
+    r: r0,
+    spec,
+    g,
+    rim: mk(doc, "circle", { cx: p.x, cy: p.y }, layers.rim),
+    mem: mk(doc, "circle", { cx: p.x, cy: p.y }, layers.mem),
+    art: null,
+  };
+  if (spec.ghost) return node;
+  const shape = mk(
+    doc,
+    "path",
+    {
+      class: "shape",
+      fill: spec.hatch ? hatch(spec.fill, spec.hatch[0], spec.hatch[1]) : spec.fill,
+    },
+    g,
+  );
+  const chip = spec.fav
+    ? {
+        box: mk(doc, "rect", { class: "chip", width: 34, height: 34, rx: 7 }, g),
+        img: mk(doc, "image", { href: spec.fav, width: 22, height: 22 }, g),
+      }
+    : null;
+  const text = mk(doc, "text", { class: "label", "text-anchor": "middle", fill: spec.ink }, g);
+  const name = mk(doc, "tspan", {}, text);
+  const share = mk(doc, "tspan", { class: "s", x: 0, y: 0 }, text);
+  share.textContent = spec.share;
+  node.art = { shape, text, name, share, chip };
+  return node;
+}
+
+/** Places a cell's label and chip on the shape's centre, and shows each only where it fits and the cell has grown. */
+function placeLabel(n: CellNode, art: Art, pts: Pt[], rm: number) {
+  let cx = 0,
+    cy = 0;
+  for (const [x, y] of pts) {
+    cx += x;
+    cy += y;
+  }
+  cx /= pts.length;
+  cy /= pts.length;
+  const whole = n.spec.label,
+    short = whole.slice(whole.lastIndexOf("/") + 1),
+    name = fits(whole, rm) ? whole : fits(short, rm) ? short : null;
+  const settled = n.r > n.base * 0.8;
+  art.name.textContent = name ?? "";
+  art.name.setAttribute("x", cx.toFixed(1));
+  art.name.setAttribute("y", (cy - 1).toFixed(1));
+  art.share.setAttribute("x", cx.toFixed(1));
+  art.share.setAttribute("y", (cy + 16).toFixed(1));
+  art.text.style.opacity = name && rm > 24 && settled ? "1" : "0";
+  if (art.chip) {
+    const ok = rm > 70 && settled ? "1" : "0";
+    art.chip.box.setAttribute("x", (cx - 17).toFixed(1));
+    art.chip.box.setAttribute("y", (cy - 58).toFixed(1));
+    art.chip.img.setAttribute("x", (cx - 11).toFixed(1));
+    art.chip.img.setAttribute("y", (cy - 52).toFixed(1));
+    art.chip.box.style.opacity = art.chip.img.style.opacity = ok;
+  }
+}
+
+/** Sets every cell's membrane radii, then redraws the shape and label of each one that is visible. */
+function render(nodes: CellNode[], flood: number) {
+  const live = nodes.filter((n) => n.r > 0.3);
+  for (const n of nodes) {
+    const vis = n.r > 0.3,
+      grow = Math.min(1, n.r / 14);
+    n.rim.setAttribute("r", ((vis ? n.r + PAD * grow : 0) + flood).toFixed(2));
+    n.mem.setAttribute("r", ((vis ? Math.max(0, n.r + (PAD - RIM) * grow) : 0) + flood).toFixed(2));
+    const { art } = n;
+    if (!art) continue;
+    if (!vis) {
+      art.shape.setAttribute("d", "");
+      n.g.style.opacity = "0";
+      continue;
+    }
+    n.g.style.opacity = "";
+    const near = live.filter(
+      (m) =>
+        m !== n &&
+        Math.abs(m.x - n.x) < n.r + m.r + GAP + 2 &&
+        Math.hypot(m.x - n.x, m.y - n.y) < n.r + m.r + GAP + 2,
+    );
+    const { pts, rm } = shapeOf(n, near);
+    art.shape.setAttribute("d", pathOf(pts));
+    placeLabel(n, art, pts, rm);
+  }
+}
+
+/** One animation frame: the radii close in on their targets, and the flood follows the clock. True while anything moves. */
+function advance(nodes: CellNode[], anim: Anim, now: number) {
+  const dt = Math.min(64, now - (anim.last || now)),
+    a = 1 - Math.exp(-dt / TAU);
+  anim.last = now;
+  let moving = false;
+  for (const n of nodes) {
+    if (n.r === n.tr) continue;
+    n.r += (n.tr - n.r) * a;
+    if (Math.abs(n.tr - n.r) < 0.3) n.r = n.tr;
+    else moving = true;
+  }
+  const sw = anim.swelling;
+  if (sw) {
+    // the flood runs on the clock, so a slow frame rate still lands on time
+    const t = Math.min(1, (now - sw.t0) / sw.ms);
+    anim.flood = sw.from + (sw.to - sw.from) * smooth(t);
+    if (t >= 1) {
+      anim.swelling = null;
+      sw.done?.();
+    } else moving = true;
+  }
+  return moving;
+}
+
+let mounts = 0;
+
+export type Cells = ReturnType<typeof mountCells>;
+
+/**
+ * Draws a layout into a new SVG in `parent`. `start` is "grown" for every cell at full size, "empty" for every cell at
+ * nothing (`size` grows them), or "flooded" for only the ghosts, under a membrane that covers the stage.
+ */
+export function mountCells(parent: HTMLElement, o: CellsOptions) {
+  const doc = parent.ownerDocument,
+    id = `wrapped-cells-${++mounts}`,
+    { cam } = o.layout,
+    k = o.unit * cam.s;
+  const svg = mk(doc, "svg", { class: "cc", "aria-hidden": "true" });
+  svg.classList.toggle("flood", o.start === "flooded");
+  const defs = mk(doc, "defs", {}, svg);
+  addGoo(doc, defs, id, o, k);
+  const hatch = hatchMaker(doc, defs, id);
   const view = mk(
+    doc,
     "g",
     {
-      transform: `translate(${(cam.x * U).toFixed(2)} ${(cam.y * U).toFixed(2)}) scale(${k.toFixed(5)})`,
+      transform: `translate(${(cam.x * o.unit).toFixed(2)} ${(cam.y * o.unit).toFixed(2)}) scale(${k.toFixed(5)})`,
     },
     svg,
   );
-  const rimG = mk("g", { class: "rim", filter: `url(#${id}-goo)` }, view),
-    memG = mk("g", { class: "mem", filter: `url(#${id}-goo)` }, view),
-    cellsG = mk("g", {}, view);
+  const layers = {
+    rim: mk(doc, "g", { class: "rim", filter: `url(#${id}-goo)` }, view),
+    mem: mk(doc, "g", { class: "mem", filter: `url(#${id}-goo)` }, view),
+    cells: mk(doc, "g", {}, view),
+  };
+  const nodes = o.layout.nodes.map((p, i) =>
+    buildNode(doc, p, at(o.cells, i), o.start, layers, hatch),
+  );
+  const full = () => Math.hypot(o.stage.w, o.stage.h) / k;
+  const anim: Anim = { flood: o.start === "flooded" ? full() : 0, swelling: null, raf: 0, last: 0 };
 
-  const nodes = o.layout.nodes.map((p, i) => {
-    const d = o.cells[i]!,
-      g = mk("g", { class: "cell" }, cellsG);
-    const r0 = o.start === "grown" || (o.start === "flooded" && d.ghost) ? p.r : 0;
-    const n = {
-      ...p,
-      base: p.r,
-      tr: r0,
-      r: r0,
-      d,
-      g,
-      rimC: mk("circle", { cx: p.x, cy: p.y }, rimG),
-      memC: mk("circle", { cx: p.x, cy: p.y }, memG),
-      shape: d.ghost
-        ? null
-        : mk(
-            "path",
-            { class: "shape", fill: d.hatch ? hatch(d.fill, d.hatch[0], d.hatch[1]) : d.fill },
-            g,
-          ),
-      chip: null as Element | null,
-      img: null as Element | null,
-      text: null as Element | null,
-      t1: null as Element | null,
-    };
-    if (!d.ghost) {
-      if (d.fav) {
-        n.chip = mk("rect", { class: "chip", width: 34, height: 34, rx: 7 }, g);
-        n.img = mk("image", { href: d.fav, width: 22, height: 22 }, g);
-      }
-      n.text = mk("text", { class: "label", "text-anchor": "middle", fill: d.ink }, g);
-      n.t1 = mk("tspan", {}, n.text);
-      const t2 = mk("tspan", { class: "s", x: 0, y: 0 }, n.text);
-      t2.textContent = d.share;
-    }
-    return n;
-  });
-  let flood = o.start === "flooded" ? full() : 0,
-    swelling: { t0: number; ms: number; from: number; to: number; done?: () => void } | null = null,
-    raf = 0,
-    last = 0;
-
-  function full() {
-    return Math.hypot(o.stage.w, o.stage.h) / k;
-  }
-  function render() {
-    const live = nodes.filter((n) => n.r > 0.3);
-    for (const n of nodes) {
-      const vis = n.r > 0.3,
-        grow = Math.min(1, n.r / 14);
-      n.rimC.setAttribute("r", ((vis ? n.r + PAD * grow : 0) + flood).toFixed(2));
-      n.memC.setAttribute(
-        "r",
-        ((vis ? Math.max(0, n.r + (PAD - RIM) * grow) : 0) + flood).toFixed(2),
-      );
-      if (!n.shape) continue;
-      if (!vis) {
-        n.shape.setAttribute("d", "");
-        n.g.style.opacity = "0";
-        continue;
-      }
-      n.g.style.opacity = "";
-      const near = live.filter(
-        (m) =>
-          m !== n &&
-          Math.abs(m.x - n.x) < n.r + m.r + GAP + 2 &&
-          Math.hypot(m.x - n.x, m.y - n.y) < n.r + m.r + GAP + 2,
-      );
-      const { pts, rm } = shapeOf(n, near);
-      n.shape.setAttribute("d", pathOf(pts));
-      let cx = 0,
-        cy = 0;
-      for (const [x, y] of pts) {
-        cx += x;
-        cy += y;
-      }
-      cx /= pts.length;
-      cy /= pts.length;
-      const whole = n.d.label,
-        short = whole.split("/").pop()!,
-        name = fits(whole, rm) ? whole : fits(short, rm) ? short : null;
-      const settled = n.r > n.base * 0.8;
-      n.t1!.textContent = name || "";
-      n.t1!.setAttribute("x", cx.toFixed(1));
-      n.t1!.setAttribute("y", (cy - 1).toFixed(1));
-      const t2 = n.t1!.nextSibling as Element;
-      t2.setAttribute("x", cx.toFixed(1));
-      t2.setAttribute("y", (cy + 16).toFixed(1));
-      (n.text as SVGElement).style.opacity = name && rm > 24 && settled ? "1" : "0";
-      if (n.chip) {
-        const ok = rm > 70 && settled ? "1" : "0";
-        n.chip.setAttribute("x", (cx - 17).toFixed(1));
-        n.chip.setAttribute("y", (cy - 58).toFixed(1));
-        n.img!.setAttribute("x", (cx - 11).toFixed(1));
-        n.img!.setAttribute("y", (cy - 52).toFixed(1));
-        (n.chip as SVGElement).style.opacity = (n.img as SVGElement).style.opacity = ok;
-      }
-    }
-  }
   function tick(now: number) {
-    raf = 0;
+    anim.raf = 0;
     if (!svg.isConnected) return;
-    const dt = Math.min(64, now - (last || now)),
-      a = 1 - Math.exp(-dt / TAU);
-    last = now;
-    let moving = false;
-    for (const n of nodes) {
-      if (n.r === n.tr) continue;
-      n.r += (n.tr - n.r) * a;
-      if (Math.abs(n.tr - n.r) < 0.3) n.r = n.tr;
-      else moving = true;
-    }
-    if (swelling) {
-      // the flood runs on the clock, so a slow frame rate still lands on time
-      const sw = swelling,
-        t = Math.min(1, (now - sw.t0) / sw.ms);
-      flood = sw.from + (sw.to - sw.from) * smooth(t);
-      if (t >= 1) {
-        swelling = null;
-        sw.done?.();
-      } else moving = true;
-    }
-    render();
+    const moving = advance(nodes, anim, now);
+    render(nodes, anim.flood);
     if (moving) wake();
   }
   function wake() {
-    if (!raf) raf = requestAnimationFrame(tick);
+    if (!anim.raf) anim.raf = requestAnimationFrame(tick);
   }
-  render();
+  render(nodes, anim.flood);
   parent.append(svg);
 
   return {
@@ -411,22 +522,23 @@ export function mountCells(
     count: nodes.length,
     /** Each cell's distance from cell `from`, 0 to 1 at the farthest. */
     distances(from: number) {
-      const c = nodes[from]!,
+      if (nodes.length === 0) return [];
+      const c = at(nodes, from),
         d = nodes.map((n) => Math.hypot(n.x - c.x, n.y - c.y)),
         far = Math.max(...d, 1);
       return d.map((v) => v / far);
     },
     /** Sends cell `i` to its full size, or to nothing. */
     size(i: number, on: boolean) {
-      const n = nodes[i]!;
+      const n = at(nodes, i);
       n.tr = on ? n.base : 0;
-      last = 0;
+      anim.last = 0;
       wake();
     },
     /** Swells the membrane over the whole stage, or drains it back, in `ms`. */
     swell(on: boolean, ms: number, done?: () => void) {
-      swelling = { t0: performance.now(), ms, from: flood, to: on ? full() : 0, done };
-      last = 0;
+      anim.swelling = { t0: performance.now(), ms, from: anim.flood, to: on ? full() : 0, done };
+      anim.last = 0;
       wake();
     },
     /** The membrane in slide 8's orange, or back in the paper greys. */
@@ -437,8 +549,8 @@ export function mountCells(
       nodes.forEach((n, j) => n.g.classList.toggle("hl", j === i));
     },
     destroy() {
-      cancelAnimationFrame(raf);
-      raf = 0;
+      cancelAnimationFrame(anim.raf);
+      anim.raf = 0;
       svg.remove();
     },
   };
