@@ -4,11 +4,12 @@ import { parseReport, shareableReport, type Report } from "@loadsheet/schema";
   A shared report rides in the URL: `#/report?r=<deflate-raw, base64url>`.
   It carries counters and names only, never a description, and the fragment never reaches a server.
 */
-async function pipe(bytes: Uint8Array, stream: CompressionStream | DecompressionStream) {
+async function pipe(
+  bytes: Uint8Array<ArrayBuffer>,
+  stream: CompressionStream | DecompressionStream,
+) {
   return new Uint8Array(
-    await new Response(
-      new Blob([bytes as Uint8Array<ArrayBuffer>]).stream().pipeThrough(stream),
-    ).arrayBuffer(),
+    await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer(),
   );
 }
 

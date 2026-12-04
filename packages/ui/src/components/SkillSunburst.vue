@@ -8,7 +8,8 @@ import {
 import { usePreferredReducedMotion } from "@vueuse/core";
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { fmt, harnessName, itemName, plural } from "../lib/report";
-import { compareBy, useSort } from "../lib/table";
+import { compareBy, foldList, folds, useSort } from "../lib/table";
+import { onKey } from "../lib/ui";
 import {
   arcIn,
   descendants,
@@ -183,9 +184,9 @@ const fill = (n: SunNode) => {
 };
 const solid = (n: SunNode) => n.depth === 1 || (flip.value && n.ring === "s");
 
-const related = (a: SunNode, b: SunNode) => {
+/** Whether `b` is `a` or one of its ancestors. */
+const under = (a: SunNode, b: SunNode) => {
   for (let x: SunNode | undefined = a; x; x = x.parent) if (x === b) return true;
-  for (let x: SunNode | undefined = b; x; x = x.parent) if (x === a) return true;
   return false;
 };
 const ancestorIs = (n: SunNode, skill: string) => {
@@ -198,13 +199,9 @@ const subtreeHas = (n: SunNode, skill: string): boolean =>
 const holds = (n: SunNode, skill: string) => ancestorIs(n, skill) || subtreeHas(n, skill);
 const selected = computed(() => (sel.value ? findNode(root.value, sel.value) : null));
 const lit = (n: SunNode) => {
-  if (hover.value) return related(n, hover.value);
+  if (hover.value) return under(n, hover.value) || under(hover.value, n);
   if (rowSkill.value) return holds(n, rowSkill.value);
-  if (selected.value) {
-    for (let x: SunNode | undefined = selected.value; x; x = x.parent) if (x === n) return true;
-    return false;
-  }
-  return true;
+  return selected.value ? under(selected.value, n) : true;
 };
 
 const hubR = computed(() => r(1) - 4);
@@ -245,11 +242,6 @@ function onArc(n: SunNode, byKey = false) {
 function onHub(byKey = false) {
   const p = focus.value.parent;
   if (p) zoom(p, byKey);
-}
-function onKey(e: KeyboardEvent, go: () => void) {
-  if (e.key !== "Enter" && e.key !== " ") return;
-  e.preventDefault();
-  go();
 }
 
 // The rim shows round the harness ring when the chart starts at the harnesses, at rest, at the top or on one harness.
@@ -307,10 +299,8 @@ const maxCalls = computed(() => rows.value.reduce((m, row) => Math.max(m, row.n)
 const maxProjects = computed(() =>
   rows.value.reduce((m, row) => Math.max(m, row.projects.size), 0),
 );
-const fold = (n: number) => n > TOP + 1;
-const rowsShown = computed(() =>
-  moreSkills.value || !fold(rows.value.length) ? rows.value : rows.value.slice(0, TOP),
-);
+const fold = (n: number) => folds(n, TOP);
+const rowsShown = computed(() => foldList(rows.value, TOP, moreSkills.value));
 
 const deadHarness = computed(
   () => deadFor.value ?? hf.value ?? (!flip.value ? (chain.value[0]?.id ?? null) : null),
@@ -323,9 +313,7 @@ const deadList = computed(() => {
     .flatMap((d) => d.skills.map((s) => ({ ...s, h: d.harness })))
     .sort((a, b) => b.tokens - a.tokens || (a.item < b.item ? -1 : +(a.item > b.item)));
 });
-const deadShown = computed(() =>
-  moreDead.value || !fold(deadList.value.length) ? deadList.value : deadList.value.slice(0, TOP),
-);
+const deadShown = computed(() => foldList(deadList.value, TOP, moreDead.value));
 const maxDead = computed(() => deadList.value.reduce((m, s) => Math.max(m, s.tokens), 0));
 const deadTokens = computed(() =>
   deadHarness.value ? deadList.value.reduce((n, s) => n + s.tokens, 0) : 0,

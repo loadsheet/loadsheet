@@ -113,7 +113,8 @@ export function groupOf(l: Line): string {
   return l.path?.includes("/.system/") ? "system" : "personal";
 }
 
-function segOf(l: Line): SegId {
+/** The segment a line loads into; memory lines have none and stay out of the map. */
+function segOf(l: Line): SegId | "memory" {
   if (l.ref.kind === "skill") return l.scope === "project" ? "pskill" : "skill";
   return l.ref.kind;
 }
@@ -259,7 +260,7 @@ export interface ContextView {
   /** Switches to the table and shows this row there. */
   reveal: (seg: SegId, opts: { group?: string; item?: string; more?: boolean }) => void;
 }
-export const VIEW = Symbol("context-view") as InjectionKey<ContextView>;
+export const VIEW: InjectionKey<ContextView> = Symbol("context-view");
 
 /** A sentence as text runs; `b` runs are the numbers and names worth bolding. */
 export type Phrase = (string | { b: string })[];
@@ -287,8 +288,8 @@ export function takeaway(c: Context, agent: string): Phrase {
   const seg = (id: SegId) => c.segments.find((s) => s.id === id);
   const skills = [seg("skill"), seg("pskill")].flatMap((s) => s?.items ?? []);
   const parts: { id: SegId; tokens: number; items: CItem[] }[] = [
-    ...["instructions", "mcp", "subagent"].flatMap((id) => {
-      const s = seg(id as SegId);
+    ...(["instructions", "mcp", "subagent"] as const).flatMap((id) => {
+      const s = seg(id);
       return s ? [{ id: s.id, tokens: s.tokens, items: s.items }] : [];
     }),
     { id: "skill", tokens: skills.reduce((n, i) => n + i.tokens, 0), items: skills },

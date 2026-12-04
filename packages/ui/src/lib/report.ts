@@ -1,4 +1,4 @@
-import { oversizedSubagentModel } from "@loadsheet/core";
+import { NO_REPOSITORY, oversizedSubagentModel } from "@loadsheet/core";
 import {
   parseReport,
   type Finding,
@@ -51,6 +51,9 @@ export function packSlug(input: string): string | undefined {
 }
 /** The pack page for `owner/repo[/dir]`, by route name, one `slug` segment per folder. */
 export const packRoute = (slug: string) => ({ name: "pack", params: { slug: slug.split("/") } });
+/** `owner/repo[/dir]` back from a route's `slug` param, the inverse of {@link packRoute}. */
+export const routeSlug = (param: string | string[] | undefined) =>
+  [param ?? []].flat().filter(Boolean).join("/");
 /** Tokens a pack adds to every session once installed: what the model is shown before it uses anything. */
 export const packTokens = (r: Report) => r.sheet[0]!.lines.reduce((n, l) => n + l.tokens.value, 0);
 
@@ -59,11 +62,11 @@ export const packTokens = (r: Report) => r.sheet[0]!.lines.reduce((n, l) => n + 
   loadsheet.dev's own routes (`<base>report?h=…#r=…`). Either way the report rides in the fragment.
 */
 export type ShareForm = "hash" | "path";
-/** A link that opens `r` at `path` (and harness `h`) on the page at `base`; the report rides in the fragment, without its descriptions. */
 /** The page a share link opens: a shared report carries no usage, so Usage and Activity open Setup. */
 export const sharePath = (route: { name?: unknown; path: string }, setup: string) =>
   route.name === "usage" || route.name === "activity" ? setup : route.path;
 
+/** A link that opens `r` at `path` (and harness `h`) on the page at `base`; the report rides in the fragment, without its descriptions. */
 export async function shareLink(
   r: Report,
   base: string,
@@ -104,22 +107,26 @@ export const day = (d: string) => {
 export const fmt = (n: number) => Math.round(n).toLocaleString("en-US");
 export const K = (n: number) =>
   n >= 1000 ? `${(n / 1000).toFixed(1).replace(/\.0$/, "")}k` : String(Math.round(n));
-export const pct = (n: number) => `${(n * 100).toFixed(n < 0.1 ? 1 : 0)}%`;
 export const plural = (n: number, one: string, many = `${one}s`) =>
   `${fmt(n)} ${n === 1 ? one : many}`;
 
-export const times = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : `${fmt(n)} times`);
+const times = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : `${fmt(n)} times`);
 const list = (xs: string[]) =>
   xs.length > 1 ? `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}` : (xs[0] ?? "");
 
 export const uses = (l: Line) => l.use.byModel + l.use.byUser;
-export const isUsed = (l: Line) => uses(l) > 0;
+const isUsed = (l: Line) => uses(l) > 0;
 /** What a line adds to the average session: its tokens times the share of sessions it was in. */
-export const perSession = (l: Line) => l.tokens.value * l.exposure.share;
+const perSession = (l: Line) => l.tokens.value * l.exposure.share;
 export const itemName = (id: string) =>
   id.replace(/^(skill|mcp|subagent|instructions|memory):/, "");
 export const findingName = (f: Finding) =>
   f.item ? itemName(f.item) : (f.pack ?? (f.where[0] ? harnessName(f.where[0].harness) : f.rule));
+/** A usage project as the usage table names it: its repository, or "no repository". */
+export const projectOf = (project: string) =>
+  project !== "unknown" && !project.startsWith("~") && !project.startsWith("/")
+    ? project
+    : NO_REPOSITORY;
 /** A plugin skill is named `pack:skill`; inside its pack the prefix is noise. */
 export const shortName = (l: Line) =>
   l.pack && l.ref.name.startsWith(`${l.pack.split("/").pop()}:`)
@@ -130,7 +137,7 @@ export const shortName = (l: Line) =>
 
 export type Kind = "mcp" | "instr" | "skill" | "agent";
 /** In the order the map, the legend and the filters show them. */
-export const KINDS: { id: Kind; one: string; many: string }[] = [
+const KINDS: { id: Kind; one: string; many: string }[] = [
   { id: "mcp", one: "MCP server", many: "MCP servers" },
   { id: "instr", one: "Instruction file", many: "Instruction files" },
   { id: "skill", one: "Skill", many: "Skills" },
@@ -145,7 +152,6 @@ const KIND_OF = {
   memory: "instr",
 } as const;
 export const kindOf = (l: Line): Kind => KIND_OF[l.ref.kind];
-export const kindName = (k: Kind) => KINDS.find((x) => x.id === k)!.one;
 /**
   Loaded in at least one session and used in none. Instruction files are read, not called, so they never count;
   a pack's lines have no sessions, so nothing in a pack does either.
@@ -185,7 +191,7 @@ export function totals(sheet: Sheet): Totals {
 
 // ─── findings, in words ───
 
-export const RULE: Record<string, string> = {
+const RULE: Record<string, string> = {
   "invisible-skill": "Invisible to the model",
   "dead-skill": "Never used",
   "manual-only": "Only you call it",
@@ -206,7 +212,7 @@ export const RULE: Record<string, string> = {
   "cache-off": "Prompt cache unused",
 };
 /** A rule a newer loadsheet added still reads as words. */
-export const ruleName = (rule: string) =>
+const ruleName = (rule: string) =>
   RULE[rule] ?? rule.replace(/-/g, " ").replace(/^./, (c) => c.toUpperCase());
 const limit = (r: Report, rule: "heavy-instructions" | "expensive-description") =>
   fmt(r.config.rules[rule].maxChars);
@@ -302,7 +308,7 @@ export function fixView(
       text: `Shorten ${x.path} to under ${limit(r, "heavy-instructions")} characters`,
     };
   if (f.rule === "heavy-memory") {
-    const e = f.evidence as Record<string, number>;
+    const e = f.evidence;
     const config = r.config.rules["heavy-memory"];
     const maxLines = e.maxLines ?? config.maxLines;
     const maxChars = e.maxChars ?? config.maxChars;
@@ -326,29 +332,18 @@ export function fixView(
       type: "ask",
       text: `Shorten the description of the ${name} skill to ${limit(r, "expensive-description")} characters`,
     };
-  const verb = { remove: "Remove", dedupe: "Keep one copy of", shorten: "Shorten" } as const;
-  return { type: "ask", text: `${verb[x.action as keyof typeof verb] ?? "Change"} ${x.path}` };
+  const verb: Partial<Record<Fix["action"], string>> = {
+    remove: "Remove",
+    dedupe: "Keep one copy of",
+    shorten: "Shorten",
+  };
+  return { type: "ask", text: `${verb[x.action] ?? "Change"} ${x.path}` };
 }
 /** The fix as one line for a person or an agent. */
-export function fixLine(f: Finding, r: Report, fix: Fix | undefined = f.fixes[0]) {
+function fixLine(f: Finding, r: Report, fix: Fix | undefined = f.fixes[0]) {
   const view = fixView(f, r, fix);
   if (!view || !fix) return "";
   return view.type === "set" ? `Set ${view.text} in ${fix.path}` : view.text;
-}
-/** The short verb a row links with. */
-export function actionName(f: Finding) {
-  if (f.rule === "dead-pack") return "Remove pack";
-  if (f.rule === "drift") return "Sync";
-  const a = f.fixes[0]?.action;
-  return a === "hide-from-model"
-    ? "Hide from model"
-    : a === "dedupe"
-      ? "Keep one"
-      : a === "shorten"
-        ? "Shorten"
-        : a === "set"
-          ? "Change setting"
-          : "Remove";
 }
 
 export function agentPrompt(fs: Finding[], r: Report): string {
@@ -373,17 +368,13 @@ export function agentPrompt(fs: Finding[], r: Report): string {
 }
 
 /** Findings about one harness: those that name it, and those that name none. */
-export const findingsOn = (r: Report, harness: string) =>
+const findingsOn = (r: Report, harness: string) =>
   r.findings.filter((f) => !f.where.length || f.where.some((w) => w.harness === harness));
 /** What a person can act on in one harness, biggest saving first. */
 export const fixesOn = (r: Report, harness: string) =>
   findingsOn(r, harness)
     .filter((f) => f.level !== "info" && f.fixes.length)
     .sort((a, b) => saved(b) - saved(a));
-export const findingsFor = (r: Report, harness: string, l: Line) =>
-  fixesOn(r, harness).filter(
-    (f) => f.item === l.item || (f.rule === "dead-pack" && l.pack && f.pack === l.pack),
-  );
 export const saved = (f: Finding) => f.savesTokens?.value ?? 0;
 export const saves = (fs: Finding[]) => fs.reduce((n, f) => n + saved(f), 0);
 

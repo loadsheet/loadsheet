@@ -8,7 +8,7 @@ import type { FileSource } from "./skills";
 */
 
 /** One file of a skill's folder, as the CLI's `skill-files.json` sends it. */
-export interface FolderFile {
+interface FolderFile {
   /** Its path inside the folder, with `/` separators. */
   path: string;
   /** Its size in bytes. */
@@ -36,11 +36,12 @@ export type FolderState =
   /** The skill is not on this machine, or the server could not be reached. */
   | { state: "gone" };
 
-const json = async (url: string) => {
+/** The CLI's `skill-files.json`, in the shape its caller names; the CLI that serves it is this page's own. */
+async function json<T>(url: string): Promise<T> {
   const res = await fetch(url, { cache: "no-store" });
   if (!res.ok || !res.headers.get("content-type")?.includes("json")) throw new Error();
   return res.json();
-};
+}
 
 const mains = shallowRef<MainsState>({ state: "loading" });
 let asked = false;
@@ -49,8 +50,8 @@ let asked = false;
 export function useSkillMains() {
   if (!asked) {
     asked = true;
-    json("skill-files.json")
-      .then((m: Record<string, string>) => (mains.value = { state: "ok", mains: m }))
+    json<Record<string, string>>("skill-files.json")
+      .then((m) => (mains.value = { state: "ok", mains: m }))
       .catch(() => (mains.value = { state: "none" }));
   }
   return mains;
@@ -64,8 +65,8 @@ function fetchFolder(path: string) {
   if (had && had.value.state !== "gone") return had;
   const state = shallowRef<FolderState>({ state: "loading" });
   folders.set(path, state);
-  json(`skill-files.json?path=${encodeURIComponent(path)}`)
-    .then((f: Folder) => (state.value = { state: "ok", folder: f }))
+  json<Folder>(`skill-files.json?path=${encodeURIComponent(path)}`)
+    .then((f) => (state.value = { state: "ok", folder: f }))
     .catch(() => (state.value = { state: "gone" }));
   return state;
 }
@@ -89,7 +90,7 @@ export function useOpenFolder(path: Ref<string | undefined>, ready: Ref<boolean>
 }
 
 /** The main file of a skill: SKILL.md, or the one file of a flat skill. */
-export const mainFile = (folder: Folder) =>
+const mainFile = (folder: Folder) =>
   folder.files.find((f) => f.path === "SKILL.md") ??
   (folder.files.length === 1 ? folder.files[0] : undefined);
 

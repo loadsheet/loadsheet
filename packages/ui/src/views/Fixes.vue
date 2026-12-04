@@ -27,19 +27,22 @@ const groups = computed(() =>
     .map((g) => ({ ...g, fixes: h.fixes.value.filter((f) => f.level === g.level) }))
     .filter((g) => g.fixes.length),
 );
-const KIND = {
+const KIND: Record<string, string> = {
   skill: "Skill",
   mcp: "MCP server",
   subagent: "Subagent",
   instructions: "Instruction file",
 };
-const SQ = { skill: "skill", mcp: "mcp", subagent: "agent", instructions: "instr" };
-const prefix = (f: Finding) => f.item?.split(":")[0] as keyof typeof KIND | undefined;
+const SQ: Record<string, string> = {
+  skill: "skill",
+  mcp: "mcp",
+  subagent: "agent",
+  instructions: "instr",
+};
+const prefix = (f: Finding) => f.item?.split(":")[0] ?? "";
 const kindOf = (f: Finding) =>
-  f.rule === "dead-pack"
-    ? `Plugin · ${plural(f.evidence.skills ?? 0, "skill")}`
-    : (KIND[prefix(f)!] ?? "");
-const sq = (f: Finding) => `k-${f.level === "cut" ? "dead" : (SQ[prefix(f)!] ?? "skill")}`;
+  f.rule === "dead-pack" ? `Plugin · ${plural(f.evidence.skills ?? 0, "skill")}` : KIND[prefix(f)];
+const sq = (f: Finding) => `k-${f.level === "cut" ? "dead" : (SQ[prefix(f)] ?? "skill")}`;
 const notes = computed(() => coverage(report.value));
 </script>
 

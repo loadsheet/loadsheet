@@ -6,7 +6,7 @@ import { niceAxis } from "../lib/table";
   How two rates of the same models relate: one-shot (up is better) against follow-up commits per pull request (left is
   better), one bubble per model sized by its pull requests. The caller leaves out models with too few to read.
 */
-export interface ScatterPoint {
+interface ScatterPoint {
   name: string;
   /** Follow-up commits per pull request. */
   followUps: number;

@@ -12,10 +12,9 @@ import {
   LISTING_NOTE,
   type SkillCatalog,
   kchars,
-  longDescriptions,
   md,
   ofBudget,
-  packTotals,
+  packRow,
   packsFor,
   skillPackRoute,
 } from "../lib/skills";
@@ -26,13 +25,7 @@ const props = defineProps<{ catalog: SkillCatalog }>();
 const route = useRoute();
 const job = computed(() => String(route.params.job ?? ""));
 const c = computed(() => props.catalog.copy.compare[job.value]);
-const cols = computed(() =>
-  packsFor(props.catalog, job.value).map((p) => ({
-    p,
-    ...packTotals(p),
-    flags: longDescriptions(p).length,
-  })),
-);
+const cols = computed(() => packsFor(props.catalog, job.value).map(packRow));
 const low = computed(() => Math.min(...cols.value.map((x) => x.tokens)));
 </script>
 

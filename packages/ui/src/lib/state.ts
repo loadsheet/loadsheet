@@ -35,7 +35,7 @@ export interface Loadsheet {
   install: (app: App) => void;
 }
 
-export const LOADSHEET = Symbol("loadsheet") as InjectionKey<Loadsheet>;
+const LOADSHEET: InjectionKey<Loadsheet> = Symbol("loadsheet");
 
 export interface LoadsheetOptions {
   /** The report to show; the example when there is none. */

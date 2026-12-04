@@ -58,7 +58,10 @@ interface Box {
   title?: { label: string; num: string };
   tiles: Tile[];
 }
-type Node = { value: number; item?: CItem; rest?: CItem[]; name?: string; group?: string };
+/** One item, or several under one tile: a skills group, or the small items of a segment. */
+type ItemNode = { value: number; item: CItem };
+type RestNode = { value: number; rest: CItem[]; name: string; group?: string };
+type Node = ItemNode | RestNode;
 
 const harness = computed(() => view.ctx().segments.find((s) => s.id === "harness"));
 const doc = computed(() => HDOC[view.harness()]);
@@ -86,14 +89,15 @@ function title(s: Segment, w: number) {
 function inner(s: Segment, w: number, h: number): Tile[] {
   const ih = h - TOP;
   const k = (w * ih) / s.tokens;
-  let nodes: Node[] = s.items
+  const items: ItemNode[] = s.items
     .filter((i) => i.tokens > 0)
     .map((i) => ({ value: i.tokens, item: i }));
-  let side: Node[] = [];
+  let nodes: Node[] = items;
+  let side: RestNode[] = [];
   if (s.id === "skill") {
     const by = new Map<string, CItem[]>();
-    for (const n of nodes) by.set(n.item!.group, [...(by.get(n.item!.group) ?? []), n.item!]);
-    nodes = nodes.filter((n) => n.item!.group === "personal").sort((a, b) => b.value - a.value);
+    for (const { item } of items) by.set(item.group, [...(by.get(item.group) ?? []), item]);
+    nodes = items.filter((n) => n.item.group === "personal").sort((a, b) => b.value - a.value);
     side = [...by]
       .filter(([g]) => g !== "personal")
       .map(([g, rest]) => ({
@@ -105,17 +109,18 @@ function inner(s: Segment, w: number, h: number): Tile[] {
       .sort((a, b) => b.value - a.value);
     if (!nodes.length) [nodes, side] = [side, []];
   } else {
-    const small = nodes
-      .filter((n, j) => !n.item!.project && (j >= 30 || n.value * k < MIN_AREA))
-      .map((n) => n.item!);
-    if (small.length > 1) {
-      nodes = nodes.filter((n) => !small.includes(n.item!));
-      nodes.push({
-        rest: small,
-        name: `+${small.length} more`,
-        value: small.reduce((n, i) => n + i.tokens, 0),
-      });
-    }
+    const small = items
+      .filter((n, j) => !n.item.project && (j >= 30 || n.value * k < MIN_AREA))
+      .map((n) => n.item);
+    if (small.length > 1)
+      nodes = [
+        ...items.filter((n) => !small.includes(n.item)),
+        {
+          rest: small,
+          name: `+${small.length} more`,
+          value: small.reduce((n, i) => n + i.tokens, 0),
+        },
+      ];
   }
   const sv = side.reduce((n, i) => n + i.value, 0);
   const nv = nodes.reduce((n, i) => n + i.value, 0);
@@ -133,7 +138,7 @@ function inner(s: Segment, w: number, h: number): Tile[] {
       h: Math.max(c.h - 2, 1),
     };
     const tiny = c.w < 12 || c.h < 12;
-    if (n.rest) {
+    if ("rest" in n) {
       const many = s.id === "skill";
       const tokens = tok(n.value);
       const label = many ? `${tokens} · ${count(n.rest.length, s.id)}` : tokens;
@@ -150,11 +155,11 @@ function inner(s: Segment, w: number, h: number): Tile[] {
         name: corner || (center && c.h >= 52) ? n.name : undefined,
         sub: corner || (center && c.h >= 74) ? (corner || c.w >= 150 ? label : tokens) : undefined,
         open: corner ? "corner" : center ? "mid" : undefined,
-        tip: `<b>${esc(n.name!)}</b> · ${count(n.rest.length, s.id)} · ${tokens}<br><span class="dim">${top5}${n.rest.length > 5 ? "<br>…" : ""}</span>`,
+        tip: `<b>${esc(n.name)}</b> · ${count(n.rest.length, s.id)} · ${tokens}<br><span class="dim">${top5}${n.rest.length > 5 ? "<br>…" : ""}</span>`,
         click: () => view.reveal(s.id, many ? { group: n.group } : { more: true }),
       };
     }
-    const i = n.item!;
+    const i = n.item;
     const jumps = s.id === "skill" || s.id === "pskill";
     return {
       key: `i:${i.id}:${j}`,
@@ -227,7 +232,6 @@ const boxes = computed<Box[]>(() => {
 /** Names break after - : / _ . so a long skill name wraps at its parts. */
 const breakable = (n: string) => esc(n).replace(/([-:/_.])/g, "$1<wbr>");
 const pick = (s: Segment) => (st.sel = st.sel === s.id ? null : s.id);
-const tipOn = (e: MouseEvent, html: string) => showTip(e, html);
 function go(e: MouseEvent, t: Tile) {
   if (!t.click) return;
   e.stopPropagation();
@@ -275,8 +279,8 @@ watch(
       <div
         v-if="b.title"
         class="mh"
-        @mouseenter="tipOn($event, segTip(b.seg))"
-        @mousemove="tipOn($event, segTip(b.seg))"
+        @mouseenter="showTip($event, segTip(b.seg))"
+        @mousemove="showTip($event, segTip(b.seg))"
         @mouseleave="hideTip"
       >
         <span class="sw" />{{ b.title.label
@@ -288,8 +292,8 @@ watch(
         class="tile"
         :class="t.cls"
         :style="{ left: `${t.x}px`, top: `${t.y}px`, width: `${t.w}px`, height: `${t.h}px` }"
-        @mouseenter="tipOn($event, t.tip)"
-        @mousemove="tipOn($event, t.tip)"
+        @mouseenter="showTip($event, t.tip)"
+        @mousemove="showTip($event, t.tip)"
         @mouseleave="hideTip"
         @click="go($event, t)"
       >
@@ -344,8 +348,8 @@ watch(
         '--k': KVAR.harness,
       }"
       @click="pick(harness)"
-      @mouseenter="tipOn($event, harnessTip)"
-      @mousemove="tipOn($event, harnessTip)"
+      @mouseenter="showTip($event, harnessTip)"
+      @mousemove="showTip($event, harnessTip)"
       @mouseleave="hideTip"
     >
       <span class="sw" /><b>{{ harness.label }}</b><span class="num">{{ tok(harness.tokens) }}</span
