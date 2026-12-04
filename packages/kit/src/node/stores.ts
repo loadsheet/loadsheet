@@ -160,7 +160,7 @@ export const querySqlite = async (
     const sql = selectOnly ? `SELECT * FROM (${query.trimEnd().replace(/;$/, "")}\n)` : query;
     const statement = db.prepare(sql);
     if (selectOnly && statement.sourceSQL !== sql) return "unread";
-    rows = statement.all(params) as StoreRow[];
+    rows = statement.all(params);
   } catch {
     // Locked, corrupt, not a database, or a schema the query does not fit.
     return "unread";

@@ -326,7 +326,7 @@ class LineSplitter<State, Entry> {
     this.#wipe = wipe;
     this.#format = format;
     this.#state = state;
-    this.#gate = gateOf(format as LineFormat<unknown, unknown>);
+    this.#gate = gateOf(format);
     this.#maxLineBytes = maxLineBytes;
     this.#window = takeWindow(WINDOW_CHUNKS * chunkBytes);
     this.offset = start;

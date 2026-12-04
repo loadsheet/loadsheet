@@ -323,7 +323,7 @@ const HOUR_MS = 3_600_000;
 export const requestHours = (time: number, thread: Thread, activeSeconds = 0): UsageHourFact[] => {
   const hourOf = (ms: number) => {
     const date = new Date(ms);
-    return { day: date.toISOString().slice(0, 10) as Day, hour: date.getUTCHours() };
+    return { day: date.toISOString().slice(0, 10), hour: date.getUTCHours() };
   };
   const facts: UsageHourFact[] = [{ type: "usage-hour", ...hourOf(time), thread, requests: 1 }];
   let end = time;
