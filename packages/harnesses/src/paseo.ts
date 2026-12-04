@@ -18,6 +18,7 @@
 // and session ids are read: never its title, labels or prompts, and the ids stay in memory.
 import type { Place, SessionDriver } from "@loadsheet/kit";
 import { trimSlash } from "./inventory.ts";
+import { recordOf } from "./json.ts";
 import { isAbsolute, normalPath } from "./path.ts";
 import { piSessionId } from "./pi-transcripts.ts";
 import { harnessOf, projectOfCwd, utcDay } from "./store-facts.ts";
@@ -40,17 +41,12 @@ const paseoHome = (place: Place): string => {
   );
 };
 
-const record = (value: unknown): Record<string, unknown> | undefined =>
-  value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-
 /** Each custom provider's `extends`, from Paseo's config. */
 const extendsOf = (config: unknown): Map<string, string> => {
-  const providers = record(record(record(config)?.agents)?.providers) ?? {};
+  const providers = recordOf(recordOf(recordOf(config)?.agents)?.providers) ?? {};
   const bases = new Map<string, string>();
   for (const [id, provider] of Object.entries(providers)) {
-    const base = record(provider)?.extends;
+    const base = recordOf(provider)?.extends;
     if (typeof base === "string" && base) bases.set(id, base);
   }
   return bases;
@@ -70,8 +66,8 @@ const baseOf = (provider: string, bases: ReadonlyMap<string, string>): string =>
 
 /** The provider's session ids a record names: what Paseo resumes it by, and what it ran as. */
 const sessionIds = (agent: Record<string, unknown>): string[] => {
-  const persistence = record(agent.persistence);
-  const runtime = record(agent.runtimeInfo);
+  const persistence = recordOf(agent.persistence);
+  const runtime = recordOf(agent.runtimeInfo);
   const ids = [persistence?.sessionId, persistence?.nativeHandle, runtime?.sessionId];
   return [...new Set(ids.filter((id): id is string => typeof id === "string" && id !== ""))];
 };
@@ -88,7 +84,7 @@ export const paseo: SessionDriver = {
     read: extendsOf,
   },
   read(text, place, input) {
-    const agent = record(JSON.parse(text));
+    const agent = recordOf(JSON.parse(text));
     const provider = agent?.provider;
     const base =
       typeof provider === "string" && input instanceof Map ? baseOf(provider, input) : provider;

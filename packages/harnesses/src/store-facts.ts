@@ -1,5 +1,6 @@
-// What the session stores share: reading a row's counters and days, and naming a project or a harness.
-import type { UsageTokensFact } from "@loadsheet/kit";
+// What the session stores and transcript readers share: reading a row's counters and days, naming
+// a project, a model or a harness, and a turn's Facts.
+import type { Fact, UsageTokensFact, UsageTurnFact } from "@loadsheet/kit";
 import type { Day } from "@loadsheet/schema";
 export { projectOfCwd } from "./path.ts";
 
@@ -30,6 +31,13 @@ export const instantOf = (value: unknown): { ms: number; day: Day; hour: number 
   if (Number.isNaN(date.getTime())) return undefined;
   return { ms, day: date.toISOString().slice(0, 10), hour: date.getUTCHours() };
 };
+
+/** A model id as a transcript writes one: word characters and `.:/@-`, 128 at most. */
+const MODEL_ID = /^[\w.:/@-]{1,128}$/u;
+
+/** A value when it is a model id as a transcript writes one, as it is. */
+export const modelIdOf = (value: unknown): string | undefined =>
+  typeof value === "string" && MODEL_ID.test(value) ? value : undefined;
 
 /** A model's name for a Fact: the harness's spelling, or `unknown`. */
 export const modelName = (value: unknown): string =>
@@ -97,3 +105,43 @@ export const harnessOf = (
     .replace(/^-+|-+$/gu, "");
   return /^[a-z][a-z0-9-]*$/u.test(id) ? id : undefined;
 };
+
+/** The Facts of a session that starts on `day`: the session, and its main thread's usage. */
+export const sessionStart = (day: Day, via: string, project: string, version?: string): Fact[] => [
+  { type: "session", day, via, ...(version ? { version } : {}) },
+  { type: "usage-session", day, via, project, thread: "main" },
+];
+
+/** What a main-thread turn's Fact counts. */
+type TurnCounts = Pick<
+  UsageTurnFact,
+  "turns" | "interrupted" | "timed" | "durationMs" | "toolCalls" | "withSubagents"
+>;
+
+/** A Fact on the main-thread turn that started on `day`. */
+export const turnFact = (
+  day: Day,
+  via: string,
+  project: string,
+  counts: TurnCounts,
+): UsageTurnFact => ({ type: "usage-turn", day, via, project, thread: "main", ...counts });
+
+/** The Facts of a main-thread turn that starts at `moment`: a turn on its day and in its hour. */
+export const turnStart = (
+  moment: { day: Day; hour: number },
+  via: string,
+  project: string,
+): Fact[] => [
+  turnFact(moment.day, via, project, { turns: 1 }),
+  { type: "usage-hour", day: moment.day, hour: moment.hour, thread: "main", turns: 1 },
+];
+
+/** How a turn ended: timed from `start` when it has an `end`, interrupted when it was stopped. */
+export const turnEnd = (
+  start: number,
+  end: number | undefined,
+  interrupted: boolean,
+): TurnCounts => ({
+  ...(interrupted ? { interrupted: 1 } : {}),
+  ...(end === undefined ? {} : { timed: 1, durationMs: Math.max(0, end - start) }),
+});

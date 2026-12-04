@@ -1,4 +1,5 @@
 import { parse } from "tinyaml";
+import { isRecord } from "./json.ts";
 
 /** What every harness reads from a SKILL.md, command or subagent file. */
 export interface SkillMd {
@@ -56,10 +57,8 @@ export const splitFrontmatter = (
   let data: Record<string, unknown> = {};
   if (match?.[1]) {
     try {
-      const parsed = parse(match[1]);
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        data = parsed as Record<string, unknown>;
-      }
+      const parsed: unknown = parse(match[1]);
+      if (isRecord(parsed)) data = parsed;
     } catch {
       // Unreadable frontmatter: the harness would not see its fields either.
     }
