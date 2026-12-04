@@ -25,6 +25,7 @@ import { codexVia } from "./codex-transcripts.ts";
 import { trimSlash } from "./inventory.ts";
 import { count, modelName, noTokens, projectOfCwd, utcDay } from "./store-facts.ts";
 import {
+  cachedColumns,
   codexCacheFile,
   openScanCache,
   reduceScanCache,
@@ -32,8 +33,6 @@ import {
   standaloneCacheRows,
   t3ScanCachePath,
 } from "./t3-scan-cache.ts";
-
-const CACHED = (field: string) => `json_extract(value, '$.${field}') AS ${field}`;
 
 // `source` is a client name such as `vscode`, or JSON such as `{"subagent":...}` for a spawned
 // subagent; only the name or the flag leaves SQLite. `json_type` throws on text that is not JSON,
@@ -53,7 +52,7 @@ const THREAD = `originator,
 // a subagent a subagent opened counts in the thread the user started, as its rollout would have
 // it. It stops after `MAX_DEPTH` threads, which also ends a chain that loops.
 const MAX_DEPTH = 16;
-const QUERY = `WITH RECURSIVE cached AS MATERIALIZED (SELECT ${["s", "day", "start", "model", "u", "c", "w", "o", "r", "n", "a"].map(CACHED).join(", ")}
+const QUERY = `WITH RECURSIVE cached AS MATERIALIZED (SELECT ${cachedColumns(["s", "day", "start", "model", "u", "c", "w", "o", "r", "n", "a"])}
 FROM json_each($scanCache)),
 driven AS MATERIALIZED (
   SELECT json_extract(value, '$.id') AS id, min(json_extract(value, '$.via')) AS via

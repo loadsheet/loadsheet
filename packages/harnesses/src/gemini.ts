@@ -23,7 +23,6 @@ import {
   absoluteOf,
   findSkills,
   instructionItem,
-  isRecord,
   jsonMcpItems,
   keyOf,
   mcpConfigDigest,
@@ -31,13 +30,13 @@ import {
   NO_USAGE,
   oneByKey,
   placeOr,
-  plainListedChars,
   readJsonc,
   skillItem,
   trimSlash,
   xmlListedChars,
   type FoundSkill,
 } from "./inventory.ts";
+import { isRecord, stringList } from "./json.ts";
 import { agentLocations } from "./locations.ts";
 import { skillsLockPath } from "./managed.ts";
 import { packInventory } from "./pack.ts";
@@ -57,15 +56,12 @@ const sharedSkills = (place: Place) => agentLocations(AGENT, place).skills!.also
 /** Gemini's name for a skill: its frontmatter name with `:\/<>*?"|` made `-`. */
 const geminiName = (found: FoundSkill) => found.skill.name!.replace(/[:\\/<>*?"|]/gu, "-");
 
-const strings = (value: unknown) =>
-  Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
-
 /** Whether `extension-enablement.json` leaves an extension on in `folder`: the last rule that matches it decides. */
 const enabledIn = (enablement: Record<string, unknown>, name: string, folder: string) => {
   const entry = enablement[name];
   const path = `/${folder.replace(/\\/gu, "/").replace(/^\/+|\/+$/gu, "")}/`;
   let enabled = true;
-  for (const rule of isRecord(entry) ? strings(entry.overrides) : []) {
+  for (const rule of isRecord(entry) ? stringList(entry.overrides) : []) {
     const disable = rule.startsWith("!");
     let base = disable ? rule.slice(1) : rule;
     const subfolders = base.endsWith("*");
@@ -125,7 +121,7 @@ const machineInventory = async (files: Files, given?: Place): Promise<Item[]> =>
   await add(keyOf(sharedSkills(place), place));
   const skillSettings = isRecord(settings.skills) ? settings.skills : {};
   const skillsOff = skillSettings.enabled === false;
-  const disabled = new Set(strings(skillSettings.disabled).map((name) => name.toLowerCase()));
+  const disabled = new Set(stringList(skillSettings.disabled).map((name) => name.toLowerCase()));
   for (const { skill, extension } of oneByKey(found, (entry) => geminiName(entry.skill), "last")) {
     const name = geminiName(skill);
     const off = skillsOff || disabled.has(name.toLowerCase());
@@ -139,7 +135,7 @@ const machineInventory = async (files: Files, given?: Place): Promise<Item[]> =>
   // Context: the global files `context.fileName` names (default GEMINI.md), then each
   // extension's `contextFileName`, or its GEMINI.md when it names none.
   const context = isRecord(settings.context) ? settings.context.fileName : undefined;
-  const names = typeof context === "string" ? [context] : strings(context);
+  const names = typeof context === "string" ? [context] : stringList(context);
   for (const name of names.length > 0 ? names : ["GEMINI.md"]) {
     if (!CONTEXT_FILES.includes(name)) continue;
     const path = `${home}/${name}`;
@@ -149,7 +145,7 @@ const machineInventory = async (files: Files, given?: Place): Promise<Item[]> =>
   }
   for (const extension of installed) {
     const declared = extension.manifest.contextFileName;
-    const fileNames = typeof declared === "string" ? [declared] : strings(declared);
+    const fileNames = typeof declared === "string" ? [declared] : stringList(declared);
     for (const name of fileNames.length > 0 ? fileNames : ["GEMINI.md"]) {
       const path = `${extension.dir}/${name}`;
       const source = await files.text(path);
@@ -169,8 +165,8 @@ const machineInventory = async (files: Files, given?: Place): Promise<Item[]> =>
   // MCP servers: settings.json's, then each extension's of a name settings does not define, kept
   // by `mcp.allowed` when set and dropped by `mcp.excluded`.
   const mcp = isRecord(settings.mcp) ? settings.mcp : {};
-  const allowed = Array.isArray(mcp.allowed) ? new Set(strings(mcp.allowed)) : undefined;
-  const excluded = new Set(strings(mcp.excluded));
+  const allowed = Array.isArray(mcp.allowed) ? new Set(stringList(mcp.allowed)) : undefined;
+  const excluded = new Set(stringList(mcp.excluded));
   const userServers = isRecord(settings.mcpServers) ? settings.mcpServers : {};
   const keep = (name: string) =>
     (allowed === undefined || allowed.has(name)) && !excluded.has(name);
@@ -194,12 +190,7 @@ const machineInventory = async (files: Files, given?: Place): Promise<Item[]> =>
 export const gemini = defineHarness({
   id: HARNESS,
   signals: NO_USAGE,
-  inventory: (files: Files) =>
-    packInventory(files, {
-      harness: HARNESS,
-      description: (skill) => skill.description,
-      listedChars: (name, skill) => plainListedChars(name, skill.description),
-    }),
+  inventory: (files: Files) => packInventory(files, { harness: HARNESS }),
   machine: {
     home: geminiHome,
     sources: (place) => {

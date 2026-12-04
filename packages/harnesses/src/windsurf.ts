@@ -33,17 +33,19 @@ import { defineHarness, type Files, type Place } from "@loadsheet/kit";
 import type { Item } from "@loadsheet/schema";
 import {
   envDir,
+  filesDirectlyIn,
   findSkills,
   instructionItem,
-  isRecord,
   jsonMcpItems,
   keyOf,
+  mcpEnabled,
   NO_USAGE,
   placeOr,
   plainListedChars,
   readJsonc,
   skillItem,
   trimSlash,
+  userKey,
 } from "./inventory.ts";
 import { agentLocations } from "./locations.ts";
 import { skillsLockPath } from "./managed.ts";
@@ -92,15 +94,14 @@ const skillEntry = (folder: string, skill: SkillMd, source: string) => {
 const machineInventory = async (files: Files, given?: Place): Promise<Item[]> => {
   const place = placeOr(given);
   const home = keyOf(windsurfHome(place), place);
-  const user = (path: string) => keyOf(`${trimSlash(place.home)}/${path}`, place);
   const items: Item[] = [];
 
   // Skills: Windsurf's own, `~/.agents`'s, and Claude's unless the setting turns them off.
   const roots = [
     { dir: `${home}/skills`, depth: 1 },
-    { dir: user(".agents/skills"), depth: 1 },
+    { dir: userKey(place, ".agents/skills"), depth: 1 },
     ...((await readsClaudeSkills(files, place))
-      ? [{ dir: user(".claude/skills"), depth: Infinity }]
+      ? [{ dir: userKey(place, ".claude/skills"), depth: Infinity }]
       : []),
   ];
   for (const root of roots) {
@@ -119,10 +120,7 @@ const machineInventory = async (files: Files, given?: Place): Promise<Item[]> =>
   }
 
   // Global workflows: the `.md` files directly in `global_workflows`, loaded when the user calls one.
-  const workflows = `${home}/global_workflows/`;
-  for (const path of files.paths) {
-    const rest = path.startsWith(workflows) ? path.slice(workflows.length) : "";
-    if (!rest.endsWith(".md") || rest.includes("/") || rest.startsWith(".")) continue;
+  for (const { path, name: rest } of filesDirectlyIn(files, `${home}/global_workflows`)) {
     const source = await files.text(path);
     if (source === undefined) continue;
     const name = `~/.codeium/windsurf/global_workflows/${rest}`;
@@ -137,7 +135,7 @@ const machineInventory = async (files: Files, given?: Place): Promise<Item[]> =>
       HARNESS,
       (await readJsonc(files, mcpPath)).mcpServers,
       mcpPath,
-      (_name, config) => !isRecord(config) || config.disabled !== true,
+      mcpEnabled,
     )),
   );
   return items;
@@ -150,8 +148,6 @@ export const windsurf = defineHarness({
   inventory: (files: Files) =>
     packInventory(files, {
       harness: HARNESS,
-      description: (skill) => skill.description,
-      listedChars: (name, skill) => plainListedChars(name, skill.description),
       skillEntry,
     }),
   machine: {

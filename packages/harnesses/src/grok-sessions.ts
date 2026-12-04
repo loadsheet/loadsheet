@@ -7,22 +7,12 @@
 // the reasoning. A turn's day is the UTC day it ended. `usage.json` gives the same numbers as the
 // `turn_completed` events of `updates.jsonl`, which ccusage reads, in a file a hundred times smaller.
 import { repoOfRemote, type FolderStore, type Place, type StoreFact } from "@loadsheet/kit";
-import { isRecord } from "./inventory.ts";
+import { isRecord, jsonObject } from "./json.ts";
 import { agentLocations } from "./locations.ts";
 import { count, modelName, noTokens, projectOfCwd, tokensOf, utcDay } from "./store-facts.ts";
 
 /** Grok's home: `GROK_HOME`, else `~/.grok`. */
 export const grokHome = (place: Place) => agentLocations("grok", place).home;
-
-const json = (text: string | undefined): Record<string, unknown> => {
-  if (text === undefined) return {};
-  try {
-    const value: unknown = JSON.parse(text);
-    return isRecord(value) ? value : {};
-  } catch {
-    return {};
-  }
-};
 
 /**
  * The session's project: the repository its git remotes name when they all name one, else its
@@ -42,6 +32,7 @@ const projectOf = (summary: Record<string, unknown>, folder: string, place: Plac
   try {
     return projectOfCwd(decodeURIComponent(folder.slice(0, folder.indexOf("/"))), place);
   } catch {
+    // A folder name with a broken `%` escape names no folder.
     return "unknown";
   }
 };
@@ -51,9 +42,9 @@ const sessionFacts = (
   folder: string,
   place: Place,
 ): StoreFact[] => {
-  const summary = json(files["summary.json"]);
-  const usage = json(files["usage.json"]);
-  const signals = json(files["signals.json"]);
+  const summary = jsonObject(files["summary.json"]);
+  const usage = jsonObject(files["usage.json"]);
+  const signals = jsonObject(files["signals.json"]);
   const turns = Array.isArray(usage.turns) ? usage.turns.filter(isRecord) : [];
   const day = utcDay(summary.created_at) ?? utcDay(turns[0]?.endedAt);
   if (!day) return [];

@@ -11,12 +11,29 @@
 // `session.usage_checkpoint` holds none, so neither is read. A fork copies its source's events
 // behind a new `session.start`; the copied usage records keep the source's id in
 // `accounting.sourceSessionId`, and every copied event is older than that start, so none counts.
-import { activeGap, threadHash, toolName, type Fact, type TranscriptFormat } from "@loadsheet/kit";
+import {
+  activeGap,
+  threadHash,
+  toolName,
+  type Fact,
+  type Place,
+  type TranscriptFormat,
+} from "@loadsheet/kit";
 import type { Day, Thread } from "@loadsheet/schema";
 import { mcpToolName } from "./claude-code-machine.ts";
-import { isRecord } from "./inventory.ts";
+import { isRecord, jsonRecord, stringOf } from "./json.ts";
 import { SKILL_NAME } from "./skill-md.ts";
-import { count, instantOf, modelName, projectOfCwd, tokensOf } from "./store-facts.ts";
+import {
+  count,
+  instantOf,
+  modelIdOf,
+  projectOfCwd,
+  sessionStart,
+  tokensOf,
+  turnEnd,
+  turnFact,
+  turnStart,
+} from "./store-facts.ts";
 
 /** What the reader remembers within one events file: numbers, days and hashes only. */
 export interface CopilotState {
@@ -42,7 +59,6 @@ export interface CopilotState {
 
 const VIA = "cli";
 const VERSION = /^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/u;
-const MODEL = /^[\w.:/@-]{1,128}$/u;
 const MAX_TOOLS = 512;
 const SKILLS_OPEN = "<available_skills>\n";
 const SKILLS_CLOSE = "</available_skills>";
@@ -59,7 +75,7 @@ const conversation = (event: Record<string, unknown>) =>
  * The skills `<available_skills>` lists, each with the characters it takes: a whole `<skill>`
  * entry and its newline, or, past the listing's budget, the name and the `, ` after it.
  */
-export const skillListing = (text: string): { name: string; chars: number; bare: boolean }[] => {
+const skillListing = (text: string): { name: string; chars: number; bare: boolean }[] => {
   const start = text.indexOf(SKILLS_OPEN);
   if (start === -1) return [];
   const end = text.indexOf(SKILLS_CLOSE, start);
@@ -85,13 +101,11 @@ export const skillListing = (text: string): { name: string; chars: number; bare:
   return found.filter(({ name }) => SKILL_NAME.test(name));
 };
 
-const text = (value: unknown) => (typeof value === "string" ? value : undefined);
-
 /** A tool call's name: `mcp:<server>` for an MCP tool, a built-in's own name, else `other`. */
 const callTool = (data: Record<string, unknown>, state: CopilotState) => {
-  const server = text(data.mcpConfigServerName) ?? text(data.mcpServerName);
+  const server = stringOf(data.mcpConfigServerName) ?? stringOf(data.mcpServerName);
   if (server !== undefined) return toolName(server ? `mcp:${mcpToolName(server)}` : undefined);
-  const name = text(data.toolName);
+  const name = stringOf(data.toolName);
   return name !== undefined && state.tools.includes(name) ? toolName(name) : "other";
 };
 
@@ -101,17 +115,141 @@ const closeTurn = (state: CopilotState, interrupted: boolean): Fact[] => {
   if (turn === undefined || state.via === undefined) return [];
   state.turn = undefined;
   if (turn.end === undefined && !interrupted) return [];
+  const ended = turnEnd(turn.start, turn.end, interrupted);
+  return [turnFact(turn.day, state.via, state.project ?? "unknown", ended)];
+};
+
+/** An event in an open session, as the handlers below read it. */
+interface InSession {
+  event: Record<string, unknown>;
+  data: Record<string, unknown>;
+  moment: NonNullable<ReturnType<typeof instantOf>>;
+  day: Day;
+  via: string;
+  project: string;
+  on: Thread;
+}
+
+/** `session.start`: the session's day, folder and thread, counted unless a journal replays it. */
+const sessionStarted = (
+  event: Record<string, unknown>,
+  data: Record<string, unknown>,
+  moment: ReturnType<typeof instantOf>,
+  state: CopilotState,
+  place: Place | undefined,
+): Fact[] => {
+  if (state.day !== undefined) return [];
+  const started = instantOf(data.startTime) ?? moment;
+  const id = stringOf(data.sessionId);
+  if (started === undefined || !id) return [];
+  const context = isRecord(data.context) ? data.context : {};
+  state.day = started.day;
+  state.via = VIA;
+  state.since = started.ms;
+  state.threadId = threadHash(id);
+  state.project = projectOfCwd(context.cwd, place);
+  // A rotated journal's head replays the start it continues; the archive counts the session.
+  if (event.checkpoint === true) return [];
+  const version = stringOf(data.copilotVersion);
+  const known = version && VERSION.test(version) ? version : undefined;
+  return sessionStart(started.day, VIA, state.project, known);
+};
+
+/** `session.usage_record`: one model call's tokens, and the session's first prompt and window. */
+const usageRecorded = (
+  state: CopilotState,
+  { event, data, moment, day, via, project, on }: InSession,
+): Fact[] => {
+  const usage = isRecord(data.usage) ? data.usage : undefined;
+  if (usage === undefined) return [];
+  const accounting = isRecord(usage.accounting) ? usage.accounting : {};
+  const source = stringOf(accounting.sourceSessionId);
+  if (source !== undefined && threadHash(source) !== state.threadId) return [];
+  const tokens = tokensOf({
+    input: count(usage.inputTokens),
+    cacheRead: count(usage.cacheReadTokens),
+    cacheWrite: count(usage.cacheWriteTokens),
+    output: count(usage.outputTokens),
+    reasoning: count(usage.reasoningTokens),
+  });
+  const key = conversation(event);
+  const active = activeGap(state.at[key], moment.ms);
+  if (state.at[key] === undefined || moment.ms > state.at[key]) state.at[key] = moment.ms;
+  const facts: Fact[] = [
+    {
+      type: "usage-tokens",
+      day: moment.day,
+      via,
+      project,
+      thread: on,
+      model: modelIdOf(usage.model) ?? "unknown",
+      ...tokens,
+      activeSeconds: active,
+      ...(state.threadId ? { threadId: state.threadId } : {}),
+    },
+    { type: "usage-hour", day: moment.day, hour: moment.hour, thread: on, requests: 1 },
+  ];
+  if (!state.tokens && on === "main" && count(usage.inputTokens) > 0) {
+    state.tokens = true;
+    facts.push({ type: "tokens", day, via, tokens: count(usage.inputTokens) });
+    const window = count(usage.maxPromptTokens);
+    if (window > 0) facts.push({ type: "window", day, via, tokens: window });
+  }
+  return facts;
+};
+
+/** `system.message`: the main thread's first skill listing. */
+const skillsListed = (state: CopilotState, { data, day, via, on }: InSession): Fact[] => {
+  if (state.listed || on !== "main" || data.role !== "system") return [];
+  const content = stringOf(data.content);
+  if (content === undefined || !content.includes(SKILLS_OPEN)) return [];
+  state.listed = true;
+  const seen = new Set<string>();
+  return skillListing(content).flatMap(({ name, chars, bare }): Fact[] => {
+    if (seen.has(name)) return [];
+    seen.add(name);
+    return [{ type: "listed", day, via, item: `skill:${name}`, chars, bare }];
+  });
+};
+
+/** `skill.invoked`: a skill the user or the model invoked. */
+const skillInvoked = ({ data, day, via, project, on }: InSession): Fact[] => {
+  const by =
+    data.trigger === "user-invoked"
+      ? "user"
+      : data.trigger === "agent-invoked"
+        ? "model"
+        : undefined;
+  const name = stringOf(data.name);
+  const plugin = stringOf(data.pluginName);
+  if (by === undefined || !name) return [];
+  const qualified = plugin ? `${plugin}:${name}` : name;
+  if (!SKILL_NAME.test(qualified)) return [];
+  const item = `skill:${qualified}`;
+  return [
+    { type: "used", day, via, item, by },
+    { type: "usage-skill", day, via, project, thread: on, item },
+  ];
+};
+
+/** `session.compaction_complete`: a compaction, and whether it was its conversation's first. */
+const compactionCompleted = (
+  state: CopilotState,
+  { event, data, day, via, project, on }: InSession,
+): Fact[] => {
+  if (data.success !== true) return [];
+  const key = conversation(event);
+  const first = !state.compacted.includes(key);
+  if (first) state.compacted.push(key);
   return [
     {
-      type: "usage-turn",
-      day: turn.day,
-      via: state.via,
-      project: state.project ?? "unknown",
-      thread: "main",
-      ...(interrupted ? { interrupted: 1 } : {}),
-      ...(turn.end === undefined
-        ? {}
-        : { timed: 1, durationMs: Math.max(0, turn.end - turn.start) }),
+      type: "compaction",
+      day,
+      via,
+      project,
+      thread: on,
+      manual: state.manualCompaction,
+      first,
     },
   ];
 };
@@ -149,100 +287,29 @@ export const copilotTranscripts: TranscriptFormat<CopilotState> = {
     tools: [],
   }),
   parse(line, state, place) {
-    let event: unknown;
-    try {
-      event = JSON.parse(line);
-    } catch {
-      return [];
-    }
-    if (!isRecord(event) || !isRecord(event.data) || event.ephemeral === true) return [];
+    const event = jsonRecord(line);
+    if (!event || !isRecord(event.data) || event.ephemeral === true) return [];
     const { type, data } = event;
     const moment = instantOf(event.timestamp);
 
-    if (type === "session.start") {
-      if (state.day !== undefined) return [];
-      const started = instantOf(data.startTime) ?? moment;
-      const id = text(data.sessionId);
-      if (started === undefined || !id) return [];
-      const context = isRecord(data.context) ? data.context : {};
-      state.day = started.day;
-      state.via = VIA;
-      state.since = started.ms;
-      state.threadId = threadHash(id);
-      state.project = projectOfCwd(context.cwd, place);
-      // A rotated journal's head replays the start it continues; the archive counts the session.
-      if (event.checkpoint === true) return [];
-      const version = text(data.copilotVersion);
-      const base = { day: started.day, via: VIA } as const;
-      return [
-        { type: "session", ...base, ...(version && VERSION.test(version) ? { version } : {}) },
-        { type: "usage-session", ...base, project: state.project, thread: "main" },
-      ];
-    }
+    if (type === "session.start") return sessionStarted(event, data, moment, state, place);
     const { day, via } = state;
     if (day === undefined || via === undefined || event.checkpoint === true) return [];
     // A fork's copy of its source's history, all of it older than the fork's start.
     if (moment === undefined || (state.since !== undefined && moment.ms < state.since)) return [];
     const project = state.project ?? "unknown";
     const on = thread(event);
+    const inSession: InSession = { event, data, moment, day, via, project, on };
 
-    if (type === "session.usage_record") {
-      const usage = isRecord(data.usage) ? data.usage : undefined;
-      if (usage === undefined) return [];
-      const accounting = isRecord(usage.accounting) ? usage.accounting : {};
-      const source = text(accounting.sourceSessionId);
-      if (source !== undefined && threadHash(source) !== state.threadId) return [];
-      const tokens = tokensOf({
-        input: count(usage.inputTokens),
-        cacheRead: count(usage.cacheReadTokens),
-        cacheWrite: count(usage.cacheWriteTokens),
-        output: count(usage.outputTokens),
-        reasoning: count(usage.reasoningTokens),
-      });
-      const key = conversation(event);
-      const active = activeGap(state.at[key], moment.ms);
-      if (state.at[key] === undefined || moment.ms > state.at[key]) state.at[key] = moment.ms;
-      const model = text(usage.model);
-      const facts: Fact[] = [
-        {
-          type: "usage-tokens",
-          day: moment.day,
-          via,
-          project,
-          thread: on,
-          model: model && MODEL.test(model) ? modelName(model) : "unknown",
-          ...tokens,
-          activeSeconds: active,
-          ...(state.threadId ? { threadId: state.threadId } : {}),
-        },
-        { type: "usage-hour", day: moment.day, hour: moment.hour, thread: on, requests: 1 },
-      ];
-      if (!state.tokens && on === "main" && count(usage.inputTokens) > 0) {
-        state.tokens = true;
-        facts.push({ type: "tokens", day, via, tokens: count(usage.inputTokens) });
-        const window = count(usage.maxPromptTokens);
-        if (window > 0) facts.push({ type: "window", day, via, tokens: window });
-      }
-      return facts;
-    }
-
-    if (type === "system.message") {
-      if (state.listed || on !== "main" || data.role !== "system") return [];
-      const content = text(data.content);
-      if (content === undefined || !content.includes(SKILLS_OPEN)) return [];
-      state.listed = true;
-      const seen = new Set<string>();
-      return skillListing(content).flatMap(({ name, chars, bare }): Fact[] => {
-        if (seen.has(name)) return [];
-        seen.add(name);
-        return [{ type: "listed", day, via, item: `skill:${name}`, chars, bare }];
-      });
-    }
+    if (type === "session.usage_record") return usageRecorded(state, inSession);
+    if (type === "system.message") return skillsListed(state, inSession);
+    if (type === "skill.invoked") return skillInvoked(inSession);
+    if (type === "session.compaction_complete") return compactionCompleted(state, inSession);
 
     if (type === "session.tool_baseline") {
       const tools = Array.isArray(data.tools) ? data.tools : [];
       for (const tool of tools) {
-        const name = isRecord(tool) ? text(tool.name) : undefined;
+        const name = isRecord(tool) ? stringOf(tool.name) : undefined;
         if (name && state.tools.length < MAX_TOOLS && !state.tools.includes(name)) {
           state.tools.push(name);
         }
@@ -256,10 +323,7 @@ export const copilotTranscripts: TranscriptFormat<CopilotState> = {
       }
       const facts = closeTurn(state, false);
       state.turn = { day: moment.day, start: moment.ms, subagents: false };
-      facts.push(
-        { type: "usage-turn", day: moment.day, via, project, thread: "main", turns: 1 },
-        { type: "usage-hour", day: moment.day, hour: moment.hour, thread: "main", turns: 1 },
-      );
+      facts.push(...turnStart(moment, via, project));
       return facts;
     }
 
@@ -276,14 +340,7 @@ export const copilotTranscripts: TranscriptFormat<CopilotState> = {
         { type: "usage-tool", day: moment.day, thread: on, tool: callTool(data, state) },
       ];
       if (on === "main" && state.turn !== undefined) {
-        facts.push({
-          type: "usage-turn",
-          day: state.turn.day,
-          via,
-          project,
-          thread: "main",
-          toolCalls: 1,
-        });
+        facts.push(turnFact(state.turn.day, via, project, { toolCalls: 1 }));
       }
       return facts;
     }
@@ -292,35 +349,9 @@ export const copilotTranscripts: TranscriptFormat<CopilotState> = {
       const facts: Fact[] = [{ type: "usage-session", day, via, project, thread: "subagent" }];
       if (on === "main" && state.turn !== undefined && !state.turn.subagents) {
         state.turn.subagents = true;
-        facts.push({
-          type: "usage-turn",
-          day: state.turn.day,
-          via,
-          project,
-          thread: "main",
-          withSubagents: 1,
-        });
+        facts.push(turnFact(state.turn.day, via, project, { withSubagents: 1 }));
       }
       return facts;
-    }
-
-    if (type === "skill.invoked") {
-      const by =
-        data.trigger === "user-invoked"
-          ? "user"
-          : data.trigger === "agent-invoked"
-            ? "model"
-            : undefined;
-      const name = text(data.name);
-      const plugin = text(data.pluginName);
-      if (by === undefined || !name) return [];
-      const qualified = plugin ? `${plugin}:${name}` : name;
-      if (!SKILL_NAME.test(qualified)) return [];
-      const item = `skill:${qualified}`;
-      return [
-        { type: "used", day, via, item, by },
-        { type: "usage-skill", day, via, project, thread: on, item },
-      ];
     }
 
     if (type === "session.compaction_start") {
@@ -328,23 +359,6 @@ export const copilotTranscripts: TranscriptFormat<CopilotState> = {
       return [];
     }
 
-    if (type === "session.compaction_complete") {
-      if (data.success !== true) return [];
-      const key = conversation(event);
-      const first = !state.compacted.includes(key);
-      if (first) state.compacted.push(key);
-      return [
-        {
-          type: "compaction",
-          day,
-          via,
-          project,
-          thread: on,
-          manual: state.manualCompaction,
-          first,
-        },
-      ];
-    }
     return [];
   },
 };

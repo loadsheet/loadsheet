@@ -9,6 +9,7 @@ import {
   codexSessionId,
   codexTranscripts,
 } from "./codex-transcripts.ts";
+import { baseOf, dirOf, singleLine } from "./inventory.ts";
 import { agentLocations } from "./locations.ts";
 import { readManagers, skillsLockPath, type Manager } from "./managed.ts";
 import { readSkillMd, type SkillMd } from "./skill-md.ts";
@@ -17,10 +18,6 @@ import { readSkillMd, type SkillMd } from "./skill-md.ts";
 const DESCRIPTION_CAP = 1024;
 
 const PLUGIN_MANIFESTS = [".codex-plugin/plugin.json", ".claude-plugin/plugin.json"];
-
-const dirOf = (path: string) => path.slice(0, Math.max(path.lastIndexOf("/"), 0));
-const baseOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
-const singleLine = (text: string) => text.split(/\s+/u).filter(Boolean).join(" ");
 
 const record = (value: unknown): Record<string, unknown> | undefined =>
   typeof value === "object" && value !== null && !Array.isArray(value)

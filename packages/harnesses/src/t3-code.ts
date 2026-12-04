@@ -63,6 +63,7 @@ import {
   utcDay,
 } from "./store-facts.ts";
 import {
+  cachedColumns,
   claudeCacheFile,
   openScanCache,
   reduceScanCache,
@@ -132,7 +133,6 @@ export const RESUMED_SESSIONS = `SELECT json_extract(resume_cursor_json, '$.resu
 FROM provider_session_runtime
 WHERE provider_name = '${CLAUDE}' AND json_valid(resume_cursor_json)`;
 
-const CACHED = (field: string) => `json_extract(value, '$.${field}') AS ${field}`;
 /** How Claude Code names a project's folder under `projects/`: every other character is `-`. */
 const FOLDER = (path: string) =>
   ["/", ".", "_", " "].reduce((sql, char) => `replace(${sql}, '${char}', '-')`, path);
@@ -141,7 +141,7 @@ const FOLDER = (path: string) =>
 // The Claude provider threads whose transcript this scan did not list, with their T3 thread's
 // project and lineage. `known` supplies metadata for cache-backed sessions, and `gone_sessions`
 // supplies the sessions SQLite alone fills in. Use the T3 thread's model only for its current provider.
-const CLAUDE_CTES = `cached AS MATERIALIZED (SELECT ${["s", "sub", "dir", "day", "start", "model", "u", "c", "w", "w1h", "rw", "o", "r", "n", "hour", "a"].map(CACHED).join(", ")}
+const CLAUDE_CTES = `cached AS MATERIALIZED (SELECT ${cachedColumns(["s", "sub", "dir", "day", "start", "model", "u", "c", "w", "w1h", "rw", "o", "r", "n", "hour", "a"])}
 FROM json_each($scanCache)),
 claude AS MATERIALIZED (SELECT ${NATIVE_ID} AS id, pth.provider_thread_id, pth.thread_id, pth.provider,
   ${NATIVE_ID} IN (SELECT s FROM cached WHERE sub = 0) AS has_main_cache,
@@ -384,7 +384,7 @@ export const t3Code: SqliteStore & { readonly harness: string } = {
       path: (place) => t3ScanCachePath(trimSlash(place.home)),
       open: openScanCache,
       read: (document, native) =>
-        reduceScanCache(document as OpenedScanCache, {
+        reduceScanCache(document as OpenedScanCache /* what `open` returned */, {
           provider: "claude",
           file: claudeCacheFile,
           native,

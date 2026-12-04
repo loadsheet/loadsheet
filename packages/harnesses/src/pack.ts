@@ -1,16 +1,22 @@
 import type { Files } from "@loadsheet/kit";
 import { sha256 } from "@loadsheet/kit";
 import type { Item, Kind } from "@loadsheet/schema";
+import { baseOf, dirOf } from "./dirs.ts";
+import { plainListedChars } from "./inventory.ts";
+import { jsonRecord } from "./json.ts";
 import { readSkillMd, SKILL_NAME, type SkillMd } from "./skill-md.ts";
 
 /** How a harness lists one entry, which decides what it costs every session. */
 export interface PackListing {
   /** The harness id that goes on each item. */
   harness: string;
-  /** The description the harness lists for an entry. */
-  description(skill: SkillMd): string | undefined;
-  /** Characters the harness's listing spends on an entry of this kind, name and frontmatter. */
-  listedChars(name: string, skill: SkillMd, kind: Kind): number;
+  /** The description the harness lists for an entry; its frontmatter's when not given. */
+  description?(skill: SkillMd): string | undefined;
+  /**
+   * Characters the harness's listing spends on an entry of this kind, name and frontmatter; when
+   * not given, its name and description on one line, as `plainListedChars` counts them.
+   */
+  listedChars?(name: string, skill: SkillMd, kind: Kind): number;
   /** Override the identity and listing of a SKILL.md without changing plugin commands or agents. */
   skillEntry?(
     folder: string,
@@ -20,19 +26,12 @@ export interface PackListing {
 }
 
 const PLUGIN_MANIFEST = ".claude-plugin/plugin.json";
-const dirOf = (path: string) => path.slice(0, Math.max(path.lastIndexOf("/"), 0));
-const baseOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 
 const pluginName = async (files: Files) => {
   const manifest = await files.text(PLUGIN_MANIFEST);
-  if (manifest === undefined) return undefined;
-  try {
-    const { name } = JSON.parse(manifest) as { name?: unknown };
-    if (typeof name === "string" && name) return name;
-  } catch {
-    // A manifest that is not JSON names nothing; the folder still counts as a plugin.
-  }
-  return undefined;
+  // A manifest that is not JSON names nothing; the folder still counts as a plugin.
+  const name = manifest === undefined ? undefined : jsonRecord(manifest)?.name;
+  return typeof name === "string" && name ? name : undefined;
 };
 
 /**
@@ -85,7 +84,10 @@ export const packInventory = async (
     const named = skill.name !== undefined && SKILL_NAME.test(skill.name);
     const name =
       entry?.name ?? qualify(named && !file.startsWith("commands/") ? skill.name! : fallback);
-    const listed = entry?.listed ?? listing.listedChars(name, skill, kind);
+    const listed =
+      entry?.listed ??
+      listing.listedChars?.(name, skill, kind) ??
+      plainListedChars(name, skill.description);
     const item: Item = {
       id: `${kind}:${name}`,
       ref: { kind, name },
@@ -98,7 +100,7 @@ export const packInventory = async (
       modelInvocable: entry?.modelInvocable ?? !skill.disableModelInvocation,
     };
     if (pack) item.pack = pack;
-    const description = listing.description(skill);
+    const description = listing.description ? listing.description(skill) : skill.description;
     if (description) item.description = description;
     items.push(item);
   }

@@ -29,8 +29,7 @@ export const AGENT_IDS = [
 ] as const;
 export type AgentId = (typeof AGENT_IDS)[number];
 
-export const isAgentId = (id: string): id is AgentId =>
-  (AGENT_IDS as readonly string[]).includes(id);
+export const isAgentId = (id: string): id is AgentId => AGENT_IDS.some((agent) => agent === id);
 
 /** The agent id of each loadsheet harness whose id differs from its `skills` id. */
 export const HARNESS_AGENT: Readonly<Record<string, AgentId>> = {

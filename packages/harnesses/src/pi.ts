@@ -18,19 +18,18 @@ import {
   baseOf,
   findSkills,
   instructionItem,
-  isRecord,
   jsonMcpItems,
   keyOf,
   NO_USAGE,
   oneByKey,
   placeOr,
-  plainListedChars,
   readJsonc,
   skillItem,
   trimSlash,
   xmlListedChars,
   type FoundSkill,
 } from "./inventory.ts";
+import { isRecord } from "./json.ts";
 import { agentLocations } from "./locations.ts";
 import { skillsLockPath } from "./managed.ts";
 import { packInventory } from "./pack.ts";
@@ -129,12 +128,7 @@ export const pi = defineHarness({
     // Tool calls are named; only Pi's built-in tools keep their names.
     tools: "exact",
   },
-  inventory: (files: Files) =>
-    packInventory(files, {
-      harness: HARNESS,
-      description: (skill) => skill.description,
-      listedChars: (name, skill) => plainListedChars(name, skill.description),
-    }),
+  inventory: (files: Files) => packInventory(files, { harness: HARNESS }),
   machine: {
     home: agentDir,
     sources: (place) => {
