@@ -302,16 +302,15 @@ export const codexMessages: MessageFormat<CodexMessagesState> = {
       key = `${own}|${stamp}|${kind}|${state.bare}`;
     }
     const id = threadHash(key);
-    const said = (written: Written): MessageLine => messageLine(where, id, at, written);
 
     const copied = state.copying || recordOf(value.metadata)?.inherited_user_message === true;
-    if (copied) return user ? [said({ by: "harness", reason: "other" })] : [];
-    if (user) return [said(userMessage(payload, child, viaT3(state.via)))];
+    if (copied) return user ? [messageLine(where, id, at, { by: "harness", reason: "other" })] : [];
+    if (user) return [messageLine(where, id, at, userMessage(payload, child, viaT3(state.via)))];
     if (reply) {
       const text = texts(payload).join("\n");
       return text ? [{ ...where, reply: { id, at, text } }] : [];
     }
-    if (kind === "agent_message") return [said(agentMessage(payload, state))];
+    if (kind === "agent_message") return [messageLine(where, id, at, agentMessage(payload, state))];
     // Arguments that are not JSON hold no brief.
     const text = briefText(
       jsonRecord(typeof payload.arguments === "string" ? payload.arguments : ""),
@@ -321,6 +320,11 @@ export const codexMessages: MessageFormat<CodexMessagesState> = {
       typeof payload.call_id === "string" && payload.call_id
         ? threadHash(payload.call_id)
         : undefined;
-    return [said([{ by: "agent", kind: "brief", ...(call === undefined ? {} : { call }) }, text])];
+    return [
+      messageLine(where, id, at, [
+        { by: "agent", kind: "brief", ...(call === undefined ? {} : { call }) },
+        text,
+      ]),
+    ];
   },
 };
