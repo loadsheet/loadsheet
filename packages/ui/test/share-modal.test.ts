@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { COPY, fill } from "../src/lib/wrapped/copy";
 import { type ShareInput, mountShareModal } from "../src/lib/wrapped/share-modal";
@@ -120,8 +119,13 @@ function setup(data: ShareInput = input, copy: typeof COPY.share = COPY.share, t
   return { modal, root, ops, blobs, stub, listeners, events, tabStops };
 }
 
-const digest = (ops: string[]) =>
-  createHash("sha1").update(ops.join("\n")).digest("hex").slice(0, 12);
+// FNV-1a over the text: enough to tell two renders apart, and runs where node:crypto doesn't
+const fnv = (s: string) => {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193) >>> 0;
+  return h.toString(16).padStart(8, "0");
+};
+const digest = (ops: string[]) => fnv(ops.join("\n"));
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -172,11 +176,11 @@ describe("the share dialog's drawing", () => {
     modal.destroy();
     expect(hashes).toMatchInlineSnapshot(`
       {
-        "overview": "3baf0aac839e",
-        "rhythm": "21ed768e2d1b",
-        "rhythm, hours off": "39914b4263b6",
-        "setup": "cd89ce270075",
-        "setup, favorite off": "b4cf0b312aa4",
+        "overview": "450572ed",
+        "rhythm": "ef7df120",
+        "rhythm, hours off": "929b3d8c",
+        "setup": "f626a14f",
+        "setup, favorite off": "82f5bee1",
       }
     `);
   });
@@ -192,7 +196,7 @@ describe("the share dialog's drawing", () => {
       "setTransform(0.6,0,0,0.6,0,0)",
       "setTransform(2,0,0,2,0,0)",
     ]);
-    expect(digest(ops)).toMatchInlineSnapshot(`"edd050ab4524"`);
+    expect(digest(ops)).toMatchInlineSnapshot(`"f571d59c"`);
     modal.destroy();
   });
 
@@ -205,7 +209,7 @@ describe("the share dialog's drawing", () => {
     );
     ops.length = 0;
     modal.draw();
-    expect(digest(ops)).toMatchInlineSnapshot(`"40904e876c9e"`);
+    expect(digest(ops)).toMatchInlineSnapshot(`"21ff16d2"`);
     modal.destroy();
   });
 

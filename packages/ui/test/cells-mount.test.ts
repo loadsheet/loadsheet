@@ -1,5 +1,4 @@
 // @vitest-environment happy-dom
-import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { type CellSpec, layoutCells, mountCells } from "../src/lib/wrapped/cells.ts";
 
@@ -26,11 +25,13 @@ const settle = () => {
   for (let i = 0; frames.length && i < 600; i++) frames.shift()!((clock += 16));
 };
 // the mount counter is in every id, so a digest ignores it
-const digest = (svg: Element) =>
-  createHash("sha1")
-    .update(svg.outerHTML.replace(/wrapped-cells-\d+/g, "wrapped-cells"))
-    .digest("hex")
-    .slice(0, 12);
+// FNV-1a over the text: enough to tell two renders apart, and runs where node:crypto doesn't
+const fnv = (s: string) => {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193) >>> 0;
+  return h.toString(16).padStart(8, "0");
+};
+const digest = (svg: Element) => fnv(svg.outerHTML.replace(/wrapped-cells-\d+/g, "wrapped-cells"));
 
 beforeEach(() => {
   frames = [];
@@ -69,18 +70,18 @@ describe("mountCells", () => {
     expect(cells.svg.querySelectorAll("path.shape")).toHaveLength(specs.length - 1);
     expect(cells.svg.querySelectorAll("rect.chip")).toHaveLength(1);
     expect(cells.svg.querySelectorAll("pattern")).toHaveLength(1);
-    expect(digest(cells.svg)).toMatchInlineSnapshot(`"212d8b097631"`);
+    expect(digest(cells.svg)).toMatchInlineSnapshot(`"6a85139e"`);
   });
 
   it("draws nothing at first when empty, and grows a cell on size()", () => {
     const { cells } = mount("empty");
     const first = cells.svg.querySelector<SVGGElement>("g.cell")!;
     expect(first.style.opacity).toBe("0");
-    expect(digest(cells.svg)).toMatchInlineSnapshot(`"2bc317742ef1"`);
+    expect(digest(cells.svg)).toMatchInlineSnapshot(`"4b47d777"`);
     cells.size(0, true);
     settle();
     expect(first.style.opacity).toBe("");
-    expect(digest(cells.svg)).toMatchInlineSnapshot(`"8870110a3563"`);
+    expect(digest(cells.svg)).toMatchInlineSnapshot(`"cd3d2668"`);
     cells.size(0, false);
     settle();
     expect(first.style.opacity).toBe("0");
@@ -89,15 +90,15 @@ describe("mountCells", () => {
   it("floods only the ghosts under a membrane that covers the stage, then drains", () => {
     const { cells } = mount("flooded");
     expect(cells.svg.classList.contains("flood")).toBe(true);
-    expect(digest(cells.svg)).toMatchInlineSnapshot(`"b3135d759c4b"`);
+    expect(digest(cells.svg)).toMatchInlineSnapshot(`"a09f06ad"`);
     const done = vi.fn();
     cells.swell(false, 200, done);
     settle();
     expect(done).toHaveBeenCalledTimes(1);
-    expect(digest(cells.svg)).toMatchInlineSnapshot(`"f61cfb726f92"`);
+    expect(digest(cells.svg)).toMatchInlineSnapshot(`"72b00a0b"`);
     cells.swell(true, 200);
     settle();
-    expect(digest(cells.svg)).toMatchInlineSnapshot(`"b3135d759c4b"`);
+    expect(digest(cells.svg)).toMatchInlineSnapshot(`"a09f06ad"`);
     cells.tint(false);
     expect(cells.svg.classList.contains("flood")).toBe(false);
   });
