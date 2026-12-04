@@ -2,6 +2,7 @@ import {
   TURN_LENGTH_SECONDS,
   type Day,
   type Report,
+  type Sheet,
   type UsageHourCell,
   type UsageLimitCell,
   type UsageSessionCell,
@@ -847,6 +848,19 @@ const limitsOf = (
   };
 };
 
+/** What every part of wrappedData reads. */
+interface WrappedState {
+  report: Report;
+  options: WrappedOptions;
+  tokenCells: UsageTokenCell[];
+  sessionCells: UsageSessionCell[];
+  prices: PriceTable;
+  /** Every harness with usage, sorted. */
+  harnessIds: string[];
+  /** The sheets of harnesses with any session. */
+  live: Sheet[];
+}
+
 /**
  * The data loadsheet Wrapped reads, from a Report's usage, sheets and findings. Undefined when the
  * Report has no token usage, as a pack or a shared Report has none.
@@ -858,8 +872,16 @@ export const wrappedData = (
   const tokenCells = report.usage?.tokens ?? [];
   if (!tokenCells.length) return undefined;
   const sessionCells: UsageSessionCell[] = report.usage?.sessions ?? [];
-  const prices = options.prices ?? PRICES;
-  const harnessIds = [...new Set([...tokenCells, ...sessionCells].map((c) => c.harness))].sort();
+  const state: WrappedState = {
+    report,
+    options,
+    tokenCells,
+    sessionCells,
+    prices: options.prices ?? PRICES,
+    harnessIds: [...new Set([...tokenCells, ...sessionCells].map((c) => c.harness))].sort(),
+    live: report.sheet.filter((sheet) => sheet.sessions > 0),
+  };
+  const { prices, harnessIds, live } = state;
 
   // Window
   const allDays = [...tokenCells, ...sessionCells].map((c) => c.day).sort();
@@ -1028,7 +1050,6 @@ export const wrappedData = (
     });
 
   // Skills
-  const live = report.sheet.filter((sheet) => sheet.sessions > 0);
   const skills: WrappedSkill[] = live
     .flatMap((sheet) =>
       sheet.lines
