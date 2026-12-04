@@ -257,7 +257,7 @@ export function concurrency(chats: readonly Chat[], since: number, now: number) 
 export type Concurrency = ReturnType<typeof concurrency>;
 
 /** Row heights; the list's CSS sets the same. */
-export const ROW = { g: 32, r: 44, s: 26 } as const;
+const ROW = { g: 32, r: 44, s: 26 } as const;
 /** A row of the list and the timeline beside it: a project's heading, a chat, or one of its subagents. */
 export type Row =
   | { kind: "g"; y: number; h: number; project: string; chats: Chat[] }

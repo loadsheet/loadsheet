@@ -1,7 +1,7 @@
 import { DEFAULT_WINDOW, harnessTokens, setupTokens } from "@loadsheet/core";
 import type { Line, Sheet } from "@loadsheet/schema";
-import type { InjectionKey } from "vue";
-import { harnessName } from "./report";
+import { inject, type InjectionKey } from "vue";
+import { harnessName, lastSegment } from "./report";
 
 /**
   What a new session started now loads, before you type: the startup cost of installed entries, plus the
@@ -46,13 +46,15 @@ export interface Context {
 
 const SKILLS_ABOUT =
   "Reusable instructions. The startup list can include skill names or short descriptions.";
-const KINDS: { id: SegId; label: string; short?: string; sub: string; about: string }[] = [
-  {
-    id: "harness",
-    label: "Harness",
-    sub: "built-in instructions and tools",
-    about: "The agent’s own instructions and tools. They load in every chat.",
-  },
+type Kind = { id: SegId; label: string; short?: string; sub: string; about: string };
+const HARNESS: Kind = {
+  id: "harness",
+  label: "Harness",
+  sub: "built-in instructions and tools",
+  about: "The agent’s own instructions and tools. They load in every chat.",
+};
+const KINDS: Kind[] = [
+  HARNESS,
   {
     id: "instructions",
     label: "Instructions",
@@ -105,7 +107,8 @@ export const HDOC: Record<string, { label: string; url: string; what: string }> 
 };
 
 const pluginOf = (l: Line) =>
-  l.pack?.split("/").pop() ?? (l.ref.name.includes(":") ? l.ref.name.split(":")[0]! : "plugin");
+  (l.pack && lastSegment(l.pack)) ??
+  (l.ref.name.includes(":") ? l.ref.name.slice(0, l.ref.name.indexOf(":")) : "plugin");
 
 export function groupOf(l: Line): string {
   if (l.scope === "project") return "project";
@@ -148,7 +151,7 @@ export function contextOf(sheet: Sheet): Context {
   const harness = harnessTokens(sheet);
   if (harness !== undefined && harness > 0) {
     segments.unshift({
-      ...KINDS[0]!,
+      ...HARNESS,
       label: harnessName(sheet.harness),
       tokens: harness,
       items: [],
@@ -261,6 +264,13 @@ export interface ContextView {
   reveal: (seg: SegId, opts: { group?: string; item?: string; more?: boolean }) => void;
 }
 export const VIEW: InjectionKey<ContextView> = Symbol("context-view");
+/** The view Report or Pack provides to the map, the bar and the table they render. */
+export function useView(): ContextView {
+  const view = inject(VIEW);
+  if (!view)
+    throw new Error("The context map, bar and table render inside a page that provides VIEW");
+  return view;
+}
 
 /** A sentence as text runs; `b` runs are the numbers and names worth bolding. */
 export type Phrase = (string | { b: string })[];
@@ -294,11 +304,11 @@ export function takeaway(c: Context, agent: string): Phrase {
     }),
     { id: "skill", tokens: skills.reduce((n, i) => n + i.tokens, 0), items: skills },
   ];
-  const top = parts.sort((a, b) => b.tokens - a.tokens)[0]!;
+  const top = parts.reduce((a, b) => (b.tokens > a.tokens ? b : a));
   const loaded = top.items.filter((i) => i.tokens > 0);
   if (top.tokens > BIG_PART) {
     if (top.id === "mcp") {
-      const server = [...loaded].sort((a, b) => b.tokens - a.tokens)[0]!;
+      const server = loaded.reduce((a, b) => (b.tokens > a.tokens ? b : a));
       return [
         "Extra tools from MCP servers add the most. ",
         { b: server.name },

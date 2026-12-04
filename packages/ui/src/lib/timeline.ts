@@ -80,7 +80,7 @@ export interface Frame {
 }
 
 /** Where a time falls across the frame, in pixels. */
-export const xOf = (f: Frame, t: number) => ((t - (f.t1 - f.span)) / f.span) * f.w;
+const xOf = (f: Frame, t: number) => ((t - (f.t1 - f.span)) / f.span) * f.w;
 /** The time at a pixel across the frame. */
 export const tOf = (f: Frame, x: number) => f.t1 - f.span + (x / f.w) * f.span;
 

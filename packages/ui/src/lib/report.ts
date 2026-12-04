@@ -26,7 +26,7 @@ export interface Pack {
   Packs this page can show without a server. The two named ones were read from the repositories' own
   plugin manifests and SKILL.md files (names, descriptions and sizes), the way the pack checker will.
 */
-export const bundledPacks: Readonly<Record<string, Pack>> = {
+export const bundledPacks = {
   "mattpocock/skills": {
     report: parseReport(mattpocock),
     title: "Matt Pocock's skills",
@@ -34,13 +34,16 @@ export const bundledPacks: Readonly<Record<string, Pack>> = {
   },
   "cursor/plugins/pstack": { report: parseReport(pstack), title: "pstack", by: "Lauren Tan" },
   "northwind-ai/agent-skills": { report: parseReport(packExample), title: "agent-skills" },
-};
+} as const satisfies Readonly<Record<string, Pack>>;
 /** Why a server couldn't read a pack: the `code` of its answer, such as `not-found`, and its message. */
 export interface PackError {
   code: string;
   message: string;
 }
 /** `github.com/owner/repo`, `owner/repo` or `github.com/owner/repo/tree/main/dir` → `owner/repo[/dir]`. */
+/** What follows the last `/`: a path's file name, a slug's last folder, a project's repository. */
+export const lastSegment = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+
 export function packSlug(input: string): string | undefined {
   const m = input
     .trim()
@@ -300,7 +303,7 @@ export function fixView(
     return { type: "ask", text: `Compare the ${name} skill on ${machinesOf(f)} and keep one copy` };
   if (x.set) {
     const text = `${x.set.key}: ${String(x.set.value)}`;
-    return { type: "set", text, file: x.path.split("/").at(-1)! };
+    return { type: "set", text, file: lastSegment(x.path) };
   }
   if (f.rule === "heavy-instructions")
     return {

@@ -1,12 +1,11 @@
 <script setup lang="ts">
 import { useEventListener } from "@vueuse/core";
-import { computed, inject, nextTick, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import {
   type CItem,
   type Segment,
   HDOC,
   KVAR,
-  VIEW,
   firstSentence,
   groupName,
   groupNote,
@@ -14,6 +13,7 @@ import {
   short,
   sourceFile,
   tok,
+  useView,
 } from "../lib/context";
 import { harnessName } from "../lib/report";
 import { esc, hideTip, onKey, showTip, tipBeside } from "../lib/ui";
@@ -24,7 +24,7 @@ import { esc, hideTip, onKey, showTip, tipBeside } from "../lib/ui";
 */
 /** `free: false` leaves out the last row, the window left free, where there is no session to fill it (a pack). */
 const props = withDefaults(defineProps<{ free?: boolean }>(), { free: true });
-const view = inject(VIEW)!;
+const view = useView();
 const st = view.st;
 const TOP = 5;
 

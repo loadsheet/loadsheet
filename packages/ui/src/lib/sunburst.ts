@@ -1,5 +1,5 @@
 import type { Sheet, Usage } from "@loadsheet/schema";
-import { costOn, isDead, itemName, projectOf } from "./report";
+import { costOn, isDead, itemName, lastSegment, projectOf } from "./report";
 
 /** A ring of the sunburst: harness, project or skill. */
 export type Ring = "h" | "p" | "s";
@@ -62,17 +62,16 @@ export const ringLabel = (
   id: string,
   harnessName: (h: string) => string,
   full = false,
-) =>
-  ring === "h" ? harnessName(id) : ring === "p" ? (full ? id : id.split("/").pop()!) : itemName(id);
+) => (ring === "h" ? harnessName(id) : ring === "p" ? (full ? id : lastSegment(id)) : itemName(id));
 
 /**
   The links as a partitioned tree, rings in `order` from the centre out: each node's arc spans its share of its
   parent's calls, biggest first, and sits one ring further out.
 */
-export function sunTree(links: readonly SkillLink[], order: readonly Ring[]): SunNode {
+export function sunTree(links: readonly SkillLink[], order: readonly [Ring, ...Ring[]]): SunNode {
   const root: SunNode = {
     key: "",
-    ring: order[0]!,
+    ring: order[0],
     id: "",
     depth: 0,
     value: 0,
@@ -134,7 +133,10 @@ export function sunTree(links: readonly SkillLink[], order: readonly Ring[]): Su
     }
   }
   for (const [node, counts] of byHarness)
-    node.harness = [...counts].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0]![0];
+    // The busiest harness; on a tie, the first by name.
+    node.harness = [...counts].reduce((a, b) =>
+      b[1] > a[1] || (b[1] === a[1] && b[0] < a[0]) ? b : a,
+    )[0];
   return root;
 }
 
