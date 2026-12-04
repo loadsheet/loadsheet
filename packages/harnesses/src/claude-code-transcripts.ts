@@ -879,6 +879,29 @@ const openedAgents = (
   return facts;
 };
 
+/**
+ * What one dated line's readers share: the transcript's state, the line, where its Facts count, and
+ * the Facts so far.
+ */
+interface LineRead {
+  state: ClaudeState;
+  record: Json;
+  facts: Fact[];
+  /** When the line was written, in ms since the epoch; NaN when it says no time. */
+  time: number;
+  moment: { day: Day; hour: number } | undefined;
+  /** A subagent's line, in its own transcript or (in older versions) its parent's. */
+  side: boolean;
+  thread: Thread;
+  /** The subagent the line names, hashed; undefined on the main chain and in older transcripts. */
+  agent: string | undefined;
+  threadId: string | undefined;
+  day: Day;
+  via: string;
+  project: string;
+  parentNames: ReadonlySet<string> | undefined;
+}
+
 /** The counters of a turn Fact. */
 type UsageTurnCounts = Omit<
   Extract<Fact, { type: "usage-turn" }>,
@@ -981,6 +1004,21 @@ export const claudeTranscripts: TranscriptFormat<ClaudeState> = {
     const day = state.day;
     const via = state.via ?? "unknown";
     const project = state.folder ?? "unknown";
+    const read: LineRead = {
+      state,
+      record,
+      facts,
+      time,
+      moment: momentOf(time),
+      side,
+      thread,
+      agent,
+      threadId,
+      day,
+      via,
+      project,
+      parentNames,
+    };
 
     if (!side && !state.started) {
       state.started = true;
@@ -992,20 +1030,21 @@ export const claudeTranscripts: TranscriptFormat<ClaudeState> = {
       });
     }
     const listed = (item: Id, chars: number, bare: boolean) => {
-      if (side || state.listed[item]) return;
-      state.listed[item] = true;
-      facts.push({ type: "listed", day, via, item, chars, bare });
+      if (read.side || read.state.listed[item]) return;
+      read.state.listed[item] = true;
+      read.facts.push({ type: "listed", day: read.day, via: read.via, item, chars, bare });
     };
     const used = (item: Id, by: "model" | "user") => {
-      facts.push({ type: "used", day, via, item, by });
+      const { day, via, project, thread } = read;
+      read.facts.push({ type: "used", day, via, item, by });
       if (item.startsWith("skill:")) {
-        facts.push({ type: "usage-skill", day, via, project, thread, item });
+        read.facts.push({ type: "usage-skill", day, via, project, thread, item });
       }
     };
     // The model or the user wrote this name, so one with a space counts only when the session
     // listed that skill.
     const skillNamed = (name: string) =>
-      NAME.test(name) || (SKILL_NAME.test(name) && state.listed[`skill:${name}`] === true);
+      NAME.test(name) || (SKILL_NAME.test(name) && read.state.listed[`skill:${name}`] === true);
 
     if (type === "attachment") {
       // A subagent's listing is its parent's to count, and the parent counts it.
@@ -1096,11 +1135,14 @@ export const claudeTranscripts: TranscriptFormat<ClaudeState> = {
     for (const [item, chars] of Object.entries(state.project)) listed(item, chars, false);
     state.project = {};
 
-    const moment = momentOf(time);
-    const turnFact = (turn: OpenTurn, counts: Omit<UsageTurnCounts, "type">) =>
-      facts.push({ type: "usage-turn", day: turn.day, via, project, thread, ...counts });
+    const { moment } = read;
+    const turnFact = (turn: OpenTurn, counts: Omit<UsageTurnCounts, "type">) => {
+      const { via, project, thread } = read;
+      read.facts.push({ type: "usage-turn", day: turn.day, via, project, thread, ...counts });
+    };
     // A line of the turn in progress: the turn now runs until it.
     const extend = (turn: OpenTurn) => {
+      const { time } = read;
       if (Number.isNaN(time) || turn.end === undefined || time <= turn.end) return;
       const ms = (turn.ms ?? 0) + time - turn.end;
       const longer = lengthsPassed(turn.timed ? turn.ms : undefined, ms);
@@ -1114,7 +1156,12 @@ export const claudeTranscripts: TranscriptFormat<ClaudeState> = {
       turn.end = time;
     };
     const reached = () =>
-      facts.push({ type: "usage-limit", day: moment?.day ?? day, windowMinutes: 0, reached: 1 });
+      read.facts.push({
+        type: "usage-limit",
+        day: read.moment?.day ?? read.day,
+        windowMinutes: 0,
+        reached: 1,
+      });
 
     if (type === "user") {
       const command = state.command;
