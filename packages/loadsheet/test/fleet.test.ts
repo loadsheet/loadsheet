@@ -482,8 +482,8 @@ describe("loadsheet with a fleet", () => {
     recorded(["box"]);
     const result = loadsheet([...args, "--json"]);
     expect(result.status).toBe(2);
-    expect(result.stdout).toBe("");
-    expect(result.stderr.startsWith(said), result.stderr).toBe(true);
+    expect(result.stderr).toBe("");
+    expect(JSON.parse(result.stdout).error.message.startsWith(said), result.stdout).toBe(true);
     expect(sshCalls()).toBe(false);
   });
 
@@ -558,7 +558,9 @@ describe("loadsheet with a fleet", () => {
     }
     const conflicting = loadsheet(["--fleet", "--local", "--json"]);
     expect(conflicting.status).toBe(2);
-    expect(conflicting.stderr).toContain("--local and --fleet ask for different reports");
+    expect(JSON.parse(conflicting.stdout).error.message).toContain(
+      "--local and --fleet ask for different reports",
+    );
     const none = loadsheet(["--fleet", "--json"], { XDG_STATE_HOME: join(root, "no-state") });
     expect(none.status).toBe(0);
     expect(none.stderr).toBe(noFleet);
@@ -585,8 +587,9 @@ describe("loadsheet with a fleet", () => {
     const run = loadsheet(["fleet", "fleet", "run", "--dry-run", "--", "echo", "it's here"]);
     expect(run.status).toBe(2);
     expect(run.stdout).toBe("");
-    expect(run.stderr).toBe(
-      "loadsheet fleet moved to fleetrc: replace `loadsheet fleet` with `npx fleetrc` and keep your original arguments as typed.\n",
+    expect(run.stderr).toContain("loadsheet fleet moved to fleetrc.");
+    expect(run.stderr).toContain(
+      "fix: Replace `loadsheet fleet` with `npx fleetrc` and keep your original arguments as typed.",
     );
     expect(sshCalls()).toBe(false);
   });

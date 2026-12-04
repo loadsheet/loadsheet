@@ -48,12 +48,12 @@ describe("loadsheet CLI", () => {
     [["missing-dir"]],
     [["pack", "--harness", "nope"]],
     [["https://gitlab.com/o/r"]],
-  ])("%j prints the usage to stderr and exits 2", (args: string[]) => {
+  ])("%j prints the reason and where the usage is to stderr and exits 2", (args: string[]) => {
     const result = run(...args);
     expect(result.status).toBe(2);
     expect(result.stdout).toBe("");
     expect(result.stderr).toContain(args.at(-1));
-    expect(result.stderr).toContain("Usage: loadsheet");
+    expect(result.stderr).toContain("fix: Run `loadsheet --help`");
   });
 });
 
@@ -226,7 +226,7 @@ describe("loadsheet (this machine)", () => {
     const failed = run();
     expect(failed.status).toBe(0);
     expect(failed.stdout).toContain("npx loadsheet --ui");
-    expect(failed.stderr).toBe("Cannot write the report's web page.\n");
+    expect(failed.stdout).toContain("Cannot write the report's web page.");
   });
 
   it("writes only the scan cache and returns the same Scan without it", () => {
@@ -390,8 +390,9 @@ describe("loadsheet (this machine)", () => {
     try {
       const result = local("--json");
       expect(result.status).toBe(2);
-      expect(result.stdout).toBe("");
-      expect(result.stderr).toMatch(reason);
+      expect(result.stderr).toBe("");
+      expect(JSON.parse(result.stdout)).toMatchObject({ status: "failed" });
+      expect(JSON.parse(result.stdout).error.message).toMatch(reason);
     } finally {
       writeConfig(JSON.stringify({ window: 3650 }));
     }
@@ -400,9 +401,10 @@ describe("loadsheet (this machine)", () => {
   it("a --via that is a path is an invalid flag, not a Report", () => {
     const result = local("--json", "--via", "/home/someone/private");
     expect(result.status).toBe(2);
-    expect(result.stdout).toBe("");
-    expect(result.stderr).toContain("Invalid flags");
-    expect(result.stderr).toContain("$.via.include[0]");
+    expect(result.stderr).toBe("");
+    const { message } = JSON.parse(result.stdout).error;
+    expect(message).toContain("Invalid flags");
+    expect(message).toContain("$.via.include[0]");
   });
 
   it("a missing --config file exits 2", () => {
@@ -412,11 +414,11 @@ describe("loadsheet (this machine)", () => {
   });
 
   it.each([[["--days", "0"]], [["--rule", "dead-skill.minDays=soon"]], [["--harness", "nope"]]])(
-    "%j prints the reason and the usage and exits 2",
+    "%j prints the reason and where the usage is and exits 2",
     (args: string[]) => {
       const result = local(...args);
       expect(result.status).toBe(2);
-      expect(result.stderr).toContain("Usage: loadsheet");
+      expect(result.stderr).toContain("fix: Run `loadsheet --help`");
     },
   );
 });

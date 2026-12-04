@@ -9,7 +9,7 @@ import { dirname, extname, isAbsolute, join, relative, resolve, sep } from "node
 import { fileURLToPath } from "node:url";
 import { parseReport, type Report } from "@loadsheet/schema";
 import pkg from "../package.json" with { type: "json" };
-import { exit, fieldsOf, messageOf, usageError } from "./common.ts";
+import { answer, exit, fieldsOf, messageOf, usageError } from "./common.ts";
 import { localSkills, readSkillFolder, readSkillMains, type LocalSkills } from "./skill-files.ts";
 
 /** The file `build` leaves in its folder: the files it wrote, so a later build replaces only those. */
@@ -25,7 +25,7 @@ The options are the default command's (\`loadsheet --help\`); the Report is the 
 build writes only into a folder that is missing, empty or one it wrote before.
 `;
 
-const fail: (message: string) => never = usageError(usage);
+const fail: (message: string) => never = usageError("loadsheet build");
 
 /**
  * The Report as the body of `<script type="application/json" id="report">`. A name comes from the
@@ -106,6 +106,9 @@ const parse = (argv: string[]) => {
       version ||= arg.includes("v");
     } else if (arg === "--scan") scan = true;
     else if (arg === "--json") continue;
+    // The child must print JSON whatever format this run was asked for.
+    else if (arg === "--format" || arg.startsWith("--format=")) value("--format");
+    else if (arg === "--max-chars" || arg.startsWith("--max-chars=")) value("--max-chars");
     else forward.push(arg);
   }
   return { build, wrapped, ui, out, port, help, version, scan, forward };
@@ -122,7 +125,19 @@ const buildReport = (forward: string[]): Report => {
     encoding: "utf8",
   });
   if (child.error) exit(`Cannot run loadsheet: ${child.error.message}`, 1);
-  if (child.status !== 0) process.exit(child.status ?? 1);
+  if (child.status !== 0) {
+    // As `--json`, the child reports its failure on stdout; say it to this run's reader.
+    let error;
+    try {
+      error = fieldsOf(fieldsOf(JSON.parse(child.stdout))?.error);
+    } catch {
+      // A child that crashed printed no failure.
+    }
+    const { message, fix } = error ?? {};
+    if (typeof message === "string")
+      exit(message, child.status ?? 1, typeof fix === "string" ? fix : undefined);
+    process.exit(child.status ?? 1);
+  }
   try {
     return parseReport(JSON.parse(child.stdout));
   } catch (error) {
@@ -385,7 +400,7 @@ export async function run(argv: string[]): Promise<void> {
   if (build) {
     const dir = out ?? "loadsheet-report";
     await writeBuild(resolve(dir), web, html);
-    process.stdout.write(`Wrote the report to ${join(dir, "index.html")}\n`);
+    process.exitCode = answer(`Wrote the report to ${join(dir, "index.html")}\n`);
   } else {
     // The skills of this machine's own scan, not the Report's lines: a fleet's are other machines'.
     const local = report.mode === "pack" ? new Map() : await localSkills();

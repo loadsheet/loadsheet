@@ -935,8 +935,8 @@ describe("no canary leaves the machine", () => {
     );
     expect(result.status).toBe(2);
     expect(result.stdout).toBe("");
-    expect(result.stderr).toBe(
-      "--sql: needs node:sqlite; remove --no-experimental-sqlite if set\n",
+    expect(result.stderr).toContain(
+      "--sql: needs node:sqlite; remove --no-experimental-sqlite if set",
     );
   });
 

@@ -6,12 +6,15 @@ const [first, ...rest] = argv;
 // After `--` a word is a pack, whatever it looks like.
 const options = argv.includes("--") ? argv.slice(0, argv.indexOf("--")) : argv;
 
-if (first === "fleet") {
-  process.stderr.write(
-    "loadsheet fleet moved to fleetrc: replace `loadsheet fleet` with `npx fleetrc` and keep your original arguments as typed.\n",
+if (first === "fleet")
+  await import("./common.ts").then(({ exit }) =>
+    exit(
+      "loadsheet fleet moved to fleetrc.",
+      2,
+      "Replace `loadsheet fleet` with `npx fleetrc` and keep your original arguments as typed.",
+    ),
   );
-  process.exitCode = 2;
-} else if (first === "usage" && rest[0] === "query")
+else if (first === "usage" && rest[0] === "query")
   await import("./query.ts").then(({ run }) => run(rest.slice(1)));
 else if (first === "usage" && rest[0] === "audit")
   await import("./query.ts").then(({ run }) => run(rest.slice(1), { audit: true }));

@@ -308,8 +308,8 @@ describe("loadsheet build", () => {
     (args: string[]) => {
       const result = run(args, { web: join(root, "no-web") });
       expect(result.status).toBe(1);
-      expect(result.stderr).toBe(
-        "This build of loadsheet has no web UI, so it cannot run build or --ui.\n",
+      expect(result.stderr).toContain(
+        "This build of loadsheet has no web UI, so it cannot run build or --ui.",
       );
     },
   );

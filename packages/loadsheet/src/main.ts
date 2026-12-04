@@ -32,12 +32,24 @@ import type { Files } from "@loadsheet/kit";
 import { dirFiles, githubFiles, githubUrl, scanMachine } from "@loadsheet/kit/node";
 import { parseConfig, resolveConfig, RULES, type Config, type Report } from "@loadsheet/schema";
 import pkg from "../package.json" with { type: "json" };
-import { codeOf, exit, messageOf, SCAN_WORKER, terminalStyle, TOOL, usageError } from "./common.ts";
+import {
+  answer,
+  codeOf,
+  exit,
+  messageOf,
+  PROGRESS,
+  READER_OPTIONS,
+  reader,
+  SCAN_WORKER,
+  warn,
+  terminalStyle,
+  TOOL,
+  usageError,
+} from "./common.ts";
 import { fleetScans } from "./fleet.ts";
 import { githubRefresh } from "./github.ts";
 import { legacyFleetHosts } from "./legacy-fleet.ts";
 import { pageBox, tildify, writePage } from "./page.ts";
-import { scanProgress } from "./progress.ts";
 
 const ids = harnesses.map((h) => h.id).join(", ");
 
@@ -111,7 +123,7 @@ loadsheet changes none of your files. To have your agent apply the fixes you acc
 paste it the prompt in ${PROMPT_DOC}
 `;
 
-const fail: (message: string) => never = usageError(usage);
+const fail: (message: string) => never = usageError("loadsheet");
 
 /** Words after `--fleet` that are a view or a harness, not hosts. */
 const notHosts = new Set([
@@ -173,6 +185,7 @@ try {
       "no-cache": { type: "boolean" },
       github: { type: "boolean" },
       json: { type: "boolean" },
+      ...READER_OPTIONS,
       all: { type: "boolean" },
       full: { type: "boolean" },
       fleet: { type: "boolean" },
@@ -315,8 +328,8 @@ const style = terminalStyle();
  * are for agents and scripts.
  */
 const print = async (report: Report) => {
-  if (values.json) {
-    process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+  if (reader.profile.format === "json") {
+    process.exitCode = answer(`${JSON.stringify(report, null, 2)}\n`);
     return;
   }
   let page: string | undefined;
@@ -329,26 +342,26 @@ const print = async (report: Report) => {
     try {
       page = await writePage(report, route);
     } catch {
-      process.stderr.write("Cannot write the report's web page.\n");
+      warn("Cannot write the report's web page.");
     }
   }
-  process.stdout.write(
-    usageView
-      ? renderUsage(report, { style, fleetFlag })
-      : report.mode === "pack" || values.full
-        ? renderText(report)
-        : renderSummary(report, {
-            style,
-            fleetFlag,
-            harness: breakdown,
-            all: values.all,
-            pagePath: page === undefined ? undefined : tildify(page),
-          }),
-  );
-  if (page === undefined) return;
+  const text = usageView
+    ? renderUsage(report, { style, fleetFlag })
+    : report.mode === "pack" || values.full
+      ? renderText(report)
+      : renderSummary(report, {
+          style,
+          fleetFlag,
+          harness: breakdown,
+          all: values.all,
+          pagePath: page === undefined ? undefined : tildify(page),
+        });
   // A link only on a terminal: piped text never holds the file's URL, and with it the home path.
-  const link = process.stdout.isTTY === true;
-  process.stdout.write(`\n${pageBox(page, style ?? ((_, text) => text), link)}`);
+  const box =
+    page === undefined
+      ? ""
+      : `\n${pageBox(page, style ?? ((_, text) => text), reader.profile.detection.stdout.isTTY)}`;
+  process.exitCode = answer(text + box);
 };
 
 /**
@@ -377,8 +390,8 @@ const askFleet = async (): Promise<RunResult[] | undefined> => {
       (entry) => entry.trim() !== "",
     );
     if (hosts === undefined) {
-      process.stderr.write(
-        "No fleet to ask, so only this machine is read: run `npx fleetrc sync` once, or pass --fleet a,b\n",
+      warn(
+        "No fleet to ask, so only this machine is read: run `npx fleetrc sync` once, or pass --fleet a,b",
       );
       return undefined;
     }
@@ -396,9 +409,7 @@ const askFleet = async (): Promise<RunResult[] | undefined> => {
     // A fleet whose every host is this machine is no fleet.
     return results?.length ? results : undefined;
   } catch (error) {
-    process.stderr.write(
-      `Cannot find the fleet's hosts, so only this machine is read: ${messageOf(error)}\n`,
-    );
+    warn(`Cannot find the fleet's hosts, so only this machine is read: ${messageOf(error)}`);
     return undefined;
   }
 };
@@ -420,7 +431,7 @@ if (target === undefined) {
   let parts: TallyPart[] = [];
   let pulls: { pulls: readonly StorePull[] } = { pulls: [] };
   // A fleet host's --scan runs over ssh, where no one reads stderr.
-  const progress = values.scan ? { update: () => {}, stop: () => {} } : scanProgress();
+  const progress = values.scan ? { update: () => {}, stop: () => {} } : reader.progress(PROGRESS);
   try {
     // Every harness is read, whatever --harness says: whether a path is safe to remove depends on
     // every harness that loads it. The Report keeps only the wanted harnesses' sheets.
@@ -431,7 +442,7 @@ if (target === undefined) {
       days: config.window,
       ...(config.usageWindow === undefined ? {} : { usageDays: config.usageWindow }),
       tool: TOOL,
-      onProgress: progress.update,
+      onProgress: (read) => progress.update(read),
       worker: SCAN_WORKER,
       ...(values["no-cache"] ? { cacheDir: false as const } : {}),
       onTallies: (read, stored) => {
@@ -456,8 +467,8 @@ if (target === undefined) {
       : { scans: [scan], machines: [] };
     if (results) {
       const total = scans.length + machines.length;
-      process.stderr.write(
-        `Read ${scans.length} of ${total} machines${scans.length === 1 ? "; no other machine could be read" : ""}\n`,
+      reader.log(
+        `Read ${scans.length} of ${total} machines${scans.length === 1 ? "; no other machine could be read" : ""}`,
       );
     }
     // Findings never change the exit code, and neither does a machine that could not be read.

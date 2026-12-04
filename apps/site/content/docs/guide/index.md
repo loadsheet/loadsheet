@@ -31,7 +31,7 @@ npx loadsheet --json                 # the Report as JSON, for scripts and agent
 | ---- | --------------------------------------------------------- |
 | `0`  | It printed a report. Findings never change the exit code. |
 | `1`  | It could not read this machine.                           |
-| `2`  | A bad flag or a bad config file. stderr says which.       |
+| `2`  | A bad flag or a bad config file. The error says which.    |
 
 ## Next
 

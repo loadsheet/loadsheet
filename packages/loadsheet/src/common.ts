@@ -1,6 +1,7 @@
-// What every loadsheet command shares: how it fails, colours its text and reads an error.
-import { styleText } from "node:util";
+// What every loadsheet command shares: how it fails, colours its text and reads an error. readerly
+// decides who reads the output (a person, an agent, CI, a pipe or a program that asked for JSON).
 import type { Style } from "@loadsheet/core";
+import { createOut, createStyle, failure, FailureError, type Renderer } from "readerly";
 import pkg from "../package.json" with { type: "json" };
 
 /** The Report's and the scan cache's `tool`: every command shares one cache. */
@@ -12,17 +13,84 @@ export const SCAN_WORKER = new URL(
   import.meta.url,
 );
 
-/** Writes `message` to stderr and exits with `code`. */
-export function exit(message: string, code = 2): never {
-  process.stderr.write(`${message}\n`);
+/** readerly's flags, which `reader` reads from argv itself; a parser takes them so they are no unknown option. */
+export const READER_OPTIONS = {
+  format: { type: "string" },
+  "max-chars": { type: "string" },
+  color: { type: "boolean" },
+  "no-color": { type: "boolean" },
+  verbose: { type: "boolean" },
+  quiet: { type: "boolean" },
+} as const;
+
+/** The label of the scan's progress line. */
+export const PROGRESS = "Reading your agents' past chats, on this machine only";
+
+/**
+ * `--json` keeps stdout for the answer, as before, and the notes on stderr. A failure is readerly's
+ * document, `{ schema, status, error }`, on stdout.
+ */
+const json: Renderer = {
+  render: ({ failure, answer, schema, entries }) => {
+    if (failure)
+      return {
+        stdout: `${JSON.stringify({ schema, status: failure.status, error: failure.error }, null, 2)}\n`,
+      };
+    const notes = entries.flatMap((entry) =>
+      entry.type === "log"
+        ? [entry.message]
+        : entry.type === "diagnostic"
+          ? [entry.diagnostic.message]
+          : [],
+    );
+    return { stdout: answer ?? "", stderr: notes.map((note) => `${note}\n`).join("") };
+  },
+};
+
+/** What this run says, for the reader readerly detects. */
+export const reader = createOut({
+  tool: "loadsheet",
+  version: pkg.version,
+  argv: process.argv.slice(2),
+  renderers: { json },
+});
+
+let warned = false;
+
+/** A warning for the reader, printed after the answer. */
+export const warn = (message: string) => {
+  warned = true;
+  reader.warn(message);
+};
+
+/**
+ * Prints the answer and returns the exit code. A person's text keeps loadsheet's own layout; an
+ * agent gets it under readerly's budget, and `--json` gets it as is.
+ */
+export function answer(text: string): number {
+  if (reader.profile.format === "text") process.stdout.write(text);
+  else reader.write(text);
+  return reader.profile.format !== "text" || warned ? reader.end() : 0;
+}
+
+/** Reports a failure to the reader and exits with `code`; 2 is for a call the user changes. */
+export function exit(message: string, code = 2, fix?: string): never {
+  reader.fail(
+    new FailureError(
+      failure(code === 2 ? "usage" : "runtime", message, {
+        exitCode: code,
+        ...(fix === undefined ? {} : { fix }),
+      }),
+    ),
+  );
   process.exit(code);
 }
 
-/** A usage error: the reason and `usage`, exit 2. */
+/** A usage error: the reason, and `command --help` as its fix, exit 2. */
 export const usageError =
-  (usage: string) =>
+  (command: string) =>
   (message: string): never =>
-    exit(`${message}\n\n${usage}`);
+    exit(message, 2, `Run \`${command} --help\` for the options.`);
 
 export const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
@@ -37,12 +105,6 @@ export const fieldsOf = (value: unknown): Record<string, unknown> | undefined =>
     ? Object.fromEntries(Object.entries(value))
     : undefined;
 
-/** Colour when stdout is a terminal, unless NO_COLOR says otherwise; FORCE_COLOR asks for it. */
-export const terminalStyle = (): Style | undefined => {
-  const { FORCE_COLOR, NO_COLOR, TERM } = process.env;
-  const colour =
-    FORCE_COLOR === undefined
-      ? !NO_COLOR && process.stdout.isTTY === true && TERM !== "dumb"
-      : FORCE_COLOR !== "0" && FORCE_COLOR !== "false";
-  return colour ? (format, text) => styleText(format, text, { validateStream: false }) : undefined;
-};
+/** Colour when readerly says the reader wants it: a terminal, unless NO_COLOR, `--no-color` or the like say otherwise. */
+export const terminalStyle = (): Style | undefined =>
+  reader.profile.color ? createStyle(true) : undefined;
