@@ -556,7 +556,16 @@ describe("foldFacts", () => {
       tool("worker"),
       tool("worker"),
       { type: "usage-tool", day: "2026-11-20", thread: "main", tool: "Bash" },
-      { ...tool("worker"), calls: 0, errors: 1 },
+      {
+        type: "usage-tool",
+        day: "2026-11-20",
+        thread: "subagent",
+        tool: "Bash",
+        threadId: "thread-a",
+        agent: "worker",
+        calls: 0,
+        errors: 1,
+      },
     ];
     const tally = foldFacts("h", facts);
     expect(tally.threadTokens).toHaveLength(2);
