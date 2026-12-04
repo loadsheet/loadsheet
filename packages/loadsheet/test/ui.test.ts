@@ -73,6 +73,23 @@ beforeAll(() => {
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 describe("loadsheet build", () => {
+  it("rejects an invalid reader budget before writing the page", () => {
+    const out = join(root, "invalid-budget");
+    const result = run(["build", "pack", "--out", out, "--max-chars", "0"]);
+    expect(result.status).toBe(2);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("--max-chars 0 is not a positive integer");
+    expect(existsSync(out)).toBe(false);
+  });
+
+  it("prints a JSON confirmation with the report path when requested", () => {
+    const result = run(["build", "pack", "--out", "json-site", "--format", "json"]);
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe("");
+    expect(JSON.parse(result.stdout)).toEqual({ path: join("json-site", "index.html") });
+    expect(existsSync(join(root, "json-site", "index.html"))).toBe(true);
+  });
+
   it("writes the stub with the Report the default command prints, before the first script", () => {
     const out = join(root, "site");
     const result = run(["build", "pack", "--out", out]);

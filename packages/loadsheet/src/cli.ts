@@ -1,18 +1,20 @@
 #!/usr/bin/env node
 // `loadsheet fleet ...` moved to fleetrc and only says so; `loadsheet usage query ...` answers a question from the scan cache and `loadsheet usage audit`
 // every one; anything else is loadsheet's.
+import { exit, validateReader } from "./common.ts";
+
 const argv = process.argv.slice(2);
 const [first, ...rest] = argv;
 // After `--` a word is a pack, whatever it looks like.
 const options = argv.includes("--") ? argv.slice(0, argv.indexOf("--")) : argv;
 
+validateReader();
+
 if (first === "fleet")
-  await import("./common.ts").then(({ exit }) =>
-    exit(
-      "loadsheet fleet moved to fleetrc.",
-      2,
-      "Replace `loadsheet fleet` with `npx fleetrc` and keep your original arguments as typed.",
-    ),
+  exit(
+    "loadsheet fleet moved to fleetrc.",
+    2,
+    "Replace `loadsheet fleet` with `npx fleetrc` and keep your original arguments as typed.",
   );
 else if (first === "usage" && rest[0] === "query")
   await import("./query.ts").then(({ run }) => run(rest.slice(1)));

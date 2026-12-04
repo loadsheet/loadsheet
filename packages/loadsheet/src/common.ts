@@ -1,7 +1,16 @@
 // What every loadsheet command shares: how it fails, colours its text and reads an error. readerly
 // decides who reads the output (a person, an agent, CI, a pipe or a program that asked for JSON).
+import { homedir } from "node:os";
+import { isAbsolute, relative, sep } from "node:path";
 import type { Style } from "@loadsheet/core";
-import { createOut, createStyle, failure, FailureError, type Renderer } from "readerly";
+import {
+  createOut,
+  createStyle,
+  failure,
+  FailureError,
+  resolveProfile,
+  type Renderer,
+} from "readerly";
 import pkg from "../package.json" with { type: "json" };
 
 /** The Report's and the scan cache's `tool`: every command shares one cache. */
@@ -47,13 +56,34 @@ const json: Renderer = {
   },
 };
 
+/** Use cwd-relative paths in suggested commands, not the absolute home or a quoted `~`. */
+const readerArgv = process.argv.slice(2).map((arg) => {
+  const start = arg.startsWith("--") ? arg.indexOf("=") + 1 : 0;
+  const path = arg.slice(start);
+  const home = homedir();
+  if (path !== home && !path.startsWith(home + sep)) return arg;
+  const fromCwd = relative(process.cwd(), path);
+  const display = isAbsolute(fromCwd) ? `~${path.slice(home.length)}` : `.${sep}${fromCwd}`;
+  return arg.slice(0, start) + display;
+});
+
 /** What this run says, for the reader readerly detects. */
 export const reader = createOut({
   tool: "loadsheet",
   version: pkg.version,
-  argv: process.argv.slice(2),
+  argv: readerArgv,
   renderers: { json },
 });
+
+/** Readerly stores a bad flag on the output; surface it before dispatching any command. */
+export function validateReader(): void {
+  try {
+    resolveProfile({ tool: "loadsheet", argv: readerArgv, detection: reader.profile.detection });
+  } catch (error) {
+    if (!(error instanceof FailureError)) throw error;
+    process.exit(reader.fail(error));
+  }
+}
 
 let warned = false;
 

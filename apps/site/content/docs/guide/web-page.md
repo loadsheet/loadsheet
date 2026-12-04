@@ -42,6 +42,8 @@ Wrote the report to loadsheet-report/index.html
 
 `build` writes the page and its files into the folder that `--out` names, `./loadsheet-report` by default. Open `index.html` from disk, or put the folder on any static host. The Report is inside the HTML file, so the page needs no server.
 
+With `--format json` (or `--json`), `build` prints a JSON confirmation, for example `{"path":"loadsheet-report/index.html"}`.
+
 `build` never overwrites a file it did not write. It writes into a folder that is missing or empty, or one that holds the `.loadsheet-build` file from an earlier build. In that last case it replaces only the files that the earlier build listed. Otherwise it stops with exit code 2 and changes nothing.
 
 ## Options

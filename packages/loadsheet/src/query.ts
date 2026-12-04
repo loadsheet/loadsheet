@@ -56,6 +56,7 @@ Options:
                            Experimental: tables and columns may change in any release
   --json                   Print the answer as JSON
   --no-cache               Read every transcript in full and write no cache
+  --full                   Lift the output budget
   -h, --help               Print this help
 
 Tables (days are UTC; tokens are counted on the day of the request, runs on the day of their first
@@ -101,6 +102,7 @@ const OPTIONS = {
   sql: { type: "string" },
   json: { type: "boolean" },
   ...READER_OPTIONS,
+  full: { type: "boolean" },
   "no-cache": { type: "boolean" },
   help: { type: "boolean", short: "h" },
 } as const;

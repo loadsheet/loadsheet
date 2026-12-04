@@ -104,7 +104,7 @@ Options:
                         loadsheet's cache folder: the PR counts of \`loadsheet usage\` then
                         have up-to-date states, follow-up commits and one-shot merges
   --all                 With <harness>, list every skill, not only the heaviest
-  --full                Print every finding and fix in full, as text
+  --full                Print every finding and fix in full, as text; lift the usage output budget
   --json                Print the Report as JSON: what your agent reads to apply fixes
   -v, --version         Print the version
   -h, --help            Print this help
@@ -208,8 +208,7 @@ const usageView =
   (argv.includes("--") ? argv.slice(0, argv.indexOf("--")) : argv).includes("usage");
 if (usageView) {
   if (positionals.length > 1) fail("loadsheet usage takes no pack or harness; use --harness");
-  if (values.all || values.full)
-    fail(`--${values.all ? "all" : "full"} is not for loadsheet usage`);
+  if (values.all) fail("--all is not for loadsheet usage");
   positionals.length = 0;
 }
 

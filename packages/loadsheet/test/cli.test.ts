@@ -55,9 +55,46 @@ describe("loadsheet CLI", () => {
     expect(result.stderr).toContain(args.at(-1));
     expect(result.stderr).toContain("fix: Run `loadsheet --help`");
   });
+
+  it("rejects an invalid format instead of falling back to a text report", () => {
+    const result = run("pack", "--format", "bogus", "--no-cache");
+    expect(result.status).toBe(2);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("--format bogus is not a format");
+  });
+
+  it("prints bad budget diagnostics through the requested JSON format", () => {
+    const result = run("pack", "--json", "--max-chars=0");
+    expect(result.status).toBe(2);
+    expect(result.stderr).toBe("");
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      schema: "loadsheet.run/v1",
+      status: "failed",
+      error: { message: expect.stringContaining("--max-chars 0 is not a positive integer") },
+    });
+  });
 });
 
 describe("loadsheet <dir>", () => {
+  it("uses a relative pack path in a truncated agent report's rerun", () => {
+    const root = mkdtempSync(join(tmpdir(), "loadsheet-rerun-"));
+    try {
+      const home = join(root, "home");
+      const pack = join(home, "private pack");
+      cpSync(join(fixtures, "pack"), pack, { recursive: true });
+      const result = spawnSync(
+        process.execPath,
+        [cli, pack, "--format", "agent", "--max-chars", "100", "--no-cache"],
+        { encoding: "utf8", cwd: root, env: { ...process.env, HOME: home } },
+      );
+      expect(result.status).toBe(0);
+      expect(result.stdout).toContain("rerun: loadsheet './home/private pack' --no-cache --full");
+      expect(result.stdout).not.toContain(home);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("--json prints a pack Report that parses, named after the directory", () => {
     const result = run("pack", "--json");
     expect(result.stderr).toBe("");
@@ -555,6 +592,20 @@ describe("loadsheet usage", () => {
   let env: Record<string, string>;
   const inUsage = (...args: string[]) =>
     spawnSync(process.execPath, [cli, ...args], { encoding: "utf8", cwd: home, env });
+
+  it.each([["usage"], ["usage", "query"], ["usage", "audit"]])(
+    "%j accepts its suggested --full rerun",
+    (...command) => {
+      const budgeted = inUsage(...command, "--format", "agent", "--max-chars", "100");
+      expect(budgeted.status).toBe(0);
+      expect(budgeted.stdout).toContain(`rerun: loadsheet ${command.join(" ")} --full`);
+
+      const full = inUsage(...command, "--format", "agent", "--max-chars", "100", "--full");
+      expect(full.status).toBe(0);
+      expect(full.stdout).not.toContain("rerun: loadsheet");
+      expect(full.stdout.length).toBeGreaterThan(budgeted.stdout.length);
+    },
+  );
   const write = (path: string, text: string) => {
     mkdirSync(join(path, ".."), { recursive: true });
     writeFileSync(path, text);

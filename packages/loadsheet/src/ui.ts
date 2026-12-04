@@ -9,7 +9,8 @@ import { dirname, extname, isAbsolute, join, relative, resolve, sep } from "node
 import { fileURLToPath } from "node:url";
 import { parseReport, type Report } from "@loadsheet/schema";
 import pkg from "../package.json" with { type: "json" };
-import { answer, exit, fieldsOf, messageOf, usageError } from "./common.ts";
+import { answer, exit, fieldsOf, messageOf, reader, usageError } from "./common.ts";
+import { tildify } from "./page.ts";
 import { localSkills, readSkillFolder, readSkillMains, type LocalSkills } from "./skill-files.ts";
 
 /** The file `build` leaves in its folder: the files it wrote, so a later build replaces only those. */
@@ -400,7 +401,12 @@ export async function run(argv: string[]): Promise<void> {
   if (build) {
     const dir = out ?? "loadsheet-report";
     await writeBuild(resolve(dir), web, html);
-    process.exitCode = answer(`Wrote the report to ${join(dir, "index.html")}\n`);
+    const path = tildify(join(dir, "index.html"));
+    process.exitCode = answer(
+      reader.profile.format === "json"
+        ? `${JSON.stringify({ path })}\n`
+        : `Wrote the report to ${path}\n`,
+    );
   } else {
     // The skills of this machine's own scan, not the Report's lines: a fleet's are other machines'.
     const local = report.mode === "pack" ? new Map() : await localSkills();
