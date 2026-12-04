@@ -133,6 +133,64 @@ export const callTool = (
   return toolName(name !== undefined && BUILT_IN_TOOLS.has(name) ? name : undefined);
 };
 
+/**
+ * The candidate name for a listed server's tool, `mcp:<server>/<tool>`, as the call names it.
+ * A model can emit a call before Codex checks that the tool is available.
+ */
+export const callThreadTool = (
+  payload: Record<string, unknown>,
+  state: CodexState,
+): string | undefined => {
+  const name = typeof payload.name === "string" ? payload.name : undefined;
+  if (name === undefined) return undefined;
+  const namespace = payload.namespace;
+  let server: string | undefined;
+  let tool = name;
+  if (typeof namespace === "string" && namespace.startsWith("mcp__")) {
+    server = state.servers.includes(namespace.slice(5)) ? namespace.slice(5) : undefined;
+  } else if (name.startsWith("mcp__")) {
+    server = serverOf(name.slice(5), state);
+    tool = name.slice(7 + (server?.length ?? 0));
+  }
+  if (server === undefined || tool === "" || toolName(tool) !== tool) return undefined;
+  const label = `mcp:${server}`;
+  return toolName(label) === label ? `${label}/${tool}` : undefined;
+};
+
+/** A successful MCP execution event, not a model's unverified function call or generic output. */
+export const executedMcpTool = (payload: Record<string, unknown>, state: CodexState): Fact[] => {
+  if (state.copying || !state.threadId || !state.mcpCalls) return [];
+  const paginated = payload.type === "item_completed";
+  const invocation = recordOf(paginated ? payload.item : payload.invocation);
+  if (paginated && invocation?.type !== "McpToolCall") return [];
+  const callId = paginated ? invocation?.id : payload.call_id;
+  if (typeof callId !== "string") return [];
+  const id = threadHash(callId);
+  const call = state.mcpCalls[id];
+  if (!call) return [];
+  delete state.mcpCalls[id];
+  const succeeded = paginated
+    ? invocation?.status === "completed"
+    : recordOf(recordOf(payload.result)?.Ok) !== undefined;
+  if (!succeeded || typeof invocation?.server !== "string" || typeof invocation.tool !== "string")
+    return [];
+  const named = `mcp:${invocation.server}/${invocation.tool}`;
+  if (toolName(invocation.tool) !== invocation.tool || threadHash(named) !== call.labelHash)
+    return [];
+  return [
+    {
+      type: "usage-tool",
+      day: call.day,
+      tool: call.tool,
+      thread: state.thread ?? "main",
+      threadId: state.threadId,
+      ...(state.agent ? { agent: state.agent } : {}),
+      calls: 0,
+      named,
+    },
+  ];
+};
+
 /** A count Codex wrote: a whole number of 0 or more. */
 const counted = (value: unknown): number =>
   typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : 0;

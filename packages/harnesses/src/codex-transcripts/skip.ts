@@ -183,6 +183,9 @@ export const skip = (line: LineBytes, state: CodexState): boolean => {
     // Every `token_count` moves the running totals, a copied one too, and every `task_started`
     // either ends a copy or starts a turn.
     if (is("token_count") || is("task_started")) return false;
+    if (state.mcpCalls && (is("mcp_tool_call_end") || is("task_complete") || is("turn_aborted")))
+      return false;
+    if (state.mcpCalls && is("item_completed") && line.includes('"McpToolCall"')) return false;
     return (
       state.copying || state.task === undefined || (!is("task_complete") && !is("turn_aborted"))
     );
