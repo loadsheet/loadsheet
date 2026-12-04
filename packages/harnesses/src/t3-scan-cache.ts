@@ -345,14 +345,7 @@ const sumRows = (
       models.set(record.model, sum);
       sums.push(sum);
     }
-    sum.u += record.u;
-    sum.c += record.c;
-    sum.w += record.w;
-    sum.w1h += record.w1h;
-    sum.rw += record.rw;
-    sum.o += record.o;
-    sum.r += record.r;
-    sum.n += record.n;
+    for (const counter of COUNTERS) sum[counter] += record[counter];
     if (options.hours && record.n > 0) {
       const hour = Math.floor((time - dayNumber * DAY_MS) / HOUR_MS);
       const existing = place.hours.get(dayNumber * 24 + hour);
