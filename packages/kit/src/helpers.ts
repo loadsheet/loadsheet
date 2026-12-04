@@ -93,20 +93,20 @@ export const requestHours = (time: number, thread: Thread, activeSeconds = 0): U
     const date = new Date(ms);
     return { day: date.toISOString().slice(0, 10), hour: date.getUTCHours() };
   };
-  const facts: UsageHourFact[] = [{ type: "usage-hour", ...hourOf(time), thread, requests: 1 }];
+  let own: UsageHourFact = { type: "usage-hour", ...hourOf(time), thread, requests: 1 };
+  const before: UsageHourFact[] = [];
   let end = time;
   let left = activeSeconds;
   while (left > 0) {
     const start = Math.floor((end - 1) / HOUR_MS) * HOUR_MS;
     const seconds = Math.min(left, Math.max(1, Math.round((end - start) / 1000)));
     const at = hourOf(start);
-    const own = facts[0]!;
-    if (own.day === at.day && own.hour === at.hour) facts[0] = { ...own, activeSeconds: seconds };
-    else facts.push({ type: "usage-hour", ...at, thread, activeSeconds: seconds });
+    if (own.day === at.day && own.hour === at.hour) own = { ...own, activeSeconds: seconds };
+    else before.push({ type: "usage-hour", ...at, thread, activeSeconds: seconds });
     left -= seconds;
     end = start;
   }
-  return facts;
+  return [own, ...before];
 };
 
 /** A tool's name as usage keeps it: letters, digits, `_`, `.`, `:` and `-`, at most 64. */
