@@ -92,7 +92,7 @@ export const claudeMemoryItems = async (
   for (const path of files.paths) {
     const match = MEMORY.exec(path);
     if (!match || (config !== undefined && match[1] !== config)) continue;
-    const [, root, folder, rest] = match as unknown as [string, string, string, string];
+    const [root, folder, rest] = [match[1]!, match[2]!, match[3]!];
     if (!enabled(folder)) continue;
     if (rest === "archive" || rest.startsWith("archive/")) continue;
     const key = `${root}/projects/${folder}`;

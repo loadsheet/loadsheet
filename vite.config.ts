@@ -227,7 +227,7 @@ export default defineConfig({
           "apps/site/app/**",
           "apps/site/server/**",
           "apps/site/scripts/**",
-          "packages/harnesses/src/{copilot,cursor,dirs,gemini,grok,index,inventory,json,kiro,locations,managed,messages,opencode,pack,paseo,path,pi,skill-md,store-facts,t3,windsurf,written}*.ts",
+          "packages/harnesses/src/**",
         ],
         rules: {
           "typescript/no-explicit-any": "error",

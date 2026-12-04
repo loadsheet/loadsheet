@@ -53,8 +53,9 @@ const keyParts = (key: string): string[] => {
     const part = match[1]!;
     if (part.startsWith('"')) {
       try {
-        parts.push(JSON.parse(part) as string);
+        parts.push(JSON.parse(part) as string); // a quoted key parses to a string
       } catch {
+        // An escape JSON does not know is kept as written, quotes off.
         parts.push(part.slice(1, -1));
       }
     } else if (part.startsWith("'")) parts.push(part.slice(1, -1));
@@ -63,12 +64,6 @@ const keyParts = (key: string): string[] => {
   return parts;
 };
 
-/**
- * Reads the tables of a Codex `config.toml` line by line. It keeps the names of `[mcp_servers.*]`
- * and `[plugins.*]` tables and whether each sets `enabled = false`, and each `[[skills.config]]`
- * entry's `name` or `path` and `enabled`; every other value, command, token and environment variable
- * is skipped without being kept.
- */
 /**
  * Where the multi-line string `triple` opened before `from` closes on `line`, or -1 when it runs on
  * past the line. In a `"""` string a backslash escapes the next character; in a `'''` one nothing does.
@@ -125,8 +120,9 @@ const ARRAY_TOKEN = /"((?:[^"\\]|\\.)*)"|'([^']*)'|(#)[^\n]*|(\])/gu;
 const unquote = (match: RegExpMatchArray) => {
   if (match[2] !== undefined) return match[2];
   try {
-    return JSON.parse(`"${match[1]}"`) as string;
+    return JSON.parse(`"${match[1]}"`) as string; // a quoted string parses to a string
   } catch {
+    // An escape JSON does not know is kept as written.
     return match[1]!;
   }
 };
@@ -192,6 +188,12 @@ export const readTomlFlags = (source: string): Map<string, boolean | string[]> =
   return flags;
 };
 
+/**
+ * Reads the tables of a Codex `config.toml` line by line. It keeps the names of `[mcp_servers.*]`
+ * and `[plugins.*]` tables and whether each sets `enabled = false`, and each `[[skills.config]]`
+ * entry's `name` or `path` and `enabled`; every other value, command, token and environment variable
+ * is skipped without being kept.
+ */
 export const readCodexConfig = (source: string): CodexConfig => {
   const mcpServers = new Map<string, boolean>();
   const plugins = new Map<string, boolean>();
@@ -232,6 +234,7 @@ export const readCodexConfig = (source: string): CodexConfig => {
       else {
         const selector = SELECTOR.exec(line);
         const enabled = ENABLED.exec(line);
+        // SELECTOR captures only `name` or `path`.
         if (selector) rule[selector[1] as "name" | "path"] = keyParts(selector[2]!)[0];
         else if (enabled) rule.enabled = enabled[1] === "true";
         continue;
