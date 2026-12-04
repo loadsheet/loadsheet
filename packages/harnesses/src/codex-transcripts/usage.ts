@@ -159,15 +159,20 @@ export const callThreadTool = (
 
 /** A successful MCP execution event, not a model's unverified function call or generic output. */
 export const executedMcpTool = (payload: Record<string, unknown>, state: CodexState): Fact[] => {
-  if (state.copying || !state.threadId || !state.mcpCalls || typeof payload.call_id !== "string")
-    return [];
-  const id = threadHash(payload.call_id);
+  if (state.copying || !state.threadId || !state.mcpCalls) return [];
+  const paginated = payload.type === "item_completed";
+  const invocation = recordOf(paginated ? payload.item : payload.invocation);
+  if (paginated && invocation?.type !== "McpToolCall") return [];
+  const callId = paginated ? invocation?.id : payload.call_id;
+  if (typeof callId !== "string") return [];
+  const id = threadHash(callId);
   const call = state.mcpCalls[id];
   if (!call) return [];
   delete state.mcpCalls[id];
-  const invocation = recordOf(payload.invocation);
-  const result = recordOf(recordOf(payload.result)?.Ok);
-  if (!result || typeof invocation?.server !== "string" || typeof invocation.tool !== "string")
+  const succeeded = paginated
+    ? invocation?.status === "completed"
+    : recordOf(recordOf(payload.result)?.Ok) !== undefined;
+  if (!succeeded || typeof invocation?.server !== "string" || typeof invocation.tool !== "string")
     return [];
   const named = `mcp:${invocation.server}/${invocation.tool}`;
   if (toolName(invocation.tool) !== invocation.tool || threadHash(named) !== call.labelHash)

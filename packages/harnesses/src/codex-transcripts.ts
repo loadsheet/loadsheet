@@ -138,6 +138,7 @@ export const codexTranscripts: TranscriptFormat<CodexState> = {
     '"task_complete"',
     '"turn_aborted"',
     '"mcp_tool_call_end"',
+    '"McpToolCall"',
     '"custom_tool_call"',
     '"function_call"',
     '"local_shell_call"',

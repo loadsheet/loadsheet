@@ -207,7 +207,8 @@ export const eventMsg = (
     delete state.mcpCalls;
     return state.copying ? [] : taskEnd(payload, state);
   }
-  if (payload.type === "mcp_tool_call_end") return executedMcpTool(payload, state);
+  if (payload.type === "mcp_tool_call_end" || payload.type === "item_completed")
+    return executedMcpTool(payload, state);
   if (payload.type !== "token_count") return [];
   return tokenCount(read, payload, timestamp);
 };
