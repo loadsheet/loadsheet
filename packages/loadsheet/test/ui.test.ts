@@ -15,7 +15,7 @@ import {
 import { request } from "node:http";
 import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseReport, type Report } from "@loadsheet/schema";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
@@ -55,7 +55,12 @@ const run = (
   spawnSync(process.execPath, [cli, ...args], {
     encoding: "utf8",
     cwd: options.cwd ?? root,
-    env: { ...env, LOADSHEET_WEB_DIR: options.web ?? stub, HOME: options.home ?? env.HOME! },
+    env: {
+      ...env,
+      LOADSHEET_WEB_DIR: options.web ?? stub,
+      HOME: options.home ?? env.HOME!,
+      USERPROFILE: options.home ?? env.HOME!,
+    },
     timeout: options.timeout,
   });
 
@@ -73,6 +78,39 @@ beforeAll(() => {
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 describe("loadsheet build", () => {
+  it("rejects an invalid reader budget before writing the page", () => {
+    const out = join(root, "invalid-budget");
+    const result = run(["build", "pack", "--out", out, "--max-chars", "0"]);
+    expect(result.status).toBe(2);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("--max-chars 0 is not a positive integer");
+    expect(existsSync(out)).toBe(false);
+  });
+
+  it("prints a JSON confirmation with the report path when requested", () => {
+    const result = run(["build", "pack", "--out", "json-site", "--format", "json"]);
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe("");
+    expect(JSON.parse(result.stdout)).toEqual({ path: join("json-site", "index.html") });
+    expect(existsSync(join(root, "json-site", "index.html"))).toBe(true);
+  });
+
+  it("returns an openable path without the absolute home in JSON", () => {
+    const out = join(env.HOME!, "json-home-site");
+    const result = run(["build", "pack", "--out", out, "--json"]);
+    expect(result.status, result.stdout).toBe(0);
+    expect(result.stderr).toBe("");
+    const { path } = JSON.parse(result.stdout) as { path: string };
+    expect(isAbsolute(path)).toBe(false);
+    expect(readFileSync(resolve(root, path), "utf8")).toBe(
+      readFileSync(join(out, "index.html"), "utf8"),
+    );
+
+    const text = run(["build", "pack", "--out", out, "--format", "text"]);
+    expect(text.status).toBe(0);
+    expect(text.stdout).toBe("Wrote the report to ~/json-home-site/index.html\n");
+  });
+
   it("writes the stub with the Report the default command prints, before the first script", () => {
     const out = join(root, "site");
     const result = run(["build", "pack", "--out", out]);
@@ -308,8 +346,8 @@ describe("loadsheet build", () => {
     (args: string[]) => {
       const result = run(args, { web: join(root, "no-web") });
       expect(result.status).toBe(1);
-      expect(result.stderr).toBe(
-        "This build of loadsheet has no web UI, so it cannot run build or --ui.\n",
+      expect(result.stderr).toContain(
+        "This build of loadsheet has no web UI, so it cannot run build or --ui.",
       );
     },
   );

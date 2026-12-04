@@ -18,8 +18,18 @@ import {
 import { harnesses, sessionDrivers, t3Pulls } from "@loadsheet/harnesses";
 import { scanMachine } from "@loadsheet/kit/node";
 import pkg from "../package.json" with { type: "json" };
-import { exit, messageOf, SCAN_WORKER, terminalStyle, TOOL, usageError } from "./common.ts";
-import { scanProgress } from "./progress.ts";
+import {
+  answer as print,
+  exit,
+  messageOf,
+  PROGRESS,
+  READER_OPTIONS,
+  reader,
+  SCAN_WORKER,
+  terminalStyle,
+  TOOL,
+  usageError,
+} from "./common.ts";
 import { runSql, SqlError, sqlSchema } from "./sql.ts";
 
 /** Days a query reads when --since is not given, as the default report's window. */
@@ -46,6 +56,7 @@ Options:
                            Experimental: tables and columns may change in any release
   --json                   Print the answer as JSON
   --no-cache               Read every transcript in full and write no cache
+  --full                   Lift the output budget
   -h, --help               Print this help
 
 Tables (days are UTC; tokens are counted on the day of the request, runs on the day of their first
@@ -56,7 +67,7 @@ ${sqlSchema()}
 Every answer says how much of each join found its other side.
 `;
 
-const fail: (message: string) => never = usageError(usage);
+const fail: (message: string) => never = usageError("loadsheet usage query");
 
 const today = () => new Date().toISOString().slice(0, 10);
 const daysBefore = (day: string, days: number) =>
@@ -90,6 +101,8 @@ const OPTIONS = {
   harness: { type: "string", multiple: true },
   sql: { type: "string" },
   json: { type: "boolean" },
+  ...READER_OPTIONS,
+  full: { type: "boolean" },
   "no-cache": { type: "boolean" },
   help: { type: "boolean", short: "h" },
 } as const;
@@ -103,7 +116,7 @@ const parse = (argv: string[]) => {
 };
 
 type Values = ReturnType<typeof parse>["values"];
-const printJson = (value: unknown) => process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
+const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
 
 /** Every harness's Tally and the pull requests T3 Code stored, as the typed tables for `range`. */
 async function scanTables(
@@ -113,7 +126,7 @@ async function scanTables(
 ): Promise<QueryTables> {
   let parts: TallyPart[] = [];
   let stores: { pulls: readonly StorePull[] } = { pulls: [] };
-  const progress = scanProgress();
+  const progress = reader.progress(PROGRESS);
   try {
     // The cache is shared with every other command: the same tool, so the same cached tallies.
     await scanMachine({
@@ -123,7 +136,7 @@ async function scanTables(
       stores: [t3Pulls],
       days,
       tool: TOOL,
-      onProgress: progress.update,
+      onProgress: (read) => progress.update(read),
       worker: SCAN_WORKER,
       ...(values["no-cache"] ? { cacheDir: false as const } : {}),
       onTallies: (read, stored) => {
@@ -147,9 +160,8 @@ async function printSql(
   tables: QueryTables,
   sql: string,
   range: { since: string; until: string },
-  json: boolean | undefined,
   style: Style | undefined,
-): Promise<void> {
+): Promise<number> {
   let result;
   try {
     result = await runSql(tables, sql);
@@ -157,12 +169,10 @@ async function printSql(
     if (!(error instanceof SqlError)) throw error;
     exit(`--sql: ${error.message}`);
   }
-  if (json) {
-    printJson({ experimental: true, range, ...result });
-    return;
-  }
+  if (reader.profile.format === "json")
+    return print(json({ experimental: true, range, ...result }));
   const answer = sqlAnswer(result.columns, result.rows);
-  process.stdout.write(
+  return print(
     renderQuery(
       { id: "sql", title: "SQL (experimental)", why: "", when: "", related: [], run: () => answer },
       answer,
@@ -180,7 +190,7 @@ async function printSql(
 export async function run(argv: string[], { audit = false } = {}): Promise<void> {
   const { values, positionals } = parse(argv);
   if (values.help) {
-    process.stdout.write(usage);
+    process.exitCode = print(usage);
     return;
   }
   const style = terminalStyle();
@@ -194,11 +204,13 @@ export async function run(argv: string[], { audit = false } = {}): Promise<void>
   if (values.sql !== undefined && values["split-at"] !== undefined)
     fail("--split-at is for a named query; with --sql, compare days in the SELECT");
   if (!audit && id === undefined && values.sql === undefined) {
-    if (values.json)
-      printJson(
-        queries.map(({ id, title, why, when, related }) => ({ id, title, why, when, related })),
-      );
-    else process.stdout.write(renderQueryList(queries, style));
+    process.exitCode = print(
+      reader.profile.format === "json"
+        ? json(
+            queries.map(({ id, title, why, when, related }) => ({ id, title, why, when, related })),
+          )
+        : renderQueryList(queries, style),
+    );
     return;
   }
   const query = id === undefined ? undefined : findQuery(id);
@@ -215,7 +227,10 @@ export async function run(argv: string[], { audit = false } = {}): Promise<void>
   const range = { since, until };
   const tables = await scanTables(values, range, Math.max(1, daysFrom(since, currentDay)));
 
-  if (values.sql !== undefined) return printSql(tables, values.sql, range, values.json, style);
+  if (values.sql !== undefined) {
+    process.exitCode = await printSql(tables, values.sql, range, style);
+    return;
+  }
 
   const split = splitAt ? { splitAt } : {};
   const meta = { tool: `loadsheet ${pkg.version}`, range: `${since} to ${until}` };
@@ -223,19 +238,21 @@ export async function run(argv: string[], { audit = false } = {}): Promise<void>
     query: each,
     answer: each.run(tables, split),
   }));
-  if (values.json) {
-    if (audit)
-      printJson({
-        range,
-        ...split,
-        queries: answers.map(({ query, answer }) => ({ query: query.id, ...answer })),
-      });
-    else
-      for (const { query, answer } of answers)
-        printJson({ query: query.id, range, ...split, ...answer });
+  if (reader.profile.format === "json") {
+    process.exitCode = print(
+      audit
+        ? json({
+            range,
+            ...split,
+            queries: answers.map(({ query, answer }) => ({ query: query.id, ...answer })),
+          })
+        : answers
+            .map(({ query, answer }) => json({ query: query.id, range, ...split, ...answer }))
+            .join(""),
+    );
     return;
   }
-  process.stdout.write(
+  process.exitCode = print(
     answers.map(({ query, answer }) => renderQuery(query, answer, meta, style)).join("\n"),
   );
 }

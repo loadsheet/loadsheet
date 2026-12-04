@@ -22,7 +22,7 @@ Use loadsheet to find context my coding agents pay for and don't use, then help 
 Change nothing until I accept a fix.
 
 1. Run `npx loadsheet --json` and keep its stdout, the Report. A first scan can take a few
-   minutes. If it exits non-zero or stdout is not JSON, show me stderr and stop. Exit code 2
+   minutes. If it exits non-zero or stdout has no Report, show me its stdout and stderr and stop. Exit code 2
    means a bad flag or config file; 1 means it could not read this machine.
 2. If the Report's `schema` is not 1, tell me this prompt is for schema 1 and stop.
 3. Read `findings`. Before changing anything, present them to me in plain words, grouped by
