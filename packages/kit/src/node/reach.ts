@@ -27,6 +27,7 @@
 // - what `npx skills remove` or `fleetrc remove` delete beyond the path named.
 import { lstatSync, readdirSync, readlinkSync } from "node:fs";
 import type { Item } from "@loadsheet/schema";
+import { isMissing } from "./missing.ts";
 
 /** Entries walked per Item before its needs count as unknown. */
 export const MAX_REACH_ENTRIES = 4000;
@@ -45,11 +46,6 @@ interface Entry {
 
 /** Thrown when an Item's needs cannot be worked out. */
 class Unknown extends Error {}
-
-const isMissing = (error: unknown) => {
-  const code = (error as NodeJS.ErrnoException).code;
-  return code === "ENOENT" || code === "ENOTDIR";
-};
 
 const childOf = (dir: string, name: string) => (dir === "/" ? `/${name}` : `${dir}/${name}`);
 const parentOf = (path: string) => path.slice(0, Math.max(path.lastIndexOf("/"), 1));

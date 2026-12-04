@@ -19,6 +19,7 @@ import type {
   StoreRow,
   VersionedFile,
 } from "../index.ts";
+import { isMissing } from "./missing.ts";
 
 /**
  * What reading a store gave: its Facts, that it exists and could not be read, or undefined when it
@@ -57,12 +58,6 @@ const isFile = (path: string) =>
     (info) => info.isFile(),
     () => false,
   );
-
-/** No file there: the path does not exist, or one of its folders is a file. */
-const isMissing = (error: unknown) => {
-  const code = (error as NodeJS.ErrnoException).code;
-  return code === "ENOENT" || code === "ENOTDIR";
-};
 
 /** The file with the highest version in the folder; undefined when none matches. */
 const newestFile = async ({ dir, pattern }: VersionedFile): Promise<string | undefined> => {
@@ -160,14 +155,16 @@ export const querySqlite = async (
     const sql = selectOnly ? `SELECT * FROM (${query.trimEnd().replace(/;$/, "")}\n)` : query;
     const statement = db.prepare(sql);
     if (selectOnly && statement.sourceSQL !== sql) return "unread";
-    rows = statement.all(params) as StoreRow[];
+    rows = statement.all(params);
   } catch {
     // Locked, corrupt, not a database, or a schema the query does not fit.
     return "unread";
   } finally {
     try {
       db?.close();
-    } catch {}
+    } catch {
+      // The rows are already read; a close that fails leaves nothing to undo.
+    }
   }
   if (!live && (await isFile(`${path}-wal`))) return "unread";
   return rows;
@@ -345,7 +342,9 @@ export const readDriver = async (
       try {
         const session = driver.read(text, place, input);
         if (session) read.set(path, session);
-      } catch {}
+      } catch {
+        // A record the driver cannot read names no session; the others still count.
+      }
     }
   };
   await Promise.all(Array.from({ length: Math.min(FOLDER_CONCURRENCY, records.length) }, worker));

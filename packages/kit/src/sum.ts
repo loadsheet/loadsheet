@@ -35,42 +35,49 @@ import type {
   WakeCell,
   WindowSeen,
 } from "./fold.ts";
+import {
+  activityKey,
+  addTone,
+  agentKey,
+  cellIn,
+  cellKey,
+  dayOfSeconds,
+  firstKey,
+  inSpan,
+  SEP,
+  sessionKey,
+  sortedBy,
+  type Span,
+  titleKey,
+  usageHourKey,
+  usageLimitKey,
+  usagePullKey,
+  usageSessionKey,
+  usageSkillKey,
+  usageSubagentKey,
+  usageThreadKey,
+  usageTokenKey,
+  usageToolKey,
+  usageTurnKey,
+  usageWakeKey,
+  versionKey,
+  wakeKey,
+  windowKey,
+} from "./sum-cells.ts";
+import { addFact } from "./sum-facts.ts";
 
-export const SEP = "\u0000";
-const sessionKey = (cell: { day: Day; harness: string; via: string }) =>
-  [cell.day, cell.harness, cell.via].join(SEP);
-const cellKey = (cell: { day: Day; harness: string; via: string; item: string }) =>
-  [cell.day, cell.harness, cell.via, cell.item].join(SEP);
-const usageSessionKey = (cell: UsageSessionCell) =>
-  [cell.day, cell.harness, cell.via, cell.project, cell.thread].join(SEP);
-const usageTokenKey = (cell: UsageTokenCell) =>
-  [cell.day, cell.harness, cell.via, cell.project, cell.thread, cell.model].join(SEP);
-const usageTurnKey = (cell: UsageTurnCell) =>
-  [cell.day, cell.harness, cell.via, cell.project, cell.thread].join(SEP);
-const usageHourKey = (cell: UsageHourCell) =>
-  [cell.day, cell.harness, cell.thread, String(cell.hour).padStart(2, "0")].join(SEP);
-const usageToolKey = (cell: UsageToolCell) =>
-  [cell.day, cell.harness, cell.thread, cell.tool].join(SEP);
-const usageSkillKey = (cell: UsageSkillCell) =>
-  [cell.day, cell.harness, cell.via, cell.project, cell.thread, cell.item].join(SEP);
-const usageSubagentKey = (cell: UsageSubagentCell) =>
-  [cell.day, cell.harness, cell.via, cell.type, cell.model].join(SEP);
-const usageWakeKey = (cell: UsageWakeCell) =>
-  [cell.day, cell.harness, cell.via, cell.id, cell.kind].join(SEP);
-const usageThreadKey = (cell: UsageThreadCell) =>
-  [cell.day, cell.harness, cell.via, cell.project, cell.id].join(SEP);
-const titleKey = (title: { harness: string; id: string }) => [title.harness, title.id].join(SEP);
-const activityKey = (cell: Omit<UsageActivityCell, "runs">) =>
-  [cell.harness, cell.id, cell.via, cell.agent ?? "", cell.project, cell.model].join(SEP);
-const agentKey = (agent: { harness: string; id: string; agent: string }) =>
-  [agent.harness, agent.id, agent.agent].join(SEP);
-/** The UTC day of a time in seconds since the epoch. */
-const dayOfSeconds = (seconds: number): Day => new Date(seconds * 1000).toISOString().slice(0, 10);
-const firstKey = (first: { harness: string; id: string }) => [first.harness, first.id].join(SEP);
-const wakeKey = (cell: Omit<WakeCell, "wakes">) =>
-  [cell.day, cell.harness, cell.via, cell.project, cell.id, cell.kind].join(SEP);
 /** Fields of a spend run, flat in `SpendCell.runs`. */
 export const SPEND_FIELDS = 6;
+
+/** One spend run, the fields `SpendCell.runs` holds flat. */
+interface SpendRun {
+  first: number;
+  last: number;
+  requests: number;
+  tokens: number;
+  context: number;
+  since: number;
+}
 
 /**
  * Spend runs sorted and joined: runs of one turn (same `since`) at most `RUN_GAP_SECONDS` apart,
@@ -78,55 +85,41 @@ export const SPEND_FIELDS = 6;
  * midnight, so a range of days keeps or drops it whole, as it does the day's tokens.
  */
 export const joinSpend = (...lists: readonly (readonly number[])[]): number[] => {
-  const runs: number[][] = [];
+  const runs: SpendRun[] = [];
   for (const list of lists)
-    for (let index = 0; index + SPEND_FIELDS - 1 < list.length; index += SPEND_FIELDS)
-      runs.push(list.slice(index, index + SPEND_FIELDS));
-  runs.sort((a, b) => a[5]! - b[5]! || a[0]! - b[0]! || a[1]! - b[1]!);
-  const joined: number[] = [];
-  for (const [first, last, requests, tokens, context, since] of runs) {
-    const end = joined.length - SPEND_FIELDS;
+    for (let index = 0; index + SPEND_FIELDS - 1 < list.length; index += SPEND_FIELDS) {
+      // The loop's bound keeps every field in range, so no default is ever taken.
+      const [first = 0, last = 0, requests = 0, tokens = 0, context = 0, since = 0] = list.slice(
+        index,
+        index + SPEND_FIELDS,
+      );
+      runs.push({ first, last, requests, tokens, context, since });
+    }
+  runs.sort((a, b) => a.since - b.since || a.first - b.first || a.last - b.last);
+  const joined: SpendRun[] = [];
+  for (const run of runs) {
+    const previous = joined.at(-1);
     if (
-      joined.length &&
-      joined[end + 5] === since &&
-      first! - joined[end + 1]! <= RUN_GAP_SECONDS &&
-      dayOfSeconds(first!) === dayOfSeconds(joined[end]!)
+      previous &&
+      previous.since === run.since &&
+      run.first - previous.last <= RUN_GAP_SECONDS &&
+      dayOfSeconds(run.first) === dayOfSeconds(previous.first)
     ) {
-      joined[end + 1] = Math.max(joined[end + 1]!, last!);
-      joined[end + 2]! += requests!;
-      joined[end + 3]! += tokens!;
-      joined[end + 4]! += context!;
-    } else joined.push(first!, last!, requests!, tokens!, context!, since!);
+      previous.last = Math.max(previous.last, run.last);
+      previous.requests += run.requests;
+      previous.tokens += run.tokens;
+      previous.context += run.context;
+    } else joined.push(run);
   }
-  return joined;
+  return joined.flatMap((run) => [
+    run.first,
+    run.last,
+    run.requests,
+    run.tokens,
+    run.context,
+    run.since,
+  ]);
 };
-const usageLimitKey = (cell: UsageLimitCell) =>
-  [cell.day, cell.harness, String(cell.windowMinutes).padStart(9, "0")].join(SEP);
-const usagePullKey = (cell: UsagePullCell) =>
-  [cell.day, cell.harness, cell.via, cell.project, cell.model].join(SEP);
-const versionKey = (seen: VersionSeen) => [seen.harness, seen.day, seen.version].join(SEP);
-const windowKey = (seen: WindowSeen) =>
-  [seen.harness, seen.day, String(seen.tokens).padStart(12, "0")].join(SEP);
-
-export const byKey = <T>(key: (value: T) => string) => {
-  return (a: T, b: T) => {
-    const left = key(a);
-    const right = key(b);
-    return left < right ? -1 : left > right ? 1 : 0;
-  };
-};
-
-/** `values` in the order `byKey(key)` gives, working out each key once. */
-const sortedBy = <T>(values: Iterable<T>, key: (value: T) => string): T[] =>
-  Array.from(values, (value) => ({ key: key(value), value }))
-    .sort(byKey((entry) => entry.key))
-    .map((entry) => entry.value);
-
-/** A first and a last day, inclusive. */
-export type Span = readonly [Day, Day];
-
-const inSpan = (span: Span | false | undefined): ((day: Day) => boolean) =>
-  span === false ? () => false : span ? (day) => day >= span[0] && day <= span[1] : () => true;
 
 /**
  * Sums counters by key. Sessions, cells, versions and context windows on days outside `window`,
@@ -562,210 +555,12 @@ export class Accumulator {
   }
 
   fact(harness: string, fact: Fact): void {
-    switch (fact.type) {
-      case "session":
-        this.session(fact.day, harness, fact.via).sessions += 1;
-        if (fact.version !== undefined) {
-          this.version({ harness, day: fact.day, version: fact.version });
-        }
-        return;
-      case "tokens": {
-        const cell = this.session(fact.day, harness, fact.via);
-        cell.fixedTokens += fact.tokens;
-        cell.measured += 1;
-        if (fact.threadId !== undefined && fact.at !== undefined && fact.project !== undefined) {
-          const { day, via, project, at, tokens } = fact;
-          this.first({ day, harness, via, project, id: fact.threadId, at, tokens });
-        }
-        return;
-      }
-      case "window":
-        this.window({ harness, day: fact.day, tokens: fact.tokens });
-        return;
-      case "listed": {
-        if (fact.item.startsWith("skill:")) this.listedSkill(fact.day, fact.item);
-        const cell = this.cell(fact.day, harness, fact.via, fact.item);
-        cell.sessions += 1;
-        cell.chars += fact.chars;
-        if (fact.bare) cell.bare += 1;
-        return;
-      }
-      case "used": {
-        const cell = this.cell(fact.day, harness, fact.via, fact.item);
-        if (fact.by === "model") cell.byModel += 1;
-        else cell.byUser += 1;
-        return;
-      }
-      case "usage-session":
-        this.usageSession({ ...fact, harness }).sessions += 1;
-        return;
-      case "compaction": {
-        const cell = this.usageSession({ ...fact, harness });
-        cell.compactions += 1;
-        if (fact.first) cell.compacted += 1;
-        if (fact.manual) cell.manualCompactions += 1;
-        return;
-      }
-      case "usage-spoke": {
-        const cell = this.usageSession({ ...fact, harness });
-        cell.spoke = (cell.spoke ?? 0) + 1;
-        return;
-      }
-      case "usage-yelled": {
-        const cell = this.usageSession({ ...fact, harness });
-        cell.yelled = (cell.yelled ?? 0) + 1;
-        return;
-      }
-      case "usage-tokens": {
-        const cell = this.usageTokens({ ...fact, harness });
-        // Each part is held to its whole here, so every cell keeps the schema's bounds.
-        const write5m = Math.min(fact.cacheWrite5m, fact.cacheWrite);
-        cell.requests += fact.requests ?? 1;
-        cell.input += fact.input;
-        cell.output += fact.output;
-        cell.reasoning += Math.min(fact.reasoning, fact.output);
-        cell.cacheRead += fact.cacheRead;
-        cell.cacheWrite += fact.cacheWrite;
-        cell.cacheWrite5m += write5m;
-        cell.cacheWrite1h += Math.min(fact.cacheWrite1h, fact.cacheWrite - write5m);
-        cell.cacheRewrite += Math.min(fact.cacheRewrite, fact.cacheWrite);
-        // Written only when some are counted, so cells without any keep their shape.
-        if (fact.unsplit) cell.unsplit = (cell.unsplit ?? 0) + fact.unsplit;
-        if (fact.activeSeconds) cell.activeSeconds = (cell.activeSeconds ?? 0) + fact.activeSeconds;
-        if (fact.threadId) {
-          const thread = this.usageThread({ ...fact, harness, id: fact.threadId });
-          thread.requests += fact.requests ?? 1;
-          thread.tokens +=
-            fact.input + fact.output + fact.cacheRead + fact.cacheWrite + (fact.unsplit ?? 0);
-          if (fact.at !== undefined) {
-            this.activity(
-              {
-                harness,
-                id: fact.threadId,
-                via: fact.via,
-                ...(fact.agent === undefined ? {} : { agent: fact.agent }),
-                project: fact.project,
-                model: fact.model,
-              },
-              [fact.at, fact.at, fact.requests ?? 1],
-            );
-            if (this.keepUsage(fact.day)) {
-              this.spend(
-                {
-                  harness,
-                  id: fact.threadId,
-                  via: fact.via,
-                  ...(fact.agent === undefined ? {} : { agent: fact.agent }),
-                  project: fact.project,
-                  model: fact.model,
-                },
-                [
-                  fact.at,
-                  fact.at,
-                  fact.requests ?? 1,
-                  fact.input + fact.output + fact.cacheRead + fact.cacheWrite + (fact.unsplit ?? 0),
-                  fact.input + fact.cacheRead + fact.cacheWrite,
-                  // -1: the harness records no prompts, so the run's turn is unknown.
-                  fact.since ?? -1,
-                ],
-              );
-            }
-          }
-        }
-        return;
-      }
-      case "usage-turn": {
-        const cell = this.usageTurn({ ...fact, harness });
-        cell.turns += fact.turns ?? 0;
-        cell.interrupted += fact.interrupted ?? 0;
-        cell.timed += fact.timed ?? 0;
-        cell.durationMs += fact.durationMs ?? 0;
-        cell.toolCalls += fact.toolCalls ?? 0;
-        cell.withSubagents += fact.withSubagents ?? 0;
-        if (fact.longer?.length) {
-          const longer = (cell.longer ??= TURN_LENGTH_SECONDS.map(() => 0));
-          for (const index of fact.longer) longer[index]! += 1;
-        }
-        addTone(cell, fact);
-        return;
-      }
-      case "usage-hour": {
-        const cell = this.usageHour({ ...fact, harness });
-        cell.requests += fact.requests ?? 0;
-        cell.turns += fact.turns ?? 0;
-        if (fact.activeSeconds) cell.activeSeconds = (cell.activeSeconds ?? 0) + fact.activeSeconds;
-        return;
-      }
-      case "usage-tool":
-        this.addUsageTool({ ...fact, harness }, fact.calls ?? 1, fact.unattributedMcp);
-        return;
-      case "usage-skill":
-        this.addUsageSkill({ ...fact, harness }, fact.calls ?? 1);
-        return;
-      case "usage-limit": {
-        const { day, windowMinutes, usedPercent, at, resetsAt } = fact;
-        const reading = usedPercent !== undefined && at !== undefined;
-        this.usageLimit({
-          day,
-          harness,
-          windowMinutes,
-          reached: fact.reached ?? 0,
-          ...(reading ? { usedPercent, at, peakUsedPercent: usedPercent } : {}),
-          ...(reading && resetsAt !== undefined ? { resetsAt } : {}),
-        });
-        return;
-      }
-      case "usage-pull": {
-        const { day, via, project, model, state, threadId, linkedAt } = fact;
-        this.#links.push({
-          day,
-          harness,
-          via,
-          project,
-          model,
-          state,
-          ...(threadId === undefined ? {} : { id: threadId }),
-          ...(linkedAt === undefined ? {} : { linkedAt }),
-        });
-        const cell = this.usagePull({ ...fact, harness });
-        cell.pulls += 1;
-        cell[fact.state] += 1;
-        if (fact.state === "open" && fact.stale) cell.stale += 1;
-        const merge = fact.state === "merged" ? Math.max(0, Math.round(fact.mergeSeconds ?? 0)) : 0;
-        if (fact.state === "merged") {
-          cell.mergeSeconds += merge;
-          if (merge <= 3600) cell.mergedIn1h += 1;
-          if (merge <= 86_400) cell.mergedIn1d += 1;
-        }
-        if (fact.commits !== undefined) {
-          const after = Math.min(fact.commitsAfterOpen ?? 0, fact.commits);
-          cell.checked += 1;
-          cell.commits += fact.commits;
-          cell.commitsAfterOpen += after;
-          if (fact.state === "merged") {
-            cell.checkedMerged += 1;
-            if (after === 0) cell.oneShot += 1;
-          }
-        }
-        return;
-      }
-      case "usage-title":
-        this.title({ harness, id: fact.threadId, title: fact.title });
-        return;
-      case "usage-agent":
-        this.agent({
-          harness,
-          id: fact.threadId,
-          agent: fact.agent,
-          ...(fact.agentType === undefined ? {} : { type: fact.agentType }),
-          ...(fact.parent === undefined ? {} : { parent: fact.parent }),
-        });
-        return;
-      case "usage-wake": {
-        const { day, via, project, kind } = fact;
-        this.addWakes({ day, harness, via, project, id: fact.threadId, kind }, 1);
-      }
-    }
+    addFact(this, harness, fact);
+  }
+
+  /** Notes a pull request a Fact counted, with the thread that linked it. */
+  link(pull: PullLink): void {
+    this.#links.push(pull);
   }
 
   tally(tally: Tally): void {
@@ -930,17 +725,8 @@ export class Accumulator {
   }
 }
 
-const TONE = ["spoke", "yelled", "shouted", "swore", "thanked"] as const;
-
-type Tone = { readonly [K in (typeof TONE)[number]]?: number };
-
-/** Adds tone counters into `cell`, each written only when some are counted, so cells without them keep their shape. */
-const addTone = (cell: UsageTurnCell, from: Tone): void => {
-  for (const key of TONE) if (from[key]) cell[key] = (cell[key] ?? 0) + from[key];
-};
-
 /** Adds a turn cell's optional counters into `cell`: its lengths and its tone. */
-export const addTurnExtras = (cell: UsageTurnCell, from: UsageTurnCell): void => {
+const addTurnExtras = (cell: UsageTurnCell, from: UsageTurnCell): void => {
   if (from.longer) {
     const longer = (cell.longer ??= TURN_LENGTH_SECONDS.map(() => 0));
     from.longer.forEach((n, index) => (longer[index]! += n));
@@ -949,7 +735,7 @@ export const addTurnExtras = (cell: UsageTurnCell, from: UsageTurnCell): void =>
 };
 
 /** The counters of a pull-request cell, which sum. */
-export const PULL_COUNTERS = [
+const PULL_COUNTERS = [
   "pulls",
   "merged",
   "closed",
@@ -964,11 +750,3 @@ export const PULL_COUNTERS = [
   "commitsAfterOpen",
   "oneShot",
 ] as const satisfies readonly (keyof UsagePullCell)[];
-
-/** The cell at `key`, set to `blank` when there is none yet. */
-const cellIn = <T>(cells: Map<string, T>, key: string, blank: T): T => {
-  const cell = cells.get(key);
-  if (cell) return cell;
-  cells.set(key, blank);
-  return blank;
-};

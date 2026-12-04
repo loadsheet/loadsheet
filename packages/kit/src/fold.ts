@@ -15,7 +15,8 @@ import type {
   Usage,
 } from "@loadsheet/schema";
 import type { Fact } from "./index.ts";
-import { Accumulator, byKey, SEP } from "./sum.ts";
+import { byKey, SEP } from "./sum-cells.ts";
+import { Accumulator } from "./sum.ts";
 
 /** A harness version a session that started on `day` ran. */
 export interface VersionSeen {
@@ -303,15 +304,18 @@ export const buildScan = (input: {
   window: [Day, Day];
   harnesses: readonly HarnessScan[];
 }): Scan => {
-  const tallies = input.harnesses.map((part) => sumTallies([part.tally], input.window));
-  const total = sumTallies(tallies);
+  const windowed = input.harnesses.map((part) => ({
+    part,
+    tally: sumTallies([part.tally], input.window),
+  }));
+  const total = sumTallies(windowed.map(({ tally }) => tally));
   // A name reaches a Scan from installed files or a harness's own listing, never from a use alone:
   // a use's name comes from transcript text, so a cell no Item and no listing names is dropped.
   // Only a listing in the window counts, so a Scan depends on its window's sessions alone.
   const named = new Set(
-    input.harnesses.flatMap((part, index) => [
+    windowed.flatMap(({ part, tally }) => [
       ...part.items.map((item) => item.id),
-      ...tallies[index]!.cells.filter((cell) => cell.sessions > 0).map((cell) => cell.item),
+      ...tally.cells.filter((cell) => cell.sessions > 0).map((cell) => cell.item),
     ]),
   );
   return {
@@ -320,8 +324,8 @@ export const buildScan = (input: {
     machine: input.machine,
     scannedAt: input.scannedAt,
     window: [...input.window],
-    coverage: input.harnesses
-      .map((part, index) => coverageOf(tallies[index]!, { ...part, machine: input.machine }))
+    coverage: windowed
+      .map(({ part, tally }) => coverageOf(tally, { ...part, machine: input.machine }))
       .sort(byKey((coverage) => coverage.harness)),
     // Within one machine the harness listed first describes an item: the full adapters come first
     // and measure what an inventory-only adapter can only estimate, such as whether Codex lets
@@ -422,6 +426,9 @@ export const mergeScans = (first: Scan, ...rest: Scan[]): Scan => {
       const days = [known.firstDay, known.lastDay, next.firstDay, next.lastDay]
         .filter((day) => day !== undefined)
         .sort();
+      // The later Scan's, as it saw the model the user runs now and read the settings as they are now.
+      const contextWindow = next.contextWindow ?? known.contextWindow;
+      const settings = next.settings ?? known.settings;
       coverage.set(next.harness, {
         machine,
         harness: next.harness,
@@ -430,14 +437,8 @@ export const mergeScans = (first: Scan, ...rest: Scan[]): Scan => {
         versions: [...new Set([...known.versions, ...next.versions])].sort(),
         ...(days.length ? { firstDay: days[0]!, lastDay: days.at(-1)! } : {}),
         signals: { ...next.signals },
-        // The later Scan's, as it saw the model the user runs now.
-        ...((next.contextWindow ?? known.contextWindow) === undefined
-          ? {}
-          : { contextWindow: (next.contextWindow ?? known.contextWindow)! }),
-        // The later Scan's, as it read the settings as they are now.
-        ...((next.settings ?? known.settings) === undefined
-          ? {}
-          : { settings: { ...(next.settings ?? known.settings)! } }),
+        ...(contextWindow === undefined ? {} : { contextWindow }),
+        ...(settings === undefined ? {} : { settings: { ...settings } }),
         ...(known.unread?.length || next.unread?.length
           ? { unread: [...new Set([...(known.unread ?? []), ...(next.unread ?? [])])].sort() }
           : {}),
