@@ -1,23 +1,16 @@
 import type { Finding, Fix, Kind, Line, Report, Sheet } from "@loadsheet/schema";
-import { claudeSettingsPath, skillFile } from "./fixes.ts";
-import { estimateTokens } from "./rules/rule.ts";
 import { harnessTokens, setupTokens } from "./setup.ts";
 import { PROMPT_DOC, visible } from "./text.ts";
-
-/** Colours and weights the summary asks for; the caller maps them to its terminal, or ignores them. */
-export type Format =
-  | "gray"
-  | "dim"
-  | "bold"
-  | "red"
-  | "green"
-  | "yellow"
-  | "blue"
-  | "magenta"
-  | "cyan";
-
-/** Wraps text in formats. The summary measures text before styling, so it may add escape codes. */
-export type Style = (format: Format | Format[], text: string) => string;
+import { cell, fit, num, plain, plural, type Format, type Style } from "./common.ts";
+import {
+  concerns,
+  fixesFor,
+  installed,
+  linesOf,
+  survivingDescriptions,
+  tally,
+  unionSavings,
+} from "./summary/savings.ts";
 
 export interface SummaryOptions {
   /** Colours the output; plain text when absent. */
@@ -71,34 +64,6 @@ type FollowUp = (args: string) => string;
 const listOf = (names: string[]) =>
   names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 
-/**
- * The folders each harness keeps its own files in, at home or in a project; a fix under none of
- * them, such as a pack's source, applies to every harness.
- */
-const FOLDERS: Record<string, string[]> = {
-  "claude-code": [".claude", ".claude.json"],
-  codex: [".codex"],
-  cursor: [".cursor"],
-  gemini: [".gemini"],
-  grok: [".grok"],
-  opencode: [".opencode", "opencode"],
-  windsurf: [".codeium", ".windsurf"],
-};
-
-const ownerOf = (path: string) => {
-  const segments = path.split("/");
-  return Object.keys(FOLDERS).find((harness) =>
-    FOLDERS[harness]!.some((folder) => segments.includes(folder)),
-  );
-};
-
-export const fixesFor = (finding: Finding, harness: string) =>
-  finding.fixes.filter((fix) => {
-    if (fix.harnesses !== undefined) return fix.harnesses.includes(harness);
-    const owner = ownerOf(fix.path);
-    return owner === undefined || owner === harness;
-  });
-
 /** The bar is this many cells; the heaviest harness's context fills LOADED of them. */
 const BAR = 60;
 const LOADED = 40;
@@ -118,17 +83,7 @@ const NEVER_ROWS = 4;
 const k = (n: number) => (n < 100 ? String(Math.round(n)) : `${(n / 1000).toFixed(1)}k`);
 /** Tokens in thousands, with anything under 100 as `<0.1k`. */
 const thousands = (n: number) => (n < 100 ? "<0.1k" : k(n));
-const num = (n: number) => n.toLocaleString("en-US");
-const plural = (n: number, one: string, many = `${one}s`) => `${num(n)} ${n === 1 ? one : many}`;
 const minus = (n: number) => `−${k(n)}`;
-
-/** Fits text in `width` columns, cutting its middle for a path and its end for a name. */
-const fit = (text: string, width: number, path = false) =>
-  text.length <= width
-    ? text
-    : path
-      ? `…${text.slice(text.length - width + 1)}`
-      : `${text.slice(0, width - 1)}…`;
 
 // What the context holds
 
@@ -142,16 +97,13 @@ const PARTS: { part: Part; label: string; format: Format }[] = [
   { part: "subagent", label: "agents", format: "magenta" },
 ];
 
-const installed = (sheet: Sheet, kind?: Kind) =>
-  sheet.lines.filter((line) => line.scope !== undefined && (!kind || line.ref.kind === kind));
-
 const sum = (lines: Line[]) => lines.reduce((total, line) => total + line.tokens.value, 0);
 
 /** Tokens a chat of the harness starts with, part by part, and how many skills cost any. */
 const partsOf = (sheet: Sheet) =>
   PARTS.map((entry) => {
     if (entry.part === "harness") return { ...entry, tokens: harnessTokens(sheet) ?? 0, note: "" };
-    const lines = installed(sheet, entry.part as Kind);
+    const lines = installed(sheet, entry.part);
     const note =
       entry.part === "skill"
         ? ` (${plural(lines.filter((line) => line.tokens.value > 0).length, "skill")})`
@@ -257,155 +209,6 @@ const ACTION: Record<Fix["action"], string> = {
   set: "change",
 };
 
-/** Rules whose fix takes the whole line out of the context, so it saves the line's tokens. */
-export const REMOVES = new Set([
-  "dead-skill",
-  "dead-pack",
-  "manual-only",
-  "idle-mcp",
-  "harness-mismatch",
-]);
-
-/** Rules that say nothing to change. */
-const SILENT = new Set(["drift"]);
-
-/** Rules about a harness's settings, not its context: they show only with a change to make. */
-export const SETTINGS = new Set(["cache-ttl", "cache-off", "short-history"]);
-
-/** The lines still installed on the harness that a finding is about. */
-export const linesOf = (finding: Finding, sheet: Sheet) =>
-  installed(sheet).filter((line) =>
-    finding.item !== undefined
-      ? line.item === finding.item
-      : finding.pack !== undefined && line.pack === finding.pack && line.ref.kind === "skill",
-  );
-
-/**
- * Whether a finding asks for a change to the harness's context as it is now. A project's auto
- * memory is no line of a sheet, so a finding about one concerns the harness it names, with no
- * tokens to save: a session in another project never loads that memory.
- */
-export const concerns = (finding: Finding, sheet: Sheet) =>
-  !SILENT.has(finding.rule) &&
-  (!SETTINGS.has(finding.rule) || finding.fixes.length > 0) &&
-  finding.level !== "info" &&
-  finding.where.some((where) => where.harness === sheet.harness) &&
-  (finding.item === undefined && finding.pack === undefined
-    ? true
-    : finding.item?.startsWith("memory:") || linesOf(finding, sheet).length > 0);
-
-/** Items and the tokens a session of the harness would save, counting each item once. */
-export const tally = (findings: Finding[], sheet: Sheet) => {
-  const items = new Map<string, number>();
-  let other = 0;
-  for (const finding of findings) {
-    const lines = linesOf(finding, sheet);
-    if (REMOVES.has(finding.rule) && lines.length) {
-      for (const line of lines) items.set(line.item, line.tokens.value);
-    } else if (finding.item !== undefined) {
-      if (!items.has(finding.item)) items.set(finding.item, finding.savesTokens?.value ?? 0);
-    } else {
-      other += finding.savesTokens?.value ?? 0;
-    }
-  }
-  return { count: items.size, saves: [...items.values()].reduce((a, b) => a + b, other) };
-};
-
-/** Items a set of findings would save from a harness's chats, each once at the most any saves. */
-export const unionSavings = (findings: Finding[], sheet: Sheet, { exactRemovals = false } = {}) => {
-  const items = new Map<string, number>();
-  for (const finding of findings) {
-    const lines = linesOf(finding, sheet);
-    if (REMOVES.has(finding.rule) && lines.length) {
-      const edits = exactRemovals
-        ? fixesFor(finding, sheet.harness).filter((edit) =>
-            finding.where.some(
-              ({ harness, machine }) => harness === sheet.harness && machine === edit.machine,
-            ),
-          )
-        : undefined;
-      for (const line of lines) {
-        if (edits !== undefined && !removesMeasuredListing(line, edits)) continue;
-        items.set(line.item, Math.max(items.get(line.item) ?? 0, line.tokens.value));
-      }
-    } else if (finding.item !== undefined) {
-      const saves = finding.savesTokens?.value ?? 0;
-      items.set(finding.item, Math.max(items.get(finding.item) ?? 0, saves));
-    }
-  }
-  return { items: items.size, tokensPerChat: [...items.values()].reduce((a, b) => a + b, 0) };
-};
-
-const removesListing = (
-  edit: Fix,
-  target: Pick<Fix, "machine" | "path">,
-  item: string | undefined,
-) => {
-  if (edit.machine !== target.machine) return false;
-  const path = target.path;
-  switch (edit.action) {
-    case "remove":
-      return path === edit.path || path.startsWith(`${edit.path}/`);
-    case "hide-from-model":
-      return (
-        edit.path === path ||
-        (edit.set?.key === "policy.allow_implicit_invocation" &&
-          edit.path === `${path.slice(0, path.lastIndexOf("/"))}/agents/openai.yaml`) ||
-        (item?.startsWith("skill:") &&
-          edit.set?.key === `skillOverrides.${item.slice("skill:".length)}` &&
-          edit.path === claudeSettingsPath({ path }))
-      );
-    case "set":
-      return edit.set?.key === `skills.config[path="${path}"].enabled` && edit.set.value === false;
-    default:
-      return false;
-  }
-};
-
-const removesMeasuredListing = (line: Line, edits: Fix[]) => {
-  if (line.path === undefined || line.machines.length === 0) return false;
-  const path = line.ref.kind === "skill" ? skillFile(line.path) : line.path;
-  return line.machines.every((machine) =>
-    edits.some((edit) => removesListing(edit, { machine, path }, line.item)),
-  );
-};
-
-/** Scope shortening to surviving installs and use the sheet's size only for its own file. */
-export const survivingDescriptions = (findings: Finding[], edits: Fix[], sheet: Sheet) =>
-  findings.flatMap((finding) => {
-    const { harness } = sheet;
-    const machines = new Set(
-      finding.where.filter((where) => where.harness === harness).map((where) => where.machine),
-    );
-    const targets = fixesFor(finding, harness).filter(
-      (fix) => fix.action === "shorten" && (fix.machine === undefined || machines.has(fix.machine)),
-    );
-    const remaining = targets.filter(
-      (target) => !edits.some((edit) => removesListing(edit, target, finding.item)),
-    );
-    if (!remaining.length) return [];
-    if (
-      remaining.length === finding.fixes.length &&
-      finding.where.every((where) => where.harness === harness)
-    )
-      return [finding];
-
-    const [line] = linesOf(finding, sheet);
-    const { maxChars } = finding.evidence;
-    const canEstimate =
-      line?.path !== undefined &&
-      line.machines.length === 1 &&
-      remaining.length === 1 &&
-      remaining[0]!.machine === line.machines[0] &&
-      remaining[0]!.path === skillFile(line.path) &&
-      typeof maxChars === "number" &&
-      line.chars.listed > maxChars;
-    const savesTokens = canEstimate
-      ? { value: estimateTokens(line.chars.listed - maxChars), basis: "estimated" as const }
-      : undefined;
-    return [{ ...finding, savesTokens }];
-  });
-
 /** A fix's file and change with the item's name replaced by `<name>`. */
 const placeOf = (fix: Fix, names: string[]) => {
   const detail = fix.run
@@ -482,15 +285,6 @@ const bySaves = <T extends { saves: number }>(rows: T[]) =>
   [...rows].sort((a, b) => b.saves - a.saves);
 
 // Rendering
-
-const plain: Style = (_format, text) => text;
-
-/** Text padded to `width` visible columns, then styled. */
-const cell = (style: Style, format: Format | Format[] | undefined, text: string, width = 0) => {
-  const padded = text.padEnd(width);
-  if (!format) return padded;
-  return style(format, text) + padded.slice(text.length);
-};
 
 /** The version, the machines it could not read, and the chat line for `harnesses` when given. */
 const header = (report: Report, harnesses?: string[]) => {
@@ -753,7 +547,7 @@ const breakdown = (report: Report, sheet: Sheet, style: Style, all: boolean, com
       )
       .flatMap((finding) => linesOf(finding, sheet).map((line) => line.item)),
   );
-  const never = { text: "never", format: "red" as Format };
+  const never: { text: string; format: Format } = { text: "never", format: "red" };
 
   const instructions = installed(sheet, "instructions").sort(heaviest);
   if (instructions.length) {

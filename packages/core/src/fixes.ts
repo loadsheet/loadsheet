@@ -470,7 +470,7 @@ export const cachingOnFixes = (machine: string, settings: Settings): Fix[] => {
 };
 
 /** Days of transcripts a retention fix keeps. */
-export const RETENTION_DAYS = 365;
+const RETENTION_DAYS = 365;
 
 /**
  * The settings change that keeps Claude Code's transcripts a year on a machine whose retention is

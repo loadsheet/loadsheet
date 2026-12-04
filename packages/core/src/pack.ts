@@ -1,6 +1,7 @@
 import type { Item, Line, Report, ResolvedConfig } from "@loadsheet/schema";
 import { NO_SIGNALS, runRules } from "./engine.ts";
 import { estimateTokens } from "./rules/rule.ts";
+import { byTokens } from "./common.ts";
 
 /** Input for packReport. */
 export interface PackReportInput {
@@ -16,9 +17,6 @@ export interface PackReportInput {
   /** The tool and version, such as loadsheet@0.0.1. */
   tool: string;
 }
-
-const byTokens = (a: Line, b: Line) =>
-  b.tokens.value - a.tokens.value || (a.item < b.item ? -1 : a.item > b.item ? 1 : 0);
 
 /** One line of a pack's sheet: what the item adds to every session, with no usage. */
 const packLine = (item: Item): Line => {

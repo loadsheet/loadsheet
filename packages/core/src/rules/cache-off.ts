@@ -3,9 +3,9 @@ import { cachingOnFixes } from "../fixes.ts";
 import { defineRule } from "./rule.ts";
 
 /** Main-conversation sessions a machine needs in the window before its caching is judged. */
-export const CACHE_OFF_SESSIONS = 10;
+const CACHE_OFF_SESSIONS = 10;
 /** Input and cache-write tokens a machine needs in the window before its caching is judged. */
-export const CACHE_OFF_TOKENS = 1_000_000;
+const CACHE_OFF_TOKENS = 1_000_000;
 
 /**
  * A harness whose requests on a machine never read the prompt cache, over enough sessions and

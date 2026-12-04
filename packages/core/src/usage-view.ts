@@ -1,11 +1,11 @@
 import { orgOf } from "@loadsheet/schema";
 import type { Backfill, Coverage, Day, Finding, Report, Settings, Usage } from "@loadsheet/schema";
-import type { Format, Style } from "./summary.ts";
 import { promptCacheDays } from "./prompt-cache.ts";
 import { pullTotals, sumPullRows, type PullRow } from "./pulls.ts";
 import { harnessName, reportCommand } from "./summary.ts";
 import { visible } from "./text.ts";
 import { REPORT_THREADS, threadTotals, type ThreadTotal } from "./usage.ts";
+import { at, cell, fit, num, plain, plural, type Format, type Style } from "./common.ts";
 
 /** The row every project without a repository counts under, by orgs and by projects alike. */
 export const NO_REPOSITORY = "no repository";
@@ -166,9 +166,6 @@ const LABEL = 18;
 const CLAUDE_RETENTION_DAYS = 30;
 const LIFETIME = { "5m": "5 minutes", "1h": "1 hour" } as const;
 
-const plain: Style = (_format, text) => text;
-const num = (n: number) => n.toLocaleString("en-US");
-const plural = (n: number, one: string, many = `${one}s`) => `${num(n)} ${n === 1 ? one : many}`;
 /** Tokens as the default view writes them, `12.3k`, and in millions and billions past those. */
 export const tokens = (n: number) =>
   n < 100
@@ -179,19 +176,6 @@ export const tokens = (n: number) =>
         ? `${(n / 1_000_000).toFixed(1)}M`
         : `${(n / 1_000_000_000).toFixed(2)}B`;
 const percent = (part: number, whole: number) => (whole ? Math.round((part / whole) * 100) : 0);
-const fit = (text: string, width: number) =>
-  text.length <= width ? text : `${text.slice(0, width - 1)}…`;
-
-/** Text padded to `width` visible columns, then styled. */
-const cell = (style: Style, format: Format | Format[] | undefined, text: string, width = 0) => {
-  const padded = text.padEnd(width);
-  if (!format) return padded;
-  return style(format, text) + padded.slice(text.length);
-};
-
-/** `text` right-aligned to end at column `end` of a line already `used` columns wide. */
-const at = (used: number, end: number, text: string) =>
-  " ".repeat(Math.max(1, end - used - text.length)) + text;
 
 const tableHead = (style: Style, title: string) => {
   const columns: [number, string][] = [
@@ -262,7 +246,7 @@ const settingLines = (
       settings.caching === "off" ? undefined : promptCacheDays(usage, { byVia: false })[0]?.stopped;
     return [
       ["prompt cache", cache],
-      ...(stopped ? [["", `5-minute writes stopped ${stopped}`] as [string, string]] : []),
+      ...(stopped ? [["", `5-minute writes stopped ${stopped}`] satisfies [string, string]] : []),
       [
         "subagent cache",
         settings.subagentCacheTtl ? LIFETIME[settings.subagentCacheTtl] : "Claude Code's default",

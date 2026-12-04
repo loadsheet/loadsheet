@@ -287,6 +287,26 @@ const threadTables = queryTables(
 );
 
 describe("thread queries", () => {
+  it("keeps all runs in order for a large history", () => {
+    const count = 150_000;
+    const spend = threadPart.tally.spend![0]!;
+    const packed = Array.from({ length: count }, (_, index) => [
+      t0,
+      t0,
+      1,
+      index + 1,
+      0,
+      -1,
+    ]).flat();
+    const { runs } = queryTables(
+      [{ ...threadPart, tally: { ...threadPart.tally, spend: [{ ...spend, runs: packed }] } }],
+      { since: "2026-11-21", until: "2026-11-21" },
+    );
+
+    expect(runs).toHaveLength(count);
+    expect(runs.every((row, index) => row.tokens === index + 1)).toBe(true);
+  });
+
   it("runs carry the subagent's type and the main thread's last prompt", () => {
     expect(threadTables.runs.map((row) => [row.thread, row.agentType, row.since])).toEqual([
       ["main", null, t0 - 10],

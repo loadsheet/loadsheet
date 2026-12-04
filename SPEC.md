@@ -233,7 +233,7 @@ The Vue views (`Landing`, `ReportShell`, `Report`, `Fixes`, `Pack`) and their co
 
 1. Add the agent's folders to `packages/harnesses/src/locations.ts`, under its `skills` id, then write `packages/harnesses/src/<id>.ts` with `defineHarness`, taking its paths from `agentLocations`. Use the helpers in `inventory.ts` if it only reads what is installed. If it reads transcripts, add a `TranscriptFormat`, and a fixture made with `pnpm --filter @loadsheet/fixtures sanitize`. If it keeps usage in a database or a folder per session, add a `SessionStore` and build its Facts with the helpers in `store-facts.ts`.
 2. Add it to `harnesses` and the exports in `src/index.ts`. Update the ordered list of built-in IDs in `packages/harnesses/test/inventory-only.test.ts`.
-3. Give it a display name in `core/src/summary.ts` (`NAMES`, plus its folders for grouping fixes) and in `ui/src/lib/report.ts` (`HARNESS`); without one, its id shows. If it can hide a skill from its model, add that fix in `core/src/fixes.ts`.
+3. Give it a display name in `core/src/summary.ts` (`NAMES`) and in `ui/src/lib/report.ts` (`HARNESS`); without one, its id shows. Add its folders for grouping fixes to `FOLDERS` in `core/src/summary/savings.ts`. If it can hide a skill from its model, add that fix in `core/src/fixes.ts`.
 4. List it in `apps/site/content/docs/guide/index.md` and `reference/index.md`.
 
 ## Adding a rule
