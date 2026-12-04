@@ -1,11 +1,20 @@
 import { isMainThread, parentPort, Worker } from "node:worker_threads";
-import { foldFacts, type Fact, type Place, type Tally, type TranscriptFormat } from "../index.ts";
+import {
+  foldFacts,
+  type Fact,
+  type Harness,
+  type Place,
+  type Tally,
+  type TranscriptFormat,
+} from "../index.ts";
 import {
   readTranscript,
   type ParentContext,
   type ReadOptions,
   type ReadPosition,
 } from "./reader.ts";
+import type { MachineStore } from "./scan.ts";
+import { readStores, type StoresRead, type StoresRequest } from "./scan-stores.ts";
 
 /** One transcript file to read, from `position` when its guard still matches. */
 export interface TranscriptJob {
@@ -62,18 +71,52 @@ type Response =
   | { readonly id: number; readonly read: TranscriptRead | null }
   | { readonly id: number; readonly error: string };
 
+/** What a worker needs to read the session stores a request names: they hold functions, so they are looked up. */
+export interface StoreLookup {
+  readonly harness: (id: string) => Harness | undefined;
+  /** The stores no harness owns, which `scanMachine`'s `stores` option may name. */
+  readonly stores: readonly MachineStore[];
+}
+
+type StoresMessage = { readonly stores: StoresRequest };
+type StoresResponse = { readonly read: StoresRead } | { readonly error: string };
+
 /**
  * Serves `scanMachine`'s reads in a worker thread. The module passed as its `worker` option calls
- * it with the formats of the harnesses it may be asked to read, by harness id:
+ * it with the formats of the harnesses it may be asked to read, by harness id, and with where to
+ * find the harnesses and stores it may be asked to read the stores of:
  *
- *   serveTranscripts((id) => findHarness(id)?.machine?.transcripts);
+ *   serveTranscripts((id) => findHarness(id)?.machine?.transcripts, { harness: findHarness, stores });
  */
 export const serveTranscripts = (
   formatOf: (harness: string) => TranscriptFormat<unknown> | undefined,
+  lookup?: StoreLookup,
 ): void => {
   if (isMainThread || !parentPort) throw new Error("serveTranscripts runs in a worker thread");
   const port = parentPort;
-  port.on("message", async ({ id, job }: Request) => {
+  port.on("message", async (message: Request | StoresMessage) => {
+    if ("stores" in message) {
+      let response: StoresResponse;
+      try {
+        if (!lookup) throw new Error("This worker reads no stores");
+        const { machines, extra, place, usage, listed, withSessions, driven } = message.stores;
+        const owned = machines.flatMap((id) => {
+          const harness = lookup.harness(id);
+          return harness?.machine ? [{ harness, machine: harness.machine }] : [];
+        });
+        const named = extra.flatMap(({ harness, name }) =>
+          lookup.stores.filter((store) => store.harness === harness && store.name === name),
+        );
+        response = {
+          read: await readStores(owned, named, place, usage, listed, withSessions, driven),
+        };
+      } catch (error) {
+        response = { error: error instanceof Error ? error.message : String(error) };
+      }
+      port.postMessage(response);
+      return;
+    }
+    const { id, job } = message;
     let response: Response;
     try {
       const format = formatOf(job.harness);
@@ -234,3 +277,31 @@ export const openTranscriptPool = (url: URL | string, size = 0): TranscriptPool 
   pool.grow(size);
   return pool;
 };
+
+/**
+ * Reads the session stores in a worker thread running a module that calls `serveTranscripts` with a
+ * `StoreLookup`, so the SQLite reads and the folding of their Facts do not hold this thread. The
+ * thread ends with the read, or when `signal` aborts.
+ */
+export const readStoresInWorker = (
+  url: URL | string,
+  request: StoresRequest,
+  signal: AbortSignal,
+): Promise<StoresRead> =>
+  new Promise((resolve, reject) => {
+    const worker = new Worker(url);
+    const stop = () => void worker.terminate();
+    signal.addEventListener("abort", stop, { once: true });
+    worker.once("message", (response: StoresResponse) => {
+      signal.removeEventListener("abort", stop);
+      void worker.terminate();
+      if ("error" in response) reject(new Error(response.error));
+      else resolve(response.read);
+    });
+    worker.once("error", reject);
+    worker.once("exit", (code) => reject(new Error(`The store reader exited with code ${code}`)));
+    // Place's environment may be a live process.env, which cannot be cloned.
+    worker.postMessage({
+      stores: { ...request, place: { ...request.place, env: { ...request.place.env } } },
+    } satisfies StoresMessage);
+  });

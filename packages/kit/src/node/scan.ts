@@ -40,7 +40,7 @@ import {
   type MachineHarness,
   type StoresRead,
 } from "./scan-stores.ts";
-import { openTranscriptPool, type TranscriptPool } from "./workers.ts";
+import { openTranscriptPool, readStoresInWorker, type TranscriptPool } from "./workers.ts";
 
 export interface ScanMachineOptions {
   /** The harnesses to read; those without a `machine` reader are skipped. */
@@ -278,11 +278,10 @@ const planAll = async (
   return plans;
 };
 
-/** One harness's part of the Scan: its Items, and its transcripts' and stores' tallies. */
-const harnessPart = (
+/** One harness's part of the Scan before the stores are read: its Items and its transcripts' tally. */
+const transcriptPart = (
   { harness, installed, items, contextWindow, settings }: Inventory,
   plan: TranscriptPlan | undefined,
-  stored: StoresRead,
   window: readonly [Day, Day],
   usageWindow: readonly [Day, Day],
 ): HarnessScan => {
@@ -295,10 +294,15 @@ const harnessPart = (
     tally: sumTallies(plan?.sidecar ? [...tallies, plan.sidecar] : tallies, window, usageWindow),
     ...(contextWindow === undefined ? {} : { contextWindow }),
     ...(settings === undefined ? {} : { settings }),
-    ...(stored.unread.has(harness.id) ? { unread: stored.unread.get(harness.id) } : {}),
-    ...(stored.backfill.has(harness.id) ? { backfill: stored.backfill.get(harness.id) } : {}),
   };
 };
+
+/** `part` with what the stores said of its harness: whether it is unread, and what they backfilled. */
+const withStores = (part: HarnessScan, stored: StoresRead): HarnessScan => ({
+  ...part,
+  ...(stored.unread.has(part.harness) ? { unread: stored.unread.get(part.harness) } : {}),
+  ...(stored.backfill.has(part.harness) ? { backfill: stored.backfill.get(part.harness) } : {}),
+});
 
 /**
  * A row for each store no harness owns, only to say it could not be read. It is not installed, so
@@ -342,6 +346,8 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
   const hints: ProjectHint[] = [];
   let stored: StoresRead = { unread: new Map(), backfill: new Map() };
   let reaches = new Map<string, string[] | undefined>();
+  let resolve: ((key: string) => string) | undefined;
+  const stopStores = new AbortController();
   try {
     // What is installed for every harness is read at once, beside the listing and the reads: it
     // waits on the disk, and once the stores are being read this thread is seldom free.
@@ -372,7 +378,25 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
       const withSessions = new Map(
         [...plans].map(([harness, plan]) => [harness, plan.idsWithSessions]),
       );
-      return readStores(machines, options.stores ?? [], place, usage, native, withSessions, driven);
+      const extra = options.stores ?? [];
+      // The stores' SQLite and folder reads run on a worker thread when there is one, while this
+      // thread sums, saves and resolves; their Facts do not feed the sum.
+      if (options.worker && (extra.length || machines.some(({ machine }) => machine.stores !== undefined))) {
+        return readStoresInWorker(
+          options.worker,
+          {
+            machines: machines.map(({ harness }) => harness.id),
+            extra: extra.map(({ harness, name }) => ({ harness, name })),
+            place,
+            usage,
+            listed: native,
+            withSessions,
+            driven,
+          },
+          stopStores.signal,
+        );
+      }
+      return readStores(machines, extra, place, usage, native, withSessions, driven);
     });
     // Awaited below; this only keeps a rejection before then from going unhandled.
     storesRead.catch(() => {});
@@ -396,16 +420,25 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
       place.home,
     );
 
-    stored = await storesRead;
-    for (const inventory of inventories) {
-      const plan = plans.get(inventory.harness.id);
-      parts.push(harnessPart(inventory, plan, stored, window, usage.window));
+    await reading;
+    const transcripted = inventories.map((inventory) =>
+      transcriptPart(inventory, plans.get(inventory.harness.id), window, usage.window),
+    );
+    // Projects resolve while the stores are read; the stores' own are resolved when they arrive.
+    resolve = createProjectResolver({ home: place.home, hints });
+    for (const { tally } of transcripted) {
+      for (const cell of tally.usage?.sessions ?? []) resolve(cell.project);
+      for (const cell of tally.usage?.tokens ?? []) resolve(cell.project);
     }
+
+    stored = await storesRead;
+    parts.push(...transcripted.map((part) => withStores(part, stored)));
     // Files no longer listed, deleted or older than the usage window, leave the cache with their
     // counters.
     await saved;
     parts.push(...unownedParts(parts, stored));
   } finally {
+    stopStores.abort();
     await state.pool?.close();
   }
 
@@ -426,7 +459,7 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
   });
   const summed = stored.usage && sumUsage(built.usage, stored.usage, usage.window);
   const scan = summed ? { ...built, usage: summed } : built;
-  return recentActivity(resolveProjects(scan, hints, place), now);
+  return recentActivity(resolveProjects(scan, hints, place, resolve), now);
 };
 
 /**
@@ -473,9 +506,13 @@ const EMPTY: Tally = { sessions: [], cells: [], versions: [] };
  * become one project. It runs on every Scan, after the cached tallies are summed, so a changed
  * remote or a deleted worktree resolves anew on the next run while the cache keeps the cwd keys.
  */
-export const resolveProjects = (scan: Scan, hints: readonly ProjectHint[], place: Place): Scan => {
+export const resolveProjects = (
+  scan: Scan,
+  hints: readonly ProjectHint[],
+  place: Place,
+  resolve = createProjectResolver({ home: place.home, hints }),
+): Scan => {
   if (!scan.usage) return scan;
-  const resolve = createProjectResolver({ home: place.home, hints });
   const counters = new Accumulator();
   const { sessions, tokens, turns, skills, threads, activity, ...rest } = scan.usage;
   counters.usage({
