@@ -888,6 +888,32 @@ describe("Claude Code turns, hours, tools and limits", () => {
     expect(JSON.stringify(facts)).not.toContain("toolu_");
   });
 
+  it("names a verified MCP server's tool for the thread's cell alone", () => {
+    const listed = line({
+      type: "attachment",
+      timestamp: "2026-03-02T10:00:01Z",
+      attachment: { type: "mcp_instructions_delta", addedNames: ["srv"] },
+    });
+    const { facts } = parseLines(
+      [
+        prompt("2026-03-02T10:00:00Z", "Run it", { sessionId: "session-one" }),
+        listed,
+        reply(
+          "a",
+          "2026-03-02T10:00:02Z",
+          [use("mcp__srv__do_it"), use("mcp__srv__bad/name"), use("mcp__stranger__do_it")],
+          { sessionId: "session-one" },
+        ),
+      ],
+      jo,
+    );
+    expect(ofType(facts, "usage-tool").map(({ tool, threadTool }) => [tool, threadTool])).toEqual([
+      ["mcp:srv", "mcp:srv/do_it"],
+      ["mcp:srv", undefined],
+      ["other", undefined],
+    ]);
+  });
+
   it("starts a fresh turn for a prompt that begins with markup", () => {
     const { facts } = parseLines(
       [

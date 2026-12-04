@@ -247,7 +247,7 @@ export interface ThreadTokenRow {
   usd: number | null;
 }
 
-/** Calls of one tool by one conversation on one day, and how many returned an error. `tool` is a built-in tool's name or `mcp:<server>`. */
+/** Calls of one tool by one conversation on one day, and how many returned an error. `tool` is a built-in tool's name, `mcp:<server>/<tool>` for a verified server's tool, or `mcp:<server>`. */
 export interface ThreadToolRow {
   day: Day;
   harness: string;

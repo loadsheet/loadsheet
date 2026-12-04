@@ -177,7 +177,8 @@ export const addFact = (sum: Accumulator, harness: string, fact: Fact): void => 
     }
     case "usage-tool":
       if (fact.threadId !== undefined && sum.keepUsage(fact.day)) {
-        const { day, threadId: id, agent, tool } = fact;
+        const { day, threadId: id, agent } = fact;
+        const tool = fact.threadTool ?? fact.tool;
         sum.addThreadTools(
           { day, harness, id, ...(agent === undefined ? {} : { agent }), tool },
           fact.calls ?? 1,

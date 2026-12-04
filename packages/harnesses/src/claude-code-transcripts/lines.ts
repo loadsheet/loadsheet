@@ -387,19 +387,25 @@ export const readAssistant = (read: LineRead, message: Json) => {
           ? block.name
           : undefined,
     );
+    // A verified server's tool keeps its registered name in the thread's cell alone.
+    const named = server === undefined ? undefined : toolName(block.name.slice(7 + server.length));
+    const threadTool =
+      server !== undefined && named !== "other" ? `mcp:${server}/${named}` : undefined;
     facts.push({
       type: "usage-tool",
       day: moment?.day ?? day,
       thread,
       ...(threadId === undefined ? {} : { threadId }),
+      ...(threadTool === undefined ? {} : { threadTool }),
       ...(agent === undefined ? {} : { agent }),
       ...(server === undefined && block.name.startsWith("mcp__") ? { unattributedMcp: 1 } : {}),
       tool,
     });
     if (typeof block.id === "string")
-      state.calls = [...(state.calls ?? []), [idHash(block.id), tool] as [string, string]].slice(
-        -PENDING_CALLS,
-      );
+      state.calls = [
+        ...(state.calls ?? []),
+        [idHash(block.id), threadTool ?? tool] as [string, string],
+      ].slice(-PENDING_CALLS);
     if (open) {
       const spawns = (block.name === "Agent" || block.name === "Task") && !open.subagents;
       if (spawns) open.subagents = true;
