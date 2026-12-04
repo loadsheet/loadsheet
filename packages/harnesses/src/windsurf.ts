@@ -150,8 +150,6 @@ export const windsurf = defineHarness({
   inventory: (files: Files) =>
     packInventory(files, {
       harness: HARNESS,
-      description: (skill) => skill.description,
-      listedChars: (name, skill) => plainListedChars(name, skill.description),
       skillEntry,
     }),
   machine: {

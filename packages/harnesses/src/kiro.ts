@@ -96,12 +96,7 @@ const machineInventory = async (files: Files, given?: Place): Promise<Item[]> =>
 export const kiro = defineHarness({
   id: HARNESS,
   signals: NO_USAGE,
-  inventory: (files: Files) =>
-    packInventory(files, {
-      harness: HARNESS,
-      description: (skill) => skill.description,
-      listedChars: (name, skill) => plainListedChars(name, skill.description),
-    }),
+  inventory: (files: Files) => packInventory(files, { harness: HARNESS }),
   machine: {
     home: kiroHome,
     sources: (place) => {

@@ -170,12 +170,7 @@ const machineInventory = async (files: Files, given?: Place): Promise<Item[]> =>
 export const opencode = defineHarness({
   id: HARNESS,
   signals: { ...NO_USAGE, usage: "inferred" },
-  inventory: (files: Files) =>
-    packInventory(files, {
-      harness: HARNESS,
-      description: (skill) => skill.description,
-      listedChars: (name, skill) => plainListedChars(name, skill.description),
-    }),
+  inventory: (files: Files) => packInventory(files, { harness: HARNESS }),
   machine: {
     home: configDir,
     sources: (place) => {

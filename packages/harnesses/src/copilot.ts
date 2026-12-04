@@ -301,7 +301,6 @@ export const copilot = defineHarness({
   inventory: (files: Files) =>
     packInventory(files, {
       harness: HARNESS,
-      description: (skill) => skill.description,
       listedChars: (name, skill) => copilotListedChars(name, skill.description, "user"),
     }),
   machine: {

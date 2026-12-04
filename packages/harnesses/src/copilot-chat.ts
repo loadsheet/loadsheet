@@ -224,7 +224,6 @@ export const copilotChat = defineHarness({
   inventory: (files: Files) =>
     packInventory(files, {
       harness: HARNESS,
-      description: (skill) => skill.description,
       listedChars: (name, skill, kind) =>
         kind !== "skill"
           ? plainListedChars(name, skill.description)

@@ -23,7 +23,6 @@ import {
   NO_USAGE,
   oneByKey,
   placeOr,
-  plainListedChars,
   readJsonc,
   skillItem,
   trimSlash,
@@ -129,12 +128,7 @@ export const pi = defineHarness({
     // Tool calls are named; only Pi's built-in tools keep their names.
     tools: "exact",
   },
-  inventory: (files: Files) =>
-    packInventory(files, {
-      harness: HARNESS,
-      description: (skill) => skill.description,
-      listedChars: (name, skill) => plainListedChars(name, skill.description),
-    }),
+  inventory: (files: Files) => packInventory(files, { harness: HARNESS }),
   machine: {
     home: agentDir,
     sources: (place) => {
