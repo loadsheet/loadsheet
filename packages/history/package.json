@@ -1,0 +1,40 @@
+{
+  "name": "@loadsheet/history",
+  "version": "0.3.0",
+  "private": true,
+  "description": "Writes your prompts and your agents' last replies from Claude Code, Codex and Pi as JSONL, read on your machine in seconds.",
+  "homepage": "https://loadsheet.dev",
+  "license": "MIT",
+  "author": "onmax",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/words-with-agents/loadsheet.git",
+    "directory": "packages/history"
+  },
+  "bin": {
+    "loadsheet-history": "./dist/cli.mjs"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "exports": {
+    ".": "./dist/index.mjs",
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "build": "tsdown",
+    "prepack": "pnpm --filter @loadsheet/history... build"
+  },
+  "dependencies": {
+    "@loadsheet/harnesses": "workspace:*",
+    "@loadsheet/kit": "workspace:*"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  }
+}
