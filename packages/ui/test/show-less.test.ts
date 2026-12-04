@@ -1,10 +1,12 @@
 // @vitest-environment happy-dom
 import type { Coverage, Line, Report as ReportData, Sheet, Usage } from "@loadsheet/schema";
-import { type Component, createApp, h, nextTick } from "vue";
+import { type Component, createApp, h, nextTick, reactive, ref } from "vue";
 import { RouterView, createMemoryHistory, createRouter } from "vue-router";
 import { describe, expect, it } from "vite-plus/test";
 import SkillCoverage from "../src/components/SkillCoverage.vue";
 import SkillSunburst from "../src/components/SkillSunburst.vue";
+import ContextTable from "../src/components/ContextTable.vue";
+import { VIEW, contextOf, freshView } from "../src/lib/context";
 import {
   MySkills,
   ReportShell,
@@ -44,6 +46,46 @@ const call = (project: string, item: string) => ({
   thread: "main" as const,
   item,
   calls: 1,
+});
+
+it("keeps a row pinned without replaying the map reveal when Table reopens", async () => {
+  const sheet = exampleReport.sheet.find((entry) => entry.harness === "codex")!;
+  const context = contextOf({ ...sheet, lines: names(7).map((item) => line(item, 0)) });
+  const st = reactive(freshView());
+  st.src.add(
+    `skill:${context.segments.find((segment) => segment.id === "skill")!.items[0]!.group}`,
+  );
+  const open = ref(false);
+  const root = document.createElement("div");
+  const app = createApp({ render: () => (open.value ? h(ContextTable) : null) }).provide(VIEW, {
+    st,
+    ctx: () => context,
+    harness: () => "codex",
+    reveal: () => {},
+  });
+  document.body.append(root);
+  app.mount(root);
+  try {
+    st.flash = "item:skill:skill:s6";
+    st.revealPending = true;
+    open.value = true;
+    await nextTick();
+    expect(root.querySelector("tr.flash")?.textContent).toContain("s6");
+    window.dispatchEvent(new Event("pointerdown"));
+    await nextTick();
+    expect(root.querySelector("tr.flash")).toBeNull();
+    open.value = false;
+    await nextTick();
+    open.value = true;
+    await nextTick();
+    expect(root.querySelector("tr.flash")).toBeNull();
+    expect([...root.querySelectorAll("tr.it")].map((row) => row.textContent).join()).toContain(
+      "s6",
+    );
+  } finally {
+    app.unmount();
+    root.remove();
+  }
 });
 
 function mount(component: Component, props: Record<string, unknown> = {}) {
