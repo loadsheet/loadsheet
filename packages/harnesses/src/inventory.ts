@@ -4,7 +4,8 @@
 import { sha256, type Files, type Place } from "@loadsheet/kit";
 import type { Grade, Item, Scope, Signal } from "@loadsheet/schema";
 import { mcpToolName } from "./claude-code-machine.ts";
-import { envDir, normalPath, trimSlash } from "./dirs.ts";
+import { baseOf, dirOf, envDir, normalPath, trimSlash } from "./dirs.ts";
+import { isRecord, jsonObject } from "./json.ts";
 import { readManagers, type Manager } from "./managed.ts";
 import { readSkillMd, SKILL_NAME, type SkillMd } from "./skill-md.ts";
 
@@ -24,9 +25,7 @@ export const NO_USAGE: Record<Signal, Grade> = {
   limits: "none",
 };
 
-export { envDir, trimSlash };
-export const baseOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
-const dirOf = (path: string) => path.slice(0, Math.max(path.lastIndexOf("/"), 0));
+export { baseOf, envDir, trimSlash };
 const singleLine = (text: string) => text.split(/\s+/u).filter(Boolean).join(" ");
 
 /**
@@ -57,11 +56,11 @@ export const envFlag = (place: Place, name: string): boolean | undefined => {
       : undefined;
 };
 
-export const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-/** JSON with `//` and `/* *\/` comments and trailing commas, as several harnesses accept it in config files. */
-export const parseJsonc = (text: string): unknown => {
+/**
+ * JSON with `//` and `/* *\/` comments and trailing commas, as several harnesses accept it in
+ * config files, as plain JSON.
+ */
+const stripJsonc = (text: string): string => {
   let out = "";
   // Where in `out` the last comma outside a string sits, until a value or a closing bracket follows.
   let comma: number | undefined;
@@ -92,19 +91,13 @@ export const parseJsonc = (text: string): unknown => {
       out += text.slice(start, at + 1);
     } else out += char;
   }
-  return JSON.parse(out) as unknown;
+  return out;
 };
 
 /** A JSON or JSONC file's top object; empty when it is missing or unreadable. */
 export const readJsonc = async (files: Files, path: string): Promise<Record<string, unknown>> => {
   const text = await files.text(path);
-  if (text === undefined) return {};
-  try {
-    const parsed = parseJsonc(text);
-    return isRecord(parsed) ? parsed : {};
-  } catch {
-    return {};
-  }
+  return jsonObject(text === undefined ? undefined : stripJsonc(text));
 };
 
 /**

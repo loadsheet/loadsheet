@@ -28,7 +28,7 @@ import {
 } from "@loadsheet/kit";
 import type { Day, Thread } from "@loadsheet/schema";
 import { mcpToolName } from "./claude-code-machine.ts";
-import { isRecord } from "./inventory.ts";
+import { isRecord, jsonRecord } from "./json.ts";
 import { count, instantOf, projectOfCwd, tokensOf } from "./store-facts.ts";
 
 /** What the reader keeps of one request: numbers and hashes. */
@@ -93,6 +93,7 @@ const projectOfUri = (value: unknown, place?: Place) => {
       place,
     );
   } catch {
+    // A URI that is not a URL, or a path with a broken `%` escape, names no folder.
     return "unknown";
   }
 };
@@ -375,13 +376,8 @@ export const copilotChatTranscripts: TranscriptFormat<CopilotChatState> = {
   skip: (_line, state) => state.valid === false,
   provisional: (state) => reader(state).provisionalUsage(),
   parse(line, state, place) {
-    let entry: unknown;
-    try {
-      entry = JSON.parse(line);
-    } catch {
-      return [];
-    }
-    if (state.valid === false || !isRecord(entry)) return [];
+    const entry = jsonRecord(line);
+    if (state.valid === false || !entry) return [];
     const read = reader(state);
 
     if (entry.kind === 0) {

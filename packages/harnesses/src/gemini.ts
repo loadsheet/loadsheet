@@ -23,7 +23,6 @@ import {
   absoluteOf,
   findSkills,
   instructionItem,
-  isRecord,
   jsonMcpItems,
   keyOf,
   mcpConfigDigest,
@@ -38,6 +37,7 @@ import {
   xmlListedChars,
   type FoundSkill,
 } from "./inventory.ts";
+import { isRecord } from "./json.ts";
 import { agentLocations } from "./locations.ts";
 import { skillsLockPath } from "./managed.ts";
 import { packInventory } from "./pack.ts";

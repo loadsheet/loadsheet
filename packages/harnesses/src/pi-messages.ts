@@ -9,7 +9,7 @@
 // `src/core/agent-session.ts` (`_expandSkillCommand`, `parseSkillBlock`).
 import { threadHash, viaT3, writtenBy } from "@loadsheet/kit";
 import type { Message, MessageBy, MessageFormat, MessageLine } from "@loadsheet/kit/messages";
-import { isRecord } from "./inventory.ts";
+import { isRecord, jsonRecord } from "./json.ts";
 import { PI_VIA, piCopied, piRoots, piSession, piSessionId } from "./pi-transcripts.ts";
 import { instantOf } from "./store-facts.ts";
 
@@ -132,13 +132,8 @@ export const piMessages: MessageFormat<PiMessagesState> = {
   ],
   initial: () => ({ started: false }),
   parse(line, state, { place, source, file, lineIndex }) {
-    let entry: unknown;
-    try {
-      entry = JSON.parse(line);
-    } catch {
-      return [];
-    }
-    if (!isRecord(entry) || typeof entry.type !== "string") return [];
+    const entry = jsonRecord(line);
+    if (!entry || typeof entry.type !== "string") return [];
 
     if (entry.type === "session") {
       const session = state.started ? undefined : piSession(entry, place);

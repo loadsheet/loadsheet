@@ -22,7 +22,6 @@ import {
   findSkills,
   instructionItem,
   instructionName,
-  isRecord,
   keyOf,
   mcpConfigDigest,
   mcpItem,
@@ -35,6 +34,7 @@ import {
   trimSlash,
   type FoundSkill,
 } from "./inventory.ts";
+import { isRecord } from "./json.ts";
 import { agentLocations } from "./locations.ts";
 import { skillsLockPath } from "./managed.ts";
 import { opencodeDb } from "./opencode-db.ts";

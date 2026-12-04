@@ -4,6 +4,11 @@ import type { Place } from "@loadsheet/kit";
 
 export const trimSlash = (path: string) => (path.length > 1 ? path.replace(/\/+$/u, "") : path);
 
+/** The last segment of a `/`-joined path. */
+export const baseOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+/** A `/`-joined path without its last segment; empty for a path with none before it. */
+export const dirOf = (path: string) => path.slice(0, Math.max(path.lastIndexOf("/"), 0));
+
 const drive = /^[A-Za-z]:[\\/]/u;
 const unc = /^[\\/]{2}[^\\/]+[\\/]+[^\\/]+(?=[\\/]|$)/u;
 

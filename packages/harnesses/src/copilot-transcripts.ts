@@ -14,7 +14,7 @@
 import { activeGap, threadHash, toolName, type Fact, type TranscriptFormat } from "@loadsheet/kit";
 import type { Day, Thread } from "@loadsheet/schema";
 import { mcpToolName } from "./claude-code-machine.ts";
-import { isRecord } from "./inventory.ts";
+import { isRecord, jsonRecord } from "./json.ts";
 import { SKILL_NAME } from "./skill-md.ts";
 import { count, instantOf, modelName, projectOfCwd, tokensOf } from "./store-facts.ts";
 
@@ -149,13 +149,8 @@ export const copilotTranscripts: TranscriptFormat<CopilotState> = {
     tools: [],
   }),
   parse(line, state, place) {
-    let event: unknown;
-    try {
-      event = JSON.parse(line);
-    } catch {
-      return [];
-    }
-    if (!isRecord(event) || !isRecord(event.data) || event.ephemeral === true) return [];
+    const event = jsonRecord(line);
+    if (!event || !isRecord(event.data) || event.ephemeral === true) return [];
     const { type, data } = event;
     const moment = instantOf(event.timestamp);
 

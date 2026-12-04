@@ -2,6 +2,7 @@
 // it never runs fleetrc or the skills CLI.
 import type { Files } from "@loadsheet/kit";
 import type { ManagedBy } from "@loadsheet/schema";
+import { isRecord, parseJson } from "./json.ts";
 
 /** What installed one entry and where it came from. */
 export interface Manager {
@@ -23,17 +24,9 @@ export const skillsLockPath = (home: string, env: Readonly<Record<string, string
     : `${home}/.agents/${SKILLS_LOCK}`;
 };
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
 const readJson = async (files: Files, path: string): Promise<unknown> => {
   const text = await files.text(path);
-  if (text === undefined) return undefined;
-  try {
-    return JSON.parse(text) as unknown;
-  } catch {
-    return undefined;
-  }
+  return text === undefined ? undefined : parseJson(text);
 };
 
 /** A fleetrc source id, as fleetrc's manifest allows it: one word, never a path. */

@@ -22,7 +22,6 @@ import {
   envDir,
   findSkills,
   instructionItem,
-  isRecord,
   jsonMcpItems,
   keyOf,
   NO_USAGE,
@@ -34,6 +33,7 @@ import {
   trimSlash,
   type FoundSkill,
 } from "./inventory.ts";
+import { isRecord } from "./json.ts";
 import { agentLocations } from "./locations.ts";
 import { skillsLockPath } from "./managed.ts";
 import { packInventory } from "./pack.ts";

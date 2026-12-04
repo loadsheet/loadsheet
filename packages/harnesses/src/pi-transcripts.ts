@@ -29,7 +29,7 @@ import {
 } from "@loadsheet/kit";
 import type { Day } from "@loadsheet/schema";
 import { envDir } from "./dirs.ts";
-import { isRecord } from "./inventory.ts";
+import { isRecord, jsonRecord } from "./json.ts";
 import { agentLocations } from "./locations.ts";
 import { count, instantOf, modelName, projectOfCwd } from "./store-facts.ts";
 
@@ -214,13 +214,8 @@ export const piTranscripts: TranscriptFormat<PiState> = {
   ],
   initial: () => ({ prompt: 0, tokens: false, spoke: false, compacted: false }),
   parse(line, state, place) {
-    let entry: unknown;
-    try {
-      entry = JSON.parse(line);
-    } catch {
-      return [];
-    }
-    if (!isRecord(entry)) return [];
+    const entry = jsonRecord(line);
+    if (!entry) return [];
     const moment = instantOf(entry.timestamp);
 
     if (entry.type === "session") {

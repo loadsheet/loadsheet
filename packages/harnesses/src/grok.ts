@@ -22,7 +22,6 @@ import {
   findSkills,
   instructionItem,
   instructionName,
-  isRecord,
   jsonMcpItems,
   keyOf,
   mcpItem,
@@ -35,6 +34,7 @@ import {
   trimSlash,
   type FoundSkill,
 } from "./inventory.ts";
+import { isRecord } from "./json.ts";
 import { GROK_INSTRUCTION_FILES } from "./locations.ts";
 import { readManagers, skillsLockPath } from "./managed.ts";
 import { packInventory } from "./pack.ts";

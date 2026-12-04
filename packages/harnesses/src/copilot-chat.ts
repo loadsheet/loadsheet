@@ -27,7 +27,6 @@ import {
   findSkills,
   instructionItem,
   instructionName,
-  isRecord,
   jsonMcpItems,
   keyOf,
   NO_USAGE,
@@ -38,6 +37,7 @@ import {
   skillItem,
   trimSlash,
 } from "./inventory.ts";
+import { isRecord } from "./json.ts";
 import { agentLocations, vscodeDataDirs } from "./locations.ts";
 import { skillsLockPath } from "./managed.ts";
 import { packInventory } from "./pack.ts";
