@@ -598,6 +598,17 @@ describe("one thread's stats", () => {
     expect(ids("nothing")).toEqual([]);
   });
 
+  it("prefers store titles without replacing a title from a different harness", () => {
+    const id = "aaaaaaaaaaaaaaaa";
+    const title = { harness: "claude-code", id, title: "Renamed Brewery Tests" };
+    const other = { harness: "codex", id, title: "Codex thread" };
+    const stores = { pulls: [], titles: [title, other] };
+    const all = queryTables([part], range, stores);
+    expect(all.titles.filter((row) => row.id === id)).toEqual([title, other]);
+    const filtered = queryTables([part], { ...range, harnesses: ["claude-code"] }, stores);
+    expect(filtered.titles.filter((row) => row.id === id)).toEqual([title]);
+  });
+
   it("totals the thread and splits its subagents, tools and links", () => {
     const stats = threadStats(threads, { harness: "claude-code", id: "aaaaaaaaaaaaaaaa" });
     expect(stats.title).toBe("Improve Brewery Tests");
@@ -618,5 +629,39 @@ describe("one thread's stats", () => {
     expect(text).toContain("Subagents (1)");
     expect(text).toContain("Bash");
     expect(text).toContain("errors");
+  });
+
+  it("keeps long MCP tool names distinct next to their error counts", () => {
+    const stats = threadStats(threads, { harness: "claude-code", id: "aaaaaaaaaaaaaaaa" });
+    stats.tools.rows = [
+      { tool: "mcp:t3-code/t3_background_start", main: 2, subagent: 0, errors: 2 },
+      { tool: "mcp:t3-code/t3_background_wait", main: 2, subagent: 0, errors: 0 },
+    ];
+    const text = renderQuery(findQuery("spend-share")!, threadAnswer(stats, false), {
+      tool: "loadsheet",
+      range: "r",
+    });
+    expect(text).toMatch(/mcp:t3-code\/t3_background_start +2 +0 +2\n/u);
+    expect(text).toMatch(/mcp:t3-code\/t3_background_wait +2 +0 +0\n/u);
+  });
+
+  it("distinguishes untracked tool errors from a measured zero", () => {
+    const id = "aaaaaaaaaaaaaaaa";
+    const claude = threadStats(threads, { harness: "claude-code", id });
+    const codex = threadStats(
+      {
+        ...threads,
+        threadTokens: threads.threadTokens.map((row) => ({ ...row, harness: "codex" })),
+        threadTools: threads.threadTools.map((row) => ({ ...row, harness: "codex", errors: 0 })),
+      },
+      { harness: "codex", id },
+    );
+    expect(claude.tools.errorsTracked).toBe(true);
+    expect(codex.tools).toMatchObject({ errors: 0, errorsTracked: false });
+    const answer = threadAnswer(codex, false);
+    expect(answer.notes).toContain("Tool errors are tracked for Claude Code only.");
+    expect(
+      answer.sections.find(({ title }) => title.startsWith("Tools"))?.rows[0]?.errors,
+    ).toBeNull();
   });
 });

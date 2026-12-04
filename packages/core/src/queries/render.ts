@@ -62,26 +62,30 @@ export const renderQuery = (
       continue;
     }
     const [name, ...numbers] = section.columns;
+    const names = section.rows.map((row) => formatted(row[name!.key] ?? null, name!.format));
+    const width = section.keepNames
+      ? names.reduce((width, text) => Math.max(width, text.length + 3), NAME)
+      : NAME;
     let head = section.title;
     let styled = style("bold", head);
     numbers.forEach((column, index) => {
-      const gap = at(head.length, NAME + NUMBER * (index + 1), column.label);
+      const gap = at(head.length, width + NUMBER * (index + 1), column.label);
       head += gap;
       styled += style("dim", gap);
     });
     out.push("", styled);
     if (!section.rows.length) out.push(`  ${style("dim", "nothing in these days")}`);
-    for (const row of section.rows) {
-      let line = `  ${fit(formatted(row[name!.key] ?? null, name!.format), NAME - 3)}`;
+    section.rows.forEach((row, rowIndex) => {
+      let line = `  ${fit(names[rowIndex]!, width - 3)}`;
       numbers.forEach((column, index) => {
         line += at(
           line.length,
-          NAME + NUMBER * (index + 1),
+          width + NUMBER * (index + 1),
           formatted(row[column.key] ?? null, column.format),
         );
       });
       out.push(line);
-    }
+    });
   }
   out.push("");
   if (answer.coverage.length) out.push(style("bold", "Coverage"));

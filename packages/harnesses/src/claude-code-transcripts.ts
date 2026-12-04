@@ -51,6 +51,7 @@ export interface ClaudeState {
   /** MCP servers seen in this turn's attachments, and their characters, until the turn starts. */
   mcp: Record<string, number>;
   knownMcp?: Partial<Record<Id, true>>;
+  listedMcpTools?: Record<string, true>;
   /** Project instruction ids seen in this turn's attachments, and their characters, likewise. */
   project: Record<Id, number>;
   /** A slash command whose expansion the next line should carry. */
@@ -89,8 +90,14 @@ export interface ClaudeState {
    * empty one for a subagent's own call that named a type that is no plain name.
    */
   agents?: Record<string, string>;
-  /** The tool of each of the latest calls, by a hash of its call's id, to count the ones that fail; at most `PENDING_CALLS`. */
-  calls?: [call: string, tool: string][];
+  /** Unanswered calls keyed by a hash of their id. */
+  calls?: Record<
+    string,
+    Pick<
+      Extract<Fact, { type: "usage-tool" }>,
+      "day" | "thread" | "agent" | "tool" | "threadTool"
+    > & { threadId: string }
+  >;
   /** When the user last prompted the main conversation, in whole seconds since the epoch. */
   since?: number;
 }

@@ -156,6 +156,7 @@ export interface ThreadStats {
     subagent: number;
     /** Calls that returned an error, all tools. */
     errors: number;
+    errorsTracked: boolean;
     rows: { tool: string; main: number; subagent: number; errors: number }[];
   };
   wakes: Record<string, number>;
@@ -226,6 +227,7 @@ export const threadStats = (
       main: toolRows.reduce((sum, row) => sum + row.main, 0),
       subagent: toolRows.reduce((sum, row) => sum + row.subagent, 0),
       errors: toolRows.reduce((sum, row) => sum + row.errors, 0),
+      errorsTracked: harness === "claude-code",
       rows: toolRows,
     },
     wakes,
@@ -346,6 +348,7 @@ export const threadAnswer = (stats: ThreadStats, full: boolean): QueryAnswer => 
   const tools = full ? stats.tools.rows : stats.tools.rows.slice(0, TOP_TOOLS);
   sections.push({
     title: `Tools (${stats.tools.total.toLocaleString("en-US")} calls)`,
+    keepNames: true,
     columns: [
       { key: "name", label: "" },
       { key: "main", label: "main", format: "count" },
@@ -353,7 +356,11 @@ export const threadAnswer = (stats: ThreadStats, full: boolean): QueryAnswer => 
       { key: "errors", label: "errors", format: "count" },
     ],
     rows: tools.map((each) =>
-      row(each.tool, { main: each.main, subagent: each.subagent, errors: each.errors }),
+      row(each.tool, {
+        main: each.main,
+        subagent: each.subagent,
+        errors: stats.tools.errorsTracked ? each.errors : null,
+      }),
     ),
   });
   const linked = [
@@ -370,6 +377,7 @@ export const threadAnswer = (stats: ThreadStats, full: boolean): QueryAnswer => 
       rows: linked,
     });
   const notes: string[] = [];
+  if (!stats.tools.errorsTracked) notes.push("Tool errors are tracked for Claude Code only.");
   const hidden = stats.subagents.rows.length - agents.length;
   if (hidden > 0) notes.push(`${hidden} more subagents; --full lists all`);
   const hiddenTools = stats.tools.rows.length - tools.length;

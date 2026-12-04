@@ -1,7 +1,7 @@
 // The typed rows `loadsheet usage query` reads: each harness's transcript Tally, as the scan cache
 // decodes it, and its installed Items. Never a Report's usage, which keeps the heaviest threads and
 // the last days of activity only. A column holds a counter, a day or a name the cache or an Item
-// already holds, so no query can say more than the cache can.
+// or a local session store already holds.
 import type { Cell, Day, Item, SessionCell, Usage } from "@loadsheet/schema";
 import { cellUsd } from "../wrapped.ts";
 
@@ -608,8 +608,6 @@ const addThreads = (tables: QueryTables, tally: TallyPart["tally"], keep: Keep) 
     const { day, harness, id, tool, calls, errors } = cell;
     tables.threadTools.push({ day, harness, id, agent: cell.agent ?? null, tool, calls, errors });
   }
-  for (const { harness, id, title } of tally.usage?.titles ?? [])
-    if (keep.wanted(harness)) tables.titles.push({ harness, id, title });
 };
 
 /** The token, conversation and skill-call rows of one harness's usage, added to `tables`. */
@@ -670,13 +668,19 @@ const addUsage = (tables: QueryTables, { items, tally }: TallyPart, usage: Usage
 export const queryTables = (
   parts: readonly TallyPart[],
   range: TableRange,
-  stores: { readonly pulls: readonly StorePull[] } = { pulls: [] },
+  stores: { readonly pulls: readonly StorePull[]; readonly titles?: readonly TitleRow[] } = {
+    pulls: [],
+  },
 ): QueryTables => {
   const keep: Keep = {
     wanted: (harness) => !range.harnesses || range.harnesses.includes(harness),
     inRange: (day) => day >= range.since && day <= range.until,
   };
   const { wanted, inRange } = keep;
+  const titles = new Map<string, TitleRow>();
+  const addTitle = ({ harness, id, title }: TitleRow) => {
+    if (wanted(harness)) titles.set(JSON.stringify([harness, id]), { harness, id, title });
+  };
   const tables: QueryTables = {
     tokens: [],
     conversations: [],
@@ -744,7 +748,10 @@ export const queryTables = (
     }
     addRuns(tables, tally, keep);
     addThreads(tables, tally, keep);
+    for (const title of tally.usage?.titles ?? []) addTitle(title);
     if (tally.usage) addUsage(tables, part, tally.usage, keep);
   }
+  for (const title of stores.titles ?? []) addTitle(title);
+  tables.titles = [...titles.values()];
   return tables;
 };

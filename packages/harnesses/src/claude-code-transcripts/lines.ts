@@ -15,7 +15,7 @@ import { stringList } from "../json.ts";
 import { SKILL_NAME } from "../skill-md.ts";
 import { toneCounts } from "../transcript-usage.ts";
 import type { ClaudeState, OpenTurn } from "../claude-code-transcripts.ts";
-import { agentType, failedCalls, openedAgents, PENDING_CALLS, usageTokens } from "./agents.ts";
+import { agentType, openedAgents, toolResults, usageTokens } from "./agents.ts";
 import {
   API_ERROR,
   BUILT_IN_AGENTS,
@@ -34,6 +34,7 @@ import {
   isPrompt,
   knownServer,
   mcpServer,
+  mcpToolLabel,
   skillEntries,
   stopsTurn,
   userText,
@@ -172,6 +173,8 @@ export const readAttachment = (read: LineRead) => {
         const server = knownServer(tool, state.knownMcp, parentNames) ?? mcpServer(tool);
         if (server === undefined) return;
         (state.knownMcp ??= {})[`mcp:${server}`] = true;
+        const label = mcpToolLabel(tool, server);
+        if (label !== undefined) (state.listedMcpTools ??= {})[label] = true;
         if (side) return;
         const text = lines[index];
         state.mcp[server] =
@@ -237,7 +240,7 @@ export const readUser = (read: LineRead) => {
   if (side && threadId && agent !== undefined && state.agents) {
     facts.push(...openedAgents(record.message, threadId, agent, state));
   }
-  if (state.calls) facts.push(...failedCalls(read));
+  if (state.calls) facts.push(...toolResults(record, state));
   if (open && stopsTurn(record)) {
     extend(read, open);
     turnFact(read, open, { interrupted: 1 });
@@ -387,25 +390,26 @@ export const readAssistant = (read: LineRead, message: Json) => {
           ? block.name
           : undefined,
     );
-    // A verified server's tool keeps its registered name in the thread's cell alone.
-    const named = server === undefined ? undefined : toolName(block.name.slice(7 + server.length));
+    const label = server === undefined ? undefined : mcpToolLabel(block.name, server);
     const threadTool =
-      server !== undefined && named !== "other" ? `mcp:${server}/${named}` : undefined;
-    facts.push({
-      type: "usage-tool",
+      label !== undefined && (state.listedMcpTools?.[label] || (side && parentNames?.has(label)))
+        ? label
+        : undefined;
+    const call = {
       day: moment?.day ?? day,
       thread,
-      ...(threadId === undefined ? {} : { threadId }),
       ...(threadTool === undefined ? {} : { threadTool }),
       ...(agent === undefined ? {} : { agent }),
-      ...(server === undefined && block.name.startsWith("mcp__") ? { unattributedMcp: 1 } : {}),
       tool,
+    };
+    facts.push({
+      type: "usage-tool",
+      ...call,
+      ...(threadId === undefined ? {} : { threadId }),
+      ...(server === undefined && block.name.startsWith("mcp__") ? { unattributedMcp: 1 } : {}),
     });
-    if (typeof block.id === "string")
-      state.calls = [
-        ...(state.calls ?? []),
-        [idHash(block.id), threadTool ?? tool] as [string, string],
-      ].slice(-PENDING_CALLS);
+    if (typeof block.id === "string" && threadId !== undefined)
+      (state.calls ??= {})[idHash(block.id)] = { ...call, threadId };
     if (open) {
       const spawns = (block.name === "Agent" || block.name === "Task") && !open.subagents;
       if (spawns) open.subagents = true;

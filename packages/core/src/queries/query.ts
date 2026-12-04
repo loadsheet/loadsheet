@@ -19,6 +19,7 @@ export interface QuerySection {
   title: string;
   columns: QueryColumn[];
   rows: QueryRow[];
+  keepNames?: boolean;
 }
 
 /**
