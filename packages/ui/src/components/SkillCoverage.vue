@@ -4,7 +4,7 @@ import type { Coverage, Sheet, Usage } from "@loadsheet/schema";
 import { computed, ref, watch } from "vue";
 import { coverage, LEVELS, movePrompt, type CoverageSkill } from "../lib/coverage";
 import { fmt, harnessName, itemName, plural } from "../lib/report";
-import { compareBy, useSort } from "../lib/table";
+import { compareBy, foldList, folds, useSort } from "../lib/table";
 import { copied, copy, esc, hideTip, showTip } from "../lib/ui";
 import SortHeader from "./SortHeader.vue";
 import TableBar from "./TableBar.vue";
@@ -43,7 +43,11 @@ const moreMoves = ref(false);
 const cov = computed(() =>
   coverage(props.usage, props.sheets, props.harness, props.readings, props.partial),
 );
-const shade = (n: number) => ({ "--m": `${cov.value.level(n)}%` });
+/** A cell's shade, none for a project that never called the skill. */
+const shade = (s: string, p: string) => {
+  const c = cov.value.cell(s, p);
+  return c ? { "--m": `${cov.value.level(c.n)}%` } : undefined;
+};
 const { sort, by } = useSort<Col>("projects");
 
 watch(
@@ -89,11 +93,9 @@ const rows = computed(() =>
 /** Each number column's bars scale to its largest row. */
 const maxOf = (col: Col) => rows.value.reduce((max, row) => Math.max(max, value(row, col)), 0);
 /** Whether the grid folds after ROWS rows, or the move list after TOP; one more row is shown rather than folded. */
-const foldGrid = (n: number) => n > ROWS + 1;
-const foldMoves = (n: number) => n > TOP + 1;
-const rowsShown = computed(() =>
-  more.value || !foldGrid(rows.value.length) ? rows.value : rows.value.slice(0, ROWS),
-);
+const foldGrid = (n: number) => folds(n, ROWS);
+const foldMoves = (n: number) => folds(n, TOP);
+const rowsShown = computed(() => foldList(rows.value, ROWS, more.value));
 
 const picked = computed(() => rows.value.find((r) => r.s === pick.value));
 const column = computed(() => cov.value.projects.find((p) => p.id === col.value));
@@ -116,11 +118,7 @@ function onCell(e: MouseEvent, row: CoverageSkill, p: string) {
   showTip(e, `${head}<b class="num">${plural(c.n, "call")}</b>${by}`);
 }
 
-const moves = computed(() =>
-  moreMoves.value || !foldMoves(cov.value.narrow.length)
-    ? cov.value.narrow
-    : cov.value.narrow.slice(0, TOP),
-);
+const moves = computed(() => foldList(cov.value.narrow, TOP, moreMoves.value));
 const promptKey = (s: string) => `cov:${s}`;
 const copyPrompt = (row: CoverageSkill) =>
   copy(movePrompt(row, props.span, harnessName), "Prompt copied", promptKey(row.s));
@@ -243,7 +241,7 @@ const chev = "M2.5 4.5 6 8l3.5-3.5";
                   sel: pick === row.s && col === p.id,
                   dim: dimRow(row.s) || dimCol(p.id),
                 }"
-                :style="cov.cell(row.s, p.id) ? shade(cov.cell(row.s, p.id)!.n) : undefined"
+                :style="shade(row.s, p.id)"
               /><span class="sr"
                 >{{ p.id }}: {{ plural(cov.cell(row.s, p.id)?.n ?? 0, "call") }}</span
               >

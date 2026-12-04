@@ -18,17 +18,25 @@ export function copy(text: string, said = "Copied", key = text) {
 }
 
 export const tip = reactive({ html: "", x: 0, y: 0, on: false });
-export function showTip(e: MouseEvent, html: string) {
+/** Shows the tip at a point: the pointer's, or one beside an element. */
+export function showTip(e: { clientX: number; clientY: number }, html: string) {
   tip.html = html;
   tip.x = Math.min(e.clientX + 14, innerWidth - 250);
   tip.y = e.clientY + 16;
   tip.on = true;
 }
 export const hideTip = () => (tip.on = false);
-/** Shows the tip under the element the event is on, for focus as well as hover. */
-export function tipUnder(e: Event, html: string) {
-  const at = (e.currentTarget as HTMLElement).getBoundingClientRect();
-  showTip({ clientX: at.left, clientY: at.bottom - 8 } as MouseEvent, html);
+/** Shows the tip at the bottom right of the element the event came from, for focus, which has no pointer. */
+export function tipBeside(e: Event, html: string) {
+  const at = (e.target as Element).getBoundingClientRect(); // the event comes from an element's listener
+  showTip({ clientX: at.right, clientY: at.bottom }, html);
+}
+
+/** Enter or Space on a focusable element that isn't a button does what a click does. */
+export function onKey(e: KeyboardEvent, go: () => void) {
+  if (e.key !== "Enter" && e.key !== " ") return;
+  e.preventDefault();
+  go();
 }
 
 export const esc = (s: string) =>

@@ -28,6 +28,7 @@ async function show() {
   url.value = await props.link();
   open.value = true;
 }
+const selectAll = (e: FocusEvent) => (e.target as HTMLInputElement).select(); // only the link input binds it
 </script>
 
 <template>
@@ -85,7 +86,7 @@ async function show() {
           :value="url"
           aria-label="Share link"
           spellcheck="false"
-          @focus="($event.target as HTMLInputElement).select()"
+          @focus="selectAll"
         />
         <button
           ref="copyButton"

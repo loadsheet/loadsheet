@@ -14,7 +14,7 @@ import { TOKEN_ABOUT, VIEW, contextOf, freshView, short, takeaway } from "../lib
 import { useHarness } from "../lib/harness";
 import { fmt, harnessName, plural } from "../lib/report";
 import { useLoadsheet } from "../lib/state";
-import { hideTip, showTip } from "../lib/ui";
+import { hideTip, showTip, tipBeside } from "../lib/ui";
 
 /** What a session started now loads before you type, against the model's window: a map, or the same as a table. */
 const h = useHarness();
@@ -23,7 +23,7 @@ const route = useRoute();
 const router = useRouter();
 const ctx = computed(() => (h.sheet.value ? contextOf(h.sheet.value) : undefined));
 const table = computed(() => route.query.view === "table");
-const show = (v: "map" | "table") =>
+const show = (v: string) =>
   router.replace({
     query: { ...route.query, view: v === "table" ? "table" : undefined },
     hash: route.hash,
@@ -66,10 +66,7 @@ const exact = (e: MouseEvent) =>
   showTip(e, `<b>${fmt(ctx.value!.total)} tokens</b> before you type`);
 const take = computed(() => ctx.value && takeaway(ctx.value, harnessName(h.current.value)));
 const tokenHelpId = useId();
-function tokenFocus(e: FocusEvent) {
-  const r = (e.target as HTMLElement).getBoundingClientRect();
-  showTip({ clientX: r.right, clientY: r.bottom } as MouseEvent, TOKEN_ABOUT);
-}
+const tokenFocus = (e: FocusEvent) => tipBeside(e, TOKEN_ABOUT);
 </script>
 
 <template>
@@ -134,7 +131,7 @@ function tokenFocus(e: FocusEvent) {
         class="vsw"
         aria-label="View"
         :value="table ? 'table' : 'map'"
-        @update:value="(v) => v && show(v as 'map' | 'table')"
+        @update:value="(v) => v && show(v)"
       >
         <SegmentedControlIndicator />
         <SegmentedControlItem value="map">

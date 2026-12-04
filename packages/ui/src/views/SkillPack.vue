@@ -6,7 +6,7 @@ import SiteTop from "../components/SiteTop.vue";
 import SkillBlocks from "../components/SkillBlocks.vue";
 import SkillFiles from "../components/SkillFiles.vue";
 import StateBox from "../components/StateBox.vue";
-import { fmt, packRoute } from "../lib/report";
+import { fmt, packRoute, routeSlug } from "../lib/report";
 import {
   BODY_NOTE,
   BUDGET,
@@ -30,7 +30,7 @@ import {
 const props = defineProps<{ catalog: SkillCatalog; files?: Files }>();
 
 const route = useRoute();
-const slug = computed(() => [route.params.slug ?? []].flat().filter(Boolean).join("/"));
+const slug = computed(() => routeSlug(route.params.slug));
 const p = computed(() => props.catalog.packs.find((x) => x.slug === slug.value));
 const c = computed(() => props.catalog.copy.packs[slug.value]);
 const t = computed(() => (p.value ? packTotals(p.value) : undefined));

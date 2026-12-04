@@ -2,6 +2,7 @@
 import { computed, ref } from "vue";
 import SiteTop from "../components/SiteTop.vue";
 import { fmt } from "../lib/report";
+import { compareBy, useSort } from "../lib/table";
 import {
   BODY_NOTE,
   BUDGET,
@@ -10,10 +11,9 @@ import {
   type SkillCatalog,
   type SkillPack,
   kchars,
-  longDescriptions,
   md,
   ofBudget,
-  packTotals,
+  packRow,
   packsFor,
   skillCompareRoute,
   skillPackRoute,
@@ -22,25 +22,19 @@ import {
 /** The reviewed skill packs in one table, heaviest first, against the setup budget. */
 const props = defineProps<{ catalog: SkillCatalog }>();
 
-const rows = computed(() =>
-  props.catalog.packs.map((p) => ({ p, ...packTotals(p), flags: longDescriptions(p).length })),
-);
+const rows = computed(() => props.catalog.packs.map(packRow));
 type Row = (typeof rows.value)[number];
 type Key = "tokens" | "skills" | "body" | "flags" | "stars";
 const job = ref("all");
-const key = ref<Key>("tokens");
-const desc = ref(true);
+const { sort, by: sortBy } = useSort<Key>("tokens");
 const val = (r: Row, k: Key) => (k === "stars" ? r.p.stars : r[k]);
 const shown = computed(() =>
   rows.value
     .filter((r) => job.value === "all" || r.p.jobs.includes(job.value))
-    .toSorted((a, b) => (val(b, key.value) - val(a, key.value)) * (desc.value ? 1 : -1)),
+    .toSorted(compareBy((r) => val(r, sort.key), sort.dir)),
 );
-function sortBy(k: Key) {
-  desc.value = key.value === k ? !desc.value : true;
-  key.value = k;
-}
-const aria = (k: Key) => (key.value === k ? (desc.value ? "descending" : "ascending") : undefined);
+const aria = (k: Key) =>
+  sort.key === k ? (sort.dir === "desc" ? "descending" : "ascending") : undefined;
 
 const jobs = computed(() =>
   Object.keys(JOBS)

@@ -4,7 +4,7 @@ import { setupBudget } from "@loadsheet/core";
   The skill packs loadsheet.dev reviews: each measured at a pinned commit by `apps/site/scripts/skill-packs.ts`, with
   text written for each pack and each comparison.
 */
-export interface SkillItem {
+interface SkillItem {
   name: string;
   /** The skill's folder, relative to the pack; `SKILL.md` for a skill at the pack's root. */
   path: string;
@@ -40,13 +40,13 @@ export interface SkillPack {
   items: SkillItem[];
   findings: { rule: string; item?: string; evidence: Record<string, number> }[];
 }
-export interface SkillPackCopy {
+interface SkillPackCopy {
   what: string;
   pick: string;
   skip: string;
   post: string[];
 }
-export interface SkillCompareCopy {
+interface SkillCompareCopy {
   title: string;
   sub: string;
   post: string[];
@@ -87,9 +87,15 @@ export const packTotals = (p: SkillPack) => {
   };
 };
 /** Skills whose description is over the length the expensive-description rule allows. */
-export const longDescriptions = (p: SkillPack) =>
+const longDescriptions = (p: SkillPack) =>
   p.findings.filter((f) => f.rule === "expensive-description");
-export const isLong = (p: SkillPack, name: string) =>
+/** A pack as the index and the comparisons list it: its totals and how many descriptions run long. */
+export const packRow = (p: SkillPack) => ({
+  p,
+  ...packTotals(p),
+  flags: longDescriptions(p).length,
+});
+const isLong = (p: SkillPack, name: string) =>
   longDescriptions(p).some((f) => f.item === `skill:${name}`);
 
 /** A share of the budget, as the pages print it. */
@@ -111,9 +117,9 @@ const inPack = (p: SkillPack, path: string) => (p.dir ? `${p.dir}/${path}` : pat
 export const githubUrl = (p: SkillPack) =>
   `https://github.com/${p.repo}${p.dir ? `/tree/HEAD/${p.dir}` : ""}`;
 /** A file at the commit the pack was measured at. */
-export const blobUrl = (p: SkillPack, path: string) =>
+const blobUrl = (p: SkillPack, path: string) =>
   `https://github.com/${p.repo}/blob/${p.sha}/${inPack(p, path)}`;
-export const rawUrl = (p: SkillPack, path: string) =>
+const rawUrl = (p: SkillPack, path: string) =>
   `https://raw.githubusercontent.com/${p.repo}/${p.sha}/${inPack(p, path)}`;
 
 export const skillPackRoute = (slug: string) => ({

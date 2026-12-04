@@ -16,6 +16,7 @@ import {
   packRoute,
   packSlug,
   packTokens,
+  routeSlug,
   saved,
   shortName,
   totals,
@@ -33,7 +34,7 @@ const route = useRoute();
 const router = useRouter();
 const { packs } = useLoadsheet();
 /** `owner/repo[/dir]`: the route's `slug` segments, one per folder. */
-const slug = computed(() => [route.params.slug ?? []].flat().filter(Boolean).join("/"));
+const slug = computed(() => routeSlug(route.params.slug));
 const remote = computed(() => !!(props.pack || props.pending || props.error));
 const pack = computed(() => (remote.value ? props.pack : packs[slug.value]));
 const sheet = computed(() => pack.value?.report.sheet[0]);
