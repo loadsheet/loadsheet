@@ -33,6 +33,10 @@ describe("home overrides", () => {
       pi: "/home/u/.pi/agent",
       "kiro-cli": "/home/u/.kiro",
       windsurf: "/home/u/.codeium/windsurf",
+      "kimi-code-cli": "/home/u/.kimi-code",
+      "antigravity-cli": "/home/u/.gemini/config",
+      fx: "/home/u/.fx",
+      muse: "/home/u/.config/muse",
     });
   });
 
@@ -76,6 +80,17 @@ describe("home overrides", () => {
       "/x/config/opencode/commands",
     );
     expect(at("pi", { PI_CODING_AGENT_DIR: "/x/pi" }).mcp?.files).toEqual(["/x/pi/mcp.json"]);
+  });
+
+  it("keeps OpenCode's XDG inventory root even when OPENCODE_CONFIG_DIR is set", () => {
+    const cell = at("opencode", { OPENCODE_CONFIG_DIR: "/x/oc", XDG_CONFIG_HOME: "/x/config" });
+    expect(cell.home).toBe("/x/config/opencode");
+    expect(cell.instructions?.file).toBe("/x/config/opencode/AGENTS.md");
+    expect(cell.skills?.dir).toBe("/x/config/opencode/skills");
+    expect(cell.mcp?.files).toEqual([
+      "/x/config/opencode/opencode.json",
+      "/x/config/opencode/opencode.jsonc",
+    ]);
   });
 
   it("resolves a relative Gemini override against the working directory", () => {
@@ -196,6 +211,100 @@ describe("skills folders an agent reads besides its own", () => {
       dir: "/home/u/.agents/skills",
       also: ["/x/codex/skills"],
     });
+  });
+});
+
+describe("project paths", () => {
+  it("lists what each agent reads from a project folder", () => {
+    expect(at("claude-code").project).toEqual({
+      instructions: [
+        "CLAUDE.md",
+        ".claude/CLAUDE.md",
+        "CLAUDE.local.md",
+        "AGENTS.md",
+        ".claude/AGENTS.md",
+      ],
+      rules: [".claude/rules"],
+      skills: [".claude/skills"],
+    });
+    expect(at("grok").project?.instructions?.[0]).toBe("AGENTS.md");
+    expect(at("codex").project?.skills).toEqual([".agents/skills"]);
+    expect(at("cursor").project?.rules).toEqual([".cursor/rules"]);
+    expect(at("github-copilot").project?.instructions).toEqual([
+      ".github/copilot-instructions.md",
+      "AGENTS.md",
+      "CLAUDE.md",
+      ".claude/CLAUDE.md",
+      "GEMINI.md",
+    ]);
+    expect(at("github-copilot").project?.rules).toEqual([".github/instructions"]);
+    expect(at("copilot-chat").project?.instructions).toEqual([
+      ".github/copilot-instructions.md",
+      "AGENTS.md",
+      "CLAUDE.md",
+      ".claude/CLAUDE.md",
+    ]);
+    expect(at("copilot-chat").project?.rules).toEqual([".github/instructions", ".claude/rules"]);
+    expect(at("copilot-chat").project?.skills).toEqual(at("github-copilot").project?.skills);
+    expect(at("opencode").project?.skills).toEqual([
+      ".opencode/skills",
+      ".claude/skills",
+      ".agents/skills",
+    ]);
+  });
+
+  it("includes legacy Windsurf paths", () => {
+    expect(at("windsurf").project).toEqual({
+      instructions: ["AGENTS.md", ".windsurfrules", ".windsurf/global_rules.md"],
+      rules: [".windsurf/rules"],
+      skills: [".windsurf/skills", ".agents/skills", ".codeium/skills"],
+    });
+  });
+});
+
+describe("agents without a loadsheet harness", () => {
+  it("moves Kimi's own folder with KIMI_CODE_HOME and leaves ~/.agents in the real home", () => {
+    const moved = at("kimi-code-cli", { KIMI_CODE_HOME: "/x/kimi" });
+    expect(moved.instructions).toEqual({
+      file: "/x/kimi/AGENTS.md",
+      also: ["/home/u/.agents/AGENTS.md", "/home/u/.agents/agents.md"],
+    });
+    expect(moved.project?.instructions).toEqual([".kimi-code/AGENTS.md", "AGENTS.md", "agents.md"]);
+    expect(moved.skills).toEqual({ dir: "/x/kimi/skills", also: ["/home/u/.agents/skills"] });
+    expect(moved.mcp?.files).toEqual(["/x/kimi/mcp.json"]);
+  });
+
+  it("moves fx's folder with FX_HOME", () => {
+    expect(at("fx", { FX_HOME: "/x/fx" }).instructions?.file).toBe("/x/fx/AGENTS.md");
+    expect(at("fx", { FX_HOME: "/x/fx" }).skills?.dir).toBe("/x/fx/skills");
+    expect(at("fx", { FX_HOME: "/x/fx" }).mcp?.files).toEqual(["/x/fx/mcp.json"]);
+  });
+
+  it("puts Muse under XDG_CONFIG_HOME, reading Codex's skills from CODEX_HOME", () => {
+    const cell = at("muse", { XDG_CONFIG_HOME: "/x/config", CODEX_HOME: "/x/codex" });
+    expect(cell.home).toBe("/x/config/muse");
+    expect(cell.skills?.also).toEqual([
+      "/home/u/.agents/skills",
+      "/home/u/.claude/skills",
+      "/x/codex/skills",
+    ]);
+    expect(cell.mcp).toEqual({
+      files: ["/x/config/muse/settings.json"],
+      format: "json",
+      key: ["mcp_servers"],
+    });
+  });
+
+  it("reads Antigravity's rules, skills and MCP from ~/.gemini/config", () => {
+    const cell = at("antigravity-cli");
+    expect(cell.rules).toEqual(["/home/u/.gemini/config/rules"]);
+    expect(cell.skills).toEqual({
+      dir: "/home/u/.gemini/config/skills",
+      also: ["/home/u/.gemini/antigravity-cli/skills", "/home/u/.gemini/skills"],
+    });
+    expect(cell.project?.rules).toEqual([".agents/rules", ".agent/rules"]);
+    expect(cell.project?.skills).toEqual([".agents/skills", ".agent/skills"]);
+    expect(cell.mcp?.files).toEqual(["/home/u/.gemini/config/mcp_config.json"]);
   });
 });
 
