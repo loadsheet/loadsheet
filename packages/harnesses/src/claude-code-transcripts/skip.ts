@@ -303,6 +303,7 @@ export const skip = (line: LineBytes, state: ClaudeState): boolean => {
           ? state.agents === undefined ||
             (!line.includes(RESUME_HINT_TOKEN) && !line.includes(ASYNC_LAUNCH_TOKEN))
           : !line.includes(AGENT_ID_TOKEN)) &&
+        state.calls === undefined &&
         !line.includes(INTERRUPTED_TOKEN) &&
         !line.includes(INTERRUPTED) &&
         !line.includes(COMMAND_MESSAGE)

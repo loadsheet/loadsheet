@@ -70,7 +70,7 @@ calls and first turns on the day the session started; project is as the transcri
 ${sqlSchema()}
 
 thread_tokens is one conversation's tokens a day (id is the thread's hash, agent the subagent's,
-null for the main one), with usd; thread_tools its tool calls; titles each thread's title.
+null for the main one), with usd; thread_tools its tool calls and how many errored; titles each thread's title.
 \`loadsheet usage thread --help\` names a thread by id, id prefix or title.
 
 Every answer says how much of each join found its other side.

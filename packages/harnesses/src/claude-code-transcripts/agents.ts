@@ -176,3 +176,24 @@ export const openedAgents = (
   }
   return facts;
 };
+
+/** Retire all answered calls; count errors against the original call's cell. */
+export const toolResults = (record: Json, state: ClaudeState): Fact[] => {
+  const calls = state.calls;
+  if (!calls) return [];
+  const content =
+    isRecord(record.message) && Array.isArray(record.message.content) ? record.message.content : [];
+  const facts: Fact[] = [];
+  for (const block of content) {
+    if (!isRecord(block) || block.type !== "tool_result" || typeof block.tool_use_id !== "string")
+      continue;
+    const id = idHash(block.tool_use_id);
+    const pending = calls[id];
+    if (!pending) continue;
+    delete calls[id];
+    if (block.is_error === true)
+      facts.push({ type: "usage-tool", ...pending, calls: 0, errors: 1 });
+  }
+  if (Object.keys(calls).length === 0) delete state.calls;
+  return facts;
+};

@@ -133,9 +133,11 @@ it("counts the Pi session's recorded tools, including when using the scan cache"
       total: 2,
       main: 2,
       subagent: 0,
+      errors: 0,
+      errorsTracked: false,
       rows: [
-        { tool: "other", main: 1, subagent: 0 },
-        { tool: "read", main: 1, subagent: 0 },
+        { tool: "other", main: 1, subagent: 0, errors: 0 },
+        { tool: "read", main: 1, subagent: 0, errors: 0 },
       ],
     });
   }

@@ -385,7 +385,7 @@ export class Accumulator {
     cell.last = Math.max(cell.last, from.last);
   }
 
-  addThreadTools(from: Omit<ThreadToolCell, "calls">, calls: number): void {
+  addThreadTools(from: Omit<ThreadToolCell, "calls" | "errors">, calls: number, errors = 0): void {
     const { day, harness, id, agent, tool } = from;
     const blank: ThreadToolCell = {
       day,
@@ -394,8 +394,11 @@ export class Accumulator {
       ...(agent === undefined ? {} : { agent }),
       tool,
       calls: 0,
+      errors: 0,
     };
-    cellIn(this.#threadTools, threadToolKey(blank), blank).calls += calls;
+    const cell = cellIn(this.#threadTools, threadToolKey(blank), blank);
+    cell.calls += calls;
+    cell.errors += errors;
   }
 
   /** Notes a thread's first request; of two, the earlier one wins, then the larger. */
@@ -629,7 +632,7 @@ export class Accumulator {
     for (const cell of tally.threadTokens ?? [])
       if (this.keepUsage(cell.day)) this.addThreadTokens(cell);
     for (const cell of tally.threadTools ?? [])
-      if (this.keepUsage(cell.day)) this.addThreadTools(cell, cell.calls);
+      if (this.keepUsage(cell.day)) this.addThreadTools(cell, cell.calls, cell.errors);
     for (const first of tally.firsts ?? []) this.first(first);
     for (const cell of tally.wakes ?? []) this.addWakes(cell, cell.wakes);
   }

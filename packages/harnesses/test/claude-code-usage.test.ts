@@ -846,6 +846,97 @@ describe("Claude Code turns, hours, tools and limits", () => {
     expect(call).not.toHaveProperty("agent");
   });
 
+  const toolAnswer = (timestamp: string, id: string, error?: true) =>
+    line({
+      type: "user",
+      timestamp,
+      sessionId: "session-one",
+      message: {
+        role: "user",
+        content: [
+          { type: "tool_result", tool_use_id: id, content: "secret output", is_error: error },
+        ],
+      },
+      toolUseResult: "secret output",
+    });
+  it("counts a failed tool call on its call day, by hashed call id, once", () => {
+    const { facts, state } = parseLines(
+      [
+        prompt("2026-03-02T10:00:00Z", "Run it", { sessionId: "session-one" }),
+        reply(
+          "a",
+          "2026-03-02T23:59:59Z",
+          [
+            { ...use("Bash"), id: "toolu_one" },
+            { ...use("Read"), id: "toolu_two" },
+          ],
+          { sessionId: "session-one" },
+        ),
+        toolAnswer("2026-03-03T00:00:01Z", "toolu_one", true),
+        toolAnswer("2026-03-03T00:00:02Z", "toolu_two"),
+        toolAnswer("2026-03-03T00:00:03Z", "toolu_two", true),
+        toolAnswer("2026-03-03T00:00:04Z", "toolu_unknown", true),
+        toolAnswer("2026-03-03T00:00:05Z", "toolu_one", true),
+      ],
+      jo,
+    );
+    const failed = ofType(facts, "usage-tool").filter((fact) => fact.errors);
+    expect(failed).toMatchObject([
+      { tool: "Bash", calls: 0, errors: 1, day: "2026-03-02", threadId: threadHash("session-one") },
+    ]);
+    expect(ofType(facts, "usage-tool").filter((fact) => fact.calls !== 0)).toHaveLength(2);
+    expect(state.calls).toBeUndefined();
+    expect(JSON.stringify(facts)).not.toContain("toolu_");
+  });
+
+  it("keeps only listed, safe MCP tool names and falls back to the server for calls and errors", () => {
+    const listed = line({
+      type: "attachment",
+      timestamp: "2026-03-02T10:00:01Z",
+      attachment: { type: "mcp_instructions_delta", addedNames: ["srv"] },
+    });
+    const tools = line({
+      type: "attachment",
+      timestamp: "2026-03-02T10:00:01Z",
+      attachment: {
+        type: "deferred_tools_delta",
+        addedNames: ["mcp__srv__do_it", "mcp__srv__bad/name"],
+      },
+    });
+    const { facts, state } = parseLines(
+      [
+        prompt("2026-03-02T10:00:00Z", "Run it", { sessionId: "session-one" }),
+        listed,
+        tools,
+        reply(
+          "a",
+          "2026-03-02T10:00:02Z",
+          [
+            { ...use("mcp__srv__do_it"), id: "toolu_listed" },
+            { ...use("mcp__srv__unlisted_canary"), id: "toolu_unlisted" },
+            { ...use("mcp__srv__unlisted_canary"), id: "toolu_pending" },
+            use("mcp__srv__bad/name"),
+            use("mcp__stranger__do_it"),
+          ],
+          { sessionId: "session-one" },
+        ),
+        toolAnswer("2026-03-02T10:00:03Z", "toolu_listed", true),
+        toolAnswer("2026-03-02T10:00:04Z", "toolu_unlisted", true),
+      ],
+      jo,
+    );
+    expect(ofType(facts, "usage-tool").map(({ tool, threadTool }) => [tool, threadTool])).toEqual([
+      ["mcp:srv", "mcp:srv/do_it"],
+      ["mcp:srv", undefined],
+      ["mcp:srv", undefined],
+      ["mcp:srv", undefined],
+      ["other", undefined],
+      ["mcp:srv", "mcp:srv/do_it"],
+      ["mcp:srv", undefined],
+    ]);
+    expect(findCanary({ facts, state }, ["unlisted_canary", "bad/name", "toolu_"])).toEqual([]);
+  });
+
   it("starts a fresh turn for a prompt that begins with markup", () => {
     const { facts } = parseLines(
       [
@@ -1033,6 +1124,31 @@ describe("Claude Code turns, hours, tools and limits", () => {
     });
     afterEach(async () => {
       await NodeFSP.rm(dir, { recursive: true, force: true });
+    });
+
+    it("matches the first call in a wide batch after resume and retires successes", async () => {
+      const path = NodePath.join(dir, "wide.jsonl");
+      const ids = Array.from({ length: 17 }, (_, index) => `toolu_batch_${index}`);
+      const request = reply(
+        "wide",
+        "2026-03-02T10:00:02Z",
+        ids.map((id) => ({ ...use("Bash"), id })),
+        { sessionId: "session-one" },
+      );
+      await NodeFSP.writeFile(path, `${request}\n`);
+      const first = (await readTranscript(path, claudeTranscripts))!;
+      const saved = JSON.parse(JSON.stringify(first.position)) as ReadPosition;
+      const replies = ids.map((id, index) =>
+        toolAnswer("2026-03-02T10:00:03Z", id, index === 0 ? true : undefined),
+      );
+      await NodeFSP.appendFile(path, `${replies.join("\n")}\n`);
+      const second = (await readTranscript(path, claudeTranscripts, saved))!;
+      expect(second.resumed).toBe(true);
+      expect(ofType(first.records, "usage-tool")).toHaveLength(17);
+      expect(ofType(second.records, "usage-tool")).toMatchObject([
+        { tool: "Bash", calls: 0, errors: 1, day: "2026-03-02" },
+      ]);
+      expect(second.position.state).not.toHaveProperty("calls");
     });
 
     it("gives the same Facts and State resumed after any line as read whole", async () => {

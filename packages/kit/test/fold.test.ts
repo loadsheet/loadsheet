@@ -556,6 +556,16 @@ describe("foldFacts", () => {
       tool("worker"),
       tool("worker"),
       { type: "usage-tool", day: "2026-11-20", thread: "main", tool: "Bash" },
+      {
+        type: "usage-tool",
+        day: "2026-11-20",
+        thread: "subagent",
+        tool: "Bash",
+        threadId: "thread-a",
+        agent: "worker",
+        calls: 0,
+        errors: 1,
+      },
     ];
     const tally = foldFacts("h", facts);
     expect(tally.threadTokens).toHaveLength(2);
@@ -569,10 +579,14 @@ describe("foldFacts", () => {
     });
     expect(tally.threadTokens![0]).not.toHaveProperty("agent");
     expect(tally.threadTokens![1]).toMatchObject({ agent: "worker", input: 3, cacheRead: 300 });
-    expect(tally.threadTools!.map(({ agent, tool, calls }) => [agent, tool, calls])).toEqual([
-      [undefined, "Bash", 1],
-      ["worker", "Bash", 2],
+    expect(
+      tally.threadTools!.map(({ agent, tool, calls, errors }) => [agent, tool, calls, errors]),
+    ).toEqual([
+      [undefined, "Bash", 1, 0],
+      ["worker", "Bash", 2, 1],
     ]);
+    // An error alone is no call of its own in the aggregate.
+    expect(tally.usage?.tools?.find((cell) => cell.thread === "subagent")?.calls).toBe(2);
     // Summed in any grouping, and cut by the usage window like the rest of usage.
     const [a, b] = [facts.slice(0, 4), facts.slice(4)].map((part) => foldFacts("h", part)) as [
       Tally,
@@ -583,6 +597,25 @@ describe("foldFacts", () => {
     const later = sumTallies([tally], false, ["2026-11-21", "2026-11-22"]);
     expect(later.threadTokens).toBeUndefined();
     expect(later.threadTools).toBeUndefined();
+  });
+
+  it("keeps a thread's own tool name where the aggregate keeps `tool`", () => {
+    const call: Fact = {
+      type: "usage-tool",
+      day: "2026-11-20",
+      thread: "main",
+      tool: "mcp:linear",
+      threadTool: "mcp:linear/get_issue",
+      threadId: "thread-a",
+    };
+    const tally = foldFacts("h", [call, { ...call, threadTool: undefined }]);
+    expect(tally.threadTools!.map(({ tool, calls }) => [tool, calls])).toEqual([
+      ["mcp:linear", 1],
+      ["mcp:linear/get_issue", 1],
+    ]);
+    expect(tally.usage?.tools?.map(({ tool, calls }) => [tool, calls])).toEqual([
+      ["mcp:linear", 2],
+    ]);
   });
 
   it("relabels every via, sums the cells that then share a key and keeps every counter", () => {

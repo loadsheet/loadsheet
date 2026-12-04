@@ -1,5 +1,5 @@
 // What a line's record says: built-in agents and tools, prompts, errors, instructions, skills.
-import { isRecord, type TranscriptParent } from "@loadsheet/kit";
+import { isRecord, toolName, type TranscriptParent } from "@loadsheet/kit";
 import { MCP_NAME, mcpToolName } from "../claude-code-machine.ts";
 import { jsonRecord, stringList } from "../json.ts";
 import type { ClaudeState } from "../claude-code-transcripts.ts";
@@ -138,6 +138,12 @@ export const instructionServer = (name: string): string | undefined => {
   return MCP_NAME.test(server) ? server : undefined;
 };
 
+export const mcpToolLabel = (name: string, server: string): string | undefined => {
+  const suffix = name.slice(7 + server.length);
+  if (toolName(suffix) !== suffix) return undefined;
+  return `mcp:${server}/${suffix}`;
+};
+
 export const parent: TranscriptParent = {
   path: (child) => {
     const match = /^(.*)[/\\]subagents[/\\]agent-[^/\\]+\.jsonl(?:\.zst)?$/u.exec(child);
@@ -156,6 +162,10 @@ export const parent: TranscriptParent = {
             ? instructionServer(name)
             : (knownServer(name, undefined, names) ?? mcpServer(name));
         if (server !== undefined) names.add(server);
+        if (type === "deferred_tools_delta" && server !== undefined) {
+          const label = mcpToolLabel(name, server);
+          if (label !== undefined) names.add(label);
+        }
       }
     }
   },
