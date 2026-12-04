@@ -391,7 +391,7 @@ export const copilotChatTranscripts: TranscriptFormat<CopilotChatState> = {
     }
     if (state.valid === undefined) state.valid = false;
     if (!state.valid || !Array.isArray(entry.k)) return [];
-    const [top, index, name] = entry.k as unknown[];
+    const [top, index, name]: unknown[] = entry.k;
 
     if (top === "workingDirectory") {
       if (entry.kind === 1) state.project = projectOfUri(entry.v, place);
