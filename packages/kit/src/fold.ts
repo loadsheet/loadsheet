@@ -15,7 +15,8 @@ import type {
   Usage,
 } from "@loadsheet/schema";
 import type { Fact } from "./index.ts";
-import { Accumulator, byKey, SEP } from "./sum.ts";
+import { byKey, SEP } from "./sum-cells.ts";
+import { Accumulator } from "./sum.ts";
 
 /** A harness version a session that started on `day` ran. */
 export interface VersionSeen {

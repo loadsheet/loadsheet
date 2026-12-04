@@ -35,40 +35,36 @@ import type {
   WakeCell,
   WindowSeen,
 } from "./fold.ts";
+import {
+  activityKey,
+  addTone,
+  agentKey,
+  cellIn,
+  cellKey,
+  dayOfSeconds,
+  firstKey,
+  inSpan,
+  SEP,
+  sessionKey,
+  sortedBy,
+  type Span,
+  titleKey,
+  usageHourKey,
+  usageLimitKey,
+  usagePullKey,
+  usageSessionKey,
+  usageSkillKey,
+  usageSubagentKey,
+  usageThreadKey,
+  usageTokenKey,
+  usageToolKey,
+  usageTurnKey,
+  usageWakeKey,
+  versionKey,
+  wakeKey,
+  windowKey,
+} from "./sum-cells.ts";
 
-export const SEP = "\u0000";
-const sessionKey = (cell: { day: Day; harness: string; via: string }) =>
-  [cell.day, cell.harness, cell.via].join(SEP);
-const cellKey = (cell: { day: Day; harness: string; via: string; item: string }) =>
-  [cell.day, cell.harness, cell.via, cell.item].join(SEP);
-const usageSessionKey = (cell: UsageSessionCell) =>
-  [cell.day, cell.harness, cell.via, cell.project, cell.thread].join(SEP);
-const usageTokenKey = (cell: UsageTokenCell) =>
-  [cell.day, cell.harness, cell.via, cell.project, cell.thread, cell.model].join(SEP);
-const usageTurnKey = (cell: UsageTurnCell) =>
-  [cell.day, cell.harness, cell.via, cell.project, cell.thread].join(SEP);
-const usageHourKey = (cell: UsageHourCell) =>
-  [cell.day, cell.harness, cell.thread, String(cell.hour).padStart(2, "0")].join(SEP);
-const usageToolKey = (cell: UsageToolCell) =>
-  [cell.day, cell.harness, cell.thread, cell.tool].join(SEP);
-const usageSkillKey = (cell: UsageSkillCell) =>
-  [cell.day, cell.harness, cell.via, cell.project, cell.thread, cell.item].join(SEP);
-const usageSubagentKey = (cell: UsageSubagentCell) =>
-  [cell.day, cell.harness, cell.via, cell.type, cell.model].join(SEP);
-const usageWakeKey = (cell: UsageWakeCell) =>
-  [cell.day, cell.harness, cell.via, cell.id, cell.kind].join(SEP);
-const usageThreadKey = (cell: UsageThreadCell) =>
-  [cell.day, cell.harness, cell.via, cell.project, cell.id].join(SEP);
-const titleKey = (title: { harness: string; id: string }) => [title.harness, title.id].join(SEP);
-const activityKey = (cell: Omit<UsageActivityCell, "runs">) =>
-  [cell.harness, cell.id, cell.via, cell.agent ?? "", cell.project, cell.model].join(SEP);
-const agentKey = (agent: { harness: string; id: string; agent: string }) =>
-  [agent.harness, agent.id, agent.agent].join(SEP);
-/** The UTC day of a time in seconds since the epoch. */
-const dayOfSeconds = (seconds: number): Day => new Date(seconds * 1000).toISOString().slice(0, 10);
-const firstKey = (first: { harness: string; id: string }) => [first.harness, first.id].join(SEP);
-const wakeKey = (cell: Omit<WakeCell, "wakes">) =>
-  [cell.day, cell.harness, cell.via, cell.project, cell.id, cell.kind].join(SEP);
 /** Fields of a spend run, flat in `SpendCell.runs`. */
 export const SPEND_FIELDS = 6;
 
@@ -100,33 +96,6 @@ export const joinSpend = (...lists: readonly (readonly number[])[]): number[] =>
   }
   return joined;
 };
-const usageLimitKey = (cell: UsageLimitCell) =>
-  [cell.day, cell.harness, String(cell.windowMinutes).padStart(9, "0")].join(SEP);
-const usagePullKey = (cell: UsagePullCell) =>
-  [cell.day, cell.harness, cell.via, cell.project, cell.model].join(SEP);
-const versionKey = (seen: VersionSeen) => [seen.harness, seen.day, seen.version].join(SEP);
-const windowKey = (seen: WindowSeen) =>
-  [seen.harness, seen.day, String(seen.tokens).padStart(12, "0")].join(SEP);
-
-export const byKey = <T>(key: (value: T) => string) => {
-  return (a: T, b: T) => {
-    const left = key(a);
-    const right = key(b);
-    return left < right ? -1 : left > right ? 1 : 0;
-  };
-};
-
-/** `values` in the order `byKey(key)` gives, working out each key once. */
-const sortedBy = <T>(values: Iterable<T>, key: (value: T) => string): T[] =>
-  Array.from(values, (value) => ({ key: key(value), value }))
-    .sort(byKey((entry) => entry.key))
-    .map((entry) => entry.value);
-
-/** A first and a last day, inclusive. */
-export type Span = readonly [Day, Day];
-
-const inSpan = (span: Span | false | undefined): ((day: Day) => boolean) =>
-  span === false ? () => false : span ? (day) => day >= span[0] && day <= span[1] : () => true;
 
 /**
  * Sums counters by key. Sessions, cells, versions and context windows on days outside `window`,
@@ -930,17 +899,8 @@ export class Accumulator {
   }
 }
 
-const TONE = ["spoke", "yelled", "shouted", "swore", "thanked"] as const;
-
-type Tone = { readonly [K in (typeof TONE)[number]]?: number };
-
-/** Adds tone counters into `cell`, each written only when some are counted, so cells without them keep their shape. */
-const addTone = (cell: UsageTurnCell, from: Tone): void => {
-  for (const key of TONE) if (from[key]) cell[key] = (cell[key] ?? 0) + from[key];
-};
-
 /** Adds a turn cell's optional counters into `cell`: its lengths and its tone. */
-export const addTurnExtras = (cell: UsageTurnCell, from: UsageTurnCell): void => {
+const addTurnExtras = (cell: UsageTurnCell, from: UsageTurnCell): void => {
   if (from.longer) {
     const longer = (cell.longer ??= TURN_LENGTH_SECONDS.map(() => 0));
     from.longer.forEach((n, index) => (longer[index]! += n));
@@ -949,7 +909,7 @@ export const addTurnExtras = (cell: UsageTurnCell, from: UsageTurnCell): void =>
 };
 
 /** The counters of a pull-request cell, which sum. */
-export const PULL_COUNTERS = [
+const PULL_COUNTERS = [
   "pulls",
   "merged",
   "closed",
@@ -964,11 +924,3 @@ export const PULL_COUNTERS = [
   "commitsAfterOpen",
   "oneShot",
 ] as const satisfies readonly (keyof UsagePullCell)[];
-
-/** The cell at `key`, set to `blank` when there is none yet. */
-const cellIn = <T>(cells: Map<string, T>, key: string, blank: T): T => {
-  const cell = cells.get(key);
-  if (cell) return cell;
-  cells.set(key, blank);
-  return blank;
-};
