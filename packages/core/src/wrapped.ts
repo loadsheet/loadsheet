@@ -859,31 +859,19 @@ interface WrappedState {
   harnessIds: string[];
   /** The sheets of harnesses with any session. */
   live: Sheet[];
+  /** The token counters summed over every cell. */
+  sum: WrappedTokens;
 }
 
-/**
- * The data loadsheet Wrapped reads, from a Report's usage, sheets and findings. Undefined when the
- * Report has no token usage, as a pack or a shared Report has none.
- */
-export const wrappedData = (
-  report: Report,
-  options: WrappedOptions = {},
-): WrappedData | undefined => {
-  const tokenCells = report.usage?.tokens ?? [];
-  if (!tokenCells.length) return undefined;
-  const sessionCells: UsageSessionCell[] = report.usage?.sessions ?? [];
-  const state: WrappedState = {
-    report,
-    options,
-    tokenCells,
-    sessionCells,
-    prices: options.prices ?? PRICES,
-    harnessIds: [...new Set([...tokenCells, ...sessionCells].map((c) => c.harness))].sort(),
-    live: report.sheet.filter((sheet) => sheet.sessions > 0),
-  };
-  const { prices, harnessIds, live } = state;
+const sessionsOf = (cells: UsageSessionCell[], thread: "main" | "subagent") =>
+  cells.filter((c) => c.thread === thread).reduce((a, c) => a + c.sessions, 0);
 
-  // Window
+const windowOf = ({
+  report,
+  tokenCells,
+  sessionCells,
+  harnessIds,
+}: WrappedState): WrappedWindow => {
   const allDays = [...tokenCells, ...sessionCells].map((c) => c.day).sort();
   const perHarness: WrappedWindow["perHarness"] = {};
   for (const harness of harnessIds) {
@@ -893,7 +881,7 @@ export const wrappedData = (
       .sort();
     perHarness[harness] = { firstDay: days[0]!, lastDay: days.at(-1)! };
   }
-  const window: WrappedWindow = {
+  return {
     report: report.window,
     perHarness,
     firstDay: allDays[0]!,
@@ -903,16 +891,12 @@ export const wrappedData = (
     requestedDays: report.config.window,
     ...(report.config.usageWindow === undefined ? {} : { usageDays: report.config.usageWindow }),
   };
+};
 
-  // Totals
-  const sum = sumTokens(tokenCells);
-  // rows that add up to no tokens have nothing to tell; the page shows its empty state
-  if (!sum.tokens) return undefined;
-  const sessionsOf = (cells: UsageSessionCell[], thread: "main" | "subagent") =>
-    cells.filter((c) => c.thread === thread).reduce((a, c) => a + c.sessions, 0);
+const totalsOf = ({ sessionCells, sum }: WrappedState): WrappedData["totals"] => {
   const main = sessionsOf(sessionCells, "main");
   const subagent = sessionsOf(sessionCells, "subagent");
-  const totals: WrappedData["totals"] = {
+  return {
     ...sum,
     sessions: { main, subagent, all: main + subagent },
     compactions: sessionCells.reduce((a, c) => a + c.compactions, 0),
@@ -921,8 +905,10 @@ export const wrappedData = (
       .filter((c) => c.thread === "main")
       .reduce((a, c) => a + c.compacted, 0),
   };
+};
 
-  // Models and dollars
+/** Each model's tokens and dollars, the most tokens first, and the dollars of them all. */
+const modelsOf = ({ tokenCells, prices, sum }: WrappedState) => {
   const models: WrappedModel[] = [];
   const unpricedModels: string[] = [];
   let usd = 0;
@@ -962,9 +948,25 @@ export const wrappedData = (
     });
   }
   models.sort((a, b) => b.tokens - a.tokens);
+  const dollars: WrappedData["dollars"] = {
+    usd: round(usd, 2),
+    pricedTokens: sum.tokens - unpricedTokens,
+    unpricedTokens,
+    unpricedModels: unpricedModels.sort(),
+    prices,
+    caveats: CAVEATS,
+  };
+  return { models, dollars };
+};
 
-  // Harnesses
-  const harnesses: WrappedHarness[] = harnessIds
+const harnessesOf = ({
+  tokenCells,
+  sessionCells,
+  prices,
+  harnessIds,
+  sum,
+}: WrappedState): WrappedHarness[] =>
+  harnessIds
     .map((harness) => {
       const cells = tokenCells.filter((c) => c.harness === harness);
       const sessions = sessionCells.filter((c) => c.harness === harness);
@@ -984,7 +986,8 @@ export const wrappedData = (
     })
     .sort((a, b) => b.tokens - a.tokens);
 
-  // Days
+/** Each day's tokens and sessions, the busiest days, and each day's top harnesses and models. */
+const daysOf = ({ tokenCells, sessionCells }: WrappedState) => {
   const days = new Map<Day, WrappedDay>();
   const dayOf = (day: Day) => {
     let entry = days.get(day);
@@ -1022,8 +1025,11 @@ export const wrappedData = (
     const split = mix.get(day.day);
     if (split) dayMix[day.day] = { h: top2(split.h), m: top2(split.m) };
   }
+  return { perDay, busiestDay: { byTokens: most("tokens"), bySessions: most("sessions") }, dayMix };
+};
 
-  // Projects
+/** The projects with the most tokens, and how many projects have any. */
+const projectsOf = ({ options, tokenCells, sessionCells, sum }: WrappedState) => {
   const projectTokens = new Map<string, number>();
   const projectSessions = new Map<string, number>();
   const projectCompactions = new Map<string, number>();
@@ -1048,9 +1054,11 @@ export const wrappedData = (
         compactions: projectCompactions.get(project) ?? 0,
       };
     });
+  return { projects, projectCount: projectTokens.size };
+};
 
-  // Skills
-  const skills: WrappedSkill[] = live
+const skillsOf = ({ live }: WrappedState): WrappedSkill[] =>
+  live
     .flatMap((sheet) =>
       sheet.lines
         .filter((line) => line.ref.kind === "skill")
@@ -1072,7 +1080,11 @@ export const wrappedData = (
     )
     .sort((a, b) => b.uses - a.uses || b.tokens - a.tokens);
 
-  // Doctor: the fixes summary.ts lists, each item counted once, priced at the cache-read rate.
+/** The fixes summary.ts lists, each item counted once, priced at the cache-read rate. */
+const doctorOf = (
+  { report, tokenCells, prices, live }: WrappedState,
+  harnesses: WrappedHarness[],
+): WrappedDoctor => {
   const mainRequests = new Map<string, number>();
   const readUsd = new Map<string, number>();
   const readTokens = new Map<string, number>();
@@ -1099,11 +1111,9 @@ export const wrappedData = (
     const hides = [...(rows.get("dead-skill") ?? []), ...(rows.get("manual-only") ?? [])].flatMap(
       (finding) => fixesFor(finding, harness),
     );
-    if (rows.has("expensive-description")) {
-      rows.set(
-        "expensive-description",
-        survivingDescriptions(rows.get("expensive-description")!, hides, sheet),
-      );
+    const descriptions = rows.get("expensive-description");
+    if (descriptions) {
+      rows.set("expensive-description", survivingDescriptions(descriptions, hides, sheet));
     }
     const breakdown = [...rows]
       .map(([rule, findings]) => {
@@ -1117,7 +1127,7 @@ export const wrappedData = (
     const all = unionSavings([...applicable, ...ask], sheet);
     const contextWindow = sheet.contextWindow ?? BASE;
     const read = readTokens.get(harness) ?? 0;
-    const price = read ? readUsd.get(harness)! / read : 0;
+    const price = read ? (readUsd.get(harness) ?? 0) / read : 0;
     const sessions = harnesses.find((h) => h.harness === harness)?.sessions ?? 0;
     const requests = mainRequests.get(harness) ?? 0;
     const startsWith = sheet.fixedTokens?.value;
@@ -1148,7 +1158,7 @@ export const wrappedData = (
       perHarnessDoctor.reduce((a, h) => a + h.usd[key], 0),
       2,
     );
-  const doctor: WrappedDoctor = {
+  return {
     perHarness: perHarnessDoctor,
     total: {
       applyFixes: totalUsd("applyFixes"),
@@ -1177,10 +1187,17 @@ export const wrappedData = (
         }),
       ),
   };
+};
 
-  // Derived: per harness, never summed across harnesses.
+/** Per harness, never summed across harnesses. */
+const derivedOf = (
+  { report }: WrappedState,
+  doctor: WrappedDoctor,
+  skills: WrappedSkill[],
+  harnesses: WrappedHarness[],
+): WrappedDerived => {
   const derivedHarness: Record<string, WrappedDerivedHarness> = {};
-  for (const doc of perHarnessDoctor) {
+  for (const doc of doctor.perHarness) {
     const own = skills.filter((skill) => skill.harness === doc.harness && skill.installed);
     const never = own.filter((skill) => skill.uses === 0);
     const threshold = median(own.map((skill) => skill.tokens));
@@ -1235,14 +1252,47 @@ export const wrappedData = (
       best === undefined || tokensByHarness(harness) > tokensByHarness(best) ? harness : best,
     undefined,
   );
+  return {
+    ...(headlineHarness === undefined ? {} : { headlineHarness }),
+    perHarness: derivedHarness,
+  };
+};
 
+/**
+ * The data loadsheet Wrapped reads, from a Report's usage, sheets and findings. Undefined when the
+ * Report has no token usage, as a pack or a shared Report has none.
+ */
+export const wrappedData = (
+  report: Report,
+  options: WrappedOptions = {},
+): WrappedData | undefined => {
+  const tokenCells = report.usage?.tokens ?? [];
+  const sum = sumTokens(tokenCells);
+  // rows that add up to no tokens have nothing to tell; the page shows its empty state
+  if (!sum.tokens) return undefined;
+  const sessionCells: UsageSessionCell[] = report.usage?.sessions ?? [];
+  const state: WrappedState = {
+    report,
+    options,
+    tokenCells,
+    sessionCells,
+    prices: options.prices ?? PRICES,
+    harnessIds: [...new Set([...tokenCells, ...sessionCells].map((c) => c.harness))].sort(),
+    live: report.sheet.filter((sheet) => sheet.sessions > 0),
+    sum,
+  };
+  const { models, dollars } = modelsOf(state);
+  const harnesses = harnessesOf(state);
+  const skills = skillsOf(state);
+  const doctor = doctorOf(state, harnesses);
+  const { projects, projectCount } = projectsOf(state);
   const rhythm = rhythmOf(report, options.timeZone);
   const agentTime = agentTimeOf(tokenCells);
   const limits = limitsOf(
     report.usage?.limits ?? [],
     tokenCells,
     report.usage?.hours ?? [],
-    prices,
+    state.prices,
   );
   const together = togetherOf(report, options.timeZone);
   const turnLengths = turnLengthsOf(report.usage?.turns ?? []);
@@ -1251,29 +1301,17 @@ export const wrappedData = (
     schema: "loadsheet-wrapped/1",
     generatedAt: report.generatedAt,
     tool: report.tool,
-    window,
-    totals,
-    dollars: {
-      usd: round(usd, 2),
-      pricedTokens: sum.tokens - unpricedTokens,
-      unpricedTokens,
-      unpricedModels: unpricedModels.sort(),
-      prices,
-      caveats: CAVEATS,
-    },
-    perDay,
-    busiestDay: { byTokens: most("tokens"), bySessions: most("sessions") },
-    dayMix,
+    window: windowOf(state),
+    totals: totalsOf(state),
+    dollars,
+    ...daysOf(state),
     projects,
-    projectCount: projectTokens.size,
+    projectCount,
     models,
     harnesses,
     skills,
     doctor,
-    derived: {
-      ...(headlineHarness === undefined ? {} : { headlineHarness }),
-      perHarness: derivedHarness,
-    },
+    derived: derivedOf(state, doctor, skills, harnesses),
     ...(rhythm ? { rhythm } : {}),
     ...(agentTime ? { agentTime } : {}),
     ...(together ? { together } : {}),
