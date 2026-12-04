@@ -220,7 +220,22 @@ describe("project paths", () => {
     expect(at("grok").project?.instructions?.[0]).toBe("AGENTS.md");
     expect(at("codex").project?.skills).toEqual([".agents/skills"]);
     expect(at("cursor").project?.rules).toEqual([".cursor/rules"]);
-    expect(at("github-copilot").project).toEqual(at("copilot-chat").project);
+    expect(at("github-copilot").project?.instructions).toEqual([
+      ".github/copilot-instructions.md",
+      "AGENTS.md",
+      "CLAUDE.md",
+      ".claude/CLAUDE.md",
+      "GEMINI.md",
+    ]);
+    expect(at("github-copilot").project?.rules).toEqual([".github/instructions"]);
+    expect(at("copilot-chat").project?.instructions).toEqual([
+      ".github/copilot-instructions.md",
+      "AGENTS.md",
+      "CLAUDE.md",
+      ".claude/CLAUDE.md",
+    ]);
+    expect(at("copilot-chat").project?.rules).toEqual([".github/instructions", ".claude/rules"]);
+    expect(at("copilot-chat").project?.skills).toEqual(at("github-copilot").project?.skills);
     expect(at("opencode").project?.skills).toEqual([
       ".opencode/skills",
       ".claude/skills",
@@ -240,6 +255,7 @@ describe("agents without a loadsheet harness", () => {
   it("moves fx's folder with FX_HOME", () => {
     expect(at("fx", { FX_HOME: "/x/fx" }).instructions?.file).toBe("/x/fx/AGENTS.md");
     expect(at("fx", { FX_HOME: "/x/fx" }).skills?.dir).toBe("/x/fx/skills");
+    expect(at("fx", { FX_HOME: "/x/fx" }).mcp?.files).toEqual(["/x/fx/mcp.json"]);
   });
 
   it("puts Muse under XDG_CONFIG_HOME, reading Codex's skills from CODEX_HOME", () => {

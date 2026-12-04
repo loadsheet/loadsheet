@@ -217,13 +217,9 @@ const json = (file: string, key: readonly string[] = ["mcpServers"]): McpCell =>
   key,
 });
 
-// https://docs.github.com/en/copilot (`add-repository-instructions`, `about-agent-skills`) and
-// microsoft/vscode `promptFileLocations.ts`: shared by the Copilot CLI and Copilot Chat.
-const COPILOT_PROJECT: ProjectLocations = {
-  instructions: [".github/copilot-instructions.md", "AGENTS.md", "CLAUDE.md", "GEMINI.md"],
-  rules: [".github/instructions"],
-  skills: [".github/skills", ".claude/skills", ".agents/skills"],
-};
+// Skills folders of the Copilot CLI and Copilot Chat: docs.github.com `copilot/concepts/agents/about-agent-skills`
+// and microsoft/vscode `promptFileLocations.ts`.
+const COPILOT_PROJECT_SKILLS = [".github/skills", ".claude/skills", ".agents/skills"];
 
 // Each `project` cell comes from the docs its agent's user-level cell cites, plus: Claude Code's
 // `memory` and `skills` pages, Codex's `guides/agents-md` and `skills`, the Grok guide's
@@ -402,7 +398,18 @@ const TABLE: { readonly [Id in AgentId]: (place: Place) => AgentLocations } = {
         ...(moved ? {} : { also: [`${userOf(place)}/.agents/skills`] }),
       },
       mcp: json(`${home}/mcp-config.json`),
-      project: COPILOT_PROJECT,
+      // docs.github.com `copilot/how-tos/copilot-cli/add-custom-instructions`.
+      project: {
+        instructions: [
+          ".github/copilot-instructions.md",
+          "AGENTS.md",
+          "CLAUDE.md",
+          ".claude/CLAUDE.md",
+          "GEMINI.md",
+        ],
+        rules: [".github/instructions"],
+        skills: COPILOT_PROJECT_SKILLS,
+      },
     };
   },
 
@@ -428,7 +435,16 @@ const TABLE: { readonly [Id in AgentId]: (place: Place) => AgentLocations } = {
         format: "jsonc",
         key: ["servers"],
       },
-      project: COPILOT_PROJECT,
+      project: {
+        instructions: [
+          ".github/copilot-instructions.md",
+          "AGENTS.md",
+          "CLAUDE.md",
+          ".claude/CLAUDE.md",
+        ],
+        rules: [".github/instructions", ".claude/rules"],
+        skills: COPILOT_PROJECT_SKILLS,
+      },
     };
   },
 
@@ -543,9 +559,10 @@ const TABLE: { readonly [Id in AgentId]: (place: Place) => AgentLocations } = {
   },
 
   // https://fx.sh/docs (Vercel Labs' fx, `llms-full.txt`): `configuration` (`FX_HOME` replaces `~/.fx`),
-  // `AGENTS.md` (`~/.fx/AGENTS.md` or `$FX_HOME/AGENTS.md`) and `skills` (discovery roots). Its MCP file
-  // `~/.fx/mcp.json` is left out: the docs do not show its keys. Agents are profile folders
-  // (`~/.fx/agents/<name>/profile.json`), not files, so no subagents cell.
+  // `AGENTS.md` (`~/.fx/AGENTS.md` or `$FX_HOME/AGENTS.md`), `skills` (discovery roots) and
+  // `capabilities/mcp/protocol#profile-fields` (`~/.fx/mcp.json`, servers under `mcpServers`; older files
+  // use `mcp`). Agents are profile folders (`~/.fx/agents/<name>/profile.json`), not files, so no
+  // subagents cell.
   fx: (place) => {
     const user = userOf(place);
     const home = envDir(place, "FX_HOME") ?? `${user}/.fx`;
@@ -562,6 +579,7 @@ const TABLE: { readonly [Id in AgentId]: (place: Place) => AgentLocations } = {
           `${user}/.claw/skills`,
         ],
       },
+      mcp: json(`${home}/mcp.json`),
       project: {
         instructions: ["AGENTS.md"],
         skills: [
