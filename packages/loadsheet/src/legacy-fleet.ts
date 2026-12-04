@@ -5,6 +5,7 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fleetEntryProblem, type standardPlaces } from "fleethosts";
 
 const defaultFile = ".fleetrc/manifest.json";
+const legacyDefaultFile = ".skillfleet/manifest.json";
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -74,6 +75,14 @@ function gitUrl(spec: string): string {
   return gitlab ? `https://gitlab.com/${gitlab[1]}.git` : spec;
 }
 
+function manifestFile(root: string, path: string): string | undefined {
+  const alternate =
+    path === defaultFile ? legacyDefaultFile : path === legacyDefaultFile ? defaultFile : undefined;
+  return (alternate ? [path, alternate] : [path])
+    .map((candidate) => join(root, candidate))
+    .find((candidate) => existsSync(candidate));
+}
+
 function cachedManifest(
   cache: string,
   repo: string,
@@ -100,10 +109,17 @@ function cachedManifest(
   const markedTree = (root: string, candidate: string) => {
     const key = keyOf(candidate).slice(0, 16);
     const marker = cacheMarker(join(root, `${key}.json`));
-    return typeof marker?.commit === "string" && Array.isArray(marker.collisions)
-      ? join(root, key)
+    const tree = join(root, key);
+    return typeof marker?.commit === "string" &&
+      Array.isArray(marker.collisions) &&
+      existsSync(tree)
+      ? tree
       : undefined;
   };
+  const firstTree = (root: string) =>
+    urls
+      .map((candidate) => markedTree(root, candidate))
+      .find((candidate) => candidate !== undefined);
   const slotRoot = (slot: unknown) =>
     slot === "a" || slot === "b"
       ? join(active!.root, slot)
@@ -125,18 +141,13 @@ function cachedManifest(
       const root = slotRoot(
         slots?.["*"] ?? marker.slot ?? (typeof marker.spec === "string" ? "flat" : undefined),
       );
-      tree =
-        root === undefined
-          ? markedTree(shared, url)
-          : urls
-              .map((candidate) => markedTree(root, candidate))
-              .find((candidate) => candidate !== undefined);
+      tree = firstTree(root ?? shared);
     }
-  } else tree = markedTree(shared, url);
-  if (tree === undefined || !existsSync(tree))
+  } else tree = firstTree(shared);
+  if (tree === undefined)
     throw new Error("the configured fleet manifest has no cached checkout; run fleetrc sync");
-  const file = join(tree, path);
-  if (!existsSync(file)) return undefined;
+  const file = manifestFile(tree, path);
+  if (file === undefined) return undefined;
   const rel = relative(realpathSync(tree), realpathSync(file));
   if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel))
     throw new Error("the configured manifest is outside its checkout");
@@ -153,7 +164,7 @@ export function legacyFleetHosts(places: ReturnType<typeof standardPlaces>): str
   const file =
     "local" in location
       ? statSync(location.local, { throwIfNoEntry: false })?.isDirectory()
-        ? join(location.local, defaultFile)
+        ? manifestFile(location.local, defaultFile)
         : location.local
       : cachedManifest(join(places.state, "cache"), location.repo, location.path, location.ref);
   const manifest = file === undefined ? undefined : readJson(file);
