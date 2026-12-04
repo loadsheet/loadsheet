@@ -707,7 +707,9 @@ export const checkTally = (raw: unknown, decoder: Decoder): EncodedTally => {
     sessions: checkPart(sessions, first, decoder),
     cells: checkCells(cells, decoder),
     // `openers` came last: an entry written before it has none.
-    later: LATER.map((section, index) => checkPart(section, rest[index] ?? [], decoder)),
+    later: LATER.map((section, index) =>
+      checkPart(section, section === openers && raw.length === 19 ? [] : rest[index], decoder),
+    ),
   };
 };
 

@@ -116,7 +116,7 @@ export interface ParentContext {
   readonly stamp?: string;
 }
 
-const GUARD_LENGTH = 64;
+export const GUARD_LENGTH = 64;
 export const MAX_LINE_BYTES = 8 * 1024 * 1024;
 const CHUNK_BYTES = 256 * 1024;
 const STAT_CONCURRENCY = 32;
@@ -225,7 +225,7 @@ function guardWindow(position: ReadPosition): Buffer | undefined {
  * meets the rest, as latin1 strings of their UTF-8 bytes, so one regex over a latin1 view matches
  * bytes exactly, without decoding the line.
  */
-function lineGate(markers: readonly [string, ...string[]]): (line: Buffer) => boolean {
+export function lineGate(markers: readonly [string, ...string[]]): (line: Buffer) => boolean {
   const [first, ...rest] = markers;
   const marker = Buffer.from(first);
   if (!rest.length) return (line) => line.lastIndexOf(marker) !== -1;

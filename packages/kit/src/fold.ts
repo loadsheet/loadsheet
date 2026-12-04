@@ -229,7 +229,7 @@ export const coverageOf = (
 };
 
 /** Backfills summed by store: their sessions added, their days spanned. */
-const sumBackfill = (backfills: Iterable<Backfill>): Backfill[] => {
+export const sumBackfill = (backfills: Iterable<Backfill>): Backfill[] => {
   const byStore = new Map<string, Backfill>();
   for (const each of backfills) {
     const known = byStore.get(each.store);

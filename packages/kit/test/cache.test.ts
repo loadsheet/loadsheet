@@ -423,6 +423,8 @@ describe("the scan cache file", () => {
       (entry) => (entry[7] = "NaN"),
       (entry) => (entry[7] = { a: ["01"] }),
       (entry) => (entry[8] = "tally"),
+      (entry) => ((entry[8] as unknown[])[5] = null),
+      (entry) => ((entry[8] as unknown[])[19] = null),
       // A day that is a string but not YYYY-MM-DD, in sessions, a cell group and versions.
       (entry, strings) => ((entry[8] as unknown[][])[0]![0] = strings.indexOf("fake")),
       (entry, strings) => ((entry[8] as unknown[][])[1]![0] = strings.indexOf("cli")),
