@@ -7,7 +7,7 @@ import {
   survivingDescriptions,
   tally,
   unionSavings,
-} from "../summary.ts";
+} from "../summary/savings.ts";
 import { NO_REPOSITORY } from "../usage-view.ts";
 import type {
   PriceTable,
