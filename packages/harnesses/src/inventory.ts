@@ -25,8 +25,9 @@ export const NO_USAGE: Record<Signal, Grade> = {
   limits: "none",
 };
 
-export { baseOf, envDir, trimSlash };
-const singleLine = (text: string) => text.split(/\s+/u).filter(Boolean).join(" ");
+export { baseOf, dirOf, envDir, trimSlash };
+/** Text on one line, its runs of whitespace as single spaces. */
+export const singleLine = (text: string) => text.split(/\s+/u).filter(Boolean).join(" ");
 
 /**
  * The Place an adapter's `inventory` works from. Without one, home is `~`, so the directories it
