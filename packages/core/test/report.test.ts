@@ -355,6 +355,14 @@ describe("dead-skill", () => {
     expect(result.skipped).toEqual([]);
   });
 
+  it("holds for a skill already hidden from the model, and counts none of its past listing", () => {
+    const hidden = skill("idle", { modelInvocable: false, chars: { listed: 0, body: 900 } });
+    const input = [scan("laptop", { items: [hidden], cells: [cell("idle", 25)] })];
+    expect(findingsOf(input, "dead-skill").items).toEqual([]);
+    const line = report(input).sheet[0]!.lines.find((each) => each.item === "skill:idle")!;
+    expect(line.tokens.value).toBe(0);
+  });
+
   it("removes a hand-made skill with its path and a command, and saves its listing", () => {
     const { findings } = findingsOf(
       [scan("laptop", { items: [skill("idle")], cells: [cell("idle", 25)] })],
@@ -2054,15 +2062,17 @@ describe("fixes", () => {
       managedBy: "fleetrc",
       path: "~/.agents/skills/idle",
     });
-    const fixes = (item: Item) =>
+    const found = (item: Item) =>
       dead([item], {
         coverage: [coverage("laptop", "claude-code"), coverage("laptop", "codex")],
         sessions: [...sessions(30), ...sessions(30, {}, "codex")],
         cells: [cell("idle", 25, { byModel: 2 }), cell("idle", 25, { harness: "codex" })],
-      }).find((f) => f.rule === "dead-skill")!.fixes;
-    expect(fixes(copy).map((fix) => fix.action)).toEqual(["set"]);
-    // Turned off since: past sessions keep the finding, and there is nothing left to turn off.
-    expect(fixes({ ...copy, modelInvocable: false, chars: { listed: 0, body: 900 } })).toEqual([]);
+      }).find((f) => f.rule === "dead-skill");
+    expect(found(copy)!.fixes.map((fix) => fix.action)).toEqual(["set"]);
+    // Turned off since: it is listed no more, so there is no finding left.
+    expect(
+      found({ ...copy, modelInvocable: false, chars: { listed: 0, body: 900 } }),
+    ).toBeUndefined();
   });
 
   it.each([
@@ -2858,6 +2868,20 @@ describe("what a session starts with", () => {
       scan("laptop", { sessions: [cellOn(FIRST, 50_000, 5), cellOn("2026-11-17", 40_000, 5)] }),
     ]);
     expect(old.sheet[0]!.fixedTokens).toEqual({ value: 9_000, basis: "measured" });
+  });
+
+  it("takes the newest days until 20 sessions measured, so a trimmed setup is not averaged with the old one", () => {
+    const built = report([
+      scan("laptop", {
+        sessions: [
+          cellOn("2026-11-17", 60_000 * 10, 10),
+          cellOn("2026-11-18", 40_000 * 20, 20),
+          cellOn("2026-11-19", 30_000 * 10, 10),
+        ],
+      }),
+    ]);
+    // The 19th's 10 sessions and the 18th's 20 are enough; the 17th's heavier 10 are left out.
+    expect(built.sheet[0]!.fixedTokens).toEqual({ value: 36_667, basis: "measured" });
   });
 
   it("gives each sheet the largest context window any machine reports", () => {

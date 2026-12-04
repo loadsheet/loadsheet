@@ -1415,7 +1415,7 @@ const SheetSchema = v.pipe(
     fixedTokens: v.optional(
       describe(
         TokensSchema,
-        "Tokens a session starts with now: averaged over the sessions of the last 7 days of the window that reported them, or of the whole window when none in those days did; absent when none did.",
+        "Tokens a session starts with now: averaged over the newest days of the last 7 that hold 20 sessions that reported them, or of the whole window when none in those days did; absent when none did.",
       ),
     ),
     contextWindow: v.optional(
