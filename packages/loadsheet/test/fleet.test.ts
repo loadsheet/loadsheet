@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   cpSync,
   existsSync,
@@ -11,10 +12,11 @@ import {
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { recordHosts } from "@loadsheet/fleet/hosts";
+import { recordHosts } from "fleethosts";
 import { parseReport, parseScan } from "@loadsheet/schema";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import { fleetScans, scanOf } from "../src/fleet.ts";
+import { legacyFleetHosts } from "../src/legacy-fleet.ts";
 import { remoteShellPath } from "./fleet-host.ts";
 
 // Runs the built CLI, so `pnpm build` comes first.
@@ -270,8 +272,13 @@ describe("loadsheet with a fleet", () => {
       rmSync(join(dir, "hosts.json"), { force: true });
     }
   };
-  const machinesOf = (result: ReturnType<typeof loadsheet>) =>
-    parseReport(JSON.parse(result.stdout)).machines.map(({ name, reachable }) => [name, reachable]);
+  const machinesOf = (result: ReturnType<typeof loadsheet>) => {
+    expect(result.status, result.stderr).toBe(0);
+    return parseReport(JSON.parse(result.stdout)).machines.map(({ name, reachable }) => [
+      name,
+      reachable,
+    ]);
+  };
 
   it("runs on the hosts fleetrc recorded in hosts.json", () => {
     const checkRecorded = (hosts: string[], check: () => void) => {
@@ -310,20 +317,79 @@ describe("loadsheet with a fleet", () => {
     writeFileSync(manifest, JSON.stringify({ fleet: ["box"] }));
     writeFileSync(join(config, "config.json"), JSON.stringify({ manifest }));
     const run = () => loadsheet(["--fleet", "--json"], { XDG_CONFIG_HOME: configHome });
+    const expected = [
+      [hostname(), true],
+      [`${hostname()} (box)`, true],
+    ];
     try {
-      expect(machinesOf(run())).toEqual([
-        [hostname(), true],
-        [`${hostname()} (box)`, true],
-      ]);
+      expect(machinesOf(run())).toEqual(expected);
       recorded(["work-box"]);
-      expect(machinesOf(run())).toEqual([
-        [hostname(), true],
-        [`${hostname()} (box)`, true],
-      ]);
+      expect(machinesOf(run())).toEqual(expected);
     } finally {
       rmSync(join(root, "state", "fleetrc", "hosts.json"), { force: true });
       rmSync(configHome, { recursive: true, force: true });
     }
+  });
+
+  it.each([
+    ["example/fleet", "https://github.com/example/fleet.git", ".fleetrc"],
+    [
+      "example/fleet//.fleetrc/manifest.json",
+      "https://github.com/example/fleet.git",
+      ".skillfleet",
+    ],
+    [
+      "example/fleet//.skillfleet/manifest.json",
+      "https://github.com/example/fleet.git",
+      ".fleetrc",
+    ],
+    [
+      "https://github.com/example/fleet.git//.fleetrc/manifest.json",
+      "https://github.com/example/fleet",
+      ".fleetrc",
+    ],
+  ])(
+    "reads an older sync's cached manifest for %s without fetching it",
+    (spec, repo, directory) => {
+      const configHome = join(root, "legacy");
+      const config = join(configHome, "fleetrc");
+      const key = createHash("sha256").update(`${repo}#`).digest("hex").slice(0, 16);
+      const cache = join(root, "state", "fleetrc", "cache", "manifests");
+      const manifestDir = join(cache, key, directory);
+      mkdirSync(config, { recursive: true });
+      mkdirSync(manifestDir, { recursive: true });
+      writeFileSync(join(config, "config.json"), JSON.stringify({ manifest: spec }));
+      writeFileSync(
+        join(cache, `${key}.json`),
+        JSON.stringify({ commit: "cached", collisions: [] }),
+      );
+      writeFileSync(join(manifestDir, "manifest.json"), JSON.stringify({ fleet: ["box"] }));
+      const read = () =>
+        legacyFleetHosts({ program: "fleetrc", config, state: join(root, "state", "fleetrc") });
+      try {
+        expect(read()).toEqual(["box"]);
+        writeFileSync(
+          join(config, "config.json"),
+          JSON.stringify({ manifest: "example/fleet//custom.json" }),
+        );
+        expect(read).toThrow("cannot read the configured fleet manifest");
+      } finally {
+        rmSync(configHome, { recursive: true, force: true });
+        rmSync(cache, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("reads the legacy default from a configured local directory", () => {
+    const config = join(root, "legacy-local");
+    const manifest = join(config, "manifest");
+    const legacy = join(manifest, ".skillfleet");
+    mkdirSync(legacy, { recursive: true });
+    writeFileSync(join(config, "config.json"), JSON.stringify({ manifest }));
+    writeFileSync(join(legacy, "manifest.json"), JSON.stringify({ fleet: ["box"] }));
+    expect(legacyFleetHosts({ program: "fleetrc", config, state: join(root, "state") })).toEqual([
+      "box",
+    ]);
   });
 
   it("uses the exact dispatched SSH command for route verification and keeps tags in follow-ups", () => {

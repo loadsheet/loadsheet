@@ -30,10 +30,10 @@
   },
   "dependencies": {
     "@loadsheet/core": "workspace:*",
-    "@loadsheet/fleet": "workspace:*",
     "@loadsheet/harnesses": "workspace:*",
     "@loadsheet/kit": "workspace:*",
-    "@loadsheet/schema": "workspace:*"
+    "@loadsheet/schema": "workspace:*",
+    "fleethosts": "^0.1.0"
   },
   "devDependencies": {
     "@loadsheet/fixtures": "workspace:*",

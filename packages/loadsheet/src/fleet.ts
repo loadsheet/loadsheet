@@ -1,4 +1,4 @@
-import type { RunResult } from "@loadsheet/fleet/hosts";
+import type { RunResult } from "fleethosts";
 import { parseScan, ScanSchema, type Machine, type Scan } from "@loadsheet/schema";
 import { fieldsOf } from "./common.ts";
 

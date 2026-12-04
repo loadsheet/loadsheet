@@ -65,24 +65,21 @@ const nuxtOutput = [
   "apps/site/.wrangler/**",
 ];
 
-// resolve runs in a Cloudflare Worker too: no git, no child processes, and no CLI or fleet.
+// resolve runs in a Cloudflare Worker too: no git, no child processes, and no CLI or fleethosts.
 const workerMessage =
-  "resolve runs in a Cloudflare Worker: no child processes, git, loadsheet or @loadsheet/fleet.";
+  "resolve runs in a Cloudflare Worker: no child processes, git, loadsheet or fleethosts.";
 const workerImports = {
-  paths: ["child_process", "node:child_process", "simple-git", "loadsheet", "@loadsheet/fleet"].map(
+  paths: ["child_process", "node:child_process", "simple-git", "loadsheet", "fleethosts"].map(
     (name) => ({ name, message: workerMessage }),
   ),
-  patterns: [{ group: ["loadsheet/*", "@loadsheet/fleet/*"], message: workerMessage }],
+  patterns: [{ group: ["loadsheet/*", "fleethosts/*"], message: workerMessage }],
 };
 
-// The loadsheet CLI runs on a fleet through fleet's hosts entry; the rest of fleet is fleetrc's.
-const loadsheetMessage =
-  "loadsheet imports @loadsheet/fleet/hosts, no other @loadsheet/fleet entry.";
+// The loadsheet CLI runs on a fleet through fleethosts' root entry, and needs none of the others.
+const loadsheetMessage = "loadsheet imports fleethosts' root entry, no other fleethosts entry.";
 const loadsheetImports = {
-  paths: [{ name: "@loadsheet/fleet", message: loadsheetMessage }],
-  patterns: [
-    { group: ["@loadsheet/fleet/*", "!@loadsheet/fleet/hosts"], message: loadsheetMessage },
-  ],
+  paths: [],
+  patterns: [{ group: ["fleethosts/*"], message: loadsheetMessage }],
 };
 
 // A message's text goes to the local program that calls `readMessages`, and to nothing loadsheet
@@ -151,11 +148,9 @@ export default defineConfig({
         test: {
           name: "packages",
           include: ["packages/*/test/**/*.test.ts"],
-          // fleet runs as its own project, with its own timeouts.
-          exclude: ["**/node_modules/**", "packages/fleet/**", "packages/ui/**"],
+          exclude: ["**/node_modules/**", "packages/ui/**"],
         },
       },
-      "packages/fleet",
       // The report UI, with Vue's plugin and its aliases to the workspace sources.
       "packages/ui",
       // The CLI page's own tests, with its aliases to the workspace sources.

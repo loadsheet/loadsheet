@@ -13,11 +13,9 @@ catalog:
   "@vite-hub/kit": 0.7.0
   ajv: ^8.20.0
   ajv-formats: ^3.0.1
-  jsonc-parser: 3.3.1
   miniflare: 5.20261123.1-beta
   publint: ^0.3.25
   skills: ^1.9.0
-  smol-toml: 1.9.1
   tar: ^7.5.22
   tsdown: ^0.23.7
   tinyaml: ^0.1.2
@@ -67,3 +65,4 @@ minimumReleaseAgeExclude:
   - nuxt-nightly@5.0.0-2611251439-b19192b
   - vite-hub@0.7.0
   - vite-doctor@0.3.2
+  - fleethosts@0.1.0
