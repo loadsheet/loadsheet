@@ -4,10 +4,12 @@ import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, readdirSync, readFileSync, rmdirSync, rmSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseReport, type Report } from "@loadsheet/schema";
 import pkg from "../package.json" with { type: "json" };
+import { exit, isRecord, messageOf, usageError } from "./common.ts";
 import { localSkills, readSkillFolder, readSkillMains, type LocalSkills } from "./skill-files.ts";
 
 /** The file `build` leaves in its folder: the files it wrote, so a later build replaces only those. */
@@ -23,17 +25,14 @@ The options are the default command's (\`loadsheet --help\`); the Report is the 
 build writes only into a folder that is missing, empty or one it wrote before.
 `;
 
-function fail(message: string, code = 2): never {
-  process.stderr.write(`${message}\n`);
-  process.exit(code);
-}
+const fail: (message: string) => never = usageError(usage);
 
 /**
  * The Report as the body of `<script type="application/json" id="report">`. A name comes from the
  * user's disk, so every `<` is escaped: no `</script` or `<!--` in it can end the element. U+2028
  * and U+2029 are escaped too, for any reader that takes the text as JavaScript.
  */
-export const reportJson = (report: Report): string =>
+const reportJson = (report: Report): string =>
   JSON.stringify(report)
     .replaceAll("<", String.raw`\u003c`)
     .replaceAll("\u2028", String.raw`\u2028`)
@@ -93,7 +92,7 @@ const parse = (argv: string[]) => {
       const next = rest[(index += 1)];
       // A value that starts with a dash goes after `=`, so a forgotten value takes no option for one.
       if (next === undefined || next.startsWith("-"))
-        fail(`${flag} takes a value; write one that starts with - as ${flag}=<value>\n\n${usage}`);
+        fail(`${flag} takes a value; write one that starts with - as ${flag}=<value>`);
       return next;
     };
     if (arg === "--out" || arg.startsWith("--out=")) out = value("--out");
@@ -122,12 +121,12 @@ const buildReport = (forward: string[]): Report => {
     maxBuffer: 1 << 30,
     encoding: "utf8",
   });
-  if (child.error) fail(`Cannot run loadsheet: ${child.error.message}`, 1);
+  if (child.error) exit(`Cannot run loadsheet: ${child.error.message}`, 1);
   if (child.status !== 0) process.exit(child.status ?? 1);
   try {
     return parseReport(JSON.parse(child.stdout));
   } catch (error) {
-    fail(`loadsheet printed no Report: ${(error as Error).message}`, 1);
+    exit(`loadsheet printed no Report: ${messageOf(error)}`, 1);
   }
 };
 
@@ -140,7 +139,7 @@ export const writeBuild = async (out: string, web: string, html: string) => {
       (file) => [file, file === "index.html" ? html : readFileSync(join(web, file))] as const,
     );
   } catch (error) {
-    fail(`Cannot read the web UI: ${(error as Error).message}`, 1);
+    exit(`Cannot read the web UI: ${messageOf(error)}`, 1);
   }
   const files = bodies.map(([file]) => file);
   const unreadable = `${out} cannot be read; name an empty or missing folder with --out`;
@@ -150,15 +149,15 @@ export const writeBuild = async (out: string, web: string, html: string) => {
     // Not through a link: one that leads nowhere is still in the way of a folder.
     folder = lstatSync(out, { throwIfNoEntry: false });
   } catch {
-    fail(unreadable);
+    exit(unreadable);
   }
   if (folder) {
-    if (!folder.isDirectory()) fail(`${out} is not a folder; loadsheet build writes a folder`);
+    if (!folder.isDirectory()) exit(`${out} is not a folder; loadsheet build writes a folder`);
     let entries;
     try {
       entries = readdirSync(out);
     } catch {
-      fail(unreadable);
+      exit(unreadable);
     }
     if (entries.length > 0) {
       const marker = join(out, MARKER);
@@ -168,8 +167,8 @@ export const writeBuild = async (out: string, web: string, html: string) => {
         const found = lstatSync(marker);
         link = found.isSymbolicLink();
         if (!found.isFile()) throw new Error("no marker file");
-        const listed = (JSON.parse(readFileSync(marker, "utf8")) as { files?: unknown } | null)
-          ?.files;
+        const doc: unknown = JSON.parse(readFileSync(marker, "utf8"));
+        const listed = isRecord(doc) ? doc.files : undefined;
         // A build lists relative paths inside its folder, and no path holds a NUL: a list with
         // anything else is not a build's, and none of it is replaced.
         const path = (file: unknown) =>
@@ -180,7 +179,7 @@ export const writeBuild = async (out: string, web: string, html: string) => {
         if (!Array.isArray(listed) || !listed.every(path)) throw new Error("no file list");
         previous = listed;
       } catch {
-        fail(
+        exit(
           link
             ? `${marker} is a link; loadsheet build writes and deletes through no link`
             : `${out} holds files loadsheet build did not write; name an empty or missing folder with --out`,
@@ -192,7 +191,7 @@ export const writeBuild = async (out: string, web: string, html: string) => {
   const mine = new Set([...previous, MARKER]);
   for (const file of files) {
     if (!mine.has(file) && existsSync(join(out, file)))
-      fail(`${join(out, file)} is not loadsheet build's; it will not overwrite it`);
+      exit(`${join(out, file)} is not loadsheet build's; it will not overwrite it`);
   }
   // Every path is looked at before any is changed, so a build that stops has changed nothing. A link
   // on the way to a file leads out of the folder, where nothing is loadsheet build's; a folder where
@@ -207,14 +206,14 @@ export const writeBuild = async (out: string, web: string, html: string) => {
       try {
         found = lstatSync(path, { throwIfNoEntry: false });
       } catch {
-        fail(`${path} cannot be read; name an empty or missing folder with --out`);
+        exit(`${path} cannot be read; name an empty or missing folder with --out`);
       }
       if (!found) break;
       if (found.isSymbolicLink())
-        fail(`${path} is a link; loadsheet build writes and deletes through no link`);
+        exit(`${path} is a link; loadsheet build writes and deletes through no link`);
       const last = index === parts.length - 1;
       if (last ? !found.isFile() : !found.isDirectory())
-        fail(
+        exit(
           `${path} is not the ${last ? "file" : "folder"} loadsheet build wrote; name an empty or missing folder with --out`,
         );
       if (last) there.add(path);
@@ -266,7 +265,7 @@ const TYPES: Record<string, string> = {
  * Where the served page asks for the files of each skill's folder. Only the page on 127.0.0.1 has
  * it: a `build` folder may be hosted, so it carries none.
  */
-export const SKILL_FILES = "skill-files.json";
+const SKILL_FILES = "skill-files.json";
 
 /**
  * Serves the page and the UI's files from memory on 127.0.0.1 until the process is stopped, and the
@@ -288,6 +287,8 @@ const serve = (
       file === "index.html" ? Buffer.from(html) : readFileSync(join(web, file)),
     ]),
   );
+  // The port it listens on, once it does: no request comes before.
+  let bound = port;
   const server = createServer((request, response) => {
     const send = (status: number, body: string | Buffer, type = "text/plain; charset=utf-8") => {
       response.writeHead(status, {
@@ -300,7 +301,6 @@ const serve = (
     // A page on another site that resolves its name to 127.0.0.1 sends its own Host. One Host only:
     // of two, `headers.host` holds the first and a proxy may route on the second.
     const hosts = request.headersDistinct.host ?? [];
-    const { port: bound } = server.address() as { port: number };
     if (
       hosts.length !== 1 ||
       (hosts[0] !== `127.0.0.1:${bound}` && hosts[0] !== `localhost:${bound}`)
@@ -336,7 +336,7 @@ const serve = (
     send(200, body, TYPES[extname(path || "index.html")] ?? "application/octet-stream");
   });
   server.on("error", (error: NodeJS.ErrnoException) =>
-    fail(
+    exit(
       error.code === "EADDRINUSE"
         ? `Port ${port} is in use; pick another with --port`
         : `Cannot serve the report: ${error.message}`,
@@ -344,7 +344,8 @@ const serve = (
     ),
   );
   server.listen(port, "127.0.0.1", () => {
-    const { port: bound } = server.address() as { port: number };
+    // A server listening on a TCP port has an AddressInfo, not a pipe's name.
+    ({ port: bound } = server.address() as AddressInfo);
     process.stdout.write(
       `Serving ${hash ? "your Wrapped" : "the report"} at http://127.0.0.1:${bound}/${hash} (Ctrl+C stops it)\n`,
     );
@@ -368,17 +369,17 @@ export async function run(argv: string[]): Promise<void> {
     process.stdout.write(usage);
     process.exit(0);
   }
-  if (build && ui) fail(`build writes the page and --ui serves it; pick one\n\n${usage}`);
-  if (!build && out !== undefined) fail(`--out is for loadsheet build\n\n${usage}`);
-  if (!ui && port !== undefined) fail(`--port is for loadsheet --ui and wrapped\n\n${usage}`);
-  if (scan) fail(`--scan prints a Scan, not a Report to show\n\n${usage}`);
+  if (build && ui) fail(`build writes the page and --ui serves it; pick one`);
+  if (!build && out !== undefined) fail(`--out is for loadsheet build`);
+  if (!ui && port !== undefined) fail(`--port is for loadsheet --ui and wrapped`);
+  if (scan) fail(`--scan prints a Scan, not a Report to show`);
   const portNumber = port === undefined ? 0 : Number(port);
   if (port !== undefined && (!/^\d+$/u.test(port) || portNumber < 1 || portNumber > 65_535))
-    fail(`--port takes a port from 1 to 65535, got ${port}`);
+    exit(`--port takes a port from 1 to 65535, got ${port}`);
 
   const web = webDir();
   if (web === undefined)
-    fail("This build of loadsheet has no web UI, so it cannot run build or --ui.", 1);
+    exit("This build of loadsheet has no web UI, so it cannot run build or --ui.", 1);
 
   const report = buildReport(forward);
   const html = injectReport(readFileSync(join(web, "index.html"), "utf8"), report);
