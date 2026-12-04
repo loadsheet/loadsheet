@@ -176,6 +176,20 @@ const HAND = [
   `[${ok}]`,
   ok.replace('"text":"x', `"text":${"[".repeat(300)}${"]".repeat(300)},"t":"x`),
   "",
+  // Long strings, read four bytes at a time, with a quote, an escape or a control byte at each
+  // place within four bytes.
+  ...Array.from({ length: 8 }, (_, shift) => {
+    const run = "x".repeat(16 + shift);
+    return [
+      `"${run}\\"é${run}"`,
+      `"${run}\\\\"`,
+      `"${run}\\u00e9\\/${run}"`,
+      `"${run}\n${run}"`,
+      `"${run}\\u12G4"`,
+      `"${run}\\q"`,
+      `"${run}${String.fromCharCode(0x7f)}"`,
+    ].map((value) => ok.replace('"uuid":"u"', `"uuid":${value}`));
+  }).flat(),
 ];
 
 describe("claudeTranscripts.quick", () => {

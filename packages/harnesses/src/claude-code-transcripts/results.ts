@@ -5,15 +5,17 @@
 import type { Fact, LineBytes } from "@loadsheet/kit";
 import type { ClaudeState } from "../claude-code-transcripts.ts";
 import { BACKSLASH, BRACKET, CLOSE, COLON, COMMA, OPEN, QUOTE } from "../transcript-usage.ts";
-import { skipSpace, valueEnd } from "../t3-scan-cache-bytes.ts";
+import { skipSpace, valueEnd as scalarEnd } from "../t3-scan-cache-bytes.ts";
 import { answered } from "./agents.ts";
 import { bytesHash } from "./records.ts";
 import { isEmpty, isToken } from "./skip.ts";
 
 const CLOSE_BRACKET = 0x5d;
 
+/** Thrown where the bytes prove nothing; made once, as an error's stack costs more than the walk. */
+const UNPROVEN = new Error("unproven");
 const unproven = (): never => {
-  throw new Error("unproven");
+  throw UNPROVEN;
 };
 
 /**
@@ -30,10 +32,97 @@ const asciiEnd = (bytes: Uint8Array, at: number) => {
   return -1;
 };
 
+/** What a byte means inside a string: 1 a quote, 2 a backslash, 3 a control byte JSON forbids. */
+const IN_STRING = new Uint8Array(256);
+IN_STRING[QUOTE] = 1;
+IN_STRING[BACKSLASH] = 2;
+IN_STRING.fill(3, 0, 0x20);
+/** How long each escape JSON allows is, from its backslash; 0 for any other. */
+const ESCAPE = new Uint8Array(256);
+for (const letter of '"\\/bfnrt') ESCAPE[letter.charCodeAt(0)] = 2;
+ESCAPE[0x75] = 6;
+const HEX = new Uint8Array(256);
+for (const digit of "0123456789abcdefABCDEF") HEX[digit.charCodeAt(0)] = 1;
+
+/** The buffer's bytes four at a time, for the long runs between a string's escapes. */
+let words: Uint32Array = new Uint32Array(0);
+
+/**
+ * Where the string that opens at `at` closes; throws at a raw control byte or an escape JSON
+ * does not have. A word with no quote, backslash or control byte is passed whole.
+ */
+const stringEnd = (bytes: Uint8Array, at: number): number => {
+  if (words.buffer !== bytes.buffer)
+    words = new Uint32Array(bytes.buffer, 0, bytes.buffer.byteLength >>> 2);
+  const base = bytes.byteOffset;
+  const last = (base + bytes.length) >>> 2;
+  let index = at + 1;
+  while (index < bytes.length) {
+    if (((base + index) & 3) === 0) {
+      let word = (base + index) >>> 2;
+      for (; word < last; word += 1) {
+        const bits = words[word]!;
+        const quote = bits ^ 0x22222222;
+        const backslash = bits ^ 0x5c5c5c5c;
+        // Each term has a byte's top bit set where that byte is below 0x20, a quote, a backslash.
+        if (
+          (((bits - 0x20202020) & ~bits) |
+            ((quote - 0x01010101) & ~quote) |
+            ((backslash - 0x01010101) & ~backslash)) &
+          0x80808080
+        )
+          break;
+      }
+      index = word * 4 - base;
+      if (index >= bytes.length) break;
+    }
+    const kind = IN_STRING[bytes[index]!]!;
+    if (kind === 0) index += 1;
+    else if (kind === 1) return index;
+    else if (kind === 3) unproven();
+    else {
+      const length = ESCAPE[bytes[index + 1] ?? 0]!;
+      if (length === 0) unproven();
+      if (length === 6) {
+        for (let digit = index + 2; digit < index + 6; digit += 1)
+          if (!HEX[bytes[digit]!]) unproven();
+      }
+      index += length;
+    }
+  }
+  return unproven();
+};
+
+/** The deepest nesting followed; JSON.parse goes deeper, so a deeper line is left to it. */
+const MAX_DEPTH = 256;
+
+/** Where the value that starts at `at` ends; throws where it is not JSON. */
+const valueEnd = (bytes: Uint8Array, at: number, depth = 0): number => {
+  const open = bytes[at];
+  if (open === QUOTE) return stringEnd(bytes, at) + 1;
+  if (open !== OPEN && open !== BRACKET) return scalarEnd(bytes, at);
+  if (depth === MAX_DEPTH) unproven();
+  const close = open === OPEN ? CLOSE : CLOSE_BRACKET;
+  at = skipSpace(bytes, at + 1);
+  if (bytes[at] === close) return at + 1;
+  for (;;) {
+    if (open === OPEN) {
+      if (bytes[at] !== QUOTE) unproven();
+      at = skipSpace(bytes, stringEnd(bytes, at) + 1);
+      if (bytes[at] !== COLON) unproven();
+      at = skipSpace(bytes, at + 1);
+    }
+    at = skipSpace(bytes, valueEnd(bytes, at, depth + 1));
+    if (bytes[at] === close) return at + 1;
+    if (bytes[at] !== COMMA) unproven();
+    at = skipSpace(bytes, at + 1);
+  }
+};
+
 /**
  * Walks the object at `at`, calling `member` with each key's quotes and where its value starts;
- * `member` returns where the value ends. A key with an escape may spell any name, so it is not
- * read. Returns where the object ends.
+ * `member` returns where the value ends, or -1 to stop there. A key with an escape may spell any
+ * name, so it is not read. Returns where the object ends, or -1.
  */
 const members = (
   bytes: Uint8Array,
@@ -49,7 +138,9 @@ const members = (
     if (keyEnd === -1) unproven();
     at = skipSpace(bytes, keyEnd + 1);
     if (bytes[at] !== COLON) unproven();
-    at = skipSpace(bytes, member(key, keyEnd, skipSpace(bytes, at + 1)));
+    const end = member(key, keyEnd, skipSpace(bytes, at + 1));
+    if (end === -1) return -1;
+    at = skipSpace(bytes, end);
     if (bytes[at] === CLOSE) return at + 1;
     if (bytes[at] !== COMMA) unproven();
     at = skipSpace(bytes, at + 1);
@@ -120,41 +211,38 @@ export const results = (line: LineBytes, state: ClaudeState): Fact[] | undefined
   let side = false;
   let agentId = false;
   try {
-    const at = skipSpace(bytes, 0);
-    const end = skipSpace(
-      bytes,
-      members(bytes, at, (key, keyEnd, value) => {
-        // Claude Code writes a user line's type before its message, and other lines' after their
-        // message or attachment: this stops before reading those.
-        if (!user && (bytes[value] === OPEN || bytes[value] === BRACKET)) unproven();
-        if (isToken(bytes, key, keyEnd, "message")) {
-          if (message) unproven();
-          message = true;
-          return members(bytes, value, (inner, innerEnd, blocks) => {
-            if (!isToken(bytes, inner, innerEnd, "content")) return valueEnd(bytes, blocks);
-            if (content) unproven();
-            content = true;
-            return readContent(bytes, blocks, found);
-          });
-        }
-        if (isToken(bytes, key, keyEnd, "toolUseResult") && bytes[value] === OPEN) {
-          return members(bytes, value, (inner, innerEnd, result) => {
-            if (isToken(bytes, inner, innerEnd, "agentId")) agentId = true;
-            else if (isToken(bytes, inner, innerEnd, "interrupted") && isTrue(bytes, result))
-              unproven();
-            return valueEnd(bytes, result);
-          });
-        }
-        const end = valueEnd(bytes, value);
-        if (isToken(bytes, key, keyEnd, "type")) {
-          if (bytes[value] !== QUOTE || !isToken(bytes, value, end - 1, "user")) unproven();
-          user = true;
-        } else if (isToken(bytes, key, keyEnd, "isSidechain")) side = isTrue(bytes, value);
-        else if (isToken(bytes, key, keyEnd, "origin")) unproven();
-        return end;
-      }),
-    );
-    if (end !== bytes.length || found.length === 0) return undefined;
+    const end = members(bytes, skipSpace(bytes, 0), (key, keyEnd, value) => {
+      // Claude Code writes a user line's type before its message, and other lines' after their
+      // message or attachment: this stops before reading those, without a throw's cost.
+      if (!user && (bytes[value] === OPEN || bytes[value] === BRACKET)) return -1;
+      if (isToken(bytes, key, keyEnd, "message")) {
+        if (message) unproven();
+        message = true;
+        return members(bytes, value, (inner, innerEnd, blocks) => {
+          if (!isToken(bytes, inner, innerEnd, "content")) return valueEnd(bytes, blocks);
+          if (content) unproven();
+          content = true;
+          return readContent(bytes, blocks, found);
+        });
+      }
+      if (isToken(bytes, key, keyEnd, "toolUseResult") && bytes[value] === OPEN) {
+        return members(bytes, value, (inner, innerEnd, result) => {
+          if (isToken(bytes, inner, innerEnd, "agentId")) agentId = true;
+          else if (isToken(bytes, inner, innerEnd, "interrupted") && isTrue(bytes, result))
+            unproven();
+          return valueEnd(bytes, result);
+        });
+      }
+      const end = valueEnd(bytes, value);
+      if (isToken(bytes, key, keyEnd, "type")) {
+        if (bytes[value] !== QUOTE || !isToken(bytes, value, end - 1, "user")) unproven();
+        user = true;
+      } else if (isToken(bytes, key, keyEnd, "isSidechain")) side = isTrue(bytes, value);
+      else if (isToken(bytes, key, keyEnd, "origin")) unproven();
+      return end;
+    });
+    if (end === -1 || skipSpace(bytes, end) !== bytes.length || found.length === 0)
+      return undefined;
   } catch {
     return undefined;
   }
