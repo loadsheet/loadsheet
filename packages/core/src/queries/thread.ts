@@ -1,0 +1,407 @@
+// `loadsheet usage thread`: one thread's tokens, cost, subagents and tool calls, read from the
+// query tables. Not a named query: it takes a thread, not a question.
+import { compare, fit } from "../common.ts";
+import { tokens as tokenText } from "../usage-view.ts";
+import type { QueryAnswer, QueryRow } from "./query.ts";
+import type { QueryTables, ThreadTokenRow } from "./tables.ts";
+
+/** Subagents and tools `usage thread` lists before "n more", and with `--full`, all. */
+const TOP_SUBAGENTS = 10;
+const TOP_TOOLS = 15;
+
+/** A thread a `<match>` found, with what it spent in the range. */
+export interface ThreadCandidate {
+  harness: string;
+  id: string;
+  title: string | null;
+  project: string;
+  requests: number;
+  usd: number;
+  /** Last request, in whole seconds since the epoch. */
+  last: number;
+}
+
+const keyOf = (harness: string, id: string) => `${harness} ${id}`;
+
+/**
+ * The threads with tokens in the tables that `match` names: `hash` is `threadHash` of what the
+ * user typed, so a native session id matches; else an id prefix of at least 6 characters, else a
+ * case-insensitive substring of the title. The heaviest first.
+ */
+export const findThreads = (
+  tables: Pick<QueryTables, "threadTokens" | "titles">,
+  match: { hash: string; text: string },
+): ThreadCandidate[] => {
+  const titles = new Map(tables.titles.map((row) => [keyOf(row.harness, row.id), row.title]));
+  const threads = new Map<string, ThreadCandidate>();
+  for (const row of tables.threadTokens) {
+    const key = keyOf(row.harness, row.id);
+    let thread = threads.get(key);
+    if (!thread) {
+      const { harness, id, project } = row;
+      thread = {
+        harness,
+        id,
+        title: titles.get(key) ?? null,
+        project,
+        requests: 0,
+        usd: 0,
+        last: 0,
+      };
+      threads.set(key, thread);
+    }
+    thread.requests += row.requests;
+    thread.usd += row.usd ?? 0;
+    thread.last = Math.max(thread.last, row.last);
+  }
+  const text = match.text.toLowerCase();
+  const all = [...threads.values()];
+  const by = (found: (thread: ThreadCandidate) => boolean) => all.filter(found);
+  const exact = by((thread) => thread.id === match.hash);
+  const found =
+    exact.length > 0
+      ? exact
+      : text.length >= 6 && by((thread) => thread.id.startsWith(text)).length > 0
+        ? by((thread) => thread.id.startsWith(text))
+        : by((thread) => thread.title?.toLowerCase().includes(text) ?? false);
+  return found.sort((a, b) => b.usd - a.usd || compare(a.id, b.id));
+};
+
+/** The sums of a set of token rows. */
+interface Sums {
+  requests: number;
+  input: number;
+  output: number;
+  reasoning: number;
+  cacheRead: number;
+  cacheWrite: number;
+  activeSeconds: number;
+  usd: number;
+  /** Requests of a model with no list price, left out of `usd`. */
+  unpriced: number;
+}
+
+const sumRows = (rows: readonly ThreadTokenRow[]): Sums => {
+  const sums: Sums = {
+    requests: 0,
+    input: 0,
+    output: 0,
+    reasoning: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+    activeSeconds: 0,
+    usd: 0,
+    unpriced: 0,
+  };
+  for (const row of rows) {
+    sums.requests += row.requests;
+    sums.input += row.input;
+    sums.output += row.output;
+    sums.reasoning += row.reasoning;
+    sums.cacheRead += row.cacheRead;
+    sums.cacheWrite += row.cacheWrite;
+    sums.activeSeconds += row.activeSeconds;
+    if (row.usd === null) sums.unpriced += row.requests;
+    else sums.usd += row.usd;
+  }
+  return sums;
+};
+
+const groupBy = <T>(items: readonly T[], key: (item: T) => string) => {
+  const groups = new Map<string, T[]>();
+  for (const item of items) {
+    const group = groups.get(key(item));
+    if (group) group.push(item);
+    else groups.set(key(item), [item]);
+  }
+  return groups;
+};
+
+const span = (rows: readonly ThreadTokenRow[]) => ({
+  first: Math.min(...rows.map((row) => row.first)),
+  last: Math.max(...rows.map((row) => row.last)),
+});
+
+/** One thread's numbers. Times are whole seconds since the epoch. */
+export interface ThreadStats {
+  harness: string;
+  /** The thread's key, a hash of its session id. */
+  id: string;
+  title: string | null;
+  via: string[];
+  project: string[];
+  first: number;
+  last: number;
+  wallSeconds: number;
+  /** Seconds of work, summed over the main thread and every subagent. */
+  activeSeconds: number;
+  totals: Sums & {
+    /** Cache read of input, cache read and cache write; null with none of them. */
+    cacheHitRate: number | null;
+  };
+  models: (Sums & { thread: "main" | "subagent"; model: string })[];
+  subagents: {
+    count: number;
+    rows: (Sums & {
+      agent: string;
+      type: string | null;
+      models: string[];
+      first: number;
+      last: number;
+    })[];
+  };
+  tools: {
+    total: number;
+    main: number;
+    subagent: number;
+    rows: { tool: string; main: number; subagent: number }[];
+  };
+  wakes: Record<string, number>;
+  pulls: Record<string, number>;
+}
+
+/** The stats of one thread, from the tables built for the range the user asked for. */
+export const threadStats = (
+  tables: QueryTables,
+  thread: { harness: string; id: string },
+): ThreadStats => {
+  const { harness, id } = thread;
+  const rows = tables.threadTokens.filter((row) => row.harness === harness && row.id === id);
+  const all = sumRows(rows);
+  const { first, last } = span(rows);
+  const context = all.input + all.cacheRead + all.cacheWrite;
+  const modelRows = groupBy(rows, (row) => `${row.thread} ${row.model}`);
+  const agentRows = groupBy(
+    rows.filter((row) => row.agent !== null),
+    (row) => row.agent!,
+  );
+  const calls = new Map<string, { main: number; subagent: number }>();
+  for (const row of tables.threadTools) {
+    if (row.harness !== harness || row.id !== id) continue;
+    const entry = calls.get(row.tool) ?? { main: 0, subagent: 0 };
+    entry[row.agent === null ? "main" : "subagent"] += row.calls;
+    calls.set(row.tool, entry);
+  }
+  const toolRows = [...calls].map(([tool, entry]) => ({ tool, ...entry }));
+  toolRows.sort((a, b) => b.main + b.subagent - a.main - a.subagent || compare(a.tool, b.tool));
+  const wakes: Record<string, number> = {};
+  for (const row of tables.wakes)
+    if (row.harness === harness && row.id === id)
+      wakes[row.kind] = (wakes[row.kind] ?? 0) + row.wakes;
+  const pulls: Record<string, number> = {};
+  for (const row of tables.pulls)
+    if (row.harness === harness && row.thread === id)
+      pulls[row.state] = (pulls[row.state] ?? 0) + 1;
+  return {
+    harness,
+    id,
+    title: tables.titles.find((row) => row.harness === harness && row.id === id)?.title ?? null,
+    via: [...new Set(rows.map((row) => row.via))].sort(),
+    project: [...new Set(rows.map((row) => row.project))].sort(),
+    first,
+    last,
+    wallSeconds: last - first,
+    activeSeconds: all.activeSeconds,
+    totals: { ...all, cacheHitRate: context ? all.cacheRead / context : null },
+    models: [...modelRows.values()]
+      .map((group) => ({ thread: group[0]!.thread, model: group[0]!.model, ...sumRows(group) }))
+      .sort((a, b) => compare(a.thread, b.thread) || b.usd - a.usd || compare(a.model, b.model)),
+    subagents: {
+      count: agentRows.size,
+      rows: [...agentRows]
+        .map(([agent, group]) => ({
+          agent,
+          type: group.find((row) => row.agentType !== null)?.agentType ?? null,
+          models: [...new Set(group.map((row) => row.model))].sort(),
+          ...span(group),
+          ...sumRows(group),
+        }))
+        .sort((a, b) => b.usd - a.usd || compare(a.agent, b.agent)),
+    },
+    tools: {
+      total: toolRows.reduce((sum, row) => sum + row.main + row.subagent, 0),
+      main: toolRows.reduce((sum, row) => sum + row.main, 0),
+      subagent: toolRows.reduce((sum, row) => sum + row.subagent, 0),
+      rows: toolRows,
+    },
+    wakes,
+    pulls,
+  };
+};
+
+const pad = (n: number) => String(n).padStart(2, "0");
+
+/** `2026-12-03 10:04Z`. */
+export const utc = (seconds: number) =>
+  `${new Date(seconds * 1000).toISOString().slice(0, 16).replace("T", " ")}Z`;
+
+/** `1d 2h`, `3h 5m`, `4m 12s`. */
+export const duration = (seconds: number) => {
+  const total = Math.round(seconds);
+  const [d, h, m, s] = [
+    Math.floor(total / 86_400),
+    Math.floor((total % 86_400) / 3600),
+    Math.floor((total % 3600) / 60),
+    total % 60,
+  ];
+  if (d > 0) return `${d}d ${h}h`;
+  if (h > 0) return `${h}h ${pad(m)}m`;
+  return m > 0 ? `${m}m ${pad(s)}s` : `${s}s`;
+};
+
+const usdText = (value: number) =>
+  value >= 100 ? `$${Math.round(value)}` : `$${value.toFixed(2)}`;
+const shortModel = (model: string) => model.replace(/^claude-/u, "");
+
+const row = (name: string, values: Record<string, string | number | null>): QueryRow => ({
+  name,
+  ...values,
+});
+
+/** The tables `loadsheet usage thread` prints, as a query answer `renderQuery` writes. */
+export const threadAnswer = (stats: ThreadStats, full: boolean): QueryAnswer => {
+  const { totals } = stats;
+  const sections: QueryAnswer["sections"] = [
+    {
+      title: "Thread",
+      columns: [
+        { key: "name", label: "" },
+        { key: "value", label: "" },
+      ],
+      rows: [
+        row("Harness", { value: stats.harness }),
+        row("Via", { value: stats.via.join(", ") }),
+        row("Project", { value: stats.project.join(", ") }),
+        row("First request", { value: utc(stats.first) }),
+        row("Last request", { value: utc(stats.last) }),
+        row("Wall span", { value: duration(stats.wallSeconds) }),
+        row("Active time", { value: duration(stats.activeSeconds) }),
+      ],
+    },
+    {
+      title: "Totals",
+      columns: [
+        { key: "name", label: "" },
+        { key: "value", label: "" },
+      ],
+      rows: [
+        row("Requests", { value: totals.requests.toLocaleString("en-US") }),
+        row("Input tokens", { value: tokenText(totals.input) }),
+        row("Output tokens", { value: tokenText(totals.output) }),
+        row("Reasoning tokens", { value: tokenText(totals.reasoning) }),
+        row("Cache read tokens", { value: tokenText(totals.cacheRead) }),
+        row("Cache write tokens", { value: tokenText(totals.cacheWrite) }),
+        row("Cache hit rate", {
+          value: totals.cacheHitRate === null ? "–" : `${(totals.cacheHitRate * 100).toFixed(1)}%`,
+        }),
+        row("USD at list prices", { value: usdText(totals.usd) }),
+      ],
+    },
+    {
+      title: "By model",
+      columns: [
+        { key: "name", label: "" },
+        { key: "requests", label: "requests", format: "count" },
+        { key: "output", label: "output", format: "tokens" },
+        { key: "cacheRead", label: "cache read", format: "tokens" },
+        { key: "active", label: "active" },
+        { key: "usd", label: "usd", format: "usd" },
+      ],
+      rows: stats.models.map((each) =>
+        row(`${each.thread} ${shortModel(each.model)}`, {
+          requests: each.requests,
+          output: each.output,
+          cacheRead: each.cacheRead,
+          active: duration(each.activeSeconds),
+          usd: each.unpriced === each.requests ? null : each.usd,
+        }),
+      ),
+    },
+  ];
+  const agents = full ? stats.subagents.rows : stats.subagents.rows.slice(0, TOP_SUBAGENTS);
+  sections.push({
+    title: `Subagents (${stats.subagents.count})`,
+    columns: [
+      { key: "name", label: "" },
+      { key: "model", label: "model" },
+      { key: "requests", label: "requests", format: "count" },
+      { key: "tokens", label: "tokens", format: "tokens" },
+      { key: "span", label: "span" },
+      { key: "usd", label: "usd", format: "usd" },
+    ],
+    rows: agents.map((each) =>
+      row(`${each.agent.slice(0, 8)} ${each.type ?? "–"}`, {
+        model: each.models.map(shortModel).join(", "),
+        requests: each.requests,
+        tokens: each.input + each.output + each.cacheRead + each.cacheWrite,
+        span: duration(each.last - each.first),
+        usd: each.unpriced === each.requests ? null : each.usd,
+      }),
+    ),
+  });
+  const tools = full ? stats.tools.rows : stats.tools.rows.slice(0, TOP_TOOLS);
+  sections.push({
+    title: `Tools (${stats.tools.total.toLocaleString("en-US")} calls)`,
+    columns: [
+      { key: "name", label: "" },
+      { key: "main", label: "main", format: "count" },
+      { key: "subagent", label: "subagents", format: "count" },
+    ],
+    rows: tools.map((each) => row(each.tool, { main: each.main, subagent: each.subagent })),
+  });
+  const linked = [
+    ...Object.entries(stats.wakes).map(([kind, count]) => row(`wake: ${kind}`, { count })),
+    ...Object.entries(stats.pulls).map(([state, count]) => row(`pull: ${state}`, { count })),
+  ];
+  if (linked.length)
+    sections.push({
+      title: "Wakes and pulls",
+      columns: [
+        { key: "name", label: "" },
+        { key: "count", label: "count", format: "count" },
+      ],
+      rows: linked,
+    });
+  const notes: string[] = [];
+  const hidden = stats.subagents.rows.length - agents.length;
+  if (hidden > 0) notes.push(`${hidden} more subagents; --full lists all`);
+  const hiddenTools = stats.tools.rows.length - tools.length;
+  if (hiddenTools > 0) notes.push(`${hiddenTools} more tools; --full lists all`);
+  if (totals.unpriced)
+    notes.push(`${totals.unpriced} requests of a model with no list price are left out of the USD`);
+  return { sections, coverage: [], notes };
+};
+
+/** The candidates of an ambiguous `<match>`, as a query answer. */
+export const candidatesAnswer = (
+  candidates: readonly ThreadCandidate[],
+  more = 0,
+): QueryAnswer => ({
+  sections: [
+    {
+      title: "Threads",
+      columns: [
+        { key: "name", label: "" },
+        { key: "harness", label: "harness" },
+        { key: "project", label: "project" },
+        { key: "requests", label: "requests", format: "count" },
+        { key: "usd", label: "usd", format: "usd" },
+        { key: "last", label: "last active" },
+      ],
+      rows: candidates.map((each) =>
+        row(`${each.id.slice(0, 8)} ${each.title ?? "(no title)"}`, {
+          harness: each.harness,
+          project: fit(each.project, 20, true),
+          requests: each.requests,
+          usd: each.usd,
+          last: utc(each.last),
+        }),
+      ),
+    },
+  ],
+  coverage: [],
+  notes: [
+    ...(more > 0 ? [`${more} more with less spend not shown`] : []),
+    "Give a longer match, or an id prefix of at least 6 characters, to pick one.",
+  ],
+});

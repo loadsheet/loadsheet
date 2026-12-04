@@ -2,21 +2,25 @@
 // scan cache's Tally and the installed Items of this machine; `loadsheet usage audit`: every named
 // query, one after another. Nothing here leaves the machine.
 import { parseArgs } from "node:util";
+import { threadHash } from "@loadsheet/kit";
 import {
+  candidatesAnswer,
   findQuery,
+  findThreads,
   queries,
   queryTables,
   renderQuery,
   renderQueryList,
+  threadAnswer,
+  threadStats,
   type QueryAnswer,
   type QuerySection,
   type QueryTables,
   type Style,
-  type StorePull,
   type TallyPart,
 } from "@loadsheet/core";
-import { harnesses, sessionDrivers, t3Pulls } from "@loadsheet/harnesses";
-import { scanMachine } from "@loadsheet/kit/node";
+import { harnesses, sessionDrivers, t3Pulls, t3Titles } from "@loadsheet/harnesses";
+import { scanMachine, type StoresQueried } from "@loadsheet/kit/node";
 import pkg from "../package.json" with { type: "json" };
 import {
   answer as print,
@@ -39,7 +43,8 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/u;
 const usage = `loadsheet ${pkg.version}
 Answers a question about this machine's usage history from loadsheet's scan cache.
 
-Usage: loadsheet usage query                     List the named queries
+Usage: loadsheet usage thread <match> [options]  One thread's cost, tokens, subagents and tools
+       loadsheet usage query                     List the named queries
        loadsheet usage query <id> [options]      Run one
        loadsheet usage query --sql "<select>"    Run one SELECT over the tables (experimental)
        loadsheet usage audit [options]           Run every named query, each with its join coverage
@@ -63,6 +68,10 @@ Tables (days are UTC; tokens are counted on the day of the request, runs on the 
 request, wakes on the day they were written, pulls on the day they were opened, and sessions, skill
 calls and first turns on the day the session started; project is as the transcript has it):
 ${sqlSchema()}
+
+thread_tokens is one conversation's tokens a day (id is the thread's hash, agent the subagent's,
+null for the main one), with usd; thread_tools its tool calls; titles each thread's title.
+\`loadsheet usage thread --help\` names a thread by id, id prefix or title.
 
 Every answer says how much of each join found its other side.
 `;
@@ -118,22 +127,21 @@ const parse = (argv: string[]) => {
 type Values = ReturnType<typeof parse>["values"];
 const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
 
-/** Every harness's Tally and the pull requests T3 Code stored, as the typed tables for `range`. */
+/** The transcript tallies, stored titles and linked pull requests as typed tables for `range`. */
 async function scanTables(
   values: Values,
   range: { since: string; until: string },
   days: number,
 ): Promise<QueryTables> {
   let parts: TallyPart[] = [];
-  let stores: { pulls: readonly StorePull[] } = { pulls: [] };
+  let stores: StoresQueried = { pulls: [], titles: [] };
   const progress = reader.progress(PROGRESS);
   try {
     // The cache is shared with every other command: the same tool, so the same cached tallies.
     await scanMachine({
       harnesses,
       drivers: sessionDrivers,
-      // Read for the pull requests alone: the `pulls` table, joined to threads by their hash.
-      stores: [t3Pulls],
+      stores: [t3Titles, t3Pulls],
       days,
       tool: TOOL,
       onProgress: (read) => progress.update(read),
@@ -254,5 +262,82 @@ export async function run(argv: string[], { audit = false } = {}): Promise<void>
   }
   process.exitCode = print(
     answers.map(({ query, answer }) => renderQuery(query, answer, meta, style)).join("\n"),
+  );
+}
+
+const threadUsage = `loadsheet ${pkg.version}
+One thread's cost, tokens by model, time, subagents and tool calls, on this machine.
+
+Usage: loadsheet usage thread <match> [options]
+
+<match> names the thread: a session id as its harness writes it (it is hashed here, never stored),
+an id prefix of at least 6 characters as \`--sql\` shows it in thread_tokens.id, or part of its
+title, in any case. No match, or several, lists what was found and exits 1.
+
+Options:
+  --since <YYYY-MM-DD>     First day to read, UTC (default ${DEFAULT_DAYS} days ago)
+  --until <YYYY-MM-DD>     Last day to read, UTC (default today)
+  --harness <id>           Only this harness, repeatable
+  --json                   Print the answer as JSON
+  --no-cache               Read every transcript in full and write no cache
+  --full                   List every subagent and tool
+  -h, --help               Print this help
+
+Only the days from --since to --until count, so a thread older than that shows part of its spend.
+`;
+
+/** `usage thread <match>`: one thread's stats, from the same scan as `usage query`. */
+export async function runThread(argv: string[]): Promise<void> {
+  const failThread: (message: string) => never = usageError("loadsheet usage thread");
+  let parsed;
+  try {
+    parsed = parseArgs({ args: argv, allowPositionals: true, options: OPTIONS });
+  } catch (error) {
+    return failThread(messageOf(error));
+  }
+  const { values, positionals } = parsed;
+  if (values.help) {
+    process.exitCode = print(threadUsage);
+    return;
+  }
+  if (positionals.length !== 1)
+    failThread("Give one thread to match: an id, an id prefix or part of its title");
+  const [match] = positionals as [string];
+  for (const harness of values.harness ?? [])
+    if (!harnesses.some((each) => each.id === harness)) failThread(`Unknown harness ${harness}`);
+  const until = dayFlag("until", values.until) ?? today();
+  const since = dayFlag("since", values.since) ?? daysBefore(until, DEFAULT_DAYS - 1);
+  if (since > until) failThread(`--since ${since} is after --until ${until}`);
+  const range = { since, until };
+  const tables = await scanTables(values, range, Math.max(1, daysFrom(since, today())));
+
+  const found = findThreads(tables, { hash: threadHash(match), text: match });
+  const meta = { tool: `loadsheet ${pkg.version}`, range: `${since} to ${until}` };
+  const render = (title: string, answer: QueryAnswer) =>
+    renderQuery(
+      { id: "thread", title, why: "", when: "", related: [], run: () => answer },
+      answer,
+      meta,
+      terminalStyle(),
+    );
+  if (found.length === 0)
+    exit(`No thread matches that between ${since} and ${until}. Try a wider --since.`, 1);
+  if (found.length > 1) {
+    const listed = found.slice(0, 20);
+    const more = found.length - listed.length;
+    process.exitCode =
+      print(
+        reader.profile.format === "json"
+          ? json({ range, matches: listed })
+          : render(`${found.length} threads match`, candidatesAnswer(listed, more)),
+      ) || 1;
+    return;
+  }
+  const stats = threadStats(tables, found[0]!);
+  const full = values.full === true;
+  process.exitCode = print(
+    reader.profile.format === "json"
+      ? json({ range, ...stats })
+      : render(stats.title ?? "Thread", threadAnswer(stats, full)),
   );
 }

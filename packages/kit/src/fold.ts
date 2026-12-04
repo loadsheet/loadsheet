@@ -60,6 +60,49 @@ export interface SpendCell {
   readonly runs: number[];
 }
 
+/** The counters of a `ThreadTokenCell` that sum. */
+export const THREAD_TOKEN_COUNTS = [
+  "requests",
+  "input",
+  "output",
+  "reasoning",
+  "cacheRead",
+  "cacheWrite",
+  "cacheWrite5m",
+  "cacheWrite1h",
+  "unsplit",
+  "activeSeconds",
+] as const;
+
+/**
+ * One conversation's tokens on one UTC day, by project and model, split as `UsageTokenCell`
+ * splits them, with when its first and last request were made in seconds since the epoch. What
+ * `loadsheet usage thread` prices.
+ */
+export type ThreadTokenCell = {
+  readonly day: Day;
+  readonly harness: string;
+  /** The thread, as `threadHash` gives it; a subagent's is its parent's. */
+  readonly id: string;
+  /** The subagent's own conversation; absent for the main one. */
+  readonly agent?: string;
+  readonly via: string;
+  readonly project: string;
+  readonly model: string;
+  first: number;
+  last: number;
+} & { [K in (typeof THREAD_TOKEN_COUNTS)[number]]: number };
+
+/** Calls of one tool by one conversation on one UTC day. `tool` is a `toolName`. */
+export interface ThreadToolCell {
+  readonly day: Day;
+  readonly harness: string;
+  readonly id: string;
+  readonly agent?: string;
+  readonly tool: string;
+  calls: number;
+}
+
 /** The input tokens of one thread's first request, and when it was made, in seconds since the epoch. */
 export interface FirstTurn {
   readonly day: Day;
@@ -114,6 +157,10 @@ export interface Tally {
   readonly listedSkills?: SkillListed[];
   /** Tokens per run of requests, by conversation; kept by the usage window. Never in a Scan. */
   readonly spend?: SpendCell[];
+  /** Tokens per conversation and day, for `loadsheet usage thread`; kept by the usage window. Never in a Scan. */
+  readonly threadTokens?: ThreadTokenCell[];
+  /** Tool calls per conversation and day; kept by the usage window. Never in a Scan. */
+  readonly threadTools?: ThreadToolCell[];
   /** Each thread's first request; kept by the usage window. Never in a Scan. */
   readonly firsts?: FirstTurn[];
   /** Turns a notification started; kept by the usage window. Never in a Scan. */
@@ -175,6 +222,9 @@ export const relabelTally = (tally: Tally, via: string): Tally => {
           }
         : {}),
       ...(tally.spend ? { spend: tally.spend.map((cell) => ({ ...cell, via })) } : {}),
+      ...(tally.threadTokens
+        ? { threadTokens: tally.threadTokens.map((cell) => ({ ...cell, via })) }
+        : {}),
       ...(tally.firsts ? { firsts: tally.firsts.map((first) => ({ ...first, via })) } : {}),
       ...(tally.wakes ? { wakes: tally.wakes.map((cell) => ({ ...cell, via })) } : {}),
     },

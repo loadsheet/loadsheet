@@ -25,12 +25,15 @@ import type {
   UsageWakeCell,
 } from "@loadsheet/schema";
 import type { Fact } from "./index.ts";
+import { THREAD_TOKEN_COUNTS } from "./fold.ts";
 import type {
   FirstTurn,
   PullLink,
   SkillListed,
   SpendCell,
   Tally,
+  ThreadTokenCell,
+  ThreadToolCell,
   VersionSeen,
   WakeCell,
   WindowSeen,
@@ -48,6 +51,8 @@ import {
   sessionKey,
   sortedBy,
   type Span,
+  threadTokenKey,
+  threadToolKey,
   titleKey,
   usageHourKey,
   usageLimitKey,
@@ -157,6 +162,8 @@ export class Accumulator {
   readonly #agents = new Map<string, UsageAgentNode & { type?: string }>();
   /** Spend runs by conversation, project and model, unjoined until `result`. */
   readonly #spend = new Map<string, SpendCell>();
+  readonly #threadTokens = new Map<string, ThreadTokenCell>();
+  readonly #threadTools = new Map<string, ThreadToolCell>();
   /** Each thread's first request: the earliest one wins. */
   readonly #firsts = new Map<string, FirstTurn>();
   readonly #wakes = new Map<string, WakeCell>();
@@ -363,6 +370,32 @@ export class Accumulator {
     };
     const cell = cellIn(this.#spend, activityKey(blank), blank);
     for (const value of runs) cell.runs.push(value);
+  }
+
+  /** Adds a conversation's tokens of a day: counters sum, the first and last request widen. */
+  addThreadTokens(from: ThreadTokenCell): void {
+    const key = threadTokenKey(from);
+    const cell = this.#threadTokens.get(key);
+    if (!cell) {
+      this.#threadTokens.set(key, { ...from });
+      return;
+    }
+    for (const name of THREAD_TOKEN_COUNTS) cell[name] += from[name];
+    cell.first = Math.min(cell.first, from.first);
+    cell.last = Math.max(cell.last, from.last);
+  }
+
+  addThreadTools(from: Omit<ThreadToolCell, "calls">, calls: number): void {
+    const { day, harness, id, agent, tool } = from;
+    const blank: ThreadToolCell = {
+      day,
+      harness,
+      id,
+      ...(agent === undefined ? {} : { agent }),
+      tool,
+      calls: 0,
+    };
+    cellIn(this.#threadTools, threadToolKey(blank), blank).calls += calls;
   }
 
   /** Notes a thread's first request; of two, the earlier one wins, then the larger. */
@@ -593,6 +626,10 @@ export class Accumulator {
       }
       if (runs.length) this.spend(cell, runs);
     }
+    for (const cell of tally.threadTokens ?? [])
+      if (this.keepUsage(cell.day)) this.addThreadTokens(cell);
+    for (const cell of tally.threadTools ?? [])
+      if (this.keepUsage(cell.day)) this.addThreadTools(cell, cell.calls);
     for (const first of tally.firsts ?? []) this.first(first);
     for (const cell of tally.wakes ?? []) this.addWakes(cell, cell.wakes);
   }
@@ -624,6 +661,12 @@ export class Accumulator {
               runs: joinSpend(cell.runs),
             })),
           }
+        : {}),
+      ...(this.#threadTokens.size
+        ? { threadTokens: sortedBy(this.#threadTokens.values(), threadTokenKey) }
+        : {}),
+      ...(this.#threadTools.size
+        ? { threadTools: sortedBy(this.#threadTools.values(), threadToolKey) }
         : {}),
       ...(this.#firsts.size ? { firsts: sortedBy(this.#firsts.values(), firstKey) } : {}),
       ...(this.#wakes.size ? { wakes: sortedBy(this.#wakes.values(), wakeKey) } : {}),

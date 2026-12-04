@@ -1,7 +1,7 @@
 // The typed rows `loadsheet usage query` reads: each harness's transcript Tally, as the scan cache
 // decodes it, and its installed Items. Never a Report's usage, which keeps the heaviest threads and
 // the last days of activity only. A column holds a counter, a day or a name the cache or an Item
-// already holds, so no query can say more than the cache can.
+// or a local session store already holds.
 import type { Cell, Day, Item, SessionCell, Usage } from "@loadsheet/schema";
 import { cellUsd } from "../wrapped.ts";
 
@@ -25,6 +25,35 @@ export interface TallyPart {
       readonly model: string;
       /** first, last, requests, tokens, context, since, for each run. */
       readonly runs: readonly number[];
+    }[];
+    readonly threadTokens?: readonly {
+      readonly day: Day;
+      readonly harness: string;
+      readonly id: string;
+      readonly agent?: string;
+      readonly via: string;
+      readonly project: string;
+      readonly model: string;
+      readonly requests: number;
+      readonly input: number;
+      readonly output: number;
+      readonly reasoning: number;
+      readonly cacheRead: number;
+      readonly cacheWrite: number;
+      readonly cacheWrite5m: number;
+      readonly cacheWrite1h: number;
+      readonly unsplit: number;
+      readonly activeSeconds: number;
+      readonly first: number;
+      readonly last: number;
+    }[];
+    readonly threadTools?: readonly {
+      readonly day: Day;
+      readonly harness: string;
+      readonly id: string;
+      readonly agent?: string;
+      readonly tool: string;
+      readonly calls: number;
     }[];
     readonly firsts?: readonly {
       readonly day: Day;
@@ -180,6 +209,61 @@ export interface RunRow {
   since: number | null;
 }
 
+/**
+ * One conversation's tokens on one day, by project and model, from the requests that name their
+ * thread: what `loadsheet usage thread` reads.
+ */
+export interface ThreadTokenRow {
+  /** The UTC day of the requests. */
+  day: Day;
+  harness: string;
+  via: string;
+  project: string;
+  thread: "main" | "subagent";
+  /** The thread's key, a hash of its session id; a subagent's is its parent's. */
+  id: string;
+  /** A subagent's own key, a hash of its id; null for the main conversation. */
+  agent: string | null;
+  /** The subagent's type, such as `Explore`, when the call that started it said. */
+  agentType: string | null;
+  /** The key of the subagent that opened this one; null for the main conversation and for a subagent the thread itself opened. */
+  parent: string | null;
+  model: string;
+  requests: number;
+  input: number;
+  output: number;
+  reasoning: number;
+  cacheRead: number;
+  cacheWrite: number;
+  cacheWrite5m: number;
+  cacheWrite1h: number;
+  unsplit: number;
+  activeSeconds: number;
+  /** The day's first and last request, in whole seconds since the epoch. */
+  first: number;
+  last: number;
+  /** At list prices (`PRICES`); null for a model with none. */
+  usd: number | null;
+}
+
+/** Calls of one tool by one conversation on one day. `tool` is a built-in tool's name or `mcp:<server>`. */
+export interface ThreadToolRow {
+  day: Day;
+  harness: string;
+  id: string;
+  /** A subagent's own key; null for the main conversation. */
+  agent: string | null;
+  tool: string;
+  calls: number;
+}
+
+/** A thread's title, as its harness names it, cut to 120 characters. */
+export interface TitleRow {
+  harness: string;
+  id: string;
+  title: string;
+}
+
 /** One main thread's first request. */
 export interface FirstTurnRow {
   day: Day;
@@ -232,6 +316,9 @@ export interface QueryTables {
   firstTurns: FirstTurnRow[];
   wakes: WakeRow[];
   pulls: PullLinkRow[];
+  threadTokens: ThreadTokenRow[];
+  threadTools: ThreadToolRow[];
+  titles: TitleRow[];
 }
 
 const TOKEN_COLUMNS = {
@@ -353,6 +440,47 @@ const PULL_COLUMNS = {
   linkedAt: "integer",
 } as const satisfies Record<keyof PullLinkRow, ColumnType>;
 
+const THREAD_TOKEN_COLUMNS = {
+  day: "text",
+  harness: "text",
+  via: "text",
+  project: "text",
+  thread: "text",
+  id: "text",
+  agent: "text",
+  agentType: "text",
+  parent: "text",
+  model: "text",
+  requests: "integer",
+  input: "integer",
+  output: "integer",
+  reasoning: "integer",
+  cacheRead: "integer",
+  cacheWrite: "integer",
+  cacheWrite5m: "integer",
+  cacheWrite1h: "integer",
+  unsplit: "integer",
+  activeSeconds: "integer",
+  first: "integer",
+  last: "integer",
+  usd: "real",
+} as const satisfies Record<keyof ThreadTokenRow, ColumnType>;
+
+const THREAD_TOOL_COLUMNS = {
+  day: "text",
+  harness: "text",
+  id: "text",
+  agent: "text",
+  tool: "text",
+  calls: "integer",
+} as const satisfies Record<keyof ThreadToolRow, ColumnType>;
+
+const TITLE_COLUMNS = {
+  harness: "text",
+  id: "text",
+  title: "text",
+} as const satisfies Record<keyof TitleRow, ColumnType>;
+
 /** Each table's SQL name, its key in `QueryTables`, and its columns in order. */
 export const QUERY_TABLES = [
   { name: "tokens", key: "tokens", columns: TOKEN_COLUMNS },
@@ -364,6 +492,9 @@ export const QUERY_TABLES = [
   { name: "first_turns", key: "firstTurns", columns: FIRST_TURN_COLUMNS },
   { name: "wakes", key: "wakes", columns: WAKE_COLUMNS },
   { name: "pulls", key: "pulls", columns: PULL_COLUMNS },
+  { name: "thread_tokens", key: "threadTokens", columns: THREAD_TOKEN_COLUMNS },
+  { name: "thread_tools", key: "threadTools", columns: THREAD_TOOL_COLUMNS },
+  { name: "titles", key: "titles", columns: TITLE_COLUMNS },
 ] as const satisfies readonly {
   name: string;
   key: keyof QueryTables;
@@ -383,8 +514,8 @@ interface Keep {
   inRange: (day: Day) => boolean;
 }
 
-/** Add one row per run in the harness's spend, with the agent type and opener its usage names. */
-const addRuns = (tables: QueryTables, tally: TallyPart["tally"], keep: Keep) => {
+/** The subagent types and openers a Tally's usage names, by harness, thread and subagent. */
+const agentNames = (tally: TallyPart["tally"]) => {
   const types = new Map(
     (tally.usage?.agents ?? []).map((each) => [
       [each.harness, each.id, each.agent].join(" "),
@@ -397,6 +528,12 @@ const addRuns = (tables: QueryTables, tally: TallyPart["tally"], keep: Keep) => 
       each.parent,
     ]),
   );
+  return { types, openers };
+};
+
+/** Add one row per run in the harness's spend, with the agent type and opener its usage names. */
+const addRuns = (tables: QueryTables, tally: TallyPart["tally"], keep: Keep) => {
+  const { types, openers } = agentNames(tally);
   for (const cell of tally.spend ?? []) {
     if (!keep.wanted(cell.harness)) continue;
     const { via, project, id, model } = cell;
@@ -427,6 +564,46 @@ const addRuns = (tables: QueryTables, tally: TallyPart["tally"], keep: Keep) => 
         since: agent === null && since! >= 0 ? since! : null,
       });
     }
+  }
+};
+
+/** The thread token, thread tool and title rows of one harness's Tally, added to `tables`. */
+const addThreads = (tables: QueryTables, tally: TallyPart["tally"], keep: Keep) => {
+  const { types, openers } = agentNames(tally);
+  for (const cell of tally.threadTokens ?? []) {
+    if (!keep.inRange(cell.day) || !keep.wanted(cell.harness)) continue;
+    const agent = cell.agent ?? null;
+    const key = [cell.harness, cell.id, agent].join(" ");
+    tables.threadTokens.push({
+      day: cell.day,
+      harness: cell.harness,
+      via: cell.via,
+      project: cell.project,
+      thread: agent === null ? "main" : "subagent",
+      id: cell.id,
+      agent,
+      agentType: types.get(key) ?? null,
+      parent: openers.get(key) ?? null,
+      model: cell.model,
+      requests: cell.requests,
+      input: cell.input,
+      output: cell.output,
+      reasoning: cell.reasoning,
+      cacheRead: cell.cacheRead,
+      cacheWrite: cell.cacheWrite,
+      cacheWrite5m: cell.cacheWrite5m,
+      cacheWrite1h: cell.cacheWrite1h,
+      unsplit: cell.unsplit,
+      activeSeconds: cell.activeSeconds,
+      first: cell.first,
+      last: cell.last,
+      usd: cellUsd(cell) ?? null,
+    });
+  }
+  for (const cell of tally.threadTools ?? []) {
+    if (!keep.inRange(cell.day) || !keep.wanted(cell.harness)) continue;
+    const { day, harness, id, tool, calls } = cell;
+    tables.threadTools.push({ day, harness, id, agent: cell.agent ?? null, tool, calls });
   }
 };
 
@@ -488,13 +665,19 @@ const addUsage = (tables: QueryTables, { items, tally }: TallyPart, usage: Usage
 export const queryTables = (
   parts: readonly TallyPart[],
   range: TableRange,
-  stores: { readonly pulls: readonly StorePull[] } = { pulls: [] },
+  stores: { readonly pulls: readonly StorePull[]; readonly titles?: readonly TitleRow[] } = {
+    pulls: [],
+  },
 ): QueryTables => {
   const keep: Keep = {
     wanted: (harness) => !range.harnesses || range.harnesses.includes(harness),
     inRange: (day) => day >= range.since && day <= range.until,
   };
   const { wanted, inRange } = keep;
+  const titles = new Map<string, TitleRow>();
+  const addTitle = ({ harness, id, title }: TitleRow) => {
+    if (wanted(harness)) titles.set(JSON.stringify([harness, id]), { harness, id, title });
+  };
   const tables: QueryTables = {
     tokens: [],
     conversations: [],
@@ -505,6 +688,9 @@ export const queryTables = (
     firstTurns: [],
     wakes: [],
     pulls: [],
+    threadTokens: [],
+    threadTools: [],
+    titles: [],
   };
   for (const pull of stores.pulls) {
     if (!inRange(pull.day) || !wanted(pull.harness)) continue;
@@ -558,7 +744,11 @@ export const queryTables = (
       tables.wakes.push({ day, harness: cell.harness, via, project, id, kind, wakes });
     }
     addRuns(tables, tally, keep);
+    addThreads(tables, tally, keep);
+    for (const title of tally.usage?.titles ?? []) addTitle(title);
     if (tally.usage) addUsage(tables, part, tally.usage, keep);
   }
+  for (const title of stores.titles ?? []) addTitle(title);
+  tables.titles = [...titles.values()];
   return tables;
 };

@@ -44,6 +44,23 @@ export const titleKey = (title: { harness: string; id: string }) =>
   [title.harness, title.id].join(SEP);
 export const activityKey = (cell: Omit<UsageActivityCell, "runs">) =>
   [cell.harness, cell.id, cell.via, cell.agent ?? "", cell.project, cell.model].join(SEP);
+export const threadTokenKey = (cell: {
+  day: Day;
+  harness: string;
+  id: string;
+  agent?: string;
+  via: string;
+  project: string;
+  model: string;
+}) =>
+  [cell.day, cell.harness, cell.id, cell.agent ?? "", cell.via, cell.project, cell.model].join(SEP);
+export const threadToolKey = (cell: {
+  day: Day;
+  harness: string;
+  id: string;
+  agent?: string;
+  tool: string;
+}) => [cell.day, cell.harness, cell.id, cell.agent ?? "", cell.tool].join(SEP);
 export const agentKey = (agent: { harness: string; id: string; agent: string }) =>
   [agent.harness, agent.id, agent.agent].join(SEP);
 /** The UTC day of a time in seconds since the epoch. */

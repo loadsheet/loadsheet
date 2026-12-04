@@ -255,6 +255,7 @@ export const piTranscripts: TranscriptFormat<PiState> = {
           type: "usage-tool",
           day: moment.day,
           thread: "main",
+          ...(state.threadId ? { threadId: state.threadId } : {}),
           tool: name !== undefined && TOOLS.has(name) ? toolName(name) : "other",
         });
         if (state.turn !== undefined) {

@@ -3,7 +3,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { findCanary } from "@loadsheet/fixtures";
 import type { Fact, Place, UsageTokensFact } from "@loadsheet/kit";
-import { foldFacts, memoryFiles } from "@loadsheet/kit";
+import { foldFacts, memoryFiles, threadHash } from "@loadsheet/kit";
 import { readTranscript, scanMachine, type ReadPosition } from "@loadsheet/kit/node";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { CLAUDE_CODE_RETENTION_DAYS, claudeCode, claudeTranscripts } from "../src/index.ts";
@@ -829,6 +829,21 @@ describe("Claude Code turns, hours, tools and limits", () => {
     });
     expect(ofType(facts, "usage-tool").map((fact) => fact.tool)).toEqual(["Bash", "Read"]);
     expect(ofType(facts, "usage-hour").filter((fact) => fact.requests)).toHaveLength(2);
+  });
+
+  it("names the thread of a tool call as the requests of its conversation do", () => {
+    const { facts } = parseLines(
+      [
+        prompt("2026-03-02T10:00:00Z", "Run it", { sessionId: "session-one" }),
+        reply("a", "2026-03-02T10:00:02Z", [use("Bash")], { sessionId: "session-one" }),
+      ],
+      jo,
+    );
+    const [request] = ofType(facts, "usage-tokens");
+    const [call] = ofType(facts, "usage-tool");
+    expect(request?.threadId).toBe(threadHash("session-one"));
+    expect(call).toMatchObject({ tool: "Bash", threadId: request?.threadId });
+    expect(call).not.toHaveProperty("agent");
   });
 
   it("starts a fresh turn for a prompt that begins with markup", () => {

@@ -383,6 +383,8 @@ export const readAssistant = (read: LineRead, message: Json) => {
       type: "usage-tool",
       day: moment?.day ?? day,
       thread,
+      ...(threadId === undefined ? {} : { threadId }),
+      ...(agent === undefined ? {} : { agent }),
       ...(server === undefined && block.name.startsWith("mcp__") ? { unattributedMcp: 1 } : {}),
       tool: toolName(
         server !== undefined

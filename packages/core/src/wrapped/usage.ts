@@ -115,7 +115,13 @@ export const sumTokens = (cells: UsageTokenCell[]): WrappedTokens => {
 };
 
 /** A cell's tokens at list prices, unsplit cache writes at the 5-minute rate; undefined with no price. */
-export const cellUsd = (cell: UsageTokenCell, prices: PriceTable = PRICES): number | undefined => {
+export const cellUsd = (
+  cell: Pick<
+    UsageTokenCell,
+    "model" | "input" | "output" | "cacheRead" | "cacheWrite" | "cacheWrite5m" | "cacheWrite1h"
+  >,
+  prices: PriceTable = PRICES,
+): number | undefined => {
   const price = prices.models[cell.model];
   if (!price) return undefined;
   const rest = cell.cacheWrite - cell.cacheWrite5m - cell.cacheWrite1h;

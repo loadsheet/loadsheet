@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// `loadsheet fleet ...` moved to fleetrc and only says so; `loadsheet usage query ...` answers a question from the scan cache and `loadsheet usage audit`
-// every one; anything else is loadsheet's.
+// `loadsheet fleet ...` moved to fleetrc and only says so; `loadsheet usage query ...` answers a question from the scan cache, `loadsheet usage audit`
+// every one and `loadsheet usage thread ...` one thread's cost; anything else is loadsheet's.
 import { exit, validateReader } from "./common.ts";
 
 const argv = process.argv.slice(2);
@@ -18,6 +18,8 @@ if (first === "fleet")
   );
 else if (first === "usage" && rest[0] === "query")
   await import("./query.ts").then(({ run }) => run(rest.slice(1)));
+else if (first === "usage" && rest[0] === "thread")
+  await import("./query.ts").then(({ runThread }) => runThread(rest.slice(1)));
 else if (first === "usage" && rest[0] === "audit")
   await import("./query.ts").then(({ run }) => run(rest.slice(1), { audit: true }));
 else if (first === "build" || first === "wrapped" || options.includes("--ui"))

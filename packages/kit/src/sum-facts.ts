@@ -42,6 +42,22 @@ const addUsageTokens = (sum: Accumulator, harness: string, fact: FactOf<"usage-t
   const context = fact.input + fact.cacheRead + fact.cacheWrite;
   // -1: the harness records no prompts, so the run's turn is unknown.
   sum.spend(conversation, [fact.at, fact.at, requests, tokens, context, fact.since ?? -1]);
+  sum.addThreadTokens({
+    ...conversation,
+    day: fact.day,
+    first: fact.at,
+    last: fact.at,
+    requests,
+    input: fact.input,
+    output: fact.output,
+    reasoning: Math.min(fact.reasoning, fact.output),
+    cacheRead: fact.cacheRead,
+    cacheWrite: fact.cacheWrite,
+    cacheWrite5m: write5m,
+    cacheWrite1h: Math.min(fact.cacheWrite1h, fact.cacheWrite - write5m),
+    unsplit: fact.unsplit ?? 0,
+    activeSeconds: fact.activeSeconds ?? 0,
+  });
 };
 
 const addUsagePull = (sum: Accumulator, harness: string, fact: FactOf<"usage-pull">): void => {
@@ -160,6 +176,13 @@ export const addFact = (sum: Accumulator, harness: string, fact: Fact): void => 
       return;
     }
     case "usage-tool":
+      if (fact.threadId !== undefined && sum.keepUsage(fact.day)) {
+        const { day, threadId: id, agent, tool } = fact;
+        sum.addThreadTools(
+          { day, harness, id, ...(agent === undefined ? {} : { agent }), tool },
+          fact.calls ?? 1,
+        );
+      }
       sum.addUsageTool({ ...fact, harness }, fact.calls ?? 1, fact.unattributedMcp);
       return;
     case "usage-skill":

@@ -2,10 +2,13 @@ import type { Item, UsageTokenCell } from "@loadsheet/schema";
 import { describe, expect, it } from "vite-plus/test";
 import {
   findQuery,
+  findThreads,
   queries,
   queryTables,
   renderQuery,
   ruleUsage,
+  threadAnswer,
+  threadStats,
   type TallyPart,
 } from "../src/index.ts";
 
@@ -507,5 +510,120 @@ describe("thread queries", () => {
       "2026-11-21T10:00Z",
       "2026-11-21T09:59Z",
     ]);
+  });
+});
+
+describe("one thread's stats", () => {
+  const counts = {
+    requests: 2,
+    input: 10,
+    output: 1_000,
+    reasoning: 0,
+    cacheRead: 100_000,
+    cacheWrite: 0,
+    cacheWrite5m: 0,
+    cacheWrite1h: 0,
+    unsplit: 0,
+    activeSeconds: 60,
+  };
+  const base = {
+    harness: "claude-code",
+    via: "t3-code",
+    project: "brewery",
+    model: "claude-opus-5-5",
+  };
+  const part: TallyPart = {
+    harness: "claude-code",
+    items: [],
+    tally: {
+      sessions: [],
+      cells: [],
+      usage: {
+        sessions: [],
+        tokens: [],
+        titles: [
+          { harness: "claude-code", id: "aaaaaaaaaaaaaaaa", title: "Improve Brewery Tests" },
+          { harness: "claude-code", id: "bbbbbbbbbbbbbbbb", title: "Brewery Menu" },
+        ],
+        agents: [{ harness: "claude-code", id: "aaaaaaaaaaaaaaaa", agent: "w1", type: "Explore" }],
+      },
+      threadTokens: [
+        { ...base, ...counts, day: "2026-11-21", id: "aaaaaaaaaaaaaaaa", first: t0, last: t0 + 60 },
+        {
+          ...base,
+          ...counts,
+          day: "2026-11-21",
+          id: "aaaaaaaaaaaaaaaa",
+          agent: "w1",
+          first: t0 + 10,
+          last: t0 + 90,
+        },
+        { ...base, ...counts, day: "2026-11-21", id: "bbbbbbbbbbbbbbbb", first: t0, last: t0 },
+      ],
+      threadTools: [
+        {
+          day: "2026-11-21",
+          harness: "claude-code",
+          id: "aaaaaaaaaaaaaaaa",
+          tool: "Bash",
+          calls: 4,
+        },
+        {
+          day: "2026-11-21",
+          harness: "claude-code",
+          id: "aaaaaaaaaaaaaaaa",
+          agent: "w1",
+          tool: "Bash",
+          calls: 3,
+        },
+      ],
+    },
+  };
+  const range = { since: "2026-11-09", until: "2026-11-30" };
+  const threads = queryTables([part], range, {
+    pulls: [{ ...pull, state: "merged", id: "aaaaaaaaaaaaaaaa", linkedAt: t0 }],
+  });
+
+  it("finds a thread by the hash of its id, an id prefix or a part of its title", () => {
+    const ids = (text: string, hash = "no-such-hash") =>
+      findThreads(threads, { hash, text }).map((thread) => thread.id);
+    expect(ids("typed id", "bbbbbbbbbbbbbbbb")).toEqual(["bbbbbbbbbbbbbbbb"]);
+    expect(ids("aaaaaa")).toEqual(["aaaaaaaaaaaaaaaa"]);
+    // Under 6 characters an id is no prefix, so it reads as part of a title.
+    expect(ids("aaaaa")).toEqual([]);
+    expect(ids("IMPROVE")).toEqual(["aaaaaaaaaaaaaaaa"]);
+    expect(ids("brewery")).toEqual(["aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"]);
+    expect(ids("nothing")).toEqual([]);
+  });
+
+  it("prefers store titles without replacing a title from a different harness", () => {
+    const id = "aaaaaaaaaaaaaaaa";
+    const title = { harness: "claude-code", id, title: "Renamed Brewery Tests" };
+    const other = { harness: "codex", id, title: "Codex thread" };
+    const stores = { pulls: [], titles: [title, other] };
+    const all = queryTables([part], range, stores);
+    expect(all.titles.filter((row) => row.id === id)).toEqual([title, other]);
+    const filtered = queryTables([part], { ...range, harnesses: ["claude-code"] }, stores);
+    expect(filtered.titles.filter((row) => row.id === id)).toEqual([title]);
+  });
+
+  it("totals the thread and splits its subagents, tools and links", () => {
+    const stats = threadStats(threads, { harness: "claude-code", id: "aaaaaaaaaaaaaaaa" });
+    expect(stats.title).toBe("Improve Brewery Tests");
+    expect(stats.totals).toMatchObject({ requests: 4, output: 2_000, cacheRead: 200_000 });
+    expect(stats.totals.cacheHitRate).toBeCloseTo(200_000 / 200_020);
+    expect(stats.first).toBe(t0);
+    expect(stats.last).toBe(t0 + 90);
+    expect(stats.models.map((each) => each.thread)).toEqual(["main", "subagent"]);
+    expect(stats.subagents.count).toBe(1);
+    expect(stats.subagents.rows[0]).toMatchObject({ agent: "w1", type: "Explore" });
+    expect(stats.tools).toMatchObject({ total: 7, main: 4, subagent: 3 });
+    expect(stats.pulls).toEqual({ merged: 1 });
+    const text = renderQuery(findQuery("spend-share")!, threadAnswer(stats, false), {
+      tool: "loadsheet",
+      range: "r",
+    });
+    expect(text).toContain("Subagents (1)");
+    expect(text).toContain("Bash");
   });
 });
