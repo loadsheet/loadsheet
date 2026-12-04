@@ -118,14 +118,14 @@ interface Section {
 const repeat = (field: Field, times: number): Field[] => Array.from({ length: times }, () => field);
 
 /** The fields `refs`, then `counts` counts, then `last`. */
-const fieldsOf = (
+const tupleFields = (
   refs: readonly Field[],
   counts: number,
   last: readonly Field[] = [],
 ): readonly Field[] => [...refs, ...repeat("count", counts), ...last];
 
 const sessions: Section = {
-  fields: fieldsOf(["day", "text", "text"], 3),
+  fields: tupleFields(["day", "text", "text"], 3),
   encode: (tally, ref) =>
     tally.sessions.flatMap((cell) => [
       ref(cell.day),
@@ -166,7 +166,7 @@ const windows: Section = {
 };
 
 const usageSessions: Section = {
-  fields: fieldsOf(["day", "text", "text", "text", "thread"], 6),
+  fields: tupleFields(["day", "text", "text", "text", "thread"], 6),
   encode: (tally, ref) =>
     (tally.usage?.sessions ?? []).flatMap((cell) => [
       ref(cell.day),
@@ -201,7 +201,7 @@ const usageSessions: Section = {
 };
 
 const usageTokens: Section = {
-  fields: fieldsOf(["day", "text", "text", "text", "thread", "text"], 10),
+  fields: tupleFields(["day", "text", "text", "text", "thread", "text"], 10),
   encode: (tally, ref) =>
     (tally.usage?.tokens ?? []).flatMap((cell) => [
       ref(cell.day),
@@ -248,7 +248,7 @@ const usageTokens: Section = {
 const USAGE_TURN_LONGER = 16;
 
 const usageTurns: Section = {
-  fields: fieldsOf(
+  fields: tupleFields(
     ["day", "text", "text", "text", "thread"],
     USAGE_TURN_LONGER - 5 + TURN_LENGTH_SECONDS.length,
   ),
@@ -304,7 +304,7 @@ const usageTurns: Section = {
 };
 
 const usageHours: Section = {
-  fields: fieldsOf(["day", "text", "thread", "hour"], 3),
+  fields: tupleFields(["day", "text", "thread", "hour"], 3),
   encode: (tally, ref) =>
     (tally.usage?.hours ?? []).flatMap((cell) => [
       ref(cell.day),
@@ -331,7 +331,7 @@ const usageHours: Section = {
 };
 
 const usageTools: Section = {
-  fields: fieldsOf(["day", "text", "thread", "text"], 2),
+  fields: tupleFields(["day", "text", "thread", "text"], 2),
   encode: (tally, ref) =>
     (tally.usage?.tools ?? []).flatMap((cell) => [
       ref(cell.day),
@@ -353,7 +353,7 @@ const usageTools: Section = {
 };
 
 const usageLimits: Section = {
-  fields: fieldsOf(["day", "text"], 2, repeat("gauge", 4)),
+  fields: tupleFields(["day", "text"], 2, repeat("gauge", 4)),
   encode: (tally, ref) =>
     (tally.usage?.limits ?? []).flatMap((cell) => [
       ref(cell.day),
@@ -386,7 +386,7 @@ const usageLimits: Section = {
 };
 
 const usageThreads: Section = {
-  fields: fieldsOf(["day", "text", "text", "text", "text"], 2),
+  fields: tupleFields(["day", "text", "text", "text", "text"], 2),
   encode: (tally, ref) =>
     (tally.usage?.threads ?? []).flatMap((cell) => [
       ref(cell.day),
@@ -426,7 +426,7 @@ const titles: Section = {
 };
 
 const usageSkills: Section = {
-  fields: fieldsOf(["day", "text", "text", "text", "thread", "text"], 1),
+  fields: tupleFields(["day", "text", "text", "text", "thread", "text"], 1),
   encode: (tally, ref) =>
     (tally.usage?.skills ?? []).flatMap((cell) => [
       ref(cell.day),
@@ -493,7 +493,7 @@ const runTuples = (refs: readonly number[], runs: readonly number[], fields: num
 };
 
 const activity: Section = {
-  fields: fieldsOf(RUN_REFS, 3),
+  fields: tupleFields(RUN_REFS, 3),
   encode: (tally, ref) =>
     (tally.usage?.activity ?? []).flatMap((cell) => runTuples(runRefs(cell, ref), cell.runs, 3)),
   add(sum, tuple) {
@@ -519,7 +519,7 @@ const agents: Section = {
 };
 
 const spend: Section = {
-  fields: fieldsOf(RUN_REFS, SPEND_FIELDS - 1, ["since"]),
+  fields: tupleFields(RUN_REFS, SPEND_FIELDS - 1, ["since"]),
   encode: (tally, ref) =>
     (tally.spend ?? []).flatMap((cell) => runTuples(runRefs(cell, ref), cell.runs, SPEND_FIELDS)),
   add(sum, tuple) {
@@ -530,7 +530,7 @@ const spend: Section = {
 };
 
 const firsts: Section = {
-  fields: fieldsOf(["day", "text", "text", "text", "text"], 2),
+  fields: tupleFields(["day", "text", "text", "text", "text"], 2),
   encode: (tally, ref) =>
     (tally.firsts ?? []).flatMap((first) => [
       ...[first.day, first.harness, first.via, first.project, first.id].map(ref),
@@ -551,7 +551,7 @@ const firsts: Section = {
 };
 
 const wakes: Section = {
-  fields: fieldsOf(["day", "text", "text", "text", "text", "text"], 1),
+  fields: tupleFields(["day", "text", "text", "text", "text", "text"], 1),
   encode: (tally, ref) =>
     (tally.wakes ?? []).flatMap((cell) => [
       ...[cell.day, cell.harness, cell.via, cell.project, cell.id, cell.kind].map(ref),
@@ -652,11 +652,11 @@ const encodeCells = (tally: Tally, ref: (text: string) => number) => {
 };
 
 export const encodeTally = (tally: Tally, table: StringTable): unknown => {
-  const ref = (text: string) => table.ref(text);
+  const refOf = (text: string) => table.ref(text);
   return [
-    sessions.encode(tally, ref),
-    encodeCells(tally, ref),
-    ...LATER.map((section) => section.encode(tally, ref)),
+    sessions.encode(tally, refOf),
+    encodeCells(tally, refOf),
+    ...LATER.map((section) => section.encode(tally, refOf)),
   ];
 };
 
@@ -738,10 +738,10 @@ export const retableTally = (
   to: StringTable,
 ): unknown[] => {
   // checkTally accepted every string entry as an index into `from`.
-  const move = (value: number) => to.ref(from[value]!);
+  const moveRef = (value: number) => to.ref(from[value]!);
   const retablePart = ({ section: { fields }, flat }: Part) => {
     const refs = fields.filter(isRef).length;
-    return flat.map((value, at) => (at % fields.length < refs ? move(value) : value));
+    return flat.map((value, at) => (at % fields.length < refs ? moveRef(value) : value));
   };
   return [
     retablePart(raw.sessions),
@@ -749,7 +749,7 @@ export const retableTally = (
       to.ref(day),
       to.ref(harness),
       to.ref(via),
-      items.map((value, index) => (index % ITEM_STRIDE === 0 ? move(value) : value)),
+      items.map((value, index) => (index % ITEM_STRIDE === 0 ? moveRef(value) : value)),
     ]),
     ...raw.later.map(retablePart),
   ];
