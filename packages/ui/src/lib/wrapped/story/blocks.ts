@@ -1,43 +1,96 @@
-import { type CellSpec, mountCells } from "../cells.ts";
+import { type Cells, mountCells } from "../cells.ts";
 import { later } from "./nav.ts";
-import { clamp, type Ctx, div, gridRect, lerp, rnd, type Story } from "./state.ts";
+import { clamp, type Ctx, div, gridRect, lerp, need, rnd, type Story } from "./state.ts";
 import { col, CSS_EZ, EZ_Y, PAIR, SAMPLES, T_OUT, T_SET } from "./style.ts";
-
-/* ---------- accents: never scale with the block (counter-scaled) ---------- */
-const COVER: Record<string, number> = { stripes: 1, hatch: 1 };
+import type {
+  Acc,
+  AccMove,
+  AccSpec,
+  Anchor,
+  Block,
+  BlockMove,
+  CellsInput,
+  Move,
+  PartSpec,
+  Rect,
+  Shown,
+  Slide,
+  Target,
+  Visual,
+} from "./types.ts";
 
 /* ---------- block geometry ---------- */
-function sxy(V: any, L: any) {
+function sxy(V: Rect, L: Rect) {
   return [Math.max(V.w / L.w, 1e-3), Math.max(V.h / L.h, 1e-3)] as const;
 }
 
-function tf(V: any, L: any) {
+function tf(V: Rect, L: Rect) {
   const [sx, sy] = sxy(V, L);
   return `translate(${(V.x - L.x).toFixed(2)}px,${(V.y - L.y).toFixed(2)}px) scale(${sx.toFixed(5)},${sy.toFixed(5)})`;
 }
 
-function clip(V: any, L: any) {
+function clip(V: Visual, L: Rect) {
   const [sx, sy] = sxy(V, L);
   const r = Math.max(0, V.r);
   return `inset(0px round ${(r / sx).toFixed(2)}px / ${(r / sy).toFixed(2)}px)`;
 }
 
-function setLayout(el: HTMLElement, L: any) {
+function setLayout(el: HTMLElement, L: Rect) {
   el.style.left = L.x + "px";
   el.style.top = L.y + "px";
   el.style.width = L.w + "px";
   el.style.height = L.h + "px";
 }
 
-export function applyStatic(B: any) {
+/** What a block that is not on stage looks like: nothing, in the middle. */
+export const hiddenRest = (st: Ctx): Visual => ({
+  x: st.W / 2,
+  y: st.H / 2,
+  w: 0,
+  h: 0,
+  r: 0,
+  op: 0,
+});
+
+/** The layout box of a block that is not on stage. */
+export const parkedBox = (st: Ctx): Rect => ({
+  x: st.W / 2 - 50,
+  y: st.H / 2 - 50,
+  w: 100,
+  h: 100,
+});
+
+/** A pooled block, hidden, with its element in `parent`. */
+export function createBlock(st: Ctx, id: string, parent: HTMLElement): Block {
+  const el = div("blk", parent);
+  el.dataset.id = id;
+  const fillsEl = div("fills", el),
+    accsEl = div("accs", el);
+  const B: Block = {
+    id,
+    el,
+    fillsEl,
+    accsEl,
+    accs: [],
+    L: parkedBox(st),
+    tr: null,
+    hidden: true,
+    color: null,
+    rest: hiddenRest(st),
+  };
+  applyStatic(B);
+  return B;
+}
+
+export function applyStatic(B: Block) {
   setLayout(B.el, B.L);
   const V = B.rest;
   B.el.style.transform = tf(V, B.L);
   B.el.style.clipPath = clip(V, B.L);
-  B.el.style.opacity = V.op;
+  B.el.style.opacity = String(V.op);
 }
 
-function lerpV(a: any, b: any, e: number) {
+function lerpV(a: Visual, b: Visual, e: number): Visual {
   return {
     x: lerp(a.x, b.x, e),
     y: lerp(a.y, b.y, e),
@@ -48,14 +101,13 @@ function lerpV(a: any, b: any, e: number) {
   };
 }
 
-function progressOf(tr: any) {
-  if (!tr || !tr.anim) return 1;
+function progressOf(tr: BlockMove | AccMove) {
   const a = tr.anim;
-  if (a.playState === "finished" || a.playState === "idle") return 1;
-  return clamp(((a.currentTime || 0) - tr.delay) / tr.dur, 0, 1);
+  if (!a || a.playState === "finished" || a.playState === "idle") return 1;
+  return clamp((Number(a.currentTime) - tr.delay) / tr.dur, 0, 1);
 }
 
-function sampleBlock(tr: any, p: number) {
+function sampleBlock(tr: BlockMove, p: number) {
   const e = tr.ez(p);
   const V = lerpV(tr.V0, tr.VT, e);
   if (tr.lead) {
@@ -76,23 +128,23 @@ function sampleBlock(tr: any, p: number) {
   return V;
 }
 
-export function visualNow(B: any) {
+export function visualNow(B: Block): Visual {
   if (!B.tr) return { ...B.rest };
   const p = progressOf(B.tr);
   return p >= 1 ? { ...B.rest } : sampleBlock(B.tr, p);
 }
 
-export const isMoving = (B: any) => B.tr && progressOf(B.tr) < 1;
+export const isMoving = (B: Block) => B.tr !== null && progressOf(B.tr) < 1;
 
 /* ---------- fills: colour changes wipe across the block ---------- */
-export function setFillInstant(B: any, c: string) {
+export function setFillInstant(B: Block, c: string) {
   B.fillsEl.replaceChildren();
   const f = div("fill", B.fillsEl);
   f.style.background = col(c);
   B.color = c;
 }
 
-function wipeFill(B: any, c: string, delay: number, dur: number, fade = false) {
+function wipeFill(B: Block, c: string, delay: number, dur: number, fade = false) {
   const f = div("fill", B.fillsEl);
   f.style.background = col(c);
   B.color = c;
@@ -107,73 +159,100 @@ function wipeFill(B: any, c: string, delay: number, dur: number, fade = false) {
   };
 }
 
-export const accKey = (s: any) => (s ? s.t + ":" + s.c + ":" + (s.name || "") : "");
+/* ---------- accents: never scale with the block (counter-scaled) ---------- */
+const accKey = (s: AccSpec) => `${s.t}:${s.c}:${s.t === "logo" || s.t === "fav" ? s.name : ""}`;
 
-export const anchorOf = (s: any) => s.at || [0.5, 0.5];
+const anchorOf = (s: AccSpec): Anchor => s.at ?? [0.5, 0.5];
 
-export function accSize(st: Story, s: any, L: any) {
-  return COVER[s.t] ? Math.hypot(st.W, st.H) * 1.02 : s.px ? s.px * st.U : s.s * Math.min(L.w, L.h);
+/** Stripes and hatch fill the stage; they fade out in place instead of shrinking away. */
+const covers = (s: AccSpec) => s.t === "stripes" || s.t === "hatch";
+
+function accSize(st: Ctx, s: AccSpec, L: Rect) {
+  switch (s.t) {
+    case "stripes":
+    case "hatch":
+      return Math.hypot(st.W, st.H) * 1.02;
+    case "circle":
+      return s.s * Math.min(L.w, L.h);
+    default:
+      return s.px * st.U;
+  }
 }
 
-export function styleShape(st: Ctx, shape: HTMLElement, s: any, a: number) {
-  const { ICON } = st;
+function styleShape(st: Ctx, shape: HTMLElement, s: AccSpec) {
   const c = col(s.c);
   shape.className = "shape " + s.t;
   shape.style.opacity = String(s.o ?? 1);
-  if (s.t === "circle") shape.style.background = c;
-  else if (s.t === "fav") {
-    if (shape.dataset.fav !== s.name) {
-      shape.style.backgroundImage = `url("${s.uri}")`;
-      shape.dataset.fav = s.name;
-    }
-  } else if (s.t === "logo") {
-    shape.style.background = "none";
-    shape.style.color = c;
-    if (shape.dataset.logo !== s.name) {
-      shape.innerHTML = ICON[s.name] || "";
-      shape.dataset.logo = s.name;
-    }
-  } else if (s.t === "ring") {
-    shape.style.borderColor = c;
-    shape.style.borderWidth = Math.max(2, a * 0.13) + "px";
-  } else if (s.t === "stripes")
-    shape.style.background = `repeating-linear-gradient(135deg, ${c} 0 ${11 * st.U}px, transparent ${11 * st.U}px ${26 * st.U}px)`;
-  else if (s.t === "hatch")
-    shape.style.background = `repeating-linear-gradient(135deg, ${c} 0 ${2.5 * st.U}px, transparent ${2.5 * st.U}px ${9 * st.U}px)`;
+  switch (s.t) {
+    case "circle":
+      shape.style.background = c;
+      break;
+    case "fav":
+      if (shape.dataset.fav !== s.name) {
+        shape.style.backgroundImage = `url("${s.uri}")`;
+        shape.dataset.fav = s.name;
+      }
+      break;
+    case "logo":
+      shape.style.background = "none";
+      shape.style.color = c;
+      if (shape.dataset.logo !== s.name) {
+        shape.innerHTML = st.ICON[s.name] ?? "";
+        shape.dataset.logo = s.name;
+      }
+      break;
+    case "stripes":
+      shape.style.background = `repeating-linear-gradient(135deg, ${c} 0 ${11 * st.U}px, transparent ${11 * st.U}px ${26 * st.U}px)`;
+      break;
+    case "hatch":
+      shape.style.background = `repeating-linear-gradient(135deg, ${c} 0 ${2.5 * st.U}px, transparent ${2.5 * st.U}px ${9 * st.U}px)`;
+      break;
+  }
 }
 
-export function placeAcc(A: any, L: any, f: number[]) {
+function placeAcc(A: Acc, L: Rect, f: Anchor) {
   const s = A.size;
   A.el.style.width = A.el.style.height = s + "px";
-  A.el.style.left = f[0]! * L.w - s / 2 + "px";
-  A.el.style.top = f[1]! * L.h - s / 2 + "px";
+  A.el.style.left = f[0] * L.w - s / 2 + "px";
+  A.el.style.top = f[1] * L.h - s / 2 + "px";
 }
 
-function accNow(A: any) {
+/** A new accent on `B`, at rest. */
+export function addAcc(st: Ctx, B: Block, spec: AccSpec, L: Rect): Acc {
+  const el = div("acc", B.accsEl),
+    shape = div("shape", el),
+    size = accSize(st, spec, L),
+    f = anchorOf(spec);
+  const A: Acc = { el, shape, spec, key: accKey(spec), size, k: 1, f, op: 1, tr: null };
+  placeAcc(A, L, f);
+  styleShape(st, shape, spec);
+  return A;
+}
+
+function accNow(A: Acc) {
   const tr = A.tr;
   if (!tr) return { k: A.k, f: A.f, op: A.op };
   const p = progressOf(tr);
   const e = tr.squash ? clamp(tr.ez(p) / 0.55, 0, 1) : tr.ez(p);
   return {
     k: lerp(tr.k0, tr.kT, e),
-    f: [lerp(tr.f0[0], tr.fT[0], e), lerp(tr.f0[1], tr.fT[1], e)],
+    f: [lerp(tr.f0[0], tr.fT[0], e), lerp(tr.f0[1], tr.fT[1], e)] satisfies Anchor,
     op: lerp(tr.op0, tr.opT, e),
   };
 }
 
-function accTf(k: number, f: number[], fT: number[], L: any, V: any) {
+function accTf(k: number, f: Anchor, fT: Anchor, L: Rect, V: Rect) {
   const [sx, sy] = sxy(V, L);
   const cx = Math.max(sx, 0.04),
     cy = Math.max(sy, 0.04);
-  return `translate(${((f[0]! - fT[0]!) * L.w).toFixed(2)}px,${((f[1]! - fT[1]!) * L.h).toFixed(2)}px) scale(${(k / cx).toFixed(5)},${(k / cy).toFixed(5)})`;
+  return `translate(${((f[0] - fT[0]) * L.w).toFixed(2)}px,${((f[1] - fT[1]) * L.h).toFixed(2)}px) scale(${(k / cx).toFixed(5)},${(k / cy).toFixed(5)})`;
 }
 
 /* ---------- the move ---------- */
-function fromRect(st: Story, T: any, how: any, V0s: Record<string, any>) {
-  const { pool } = st;
+function fromRect(st: Ctx, T: Shown, how: Shown["from"], V0s: Record<string, Visual>): Visual {
   const L = T.L;
-  if (how && typeof how === "string" && pool[how])
-    return { ...V0s[how], op: 1, r: Math.min(T.V.r, V0s[how].r + 1) };
+  const src = typeof how === "string" ? V0s[how] : undefined;
+  if (src) return { ...src, op: 1, r: Math.min(T.V.r, src.r + 1) };
   if (Array.isArray(how)) {
     const g = gridRect(st, how, 7 * st.U);
     return { ...g, r: T.V.r, op: 1 };
@@ -182,14 +261,13 @@ function fromRect(st: Story, T: any, how: any, V0s: Record<string, any>) {
   return { x: L.x + L.w / 2, y: L.y + L.h / 2, w: 0, h: 0, r: 0, op: 1 };
 }
 
-export function moveBlock(st: Story, B: any, T: any, o: any, V0s: Record<string, any>) {
-  const { pool } = st;
-  const V0raw = V0s[B.id];
-  const accStates = B.accs.map((A: any) => ({ A, s: accNow(A) }));
-  const blockAnim = B.tr && B.tr.anim;
-  if (blockAnim) blockAnim.cancel();
+/** Moves `B` from where it is on screen to what the slide asks of it, its accents with it. */
+export function moveBlock(st: Story, B: Block, T: Target, o: Move, V0s: Record<string, Visual>) {
+  const V0raw = need(V0s[B.id]);
+  const accStates = B.accs.map((A) => ({ A, s: accNow(A) }));
+  B.tr?.anim?.cancel();
   for (const A of B.accs) {
-    if (A.tr && A.tr.anim) A.tr.anim.cancel();
+    A.tr?.anim?.cancel();
     A.tr = null;
   }
 
@@ -198,32 +276,31 @@ export function moveBlock(st: Story, B: any, T: any, o: any, V0s: Record<string,
   let V0 = V0raw;
   if (wasHidden && !T.hidden) {
     V0 = fromRect(st, T, T.from, V0s);
-    if (T.from && typeof T.from === "string" && pool[T.from])
-      setFillInstant(B, pool[T.from].color || T.color);
-    else setFillInstant(B, T.color);
+    const donor = typeof T.from === "string" ? st.pool[T.from] : undefined;
+    setFillInstant(B, donor?.color || T.color);
   }
   // a leaving block shrinks toward its centre, drops behind everything and fades early
-  const VT = T.hidden
-    ? { x: V0.x + V0.w * 0.5, y: V0.y + V0.h * 0.5, w: V0.w * 0.0, h: V0.h * 0.0, r: 0, op: 0 }
+  const VT: Visual = T.hidden
+    ? { x: V0.x + V0.w * 0.5, y: V0.y + V0.h * 0.5, w: 0, h: 0, r: 0, op: 0 }
     : T.V;
   B.L = L;
   setLayout(B.el, L);
-  B.el.style.zIndex = T.hidden ? 0 : (T.z ?? 1);
+  B.el.style.zIndex = String(T.hidden ? 0 : T.z);
 
   if (!T.hidden && B.color !== T.color) {
     if (o.lead) wipeFill(B, T.color, o.delay + (o.lead > 0 ? 0 : o.dur * 0.4), o.dur * 0.6, true);
     else wipeFill(B, T.color, o.delay + o.dur * 0.18, o.dur * 0.7);
   }
 
-  const tr: any = {
+  const tr: BlockMove = {
     V0,
     VT,
     delay: o.delay,
     dur: o.dur,
     ez: o.ez,
-    arc: o.arc || 0,
-    lead: o.lead || 0,
-    exit: !!T.hidden,
+    arc: o.arc ?? 0,
+    lead: o.lead ?? 0,
+    exit: T.hidden,
   };
   const kf: Keyframe[] = [];
   for (let i = 0; i <= SAMPLES; i++) {
@@ -239,14 +316,26 @@ export function moveBlock(st: Story, B: any, T: any, o: any, V0s: Record<string,
   });
   B.tr = tr;
   B.rest = VT;
-  B.hidden = !!T.hidden;
+  B.hidden = T.hidden;
   B.el.style.transform = tf(VT, L);
   B.el.style.clipPath = clip(VT, L);
-  B.el.style.opacity = VT.op;
+  B.el.style.opacity = String(VT.op);
 
-  const next = T.hidden ? null : T.acc;
-  let matched = null;
-  const keep: any[] = [];
+  B.accs = retargetAccs(st, B, T.hidden ? null : T.acc, L, o, accStates);
+  playAccs(B, L, tr, o);
+}
+
+/** Matches the accents on screen to the one the slide asks for: it stays, the others leave, a new one grows in. */
+function retargetAccs(
+  st: Story,
+  B: Block,
+  next: AccSpec | null,
+  L: Rect,
+  o: Move,
+  accStates: { A: Acc; s: ReturnType<typeof accNow> }[],
+) {
+  let matched: Acc | null = null;
+  const keep: Acc[] = [];
   for (const { A, s } of accStates) {
     if (next && !matched && !A.leaving && A.key === accKey(next)) {
       matched = A;
@@ -256,7 +345,7 @@ export function moveBlock(st: Story, B: any, T: any, o: any, V0s: Record<string,
         k0 = (s.k * A.size) / size;
       A.size = size;
       placeAcc(A, L, fT);
-      styleShape(st, A.shape, next, size);
+      styleShape(st, A.shape, next);
       A.tr = { k0, kT: 1, f0: s.f, fT, op0: s.op, opT: 1, ez: o.ez, delay: o.delay, dur: o.dur };
       A.k = 1;
       A.f = fT;
@@ -264,7 +353,7 @@ export function moveBlock(st: Story, B: any, T: any, o: any, V0s: Record<string,
       if (A.revealPending) reveal(st, A, o.delay + o.dur * 0.6);
     } else {
       A.leaving = true;
-      const cover = COVER[A.spec.t];
+      const cover = covers(A.spec);
       placeAcc(A, L, s.f);
       A.tr = {
         k0: s.k,
@@ -285,61 +374,60 @@ export function moveBlock(st: Story, B: any, T: any, o: any, V0s: Record<string,
     keep.push(A);
   }
   if (next && !matched) {
-    const el = div("acc", B.accsEl),
-      shape = div("shape", el),
-      size = accSize(st, next, L),
-      fT = anchorOf(next);
-    const A = { el, shape, spec: next, key: accKey(next), size, k: 1, f: fT, op: 1, tr: null };
-    placeAcc(A, L, fT);
-    styleShape(st, shape, next, size);
+    const A = addAcc(st, B, next, L);
     keep.push(A);
     reveal(st, A, o.delay + o.dur * 0.6);
   }
-  B.accs = keep;
+  return keep;
+}
+
+/** Starts the animation of each accent of `B` that has one, sampled against the block's own move. */
+function playAccs(B: Block, L: Rect, tr: BlockMove, o: Move) {
   for (const A of B.accs) {
-    if (!A.tr) {
-      A.el.style.transform = accTf(1, A.f, A.f, L, VT);
+    const atr = A.tr;
+    if (!atr) {
+      A.el.style.transform = accTf(1, A.f, A.f, L, tr.VT);
       continue;
     }
     const ak: Keyframe[] = [];
     for (let i = 0; i <= SAMPLES; i++) {
       const p = i / SAMPLES,
         V = sampleBlock(tr, p),
-        e = A.tr.squash ? clamp(A.tr.ez(p) / 0.55, 0, 1) : A.tr.ez(p);
-      const k = lerp(A.tr.k0, A.tr.kT, e),
-        f = [lerp(A.tr.f0[0], A.tr.fT[0], e), lerp(A.tr.f0[1], A.tr.fT[1], e)];
+        e = atr.squash ? clamp(atr.ez(p) / 0.55, 0, 1) : atr.ez(p);
+      const k = lerp(atr.k0, atr.kT, e),
+        f: Anchor = [lerp(atr.f0[0], atr.fT[0], e), lerp(atr.f0[1], atr.fT[1], e)];
       ak.push({
         offset: p,
-        transform: accTf(k, f, A.tr.fT, L, V),
-        opacity: lerp(A.tr.op0, A.tr.opT, e),
+        transform: accTf(k, f, atr.fT, L, V),
+        opacity: lerp(atr.op0, atr.opT, e),
       });
     }
-    A.tr.anim = A.el.animate(ak, {
+    atr.anim = A.el.animate(ak, {
       duration: o.dur,
       delay: o.delay,
       easing: "linear",
       fill: "backwards",
     });
-    A.el.style.transform = accTf(A.tr.kT, A.tr.fT, A.tr.fT, L, VT);
-    A.el.style.opacity = A.tr.opT;
+    A.el.style.transform = accTf(atr.kT, atr.fT, atr.fT, L, tr.VT);
+    A.el.style.opacity = String(atr.opT);
     if (A.leaving) {
-      const dead = A;
-      A.tr.anim.onfinish = () => {
-        dead.el.remove();
-        B.accs = B.accs.filter((x: any) => x !== dead);
+      atr.anim.onfinish = () => {
+        A.el.remove();
+        B.accs = B.accs.filter((x) => x !== A);
       };
     }
   }
 }
 
-function reveal(st: Story, A: any, delay: number) {
-  if (A.reveal) A.reveal.cancel();
+function reveal(st: Story, A: Acc, delay: number) {
+  A.reveal?.cancel();
   A.revealPending = true;
-  A.reveal = A.shape.animate(
+  const anim = A.shape.animate(
     [{ clipPath: "circle(0% at 50% 50%)" }, { clipPath: "circle(72% at 50% 50%)" }],
     { duration: 520, delay, easing: T_SET, fill: "backwards" },
   );
-  A.reveal.onfinish = () => {
+  A.reveal = anim;
+  anim.onfinish = () => {
     A.revealPending = false;
   };
   later(
@@ -351,19 +439,24 @@ function reveal(st: Story, A: any, delay: number) {
   );
 }
 
-function randomPointIn(st: Ctx, rects: any[], r: () => number) {
-  if (!rects.length) return [st.W / 2, st.H / 2];
-  const v = rects[Math.floor(r() * rects.length)];
+function randomPointIn(st: Ctx, rects: Rect[], r: () => number): Anchor {
+  const v = rects.length ? rects[Math.floor(r() * rects.length)] : undefined;
+  if (!v) return [st.W / 2, st.H / 2];
   return [v.x + v.w * (0.15 + 0.7 * r()), v.y + v.h * (0.15 + 0.7 * r())];
 }
 
-export function enterParts(st: Story, list: any[], V0s: Record<string, any>, instant: boolean) {
+export function enterParts(
+  st: Story,
+  list: PartSpec[],
+  V0s: Record<string, Visual>,
+  instant: boolean,
+) {
   const { partsEl } = st;
   const srcs = Object.values(V0s).filter(
     (v) => v.w > 2 && v.h > 2 && v.op > 0.2 && !(v.w >= st.W - 2 && v.h >= st.H - 2),
   );
   const r = rnd(7);
-  list.forEach((p) => {
+  for (const p of list) {
     const el = div("pt", partsEl),
       d = p.d * st.U,
       x = p.x * st.CW,
@@ -373,13 +466,13 @@ export function enterParts(st: Story, list: any[], V0s: Record<string, any>, ins
     el.style.top = y - d / 2 + "px";
     el.style.background = col(p.c);
     st.parts.push({ el, x, y });
-    if (instant) return;
+    if (instant) continue;
     const [sx, sy] = randomPointIn(st, srcs, r),
       delay = 140 + (x / st.W) * 320 + r() * 140;
     el.animate(
       [
         {
-          transform: `translate(${(sx! - x).toFixed(1)}px,${(sy! - y).toFixed(1)}px) scale(.5)`,
+          transform: `translate(${(sx - x).toFixed(1)}px,${(sy - y).toFixed(1)}px) scale(.5)`,
           opacity: 0,
         },
         { offset: 0.2, opacity: 1 },
@@ -387,10 +480,10 @@ export function enterParts(st: Story, list: any[], V0s: Record<string, any>, ins
       ],
       { duration: 720, delay, easing: CSS_EZ, fill: "backwards" },
     );
-  });
+  }
 }
 
-export function exitParts(st: Story, T: Record<string, any>, instant: boolean) {
+export function exitParts(st: Story, T: Record<string, Target>, instant: boolean) {
   const old = st.parts;
   st.parts = [];
   if (!old.length) return;
@@ -398,9 +491,7 @@ export function exitParts(st: Story, T: Record<string, any>, instant: boolean) {
     old.forEach((p) => p.el.remove());
     return;
   }
-  const dst = Object.values(T)
-    .filter((t) => !t.hidden && t.L.w > 2)
-    .map((t) => t.L);
+  const dst = Object.values(T).flatMap((t) => (!t.hidden && t.L.w > 2 ? [t.L] : []));
   const r = rnd(11);
   for (const p of old) {
     const cs = getComputedStyle(p.el),
@@ -412,7 +503,7 @@ export function exitParts(st: Story, T: Record<string, any>, instant: boolean) {
       [
         { transform: from, opacity: op },
         {
-          transform: `translate(${(tx! - p.x).toFixed(1)}px,${(ty! - p.y).toFixed(1)}px) scale(.4)`,
+          transform: `translate(${(tx - p.x).toFixed(1)}px,${(ty - p.y).toFixed(1)}px) scale(.4)`,
           opacity: 0,
         },
       ],
@@ -438,7 +529,7 @@ export function wipeBg(
   cy: number,
   delay: number,
   dur: number,
-  shape?: string,
+  shape?: Slide["wipe"],
 ) {
   const { doc, bgEl } = st;
   if (c === st.bgColor) return;
@@ -463,15 +554,12 @@ export function wipeBg(
   };
 }
 
-export function showCells(
-  st: Story,
-  C: { layout: any; cells: CellSpec[] },
-  start: "grown" | "empty" | "flooded",
-) {
+export function showCells(st: Story, C: CellsInput, start: "grown" | "empty" | "flooded") {
   const { cellsEl } = st;
   dropCells(st);
-  st.cells = mountCells(cellsEl, { ...C, unit: st.U, stage: { w: st.W, h: st.H }, start });
-  return st.cells;
+  const cells = mountCells(cellsEl, { ...C, unit: st.U, stage: { w: st.W, h: st.H }, start });
+  st.cells = cells;
+  return cells;
 }
 
 export function dropCells(st: Story) {
@@ -480,8 +568,8 @@ export function dropCells(st: Story) {
 }
 
 export function leaveCells(st: Story) {
-  if (!st.cells) return;
   const c = st.cells;
+  if (!c) return;
   st.cells = null;
   c.svg.animate([{ opacity: 1 }, { opacity: 0 }], {
     duration: 320,
@@ -492,33 +580,32 @@ export function leaveCells(st: Story) {
 }
 
 // the cells come up from the hero outwards while it lands
-export function growCells(st: Story, C: any, delay = 260) {
-  const c = showCells(st, C, "empty"),
-    d = c.distances(0);
-  for (let i = 0; i < c.count; i++) later(st, () => c.size(i, true), delay + d[i]! * 160);
+export function growCells(st: Story, C: CellsInput, delay = 260) {
+  const c = showCells(st, C, "empty");
+  c.distances(0).forEach((d, i) => later(st, () => c.size(i, true), delay + d * 160));
 }
 
 // 7 → 8: the membrane turns orange and swells into slide 8's background while the other cells sink into it
-export function floodCells(st: Story, S: any) {
-  const c = st.cells!,
-    d = c.distances(0);
+export function floodCells(st: Story, c: Cells, bg: string) {
+  const d = c.distances(0);
   c.tint(true);
   c.swell(true, PAIR + 50, () => {
     if (st.cells !== c) return;
-    setBgInstant(st, S.bg);
+    setBgInstant(st, bg);
     dropCells(st);
   });
-  for (let i = 1; i < c.count; i++) later(st, () => c.size(i, false), d[i]! * PAIR * 0.35);
+  d.slice(1).forEach((di, i) => later(st, () => c.size(i + 1, false), di * PAIR * 0.35));
 }
 
 // 8 → 7: the orange drains back into the membrane and the cells come back up, the far ones last
-export function drainCells(st: Story, S: any) {
-  const c = st.cells || showCells(st, S.cells, "flooded"),
+export function drainCells(st: Story, C: CellsInput, bg: string) {
+  const c = st.cells ?? showCells(st, C, "flooded"),
     d = c.distances(0);
-  setBgInstant(st, S.bg);
+  setBgInstant(st, bg);
   c.swell(false, PAIR);
   later(st, () => c.tint(false), PAIR * 0.55);
   c.size(0, true); // already whole, unless the cells were still growing when the flood began
-  for (let i = 1; i < c.count; i++)
-    later(st, () => c.size(i, true), PAIR * 0.25 + (1 - d[i]!) * PAIR * 0.4);
+  d.slice(1).forEach((di, i) =>
+    later(st, () => c.size(i + 1, true), PAIR * 0.25 + (1 - di) * PAIR * 0.4),
+  );
 }

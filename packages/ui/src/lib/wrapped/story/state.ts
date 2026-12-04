@@ -1,27 +1,18 @@
 import { type WrappedData, wrappedFixes } from "@loadsheet/core";
+import { esc } from "../../ui.ts";
 import type { Cells } from "../cells.ts";
 import { fill, type WrappedCopy } from "../copy.ts";
 import { HARNESS_NAMES as HARNESS } from "../share-input.ts";
 import type { ShareModal } from "../share-modal.ts";
 import type { WrappedOptions } from "../story.ts";
+import type { Block, Grid, Slide, TextItem } from "./types.ts";
 
 /* ---------- formatting, shared by every slide ---------- */
-const MON = [
-  "January",
-  "February",
-  "March",
-  "April",
-  "May",
-  "June",
-  "July",
-  "August",
-  "September",
-  "October",
-  "November",
-  "December",
-];
+const MONTH_LONG = new Intl.DateTimeFormat("en-US", { month: "long", timeZone: "UTC" });
 
-const WD = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const MONTH_SHORT = new Intl.DateTimeFormat("en-US", { month: "short", timeZone: "UTC" });
+
+const WEEKDAY = new Intl.DateTimeFormat("en-US", { weekday: "long", timeZone: "UTC" });
 
 const dt = (s: string) => new Date(s + "T12:00:00Z");
 
@@ -30,7 +21,7 @@ export const dayN = (s: string) => Math.round(dt(s).getTime() / 864e5);
 // a day chart's axis: first and last day dimmed, the marked day bright under its bar. An end label the
 // marked one would overlap, or that names the same date, gives way, and a marked day near the right edge
 // ends at its bar's right edge.
-export const dayAxis = (
+export function dayAxis(
   x0: number,
   span: number,
   slot: number,
@@ -38,31 +29,28 @@ export const dayAxis = (
   days: { day: string }[],
   mark: number,
   markDay: string,
-) => {
+) {
   const LABEL = 0.6,
     at = x0 + mark * slot,
-    right = at + LABEL > x0 + span;
-  return [
-    days[0]!.day !== markDay &&
-      at - x0 >= LABEL && { k: "m", x: x0 + 0.02, y, t: shortDate(days[0]!.day), o: 0.6 },
+    right = at + LABEL > x0 + span,
+    first = need(days[0]).day,
+    last = need(days.at(-1)).day,
+    out: TextItem[] = [];
+  if (first !== markDay && at - x0 >= LABEL)
+    out.push({ k: "m", x: x0 + 0.02, y, t: shortDate(first), o: 0.6 });
+  out.push(
     right
       ? { k: "m", x: at + slot, y, a: "r", t: shortDate(markDay) }
       : { k: "m", x: at + 0.02, y, t: shortDate(markDay) },
-    days[days.length - 1]!.day !== markDay &&
-      x0 + span - (right ? at + slot : at + LABEL) >= LABEL && {
-        k: "m",
-        x: x0 + span,
-        y,
-        a: "r",
-        t: shortDate(days[days.length - 1]!.day),
-        o: 0.6,
-      },
-  ].filter(Boolean);
-};
+  );
+  if (last !== markDay && x0 + span - (right ? at + slot : at + LABEL) >= LABEL)
+    out.push({ k: "m", x: x0 + span, y, a: "r", t: shortDate(last), o: 0.6 });
+  return out;
+}
 
 export const longDate = (s: string) => {
   const d = dt(s);
-  return `${d.getUTCDate()} ${MON[d.getUTCMonth()]}`;
+  return `${d.getUTCDate()} ${MONTH_LONG.format(d)}`;
 };
 
 // with the year when it isn't the year the window ends in: "6 December 2025"
@@ -71,10 +59,10 @@ export const longDateIn = (s: string, last: string) =>
 
 export const shortDate = (s: string) => {
   const d = dt(s);
-  return `${d.getUTCDate()} ${MON[d.getUTCMonth()]!.slice(0, 3)}`;
+  return `${d.getUTCDate()} ${MONTH_SHORT.format(d)}`;
 };
 
-export const weekday = (s: string) => WD[dt(s).getUTCDay()]!;
+export const weekday = (s: string) => WEEKDAY.format(dt(s));
 
 export const comma = (n: number) =>
   Math.round(n)
@@ -104,12 +92,6 @@ export const tokUnit = (n: number): [number, string, number] =>
 // Yelling rates sit under a few percent, where "<1%" would hide every difference.
 export const fRate = (s: number) =>
   s < 0.1 ? (s ? (s * 100).toFixed(s < 0.001 ? 2 : 1) : "0") + "%" : fPct(s);
-
-export const esc = (s: unknown) =>
-  String(s).replace(
-    /[&<>"]/g,
-    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c as "&"],
-  );
 
 export const nm = (s: string) => `<span class="nm">${esc(s)}</span>`;
 
@@ -162,26 +144,20 @@ export function createContext(D: WrappedData, COPY: WrappedCopy) {
     0,
     D.perDay.findIndex((d) => d.day === D.busiestDay.byTokens.day),
   );
-  const DAY_IDS: string[] = (() => {
-    const rest = [
-      "f",
-      "g",
-      "h",
-      "i",
-      ...IDS.slice(0, 48).filter((i) => !"efghi".includes(i)),
-      ...IDS.slice(48),
-    ];
-    return Array.from({ length: Math.max(48, D.perDay.length) }, (_, i) =>
-      i === BUSY_I ? "e" : rest.shift()!,
-    );
-  })();
+  const DAY_IDS = [
+    "f",
+    "g",
+    "h",
+    "i",
+    ...IDS.slice(0, 48).filter((i) => !"efghi".includes(i)),
+    ...IDS.slice(48),
+  ].slice(0, Math.max(48, D.perDay.length) - 1);
+  DAY_IDS.splice(BUSY_I, 0, "e");
   // the harnesses with days on disk, most days first; the welcome dots and the days strips share ids and colours
   const HARNESS_ROWS = D.harnesses
-    .map((h) => h.harness)
-    .filter((h) => W0.perHarness[h])
-    .map((h) => {
-      const s = W0.perHarness[h]!;
-      return { h, s, n: dayN(s.lastDay) - dayN(s.firstDay) + 1 };
+    .flatMap(({ harness: h }) => {
+      const s = W0.perHarness[h];
+      return s ? [{ h, s, n: dayN(s.lastDay) - dayN(s.firstDay) + 1 }] : [];
     })
     .sort((a, b) => b.n - a.n);
   const H_COLOR: Record<string, string> = {
@@ -201,31 +177,29 @@ export function createContext(D: WrappedData, COPY: WrappedCopy) {
   const DAYS_ROWS = { y0: 1.3, rh: 1.0, bh: 0.48 };
   // no harness with a sheet or no installed skill in it, no skills quadrant and no doctor
   const priced = D.models
-    .filter((m) => m.priced && (m.usd ?? 0) > 0)
-    .sort((a, b) => b.usd! - a.usd!);
+    .flatMap((m) => (m.priced && m.usd !== undefined && m.usd > 0 ? [{ ...m, usd: m.usd }] : []))
+    .sort((a, b) => b.usd - a.usd);
   const installed = HH ? D.skills.filter((s) => s.installed && s.harness === HH) : [];
+  const { limits, together } = D;
   const has: Record<string, boolean> = {
     dollars: priced.length > 0,
     rhythm: !!D.rhythm,
     // a busiest day needs more than one day to beat
     busiest: D.perDay.length > 1,
     projects: D.projects.length > 0,
-    quadrant: !!HD?.usesMeasured && installed.length > 0 && installed.some((s) => s.tokens > 0),
+    quadrant: !!HD?.usesMeasured && installed.some((s) => s.tokens > 0),
     doctor: !!BACK && BACK.contextWindow > 0 && BACK.tokensPerChat > 0,
     // a limit slide about a harness that took under a tenth of your tokens is about someone else's habits
     limits:
-      !!D.limits &&
-      D.limits.perWeek.some((w) => w.peakPct > 0) &&
-      (D.harnesses.find((h) => h.harness === D.limits!.harness)?.tokens ?? 0) >=
-        0.1 * D.totals.tokens,
+      !!limits &&
+      limits.perWeek.some((w) => w.peakPct > 0) &&
+      (D.harnesses.find((h) => h.harness === limits.harness)?.tokens ?? 0) >= 0.1 * D.totals.tokens,
     compactions: D.totals.compactions > 0,
     // core leaves these out when there is too little data for them
     // under one agent at a typical busiest hour, "0.7 agents running" reads as nothing ran
     // the record's UTC day needs a bar: an hour of work past UTC midnight, or a `--via` filter, can leave it without one
     together:
-      !!D.together &&
-      D.together.avgPeak >= 1 &&
-      D.perDay.some((d) => d.day === D.together!.peakDay),
+      !!together && together.avgPeak >= 1 && D.perDay.some((d) => d.day === together.peakDay),
     turns: !!D.turnLengths,
     tone: !!D.tone,
   };
@@ -242,7 +216,6 @@ export function createContext(D: WrappedData, COPY: WrappedCopy) {
     HD,
     HNAME,
     BACK,
-    extra,
     IDS,
     BUSY_I,
     DAY_IDS,
@@ -272,13 +245,13 @@ export interface Story extends Ctx {
   html: HTMLElement;
   cleanups: (() => void)[];
   storyEl: HTMLElement;
-  slides: ((st: Ctx) => any)[];
+  slides: ((st: Ctx) => Slide)[];
   bgEl: HTMLElement;
   partsEl: HTMLElement;
   textEl: HTMLElement;
   worldEl: HTMLElement;
   chromeEl: HTMLElement;
-  pool: Record<string, any>;
+  pool: Record<string, Block>;
   parts: { el: HTMLElement; x: number; y: number }[];
   bgColor: string | null;
   cellsEl: HTMLElement;
@@ -300,7 +273,8 @@ export interface Story extends Ctx {
   gen: number;
   timers: number[];
   destroyed: boolean;
-  segs: HTMLElement[];
+  /** The fill of each progress segment. */
+  bars: HTMLElement[];
   segAnim: Animation | null;
   paused: boolean;
   autoTimer: number;
@@ -318,17 +292,38 @@ export interface Story extends Ctx {
   rz: number;
 }
 
-export const listen = (
+export function listen<K extends keyof WindowEventMap>(
+  st: Story,
+  target: Window,
+  type: K,
+  fn: (e: WindowEventMap[K]) => void,
+  options?: AddEventListenerOptions | boolean,
+): void;
+export function listen<K extends keyof HTMLElementEventMap>(
+  st: Story,
+  target: HTMLElement,
+  type: K,
+  fn: (e: HTMLElementEventMap[K]) => void,
+  options?: AddEventListenerOptions | boolean,
+): void;
+/** A custom event, whose listener reads nothing off it. */
+export function listen(st: Story, target: HTMLElement, type: string, fn: () => void): void;
+export function listen(
   st: Story,
   target: EventTarget,
   type: string,
-  fn: (e: any) => void,
+  fn: EventListener,
   options?: AddEventListenerOptions | boolean,
-) => {
-  const { cleanups } = st;
+) {
   target.addEventListener(type, fn, options);
-  cleanups.push(() => target.removeEventListener(type, fn, options));
-};
+  st.cleanups.push(() => target.removeEventListener(type, fn, options));
+}
+
+/** What the story itself put on the page or in a list; a miss is a bug in the story, not data to work around. */
+export function need<T>(v: T | null | undefined): T {
+  if (v == null) throw new Error("wrapped: missing element");
+  return v;
+}
 
 export const logo = (st: Ctx, k: string | null | undefined) =>
   k && st.ICON[k] ? `<span class="lg" aria-hidden="true">${st.ICON[k]}</span>` : "";
@@ -369,17 +364,17 @@ export function measure(st: Story) {
   storyEl.style.setProperty("--u", st.U + "px");
 }
 
-export function gridRect(st: Ctx, [x, y, w, h]: number[], gap: number) {
+export function gridRect(st: Ctx, [x, y, w, h]: Grid, gap: number) {
   const e = 1e-6,
     g = gap / 2;
-  let l = x! * st.CW,
-    t = y! * st.CH,
-    r = (x! + w!) * st.CW,
-    b = (y! + h!) * st.CH;
-  if (x! > e) l += g;
-  if (y! > e) t += g;
-  if (x! + w! < 12 - e) r -= g;
-  if (y! + h! < 8 - e) b -= g;
+  let l = x * st.CW,
+    t = y * st.CH,
+    r = (x + w) * st.CW,
+    b = (y + h) * st.CH;
+  if (x > e) l += g;
+  if (y > e) t += g;
+  if (x + w < 12 - e) r -= g;
+  if (y + h < 8 - e) b -= g;
   return { x: l, y: t, w: Math.max(r - l, 1), h: Math.max(b - t, 1) };
 }
 

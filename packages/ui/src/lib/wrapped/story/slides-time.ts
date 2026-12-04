@@ -1,10 +1,12 @@
 import { fill } from "../copy.ts";
 import { fmtSpan } from "../share-input.ts";
-import { comma, type Ctx, dayAxis, esc, fDur, fPct, longDate, tokUnit, weekday } from "./state.ts";
+import { esc } from "../../ui.ts";
+import { comma, type Ctx, dayAxis, fDur, fPct, longDate, need, tokUnit, weekday } from "./state.ts";
 import { col, P } from "./style.ts";
+import type { BarHit, BlockSpec, Grid, Slide, TextItem } from "./types.ts";
 
 // 5 — busiest day: the dollars column narrows into the orange bar; the other days rise from the floor, rippling out from it
-export function busiestSlide(st: Ctx) {
+export function busiestSlide(st: Ctx): Slide {
   const { D, COPY, BUSY_I, DAY_IDS } = st;
   const C = COPY.slides.busiest;
   const days = D.perDay,
@@ -16,15 +18,20 @@ export function busiestSlide(st: Ctx) {
     maxH = 4.7;
   const best = D.busiestDay.byTokens,
     bu = tokUnit(best.tokens),
-    blocks: Record<string, any> = {},
-    text: any[] = [],
+    blocks: Record<string, BlockSpec> = {},
+    text: TextItem[] = [],
+    // hover or focus a day: its numbers, and its top agents and models when the build found them.
+    // The target is the bar itself; a near-zero bar's target grows upward to a minimum height so it stays hoverable
+    hits: BarHit[] = [],
     bi = BUSY_I;
   days.forEach((d, i) => {
-    const id = DAY_IDS[i]!,
+    const id = need(DAY_IDS[i]),
       top = i === bi,
-      v = d.tokens / max;
+      v = d.tokens / max,
+      r: Grid = [x0 + i * slot, base - Math.max(v, 0.012) * maxH, slot, Math.max(v, 0.012) * maxH];
+    hits.push({ id, r, gap: 5, minH: 20, day: d });
     blocks[id] = {
-      r: [x0 + i * slot, base - Math.max(v, 0.012) * maxH, slot, Math.max(v, 0.012) * maxH],
+      r,
       c: top ? "mcp2" : "instr2",
       rad: 3,
       gap: 5,
@@ -34,15 +41,6 @@ export function busiestSlide(st: Ctx) {
       acc: top ? { t: "circle", c: "paper", s: 0.7, at: [0.5, 0] } : null,
     };
   });
-  // hover or focus a day: its numbers, and its top agents and models when the build found them.
-  // The target is the bar itself; a near-zero bar's target grows upward to a minimum height so it stays hoverable
-  const hits = days.map((d, i) => ({
-    id: DAY_IDS[i]!,
-    r: blocks[DAY_IDS[i]!].r,
-    gap: 5,
-    minH: 20,
-    day: d,
-  }));
   text.push(
     {
       id: "n",
@@ -80,10 +78,10 @@ export function busiestSlide(st: Ctx) {
 }
 
 // 6b — together: the same day bars, now each day's most agents at once; the day with the record in orange
-export function togetherSlide(st: Ctx) {
+export function togetherSlide(st: Ctx): Slide {
   const { D, COPY, DAY_IDS } = st;
   const C = COPY.slides.together,
-    T = D.together!;
+    T = need(D.together);
   const days = D.perDay,
     vals = days.map((d) => T.perDay[d.day] ?? 0),
     max = Math.max(...vals, 1),
@@ -96,11 +94,11 @@ export function togetherSlide(st: Ctx) {
   const recDay = T.peakAt.slice(0, 10),
     // the slide only shows when this day has a bar
     ri = days.findIndex((d) => d.day === T.peakDay);
-  const blocks: Record<string, any> = {},
-    text: any[] = [];
-  days.forEach((d, i) => {
-    const v = vals[i]! / max;
-    blocks[DAY_IDS[i]!] = {
+  const blocks: Record<string, BlockSpec> = {},
+    text: TextItem[] = [];
+  vals.forEach((val, i) => {
+    const v = val / max;
+    blocks[need(DAY_IDS[i])] = {
       r: [x0 + i * slot, base - Math.max(v, 0.012) * maxH, slot, Math.max(v, 0.012) * maxH],
       c: i === ri ? "mcp2" : "paper",
       rad: 3,
@@ -139,7 +137,7 @@ export function togetherSlide(st: Ctx) {
       }),
     },
     // the axis names the bar's UTC day; the caption keeps the local date and time of the peak
-    ...dayAxis(x0, span, slot, base + 0.12, days, ri, days[ri]!.day),
+    ...dayAxis(x0, span, slot, base + 0.12, days, ri, need(days[ri]).day),
   );
   return {
     name: "together",
@@ -154,18 +152,20 @@ export function togetherSlide(st: Ctx) {
 }
 
 // 6 — rhythm: the day columns re-pack into a weekday x hour grid of requests
-export function rhythmSlide(st: Ctx) {
+export function rhythmSlide(st: Ctx): Slide {
   const { D, COPY, N, DAY_IDS } = st;
   const C = COPY.slides.rhythm,
-    R = D.rhythm!.requests;
+    Rh = need(D.rhythm),
+    R = Rh.requests;
   const flat = R.flat(),
     max = Math.max(...flat),
     total = flat.reduce((a, b) => a + b, 0);
-  const byHour = Array.from({ length: 24 }, (_, h) => R.reduce((a, row) => a + row[h]!, 0)),
-    byDay = R.map((row) => row.reduce((a, b) => a + b, 0));
+  const byHour = Array.from({ length: 24 }, (_, h) => R.reduce((a, row) => a + need(row[h]), 0)),
+    byDay = R.map((row) => row.reduce((a, b) => a + b, 0)),
+    dayTotal = (i: number) => need(byDay[i]);
   const bh = byHour.indexOf(Math.max(...byHour)),
     bd = byDay.indexOf(Math.max(...byDay));
-  const act = Object.values(D.rhythm!.activeHoursPerDay),
+  const act = Object.values(Rh.activeHoursPerDay),
     hours = act.length ? Math.round(act.reduce((a, b) => a + b, 0) / act.length) : 0;
   const gx = 1.4,
     gw = 10.05,
@@ -184,8 +184,8 @@ export function rhythmSlide(st: Ctx) {
     while (own[d * 24 + h]) d = (d + 1) % 7;
     own[d * 24 + h] = id;
   });
-  const blocks: Record<string, any> = {},
-    text: any[] = [];
+  const blocks: Record<string, BlockSpec> = {},
+    text: TextItem[] = [];
   let xi = 0;
   R.forEach((row, d) =>
     row.forEach((v, h) => {
@@ -236,8 +236,8 @@ export function rhythmSlide(st: Ctx) {
   const v = {
     hour: fill(C.hour, { from: two(bh) }),
     weekday: C.weekdayNames[bd],
-    share: fPct(byDay[bd]! / total),
-    weekend: fPct((byDay[5]! + byDay[6]!) / total),
+    share: fPct(dayTotal(bd) / total),
+    weekend: fPct((dayTotal(5) + dayTotal(6)) / total),
     night: fPct(byHour.slice(0, 6).reduce((a, b) => a + b, 0) / total),
   };
   // the facts and the agent-time total are one block: it starts on the grid's 12:00 column and its last
@@ -248,7 +248,7 @@ export function rhythmSlide(st: Ctx) {
       // on a weekend-only week the weekend share repeats the busiest day's
       .filter(
         (_, i) =>
-          (N >= 7 || (i !== 1 && i !== 2)) && !(i === 2 && bd >= 5 && byDay[11 - bd]! === 0),
+          (N >= 7 || (i !== 1 && i !== 2)) && !(i === 2 && bd >= 5 && dayTotal(11 - bd) === 0),
       )
       .map((l) => `<span>${esc(fill(l, v))}</span>`);
   // all sessions' working time, main and subagents, added up; shown only when the build found it
@@ -279,18 +279,18 @@ export function rhythmSlide(st: Ctx) {
 }
 
 // 6c — turns: the grid collapses into nine bars of how long a turn took; the median's bar is the orange one
-export function turnsSlide(st: Ctx) {
+export function turnsSlide(st: Ctx): Slide {
   const { D, COPY, DAY_IDS } = st;
   const C = COPY.slides.turns,
-    T = D.turnLengths!;
+    T = need(D.turnLengths);
   const bs = T.buckets,
     max = Math.max(...bs.map((b) => b.n), 1),
     total = bs.reduce((a, b) => a + b.n, 0);
   // the bucket the median turn falls in
   let acc = 0,
     mi = 0;
-  for (let i = 0; i < bs.length; i++) {
-    acc += bs[i]!.n;
+  for (const [i, b] of bs.entries()) {
+    acc += b.n;
     if (acc >= total / 2) {
       mi = i;
       break;
@@ -302,11 +302,11 @@ export function turnsSlide(st: Ctx) {
     base = 6.85,
     maxH = 5.2;
   const others = DAY_IDS.filter((id) => id !== "e");
-  const blocks: Record<string, any> = {},
-    text: any[] = [];
+  const blocks: Record<string, BlockSpec> = {},
+    text: TextItem[] = [];
   bs.forEach((b, i) => {
     const v = b.n / max,
-      id = i === mi ? "e" : others[i]!;
+      id = i === mi ? "e" : need(others[i]);
     blocks[id] = {
       r: [x0 + i * slot, base - Math.max(v, 0.012) * maxH, slot, Math.max(v, 0.012) * maxH],
       c: i === mi ? "mcp2" : "instr2",

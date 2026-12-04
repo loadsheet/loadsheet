@@ -1,28 +1,29 @@
 import { fill } from "../copy.ts";
-import { comma, type Ctx, esc, fixRows, fK, fUsd, longDateIn, shortK } from "./state.ts";
+import { esc } from "../../ui.ts";
+import { comma, type Ctx, fixRows, fK, fUsd, longDateIn, need, shortK } from "./state.ts";
 import { popRow } from "./text.ts";
+import type { AccSpec, BlockSpec, Grid, PartSpec, RoundHit, Slide, TextItem } from "./types.ts";
 
 // 9 — compactions: two walls close in from the edges and squeeze the model rows into thin slices between them
-export function compactionsSlide(st: Ctx) {
+export function compactionsSlide(st: Ctx): Slide {
   const { D, COPY } = st;
   const C = COPY.slides.compactions;
   // the model rows (a, j-n) become the first slices; the rest grow out of the gap. The walls are new blocks, so no row has to stretch into one
-  const slices = ["a", "j", "k", "l", "m", "n", "b", "c", "e", "f"],
-    kinds = [
-      "paper",
-      "h2",
-      "instr2",
-      "pskill2",
-      "paper",
-      "skill2",
-      "h2",
-      "paper",
-      "mcp2",
-      "instr2",
-    ];
+  const slices = [
+    ["a", "paper"],
+    ["j", "h2"],
+    ["k", "instr2"],
+    ["l", "pskill2"],
+    ["m", "paper"],
+    ["n", "skill2"],
+    ["b", "h2"],
+    ["c", "paper"],
+    ["e", "mcp2"],
+    ["f", "instr2"],
+  ] as const;
   const L = 5.75,
     R = 7.2;
-  const blocks: Record<string, any> = {
+  const blocks: Record<string, BlockSpec> = {
     o: {
       r: [0, 0, L, 8],
       c: "mcp",
@@ -42,11 +43,11 @@ export function compactionsSlide(st: Ctx) {
   };
   const x0 = L + 0.12,
     sw = (R - L - 0.24) / slices.length;
-  slices.forEach((id, i) => {
-    const r = [x0 + i * sw, 0.9 + (i % 3) * 0.12, sw, 6.2 - (i % 3) * 0.24];
+  slices.forEach(([id, c], i) => {
+    const r: Grid = [x0 + i * sw, 0.9 + (i % 3) * 0.12, sw, 6.2 - (i % 3) * 0.24];
     blocks[id] = {
       r,
-      c: kinds[i],
+      c,
       rad: 3,
       z: 1,
       gap: 4,
@@ -55,6 +56,41 @@ export function compactionsSlide(st: Ctx) {
     };
   });
   const main = D.totals.sessions.main;
+  const text: TextItem[] = [
+    {
+      id: "n",
+      k: "num",
+      x: 0.55,
+      y: 1.0,
+      s: 170,
+      count: D.totals.compactions,
+      sep: true,
+      fit: L - 0.95,
+    },
+    {
+      id: "h",
+      k: "h",
+      x: 0.55,
+      below: "n",
+      gap: 30,
+      s: 72,
+      t: fill(C.head, { n: D.totals.compactions }),
+      fit: L - 0.95,
+    },
+  ];
+  // with no main sessions recorded, the count stands alone
+  if (main > 0)
+    text.push({
+      k: "p",
+      x: 0.55,
+      below: "h",
+      gap: 36,
+      w: L - 1.0,
+      t: fill(D.totals.sessionsCompacted >= main ? C.bodyAll : C.body, {
+        compacted: comma(D.totals.sessionsCompacted),
+        sessions: comma(main),
+      }),
+    });
   return {
     // once the walls are halfway in, the dark ground opens as a band from the gap outward and hides behind them; no circle over the orange
     name: "compactions",
@@ -67,52 +103,57 @@ export function compactionsSlide(st: Ctx) {
     wipeAt: 340,
     wipeDur: 560,
     blocks,
-    text: [
-      {
-        id: "n",
-        k: "num",
-        x: 0.55,
-        y: 1.0,
-        s: 170,
-        count: D.totals.compactions,
-        sep: true,
-        fit: L - 0.95,
-      },
-      {
-        id: "h",
-        k: "h",
-        x: 0.55,
-        below: "n",
-        gap: 30,
-        s: 72,
-        t: fill(C.head, { n: D.totals.compactions }),
-        fit: L - 0.95,
-      },
-      // with no main sessions recorded, the count stands alone
-      ...(main > 0
-        ? [
-            {
-              k: "p",
-              x: 0.55,
-              below: "h",
-              gap: 36,
-              w: L - 1.0,
-              t: fill(D.totals.sessionsCompacted >= main ? C.bodyAll : C.body, {
-                compacted: comma(D.totals.sessionsCompacted),
-                sessions: comma(main),
-              }),
-            },
-          ]
-        : []),
-    ],
+    text,
   };
 }
 
-// 10 — skills, headline harness only: everything shrinks to dots that stack into two piles, used and never used
-export function quadrantSlide(st: Ctx) {
-  const { D, COPY, HD, HNAME, CW, CH, U, installed } = st;
+/** The headline and the line under it: how many skills were never used, and what they cost every chat. */
+function quadrantHead(st: Ctx, all: boolean): TextItem[] {
+  const { COPY, HD, HNAME, installed: inst } = st;
   const C = COPY.slides.quadrant,
-    hd = HD!;
+    nu = need(HD).neverUsed;
+  const loaded = inst.reduce((a, s) => a + s.tokens, 0);
+  return [
+    {
+      id: "n",
+      k: "num",
+      x: 0.8,
+      y: 0.95,
+      s: 210,
+      count: all ? inst.length : nu.count,
+      fit: 3.6,
+    },
+    {
+      id: "h",
+      k: "h",
+      x: 0.8,
+      below: "n",
+      gap: 6,
+      s: 72,
+      t: fill(all ? C.headAll : C.head, { n: all ? inst.length : nu.count }),
+      fit: 3.6,
+    },
+    {
+      id: "b",
+      k: "p",
+      x: 0.8,
+      below: "h",
+      gap: 36,
+      w: 3.6,
+      t: fill(all ? C.bodyAll : C.body, {
+        harness: HNAME,
+        installed: comma(inst.length),
+        tokens: comma(all ? loaded : nu.tokensPerChat),
+      }),
+    },
+  ];
+}
+
+// 10 — skills, headline harness only: everything shrinks to dots that stack into two piles, used and never used
+export function quadrantSlide(st: Ctx): Slide {
+  const { D, COPY, HD, CW, CH, U, installed } = st;
+  const C = COPY.slides.quadrant,
+    hd = need(HD);
   const inst = installed;
   // skill uses come from the sheet, which looks back over its own window, not the whole Wrapped
   const [s0, s1] = D.window.report,
@@ -137,10 +178,10 @@ export function quadrantSlide(st: Ctx) {
     { list: used, x: 4.9, c: "skill", ids: ["h", "i", "k", "l", "m"] },
     { list: never, x: 8.45, c: "dead", ids: ["b", "c", "e", "f", "g"] },
   ].filter((p) => p.list.length);
-  const blocks: Record<string, any> = {},
-    parts: any[] = [],
-    text: any[] = [],
-    hits: any[] = [];
+  const blocks: Record<string, BlockSpec> = {},
+    parts: PartSpec[] = [],
+    text: TextItem[] = [],
+    hits: RoundHit[] = [];
   // square hit targets fill the pitch, even between round dots
   const reach = Math.min(px * CW, py * CH) / 2,
     last = D.window.report[1];
@@ -148,7 +189,8 @@ export function quadrantSlide(st: Ctx) {
     p.list.forEach((s, i) => {
       const x = p.x + ((i % cols) + 0.5) * px,
         y = BASE - (Math.floor(i / cols) + 0.5) * py;
-      if (i < p.ids.length) blocks[p.ids[i]!] = { dot: [x, y, d], c: p.c, z: 3, from: "c" };
+      const id = p.ids[i];
+      if (id !== undefined) blocks[id] = { dot: [x, y, d], c: p.c, z: 3, from: "c" };
       else parts.push({ x, y, d, c: p.c });
       hits.push({
         round: { x: x * CW, y: y * CH, r: reach / 0.92 },
@@ -161,8 +203,8 @@ export function quadrantSlide(st: Ctx) {
       });
     });
   }
-  const x0 = piles[0]!.x,
-    x1 = piles.at(-1)!.x + PW;
+  const x0 = need(piles[0]).x,
+    x1 = need(piles.at(-1)).x + PW;
   text.push({ k: "rule", x: x0, y: BASE, w: x1 - x0, hpx: 2, o: 0.3 });
   const top = (n: number) => BASE - Math.ceil(n / cols) * py - 0.32;
   const rows = (title: string, list: [string, string][]) =>
@@ -211,43 +253,7 @@ export function quadrantSlide(st: Ctx) {
         ),
       });
   }
-  const nu = hd.neverUsed,
-    all = !never.length;
-  const loaded = inst.reduce((a, s) => a + s.tokens, 0);
-  text.push(
-    {
-      id: "n",
-      k: "num",
-      x: 0.8,
-      y: 0.95,
-      s: 210,
-      count: all ? inst.length : nu.count,
-      fit: 3.6,
-    },
-    {
-      id: "h",
-      k: "h",
-      x: 0.8,
-      below: "n",
-      gap: 6,
-      s: 72,
-      t: fill(all ? C.headAll : C.head, { n: all ? inst.length : nu.count }),
-      fit: 3.6,
-    },
-    {
-      id: "b",
-      k: "p",
-      x: 0.8,
-      below: "h",
-      gap: 36,
-      w: 3.6,
-      t: fill(all ? C.bodyAll : C.body, {
-        harness: HNAME,
-        installed: comma(inst.length),
-        tokens: comma(all ? loaded : nu.tokensPerChat),
-      }),
-    },
-  );
+  text.push(...quadrantHead(st, !never.length));
   return {
     name: "quadrant",
     bg: "paper",
@@ -261,10 +267,10 @@ export function quadrantSlide(st: Ctx) {
 }
 
 // 11 — doctor: dots grow back into one window bar
-export function doctorSlide(st: Ctx) {
+export function doctorSlide(st: Ctx): Slide {
   const { COPY, N, HNAME, BACK } = st;
   const C = COPY.slides.doctor,
-    back = BACK!;
+    back = need(BACK);
   const win = back.contextWindow,
     fix = back.tokensPerChat;
   // without a measured start (no sheet read), the bar shows only what the fixes free
@@ -274,17 +280,18 @@ export function doctorSlide(st: Ctx) {
   const span = 10.8,
     x0 = 0.6,
     wOf = (t: number) => (t / win) * span;
-  const segs: [string, number, string, any?][] =
+  const hatch: AccSpec = { t: "hatch", c: "dead2", o: 0.9 };
+  const segs: [string, number, string, AccSpec?][] =
     starts != null
       ? [
           ["a", kept, "skill"],
-          ["b", fix, "dead", { t: "hatch", c: "dead2", o: 0.9 }],
+          ["b", fix, "dead", hatch],
           ["e", free, "paper"],
         ]
-      : [["b", fix, "dead", { t: "hatch", c: "dead2", o: 0.9 }]];
-  const blocks: Record<string, any> = {};
-  let x = x0;
-  const at: Record<string, number> = {};
+      : [["b", fix, "dead", hatch]];
+  const blocks: Record<string, BlockSpec> = {};
+  let x = x0,
+    fixX = x0;
   for (const [id, t, c, acc] of segs) {
     blocks[id] = {
       r: [x, 2.85, wOf(t), 1.1],
@@ -294,17 +301,17 @@ export function doctorSlide(st: Ctx) {
       acc: acc || null,
       op: c === "paper" ? 0.14 : 1,
     };
-    at[id] = x;
+    if (id === "b") fixX = x;
     x += wOf(t);
   }
-  const text: any[] = [
+  const text: TextItem[] = [
     { id: "n", k: "num", x: 0.6, y: 0.8, s: 200, count: fix / 1e3, dec: 1, suf: "k" },
     { k: "p", side: "n", gap: 34, right: 11.4, s: 30, t: fill(C.side, { harness: HNAME }) },
   ];
   if (starts != null)
     text.push({ k: "m", x: x0, y: 4.07, t: fill(C.starts, { n: fK(starts) }), o: 0.7 });
   // above the bar, where it cannot meet the labels under it however thin the red segment is
-  text.push({ k: "m", x: at.b, y: 2.5, c: "dead2", t: fill(C.fixes, { n: fK(fix) }) });
+  text.push({ k: "m", x: fixX, y: 2.5, c: "dead2", t: fill(C.fixes, { n: fK(fix) }) });
   if (starts != null)
     text.push({
       k: "m",

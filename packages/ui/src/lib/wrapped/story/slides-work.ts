@@ -1,41 +1,59 @@
 import { type CellSpec, layoutCells } from "../cells.ts";
 import { fill } from "../copy.ts";
 import { HARNESS_NAMES as HARNESS, modelName, provider } from "../share-input.ts";
-import { comma, type Ctx, esc, fPct, fRate, logo, nm } from "./state.ts";
-import { col, P } from "./style.ts";
+import { esc } from "../../ui.ts";
+import { comma, type Ctx, fPct, fRate, logo, need, nm } from "./state.ts";
+import { col } from "./style.ts";
 import { fTok, popRow } from "./text.ts";
+import type { AccSpec, BlockSpec, Slide, TextItem } from "./types.ts";
 
-// 7 — projects as cells, one per project and named: the top one sits in the middle as a round block (it becomes
-// the top Models bar), the rest are drawn by the cell layer; projects past the list share one "N more" cell
-export function projectsSlide(st: Ctx) {
-  const { D, COPY, W, H, CW, CH, U } = st;
-  const C = COPY.slides.projects;
-  const ps = D.projects,
-    pub = [
-      "skill",
-      "instr",
-      "agent",
-      "mcp",
-      "pskill",
-      "skill2",
-      "mcp2",
-      "instr2",
-      "agent2",
-      "pskill2",
-    ],
-    light = (c: string) =>
-      ["skill2", "mcp2", "h2", "paper", "instr2", "agent2", "pskill2"].includes(c);
+interface ProjectItem {
+  name: string;
+  share: number;
+  tokens: number;
+  /** Absent for the "N more" cell, which stands for many projects. */
+  counts: { sessions: number; compactions: number } | null;
+  c: string;
+  priv: boolean;
+  fav: string | null;
+}
+
+interface Round {
+  x: number;
+  y: number;
+  r: number;
+}
+
+// colours for the public projects in turn; private ones alternate ink and h
+const PUBLIC_COLORS = [
+  "skill",
+  "instr",
+  "agent",
+  "mcp",
+  "pskill",
+  "skill2",
+  "mcp2",
+  "instr2",
+  "agent2",
+  "pskill2",
+];
+const isLight = (c: string) =>
+  ["skill2", "mcp2", "h2", "paper", "instr2", "agent2", "pskill2"].includes(c);
+
+/** One item per project, and a last one for the projects past the list. */
+function projectItems(st: Ctx): ProjectItem[] {
+  const { D, COPY } = st;
+  const ps = D.projects;
   let pi = 0,
     qi = 0;
-  const items = ps.map((p) => {
+  const items = ps.map((p): ProjectItem => {
     const priv = p.public === false;
     return {
       name: p.project,
       share: p.share,
       tokens: p.tokens,
-      sessions: p.sessions as number | null,
-      compactions: p.compactions as number | null,
-      c: priv ? (qi++ % 2 ? "h" : "ink") : pub[pi++ % pub.length]!,
+      counts: { sessions: p.sessions, compactions: p.compactions },
+      c: priv ? (qi++ % 2 ? "h" : "ink") : need(PUBLIC_COLORS[pi++ % PUBLIC_COLORS.length]),
       priv,
       fav: priv ? null : (D.favicons?.[p.project] ?? null),
     };
@@ -46,65 +64,50 @@ export function projectsSlide(st: Ctx) {
       name: fill(COPY.more, { n: more }),
       share: Math.max(0, 1 - ps.reduce((a, p) => a + p.share, 0)),
       tokens: Math.max(0, D.totals.tokens - ps.reduce((a, p) => a + p.tokens, 0)),
-      sessions: null,
-      compactions: null,
+      counts: null,
       c: "h2",
       priv: false,
       fav: null,
     });
-  // beside the words on a wide screen, under them on a tall one
-  const layout = layoutCells(
-    items.map((it) => it.share),
-    W >= H
-      ? { x: (4.55 * CW) / U, y: 0, w: (7.45 * CW) / U, h: H / U }
-      : { x: 0, y: (3.3 * CH) / U, w: W / U, h: (4.7 * CH) / U },
-  );
-  const { cam } = layout,
-    k = U * cam.s,
-    onStage = (n: { x: number; y: number; r: number }) => ({
-      x: (cam.x + n.x * cam.s) * U,
-      y: (cam.y + n.y * cam.s) * U,
-      r: n.r * k,
-    });
-  const cells: CellSpec[] = items.map((it, i) => ({
-    fill: col(it.c),
-    ink: col(light(it.c) ? "ink" : "paper"),
-    hatch: it.priv ? (it.c === "ink" ? [P.paper!, 0.22] : [P.ink!, 0.25]) : null,
-    label: it.name,
-    share: fPct(it.share),
-    fav: it.fav,
-    ghost: i === 0,
-  }));
-  const top = items[0]!,
-    hero = onStage(layout.nodes[0]!);
-  // the top cell's favicon chip and name, where the cell layer draws them on every other cell
-  const blocks: Record<string, any> = {
-    a: {
-      dot: [hero.x / CW, hero.y / CH, (2 * hero.r) / U],
-      c: top.c,
-      z: 3,
-      acc: top.priv
-        ? {
-            t: "hatch",
-            c: top.c === "ink" ? "paper" : "ink",
-            o: top.c === "ink" ? 0.22 : 0.25,
-          }
-        : top.fav && layout.nodes[0]!.r > 70
-          ? {
-              t: "fav",
-              name: top.name,
-              uri: top.fav,
-              c: "paper",
-              px: 34 * cam.s,
-              at: [0.5, (hero.r - 41 * k) / (2 * hero.r)],
-            }
-          : null,
-    },
+  return items;
+}
+
+/** The top project's round block: it becomes the top Models bar. */
+function heroBlock(st: Ctx, top: ProjectItem, hero: Round, s: number, big: boolean): BlockSpec {
+  const k = st.U * s;
+  let acc: AccSpec | null = null;
+  if (top.priv)
+    acc = {
+      t: "hatch",
+      c: top.c === "ink" ? "paper" : "ink",
+      o: top.c === "ink" ? 0.22 : 0.25,
+    };
+  else if (top.fav && big)
+    acc = {
+      t: "fav",
+      name: top.name,
+      uri: top.fav,
+      c: "paper",
+      px: 34 * s,
+      at: [0.5, (hero.r - 41 * k) / (2 * hero.r)],
+    };
+  return {
+    dot: [hero.x / st.CW, hero.y / st.CH, (2 * hero.r) / st.U],
+    c: top.c,
+    z: 3,
+    acc,
   };
-  const short = top.name.split("/").pop()!,
+}
+
+/** The headline, the line under it, and the top cell's favicon chip and name, where the cell layer draws them on every other cell. */
+function projectText(st: Ctx, top: ProjectItem, hero: Round, s: number): TextItem[] {
+  const { D, COPY, CW, CH, U } = st;
+  const C = COPY.slides.projects,
+    k = U * s;
+  const short = top.name.slice(top.name.lastIndexOf("/") + 1),
     fitsHero = (t: string) => t.length * 8.4 * k <= hero.r * 1.65,
     heroName = fitsHero(top.name) ? top.name : fitsHero(short) ? short : null;
-  const text: any[] = [
+  return [
     { id: "n", k: "num", x: 0.8, y: 1.05, count: D.projectCount, fit: 3.5 },
     {
       id: "h",
@@ -141,39 +144,71 @@ export function projectsSlide(st: Ctx) {
       cls: "mid stack",
       x: hero.x / CW,
       y: (hero.y + 4 * k) / CH,
-      s: 14 * cam.s,
-      c: light(top.c) ? "ink" : "paper",
+      s: 14 * s,
+      c: isLight(top.c) ? "ink" : "paper",
       wait: 260,
       html: `${heroName ? nm(heroName) : ""}<b>${fPct(top.share)}</b>`,
     },
   ];
-  const pop = C.pop;
-  const hits = items.map((it, i) => ({
-    round: onStage(layout.nodes[i]!),
-    cell: i,
-    html:
-      `<div class="pd">${esc(it.name)}</div>` +
-      popRow(esc(pop.tokens), `${fTok(it.tokens)} · ${fPct(it.share)}`) +
-      (it.sessions != null
-        ? popRow(esc(pop.sessions), comma(it.sessions)) +
-          popRow(esc(pop.compactions), comma(it.compactions ?? 0))
-        : ""),
+}
+
+// 7 — projects as cells, one per project and named: the top one sits in the middle as a round block (it becomes
+// the top Models bar), the rest are drawn by the cell layer; projects past the list share one "N more" cell
+export function projectsSlide(st: Ctx): Slide {
+  const { COPY, W, H, CW, CH, U } = st;
+  const pop = COPY.slides.projects.pop;
+  const items = projectItems(st);
+  // beside the words on a wide screen, under them on a tall one
+  const layout = layoutCells(
+    items.map((it) => it.share),
+    W >= H
+      ? { x: (4.55 * CW) / U, y: 0, w: (7.45 * CW) / U, h: H / U }
+      : { x: 0, y: (3.3 * CH) / U, w: W / U, h: (4.7 * CH) / U },
+  );
+  const { cam } = layout,
+    k = U * cam.s,
+    onStage = (n: Round): Round => ({
+      x: (cam.x + n.x * cam.s) * U,
+      y: (cam.y + n.y * cam.s) * U,
+      r: n.r * k,
+    });
+  const cells: CellSpec[] = items.map((it, i) => ({
+    fill: col(it.c),
+    ink: col(isLight(it.c) ? "ink" : "paper"),
+    hatch: it.priv ? (it.c === "ink" ? [col("paper"), 0.22] : [col("ink"), 0.25]) : null,
+    label: it.name,
+    share: fPct(it.share),
+    fav: it.fav,
+    ghost: i === 0,
   }));
+  const top = need(items[0]),
+    node = need(layout.nodes[0]),
+    hero = onStage(node);
   return {
     name: "projects",
     bg: "paper",
     fg: "ink",
     verb: "repack",
     wipeFrom: "e",
-    blocks,
-    text,
-    hits,
+    blocks: { a: heroBlock(st, top, hero, cam.s, node.r > 70) },
+    text: projectText(st, top, hero, cam.s),
+    hits: items.map((it, i) => ({
+      round: onStage(need(layout.nodes[i])),
+      cell: i,
+      html:
+        `<div class="pd">${esc(it.name)}</div>` +
+        popRow(esc(pop.tokens), `${fTok(it.tokens)} · ${fPct(it.share)}`) +
+        (it.counts
+          ? popRow(esc(pop.sessions), comma(it.counts.sessions)) +
+            popRow(esc(pop.compactions), comma(it.counts.compactions))
+          : ""),
+    })),
     cells: { layout, cells },
   };
 }
 
 // 8 — models: the top project's cell becomes the top row; the other rows grow out of the left edge, top to bottom
-export function modelsSlide(st: Ctx) {
+export function modelsSlide(st: Ctx): Slide {
   const { D, COPY, CW, U } = st;
   const C = COPY.slides.models;
   // shares from raw tokens: core rounds them, and 99.999% must not read 100%
@@ -189,19 +224,27 @@ export function modelsSlide(st: Ctx) {
   ]);
   if (ms.length > top.length)
     rows.push([esc(fill(COPY.more, { n: ms.length - top.length })), rest, null]);
-  const kinds = ["ink", "paper", "skill", "pskill", "instr", "h"];
-  const blocks: Record<string, any> = {},
-    text: any[] = [],
-    ids = ["a", "j", "k", "l", "m", "n"],
+  // the block each row takes over, and its colour
+  const slots = [
+    ["a", "ink"],
+    ["j", "paper"],
+    ["k", "skill"],
+    ["l", "pskill"],
+    ["m", "instr"],
+    ["n", "h"],
+  ] as const;
+  const blocks: Record<string, BlockSpec> = {},
+    text: TextItem[] = [],
     y0 = 2.55,
     rh = 0.76,
     maxW = 11.45,
-    lp = 38;
+    lp = 38,
+    widest = Math.max(...rows.map((r) => r[1]));
   rows.forEach(([name, v, prov], i) => {
-    const w = Math.max(0.3, (v / Math.max(...rows.map((r) => r[1]))) * maxW),
+    const w = Math.max(0.3, (v / widest) * maxW),
       y = y0 + i * rh,
-      c = kinds[i]!;
-    const acc =
+      [id, c] = need(slots[i]);
+    const acc: AccSpec | null =
       i === 0 && prov
         ? {
             t: "logo",
@@ -211,7 +254,7 @@ export function modelsSlide(st: Ctx) {
             at: [1 - ((lp / 2 + 24) * U) / (w * CW), 0.5],
           }
         : null;
-    blocks[ids[i]!] = {
+    blocks[id] = {
       r: [0, y, w, rh],
       c,
       rad: 5,
@@ -231,6 +274,9 @@ export function modelsSlide(st: Ctx) {
       html: `${name}<b>${fPct(v)}</b>`,
     });
   });
+  const lead = need(ms[0]),
+    leadShare = raw(lead),
+    second = ms[1];
   text.push(
     {
       id: "n",
@@ -239,8 +285,8 @@ export function modelsSlide(st: Ctx) {
       y: 0.75,
       s: 180,
       // a near-total share reads ">99%", like its bar label
-      count: Math.min(Math.round(raw(ms[0]!) * 100), raw(ms[0]!) < 1 ? 99 : 100),
-      pre: raw(ms[0]!) < 1 && Math.round(raw(ms[0]!) * 100) >= 100 ? ">" : "",
+      count: Math.min(Math.round(leadShare * 100), leadShare < 1 ? 99 : 100),
+      pre: leadShare < 1 && Math.round(leadShare * 100) >= 100 ? ">" : "",
       suf: "%",
     },
     {
@@ -249,14 +295,13 @@ export function modelsSlide(st: Ctx) {
       gap: 34,
       right: 11.45,
       s: 30,
-      html:
-        ms.length > 1
-          ? fill(C.side, {
-              model: nm(modelName(ms[0]!.model)),
-              second: nm(modelName(ms[1]!.model)),
-              secondShare: fPct(raw(ms[1]!)),
-            })
-          : fill(C.sideOne, { model: nm(modelName(ms[0]!.model)) }),
+      html: second
+        ? fill(C.side, {
+            model: nm(modelName(lead.model)),
+            second: nm(modelName(second.model)),
+            secondShare: fPct(raw(second)),
+          })
+        : fill(C.sideOne, { model: nm(modelName(lead.model)) }),
     },
   );
   return {
@@ -272,12 +317,12 @@ export function modelsSlide(st: Ctx) {
 }
 
 // 8b — tone: the model rows turn red and re-measure, now one per harness by the share of its sessions with a yell
-export function toneSlide(st: Ctx) {
+export function toneSlide(st: Ctx): Slide {
   const { D, COPY } = st;
   const C = COPY.slides.tone,
-    T = D.tone!;
+    T = need(D.tone);
   const hs = Object.entries(T.perHarness)
-    .map(([h, c]) => ({ h, rate: c.sessions ? c.sessionsYelled / c.sessions : 0 }))
+    .map(([h, c]) => ({ h, c, rate: c.sessions ? c.sessionsYelled / c.sessions : 0 }))
     .sort((a, b) => b.rate - a.rate)
     .slice(0, 6);
   // bars measure against at least a quarter of all sessions, so a harness you yell at half the time fills the row and 3% stays a sliver
@@ -286,17 +331,18 @@ export function toneSlide(st: Ctx) {
     maxW = 11.45 - x0,
     y0 = 1.3,
     rh = 0.78,
-    top = Math.max(hs[0]!.rate, 0.25),
+    best = need(hs[0]),
+    top = Math.max(best.rate, 0.25),
     rate = T.sessions ? T.sessionsYelled / T.sessions : 0,
     pct = rate * 100;
-  const blocks: Record<string, any> = {},
-    text: any[] = [];
+  const blocks: Record<string, BlockSpec> = {},
+    text: TextItem[] = [];
   hs.forEach(({ h, rate }, i) => {
     // every harness tied for the top rate gets the bright bar
-    const lead = fRate(rate) === fRate(hs[0]!.rate),
+    const lead = fRate(rate) === fRate(best.rate),
       w = Math.max(0.15, (rate / top) * maxW),
       y = y0 + i * rh;
-    blocks[ids[i]!] = {
+    blocks[need(ids[i])] = {
       r: [x0, y, w, rh],
       c: lead ? "ink" : "deadbg",
       rad: 5,
@@ -315,8 +361,7 @@ export function toneSlide(st: Ctx) {
       html: `${logo(st, h)}${nm(HARNESS[h] || h)}<b>${fRate(rate)}</b>`,
     });
   });
-  const best = hs[0]!,
-    calm = hs.at(-1)!,
+  const calm = need(hs.at(-1)),
     // rates that print the same count as a tie, so 3 of 30 and 4 of 40 never rank
     tie = hs.length > 1 && fRate(best.rate) === fRate(calm.rate);
   text.push(
@@ -372,19 +417,19 @@ export function toneSlide(st: Ctx) {
         // rates that print the same get one hedged line, and a printed rate shared with the runner-up names no hardest or easiest
         tie && esc(best.rate ? C.same : C.sameNever),
         !tie &&
-          (hs.length === 1 || fRate(best.rate) !== fRate(hs[1]!.rate)) &&
+          (hs.length === 1 || fRate(best.rate) !== fRate(need(hs[1]).rate)) &&
           fill(esc(hs.length > 1 ? C.harness : best.rate ? C.harnessOnly : C.calmNever), {
             harness: nm(HARNESS[best.h] || best.h),
-            yelled: comma(T.perHarness[best.h]!.sessionsYelled),
-            sessions: comma(T.perHarness[best.h]!.sessions),
+            yelled: comma(best.c.sessionsYelled),
+            sessions: comma(best.c.sessions),
           }),
         !tie &&
           hs.length > 1 &&
-          fRate(calm.rate) !== fRate(hs.at(-2)!.rate) &&
+          fRate(calm.rate) !== fRate(need(hs.at(-2)).rate) &&
           fill(esc(calm.rate ? C.calm : C.calmNever), {
             harness: nm(HARNESS[calm.h] || calm.h),
-            yelled: comma(T.perHarness[calm.h]!.sessionsYelled),
-            sessions: comma(T.perHarness[calm.h]!.sessions),
+            yelled: comma(calm.c.sessionsYelled),
+            sessions: comma(calm.c.sessions),
           }),
         T.thanked > 0 && esc(fill(C.thanks, { thanks: comma(T.thanked) })),
       ]

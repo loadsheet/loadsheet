@@ -7,17 +7,8 @@ import type { WrappedData } from "@loadsheet/core";
 import { fill, type WrappedCopy } from "./copy.ts";
 import { modelName, shareInputFromWrapped } from "./share-input.ts";
 import { mountShareModal, type ShareModal } from "./share-modal.ts";
-import { applyStatic, dropCells, setBgInstant } from "./story/blocks.ts";
-import {
-  applyInstant,
-  go,
-  next,
-  openShare,
-  prev,
-  release,
-  resolve,
-  shareOpen,
-} from "./story/nav.ts";
+import { createBlock, dropCells, setBgInstant } from "./story/blocks.ts";
+import { clearTimers, go, listenInput, next, openShare, prev, slideAt } from "./story/nav.ts";
 import { compactionsSlide, doctorSlide, quadrantSlide } from "./story/slides-context.ts";
 import { busiestSlide, rhythmSlide, togetherSlide, turnsSlide } from "./story/slides-time.ts";
 import {
@@ -34,12 +25,12 @@ import {
   type Ctx,
   div,
   fixPrompt,
-  listen,
   measure,
+  need,
   type Story,
 } from "./story/state.ts";
 import { CSS, MARK_SVG } from "./story/style.ts";
-import { hidePop, placeBrand } from "./story/text.ts";
+import type { Slide } from "./story/types.ts";
 
 export interface WrappedOptions {
   copy: WrappedCopy;
@@ -58,7 +49,7 @@ export interface WrappedOptions {
 }
 
 /** What `window.wrapped` holds while the story is mounted, for the checks and the console. */
-export interface WrappedApi {
+interface WrappedApi {
   fixPrompt: () => string;
   go: (slide: number) => void;
   next: () => void;
@@ -83,7 +74,7 @@ const FONTS = ['400 40px "Geist Pixel Square"', '700 40px "Geist"', '500 14px "G
      side: id, sits right of a number with its last baseline on the number's baseline, up to `right`;
      after: id, starts right of it at the same top; top: id, shares its top;
      baseOn: id, its last baseline on that one's last baseline. */
-const SLIDES: [string, (st: Ctx) => any][] = [
+const SLIDES: [string, (st: Ctx) => Slide][] = [
   ["welcome", welcomeSlide],
   ["days", daysSlide],
   ["tokens", tokensSlide],
@@ -101,11 +92,21 @@ const SLIDES: [string, (st: Ctx) => any][] = [
   ["doctor", doctorSlide],
 ];
 
-/** Mounts the story into `host` and starts it. */
-export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOptions) {
-  const doc = host.ownerDocument;
-  const html = doc.documentElement;
-  // the page around the story: its title, its scroll and its background, all given back on destroy
+const SHELL = `<div id="story">
+  <div id="world"><div id="bg"></div><div id="cells" class="cells"></div><div id="blocks"></div><div id="parts"></div><div id="text" aria-live="polite"></div><div id="hits"></div></div>
+  <div id="chrome">
+    <div id="pop" role="tooltip" aria-hidden="true"></div>
+    <div id="prog"></div>
+    <div id="mark"><div id="markBg"></div>${MARK_SVG}<span id="markText"></span><a id="markBy" target="_blank" rel="noopener"></a></div>
+    <div id="toast" role="status"></div>
+  </div>
+</div>
+<div id="share" hidden></div>`;
+
+/** Takes over the page around the story: its scroll, its style. Returns what gives it all back. */
+function claimPage(host: HTMLElement) {
+  const doc = host.ownerDocument,
+    html = doc.documentElement;
   const before = {
     title: doc.title,
     bodyBg: doc.body.style.background,
@@ -118,21 +119,27 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
   styleEl.dataset.wrapped = "";
   styleEl.textContent = CSS;
   doc.head.append(styleEl);
-  host.innerHTML = `<div id="story">
-  <div id="world"><div id="bg"></div><div id="cells" class="cells"></div><div id="blocks"></div><div id="parts"></div><div id="text" aria-live="polite"></div><div id="hits"></div></div>
-  <div id="chrome">
-    <div id="pop" role="tooltip" aria-hidden="true"></div>
-    <div id="prog"></div>
-    <div id="mark"><div id="markBg"></div>${MARK_SVG}<span id="markText"></span><a id="markBy" target="_blank" rel="noopener"></a></div>
-    <div id="toast" role="status"></div>
-  </div>
-</div>
-<div id="share" hidden></div>`;
-  const storyEl = host.querySelector<HTMLElement>("#story")!;
-  const $ = (s: string) => storyEl.querySelector<HTMLElement>(s)!;
+  host.innerHTML = SHELL;
+  return () => {
+    host.replaceChildren();
+    styleEl.remove();
+    doc.title = before.title;
+    doc.body.style.background = before.bodyBg;
+    doc.body.style.overflow = before.bodyOverflow;
+    html.style.overflow = before.htmlOverflow;
+    delete html.dataset.slide;
+    delete html.dataset.done;
+  };
+}
+
+/** The engine's state around the elements the shell made. */
+function createStory(host: HTMLElement, D: WrappedData, opt: WrappedOptions): Story {
+  const doc = host.ownerDocument;
+  const storyEl = need(host.querySelector<HTMLElement>("#story"));
+  const $ = (s: string) => need(storyEl.querySelector<HTMLElement>(s));
   const ctx = createContext(D, opt.copy);
   const slides = SLIDES.filter(([name]) => ctx.has[name] ?? true).map(([, make]) => make);
-  const shareEl = host.querySelector<HTMLElement>("#share")!;
+  const shareEl = need(host.querySelector<HTMLElement>("#share"));
   // The share dialog opens from the story's CTA or #share; it gets a plain object, not D.
   const SHARE = mountShareModal(
     shareEl,
@@ -145,11 +152,11 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
     opt.copy.share,
   );
   const prog = $("#prog");
-  const st: Story = {
+  return {
     ...ctx,
     opt,
     doc,
-    html,
+    html: doc.documentElement,
     cleanups: [],
     storyEl,
     slides,
@@ -181,11 +188,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
     timers: [],
     destroyed: false,
     // progress segments, story style
-    segs: slides.map(() => {
-      const s = div("seg", prog);
-      div("", s);
-      return s;
-    }),
+    bars: slides.map(() => div("", div("seg", prog))),
     segAnim: null,
     paused: false,
     autoTimer: 0,
@@ -202,120 +205,32 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
     downY: 0,
     rz: 0,
   };
+}
+
+/** The chrome's text and the credit link. */
+function fillChrome(st: Story) {
+  const { opt, storyEl, doc } = st;
   doc.title = fill(st.N === 1 ? opt.copy.titleOne : opt.copy.title, { days: st.N });
-  storyEl.querySelector("#markText")!.textContent = opt.copy.mark;
+  need(storyEl.querySelector("#markText")).textContent = opt.copy.mark;
   // the author's credit: the one live link in the chrome, so a tap on it opens X instead of turning the slide
-  const byEl = storyEl.querySelector<HTMLAnchorElement>("#markBy")!;
+  const byEl = need(storyEl.querySelector<HTMLAnchorElement>("#markBy"));
   byEl.textContent = opt.copy.by;
   byEl.href = opt.copy.byHref;
   for (const t of ["pointerdown", "pointerup", "click"])
     byEl.addEventListener(t, (e) => e.stopPropagation());
+}
 
+/** Mounts the story into `host` and starts it. */
+export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOptions) {
+  const releasePage = claimPage(host);
+  const st = createStory(host, D, opt);
+  const { doc, slides, SHARE } = st;
+  fillChrome(st);
   measure(st);
-  const blocksEl = $("#blocks");
-  for (const id of st.IDS) {
-    const el = div("blk", blocksEl);
-    el.dataset.id = id;
-    const fills = div("fills", el),
-      accs = div("accs", el);
-    const L = { x: st.W / 2 - 50, y: st.H / 2 - 50, w: 100, h: 100 };
-    st.pool[id] = {
-      id,
-      el,
-      fillsEl: fills,
-      accsEl: accs,
-      accs: [],
-      L,
-      tr: null,
-      hidden: true,
-      color: null,
-      rest: { x: st.W / 2, y: st.H / 2, w: 0, h: 0, r: 0, op: 0 },
-    };
-    applyStatic(st.pool[id]);
-  }
-  listen(
-    st,
-    window,
-    "pointermove",
-    (e: PointerEvent) => {
-      st.realMove =
-        !!st.lastPt &&
-        (e.clientX !== st.lastPt.x || e.clientY !== st.lastPt.y) &&
-        performance.now() >= st.settleAt;
-      st.lastPt = { x: e.clientX, y: e.clientY };
-    },
-    true,
-  );
-  shareEl.hidden = true;
-  listen(st, shareEl, "share:close", () => opt.onShareClose?.());
-  listen(st, window, "keydown", (e: KeyboardEvent) => {
-    if (shareOpen(st)) return; // the card handles its own keys, Escape included
-    if (e.key === "Escape" && st.popFor?.classList.contains("dot")) {
-      e.preventDefault();
-      hidePop(st);
-      return;
-    }
-    const target = e.target as Element | null;
-    if (target?.closest && target.closest("button, a") && (e.key === " " || e.key === "Enter"))
-      return;
-    if (e.key === "ArrowRight" || e.key === " " || e.key === "Enter" || e.key === "PageDown") {
-      e.preventDefault();
-      next(st);
-    } else if (e.key === "ArrowLeft" || e.key === "PageUp") {
-      e.preventDefault();
-      prev(st);
-    } else if (e.key === "Home") go(st, 0);
-    else if (e.key === "End") go(st, slides.length - 1);
-  });
-  listen(
-    st,
-    window,
-    "wheel",
-    (e: WheelEvent) => {
-      if (shareOpen(st)) return;
-      e.preventDefault();
-      const now = performance.now(),
-        d = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
-      if (now < st.wheelLock) {
-        st.wheelLock = Math.min(st.wheelAt + 2400, Math.max(st.wheelLock, now + 160));
-        return;
-      }
-      if (Math.abs(d) < 4) return;
-      st.wheelAt = now;
-      st.wheelLock = now + 900;
-      (d > 0 ? next : prev)(st);
-    },
-    { passive: false },
-  );
-  listen(st, storyEl, "pointerdown", (e: PointerEvent) => {
-    if (e.button !== 0) return;
-    st.downAt = performance.now();
-    st.held = false;
-    st.downX = e.clientX;
-    st.downY = e.clientY;
-    st.holdTimer = window.setTimeout(() => {
-      st.held = true;
-      st.paused = true;
-      if (st.segAnim) st.segAnim.pause();
-    }, 220);
-  });
-  listen(st, storyEl, "pointermove", (e: PointerEvent) => {
-    if (st.downAt && Math.hypot(e.clientX - st.downX, e.clientY - st.downY) > 12)
-      clearTimeout(st.holdTimer);
-  });
-  listen(st, storyEl, "pointerup", (e: PointerEvent) => release(st, e));
-  listen(st, storyEl, "pointercancel", (e: PointerEvent) => release(st, e));
-  listen(st, storyEl, "contextmenu", (e: Event) => e.preventDefault());
-  listen(st, window, "resize", () => {
-    clearTimeout(st.rz);
-    st.rz = window.setTimeout(() => {
-      if (st.cur < 0) return;
-      measure(st);
-      const S = slides[st.cur]!(st);
-      applyInstant(st, S, resolve(st, S), false);
-      placeBrand(st, S, true);
-    }, 80);
-  });
+  const blocksEl = need(st.storyEl.querySelector<HTMLElement>("#blocks"));
+  for (const id of st.IDS) st.pool[id] = createBlock(st, id, blocksEl);
+  st.shareEl.hidden = true;
+  listenInput(st);
 
   /* ---------- start ---------- */
   const api: WrappedApi = {
@@ -334,9 +249,8 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
   const startAt = Number.isInteger(requestedSlide)
     ? clamp(requestedSlide - 1, 0, slides.length - 1)
     : 0;
-  setBgInstant(st, slides[startAt]!(st).bg);
+  setBgInstant(st, slideAt(st, startAt).bg);
   if (opt.share) openShare(st, true);
-  // the faces the slides measure with must be loaded first, or the layout is measured in a fallback font
   void Promise.all(FONTS.map((f) => doc.fonts.load(f)))
     .catch(() => undefined)
     .then(() => doc.fonts.ready)
@@ -353,7 +267,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
     destroy() {
       st.destroyed = true;
       st.gen++;
-      st.timers.forEach(clearTimeout);
+      clearTimers(st);
       clearTimeout(st.autoTimer);
       clearTimeout(st.rz);
       clearTimeout(st.holdTimer);
@@ -362,14 +276,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
       for (const fn of st.cleanups) fn();
       SHARE.destroy();
       host.querySelectorAll("*").forEach((el) => el.getAnimations().forEach((a) => a.cancel()));
-      host.replaceChildren();
-      styleEl.remove();
-      doc.title = before.title;
-      doc.body.style.background = before.bodyBg;
-      doc.body.style.overflow = before.bodyOverflow;
-      html.style.overflow = before.htmlOverflow;
-      delete html.dataset.slide;
-      delete html.dataset.done;
+      releasePage();
       if (window.wrapped === api) delete window.wrapped;
     },
   };
