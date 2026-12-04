@@ -4,8 +4,8 @@
 // disagree about where an agent looks. Pure string work on a Place, with no imports at run time, so
 // it runs in the browser and fleetrc bundles it without the adapters (`@loadsheet/harnesses/locations`).
 //
-// Every path is absolute, joined with `/`, and spelled from `place.home` (`~/...` when home is `~`).
-// A field is absent when the agent has no such thing at user level, or its docs do not establish it.
+// Every user-level path is absolute, joined with `/`, and spelled from `place.home` (`~/...` when home is
+// `~`). `project` paths are relative to a project's root. A field is absent when the agent has no such thing at user level, or its docs do not establish it.
 import type { Place } from "@loadsheet/kit";
 import { envDir, isAbsolute, resolveLocation, trimSlash } from "./dirs.ts";
 
@@ -26,6 +26,10 @@ export const AGENT_IDS = [
   "pi",
   "kiro-cli",
   "windsurf",
+  "kimi-code-cli",
+  "antigravity-cli",
+  "fx",
+  "muse",
 ] as const;
 export type AgentId = (typeof AGENT_IDS)[number];
 
@@ -110,6 +114,16 @@ export type HooksCell =
       readonly prefix: string;
     };
 
+/** What the agent reads from a project folder, as paths relative to the project's root. */
+export interface ProjectLocations {
+  /** Instruction files, its own first; the agent reads the first found or all of them, as its docs say. */
+  readonly instructions?: readonly string[];
+  /** Folders whose `.md` or `.mdc` files it loads as instructions. */
+  readonly rules?: readonly string[];
+  /** Skills folders, its own first. */
+  readonly skills?: readonly string[];
+}
+
 export interface AgentLocations {
   /** The agent's config folder, after the environment variables the agent itself reads to move it. */
   readonly home: string;
@@ -121,6 +135,7 @@ export interface AgentLocations {
   readonly skills?: Folders;
   readonly mcp?: McpCell;
   readonly hooks?: HooksCell;
+  readonly project?: ProjectLocations;
 }
 
 /** The instruction files Grok loads from a folder, every one present, in this order. */
@@ -202,6 +217,20 @@ const json = (file: string, key: readonly string[] = ["mcpServers"]): McpCell =>
   key,
 });
 
+// https://docs.github.com/en/copilot (`add-repository-instructions`, `about-agent-skills`) and
+// microsoft/vscode `promptFileLocations.ts`: shared by the Copilot CLI and Copilot Chat.
+const COPILOT_PROJECT: ProjectLocations = {
+  instructions: [".github/copilot-instructions.md", "AGENTS.md", "CLAUDE.md", "GEMINI.md"],
+  rules: [".github/instructions"],
+  skills: [".github/skills", ".claude/skills", ".agents/skills"],
+};
+
+// Each `project` cell comes from the docs its agent's user-level cell cites, plus: Claude Code's
+// `memory` and `skills` pages, Codex's `guides/agents-md` and `skills`, the Grok guide's
+// `12-project-rules.md` and `08-skills.md`, Gemini CLI's `docs/cli/skills.md` and `gemini-md.md`,
+// OpenCode v2.4.4's `instructions.mdx` and `skills.mdx`, Cursor's `rules` and `skills`, Pi's
+// `docs/skills.md` and `resource-loader.ts`, Kiro's `steering` and `skills`, and Windsurf's
+// (Devin Local) `cascade/skills`, which also reads `.devin/` folders that are Devin's own.
 const TABLE: { readonly [Id in AgentId]: (place: Place) => AgentLocations } = {
   // https://code.claude.com/docs/en/settings, /memory, /sub-agents, /slash-commands, /skills, /mcp.
   "claude-code": (place) => {
@@ -221,6 +250,11 @@ const TABLE: { readonly [Id in AgentId]: (place: Place) => AgentLocations } = {
           : `${userOf(place)}/.claude.json`,
       ),
       hooks: { style: "plugin" },
+      project: {
+        instructions: ["CLAUDE.md", ".claude/CLAUDE.md"],
+        rules: [".claude/rules"],
+        skills: [".claude/skills"],
+      },
     };
   },
 
@@ -236,6 +270,7 @@ const TABLE: { readonly [Id in AgentId]: (place: Place) => AgentLocations } = {
       skills: { dir: `${userOf(place)}/.agents/skills`, also: [`${home}/skills`] },
       mcp: { files: [`${home}/config.toml`], format: "toml", key: ["mcp_servers"] },
       hooks: { style: "file", file: `${home}/hooks.json` },
+      project: { instructions: ["AGENTS.override.md", "AGENTS.md"], skills: [".agents/skills"] },
     };
   },
 
@@ -268,6 +303,14 @@ const TABLE: { readonly [Id in AgentId]: (place: Place) => AgentLocations } = {
       },
       mcp: { files: [`${home}/config.toml`], format: "toml", key: ["mcp_servers"] },
       hooks: { style: "files", dir: `${home}/hooks`, prefix: "fleetrc-" },
+      project: {
+        instructions: [
+          "AGENTS.md",
+          ...GROK_INSTRUCTION_FILES.filter((name) => name !== "AGENTS.md"),
+        ],
+        rules: [".grok/rules", ".claude/rules", ".cursor/rules"],
+        skills: [".grok/skills", ".agents/skills", ".claude/skills", ".cursor/skills"],
+      },
     };
   },
 
@@ -286,6 +329,7 @@ const TABLE: { readonly [Id in AgentId]: (place: Place) => AgentLocations } = {
       skills: { dir: `${home}/skills`, also: [`${base}/.agents/skills`] },
       mcp: { files: [`${home}/settings.json`], format: "jsonc", key: ["mcpServers"] },
       hooks: { style: "entries", file: `${home}/settings.json`, format: "jsonc" },
+      project: { instructions: ["GEMINI.md"], skills: [".agents/skills", ".gemini/skills"] },
     };
   },
 
@@ -310,6 +354,10 @@ const TABLE: { readonly [Id in AgentId]: (place: Place) => AgentLocations } = {
         format: "jsonc",
         key: ["mcp", "servers"],
       },
+      project: {
+        instructions: ["AGENTS.md", "CLAUDE.md"],
+        skills: [".opencode/skills", ".claude/skills", ".agents/skills"],
+      },
     };
   },
 
@@ -330,6 +378,11 @@ const TABLE: { readonly [Id in AgentId]: (place: Place) => AgentLocations } = {
       mcp: json(`${home}/mcp.json`),
       // `{"version": 1, "hooks": {...}}`.
       hooks: { style: "entries", file: `${home}/hooks.json`, format: "json", seed: { version: 1 } },
+      project: {
+        instructions: ["AGENTS.md"],
+        rules: [".cursor/rules"],
+        skills: [".cursor/skills", ".agents/skills"],
+      },
     };
   },
 
@@ -349,6 +402,7 @@ const TABLE: { readonly [Id in AgentId]: (place: Place) => AgentLocations } = {
         ...(moved ? {} : { also: [`${userOf(place)}/.agents/skills`] }),
       },
       mcp: json(`${home}/mcp-config.json`),
+      project: COPILOT_PROJECT,
     };
   },
 
@@ -374,6 +428,7 @@ const TABLE: { readonly [Id in AgentId]: (place: Place) => AgentLocations } = {
         format: "jsonc",
         key: ["servers"],
       },
+      project: COPILOT_PROJECT,
     };
   },
 
@@ -392,6 +447,10 @@ const TABLE: { readonly [Id in AgentId]: (place: Place) => AgentLocations } = {
       },
       skills: { dir: `${home}/skills`, also: [`${userOf(place)}/.agents/skills`] },
       mcp: json(`${home}/mcp.json`),
+      project: {
+        instructions: ["AGENTS.override.md", "AGENTS.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD"],
+        skills: [".pi/skills", ".agents/skills"],
+      },
     };
   },
 
@@ -404,6 +463,11 @@ const TABLE: { readonly [Id in AgentId]: (place: Place) => AgentLocations } = {
       rules: [`${home}/steering`],
       skills: { dir: `${home}/skills` },
       mcp: json(`${home}/settings/mcp.json`),
+      project: {
+        instructions: ["AGENTS.md"],
+        rules: [".kiro/steering"],
+        skills: [".kiro/skills", ".agents/skills"],
+      },
     };
   },
 
@@ -419,6 +483,118 @@ const TABLE: { readonly [Id in AgentId]: (place: Place) => AgentLocations } = {
       commands: { dir: `${home}/global_workflows` },
       skills: { dir: `${home}/skills`, also: [`${user}/.agents/skills`, `${user}/.claude/skills`] },
       mcp: json(`${home}/mcp_config.json`),
+      project: {
+        instructions: ["AGENTS.md"],
+        rules: [".windsurf/rules"],
+        skills: [".windsurf/skills", ".agents/skills"],
+      },
+    };
+  },
+
+  // https://github.com/MoonshotAI/kimi-code at de1460e, `docs/en/configuration/data-locations.md`
+  // (`KIMI_CODE_HOME` moves the config, global `AGENTS.md`, `skills`, `agents` and `mcp.json`, and
+  // not the generic `~/.agents` folders), `customization/skills.md`, `agents.md` and `mcp.md`.
+  "kimi-code-cli": (place) => {
+    const user = userOf(place);
+    const home = envDir(place, "KIMI_CODE_HOME") ?? `${user}/.kimi-code`;
+    return {
+      home,
+      instructions: { file: `${home}/AGENTS.md`, also: [`${user}/.agents/AGENTS.md`] },
+      subagents: { dir: `${home}/agents`, also: [`${user}/.agents/agents`] },
+      skills: { dir: `${home}/skills`, also: [`${user}/.agents/skills`] },
+      mcp: json(`${home}/mcp.json`),
+      project: {
+        instructions: ["AGENTS.md", ".kimi-code/AGENTS.md"],
+        skills: [".kimi-code/skills", ".agents/skills"],
+      },
+    };
+  },
+
+  // https://antigravity.google/docs, `rules`, `skills`, `subagents`, `mcp` and `hooks` (the .md of each
+  // page): the Antigravity CLI (`agy`) and App share `~/.gemini/config`. The docs name no variable that
+  // moves it. The CLI also reads `~/.gemini/antigravity-cli/skills` and `~/.gemini/skills`, which the
+  // App does not, and the legacy `~/.gemini/antigravity/skills`.
+  "antigravity-cli": (place) => {
+    const user = userOf(place);
+    const home = `${user}/.gemini/config`;
+    return {
+      home,
+      instructions: {
+        file: `${home}/AGENTS.md`,
+        also: [`${home}/GEMINI.md`, `${user}/.gemini/AGENTS.md`, `${user}/.gemini/GEMINI.md`],
+      },
+      rules: [`${home}/rules`],
+      subagents: { dir: `${home}/agents` },
+      skills: {
+        dir: `${home}/skills`,
+        also: [
+          `${user}/.gemini/antigravity-cli/skills`,
+          `${user}/.gemini/skills`,
+          `${user}/.gemini/antigravity/skills`,
+        ],
+      },
+      mcp: json(`${home}/mcp_config.json`),
+      project: {
+        instructions: ["AGENTS.md", "GEMINI.md", ".agents/AGENTS.md", ".agents/GEMINI.md"],
+        rules: [".agents/rules"],
+        skills: [".agents/skills"],
+      },
+    };
+  },
+
+  // https://fx.sh/docs (Vercel Labs' fx, `llms-full.txt`): `configuration` (`FX_HOME` replaces `~/.fx`),
+  // `AGENTS.md` (`~/.fx/AGENTS.md` or `$FX_HOME/AGENTS.md`) and `skills` (discovery roots). Its MCP file
+  // `~/.fx/mcp.json` is left out: the docs do not show its keys. Agents are profile folders
+  // (`~/.fx/agents/<name>/profile.json`), not files, so no subagents cell.
+  fx: (place) => {
+    const user = userOf(place);
+    const home = envDir(place, "FX_HOME") ?? `${user}/.fx`;
+    return {
+      home,
+      instructions: { file: `${home}/AGENTS.md` },
+      skills: {
+        dir: `${home}/skills`,
+        also: [
+          `${user}/.config/opencode/skills`,
+          `${user}/.codex/skills`,
+          `${user}/.claude/skills`,
+          `${user}/.agents/skills`,
+          `${user}/.claw/skills`,
+        ],
+      },
+      project: {
+        instructions: ["AGENTS.md"],
+        skills: [
+          ".fx/skills",
+          "skills",
+          ".opencode/skills",
+          ".codex/skills",
+          ".claude/skills",
+          ".agents/skills",
+          ".claw/skills",
+        ],
+      },
+    };
+  },
+
+  // https://dev.meta.ai/docs/muse-code (Meta's Muse Code): `configuration` (`~/.config/muse/settings.json`,
+  // the instruction files it walks up for), `extending` (skills, hooks, `mcp_servers`) and `agents`.
+  // Its machine-wide instruction file is not named, so there is no user-level instructions cell.
+  muse: (place) => {
+    const user = userOf(place);
+    const home = `${configHome(place)}/muse`;
+    return {
+      home,
+      subagents: { dir: `${home}/agents` },
+      skills: {
+        dir: `${home}/skills`,
+        also: [`${user}/.agents/skills`, `${user}/.claude/skills`, `${codexHome(place)}/skills`],
+      },
+      mcp: { files: [`${home}/settings.json`], format: "json", key: ["mcp_servers"] },
+      project: {
+        instructions: ["AGENTS.md", "CLAUDE.md", ".agents/AGENTS.md", ".claude/CLAUDE.md"],
+        skills: [".agents/skills", ".codex/skills", ".claude/skills"],
+      },
     };
   },
 };
