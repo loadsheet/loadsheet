@@ -3,7 +3,7 @@ import { NO_REPOSITORY } from "@loadsheet/core";
 import type { Coverage, Sheet, Usage } from "@loadsheet/schema";
 import { computed, ref, watch } from "vue";
 import { coverage, LEVELS, movePrompt, type CoverageSkill } from "../lib/coverage";
-import { fmt, harnessName, itemName, plural } from "../lib/report";
+import { fmt, harnessName, itemName, lastSegment, plural } from "../lib/report";
 import { compareBy, foldList, folds, useSort } from "../lib/table";
 import { copied, copy, esc, hideTip, showTip } from "../lib/ui";
 import SortHeader from "./SortHeader.vue";
@@ -64,7 +64,7 @@ function setFilter(f: Filter) {
   Object.assign(sort, { key: f === "narrow" ? "n" : "projects", dir: "desc" });
 }
 
-const label = (p: string) => (p === NO_REPOSITORY ? p : p.split("/").pop()!);
+const label = (p: string) => (p === NO_REPOSITORY ? p : lastSegment(p));
 const np = computed(() => cov.value.projects.length);
 /**
   The rotated labels lean right, about 4.5 characters per column at 55°: the header grows to fit the longest, and the

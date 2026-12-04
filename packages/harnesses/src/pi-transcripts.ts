@@ -26,10 +26,11 @@ import {
   type Fact,
   type Place,
   type TranscriptFormat,
+  isRecord,
 } from "@loadsheet/kit";
 import type { Day } from "@loadsheet/schema";
 import { envDir } from "./dirs.ts";
-import { isRecord, jsonRecord, stringOf } from "./json.ts";
+import { jsonRecord, stringOf } from "./json.ts";
 import { agentLocations } from "./locations.ts";
 import {
   count,

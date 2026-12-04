@@ -25,10 +25,11 @@ import {
   type Place,
   type TranscriptFormat,
   type UsageTokensFact,
+  isRecord,
 } from "@loadsheet/kit";
 import type { Day, Thread } from "@loadsheet/schema";
 import { mcpToolName } from "./claude-code-machine.ts";
-import { isRecord, jsonRecord } from "./json.ts";
+import { jsonRecord } from "./json.ts";
 import {
   count,
   instantOf,

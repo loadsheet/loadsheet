@@ -29,8 +29,8 @@ const emit = defineEmits<{ select: [id: string] }>();
 const el = ref<HTMLElement>();
 const size = ref({ w: 0, h: 0 });
 function measure() {
-  const r = el.value!.getBoundingClientRect();
-  size.value = { w: r.width, h: r.height };
+  const r = el.value?.getBoundingClientRect();
+  if (r) size.value = { w: r.width, h: r.height };
 }
 onMounted(measure);
 useResizeObserver(el, measure);

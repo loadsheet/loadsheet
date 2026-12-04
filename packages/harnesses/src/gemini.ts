@@ -17,7 +17,7 @@
 // `context.fileName` naming any other file is not followed, since the source list is fixed before
 // settings are read. An extension is judged enabled or not for the home folder, as loadsheet has
 // no working folder.
-import { defineHarness, type Files, type Place } from "@loadsheet/kit";
+import { defineHarness, type Files, type Place, isRecord } from "@loadsheet/kit";
 import type { Item } from "@loadsheet/schema";
 import {
   absoluteOf,
@@ -36,7 +36,7 @@ import {
   xmlListedChars,
   type FoundSkill,
 } from "./inventory.ts";
-import { isRecord, stringList } from "./json.ts";
+import { stringList } from "./json.ts";
 import { agentLocations } from "./locations.ts";
 import { skillsLockPath } from "./managed.ts";
 import { packInventory } from "./pack.ts";

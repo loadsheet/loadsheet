@@ -13,7 +13,7 @@
     "build": "vp run packages:build",
     "lint": "vp lint",
     "fmt": "vp fmt",
-    "typecheck": "tsrs --noEmit",
+    "typecheck": "tsrs --noEmit && pnpm --filter @loadsheet/ui typecheck",
     "test": "vp test",
     "check": "vp check && pnpm typecheck",
     "check:tarballs": "node test/tarballs.ts",

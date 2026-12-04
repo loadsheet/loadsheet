@@ -2138,7 +2138,7 @@ export function mountWrapped(host: HTMLElement, D: WrappedData, opt: WrappedOpti
             w: 9,
             o: 0.8,
             html: fixRows()
-              .filter((r) => r.saves > 0)
+              .filter((r) => (r.saves ?? 0) > 0)
               .slice(0, 2)
               .map(
                 (r) =>

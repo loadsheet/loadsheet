@@ -11,7 +11,7 @@
 // loadsheet tracks; packages declared in `settings.json`, whose install location is not
 // established; and the skill paths and overrides `settings.json` can add. Pi also counts a loose
 // `.md` file below the top of `~/.agents/skills` as a skill; loadsheet counts SKILL.md folders there.
-import { defineHarness, type Files, type Place } from "@loadsheet/kit";
+import { defineHarness, type Files, type Place, isRecord } from "@loadsheet/kit";
 import type { Item } from "@loadsheet/schema";
 import {
   absoluteOf,
@@ -29,7 +29,6 @@ import {
   xmlListedChars,
   type FoundSkill,
 } from "./inventory.ts";
-import { isRecord } from "./json.ts";
 import { agentLocations } from "./locations.ts";
 import { skillsLockPath } from "./managed.ts";
 import { packInventory } from "./pack.ts";

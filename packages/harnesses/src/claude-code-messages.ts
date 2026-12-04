@@ -2,11 +2,11 @@
 // `@loadsheet/kit/messages` that hands them to the local program that called it. It classifies a
 // user line with the usage reader's own `notPrompt` and `writtenBy`, so both agree on who wrote it.
 // Nothing here makes a Fact, and nothing the scan, the CLI or the web imports reaches this file.
-import { threadHash, viaT3, writtenBy } from "@loadsheet/kit";
+import { threadHash, viaT3, writtenBy, isRecord } from "@loadsheet/kit";
 import type { MessageFormat, MessageLine, TurnMark } from "@loadsheet/kit/messages";
 import { claudeRoots, NAME } from "./claude-code-machine.ts";
 import { notPrompt, stopsTurn, userText } from "./claude-code-transcripts.ts";
-import { isRecord, jsonRecord } from "./json.ts";
+import { jsonRecord } from "./json.ts";
 import { isAuthored, messageLine, type Authored, type Written } from "./written-messages.ts";
 import { projectOfCwd } from "./path.ts";
 

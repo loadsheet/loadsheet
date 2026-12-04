@@ -152,6 +152,36 @@ describe("renderSummary", () => {
     for (const row of table) expect(row).toHaveLength(72);
   });
 
+  it("does not advise turning off a plugin that ships skills in use", () => {
+    const plugin = (name: string, uses: number): Line => ({
+      ...line(name, 20, uses),
+      managedBy: "plugin",
+      scope: "plugin",
+      pack: "kit",
+    });
+    const advice = (lines: Line[]) => {
+      const report = local();
+      report.sheet[0]!.lines = lines;
+      report.findings = lines
+        .filter(({ use }) => use.byModel === 0)
+        .map((idle) => ({
+          id: `dead-skill:${idle.item}`,
+          rule: "dead-skill" as const,
+          level: "cut" as const,
+          item: idle.item,
+          where: [{ machine: "desk", harness: "claude-code" }],
+          evidence: { sessions: 40, days: 30, byModel: 0, byUser: 0 },
+          savesTokens: idle.tokens,
+          fixes: [],
+        }));
+      return renderSummary(report, { harness: "claude-code" });
+    };
+    expect(advice([plugin("a", 0), plugin("b", 0)])).toContain("; turn it off in /plugin");
+    const mixed = advice([plugin("a", 0), plugin("b", 3)]);
+    expect(mixed).not.toContain("turn it off in /plugin");
+    expect(mixed).toContain("it also ships skills in use, so keep it on and hide the unused ones");
+  });
+
   it("closes on the commands for more detail, the web page and applying fixes", () => {
     expect(text).toMatch(
       /\nMore detail {4}npx loadsheet claude --fleet {3}npx loadsheet codex --fleet\nAs a web page {2}npx loadsheet --ui --fleet\nApply fixes {4}ask your agent to run npx loadsheet --json --fleet; it gets the exact edits\n$/u,

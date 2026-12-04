@@ -1,0 +1,340 @@
+import {
+  DAY,
+  MIN,
+  dayName,
+  dur,
+  hm,
+  type Activity,
+  type Burst,
+  type Chat,
+  type Concurrency,
+  type Row,
+  type Sub,
+} from "./activity";
+import { fmt, harnessName, plural } from "./report";
+import { esc } from "./ui";
+import { modelName } from "./wrapped/share-input";
+
+/** The theme's colours and fonts as canvas styles, read from the page so the timeline matches it. */
+export interface Palette {
+  fg: string;
+  fgSoft: string;
+  muted: string;
+  dim: string;
+  line: string;
+  line2: string;
+  sunk: string;
+  group: string;
+  acc: string;
+  accSoft: string;
+  accHl: string;
+  onAcc: string;
+  /** A harness with no colour of its own in `harness`. */
+  other: string;
+  sub: string;
+  idle: string;
+  mono: string;
+  sans: string;
+  harness: Record<string, string>;
+}
+
+/** Reads the palette through `probe`, a hidden element whose computed colour resolves each token. */
+export function readPalette(probe: HTMLElement): Palette {
+  const rgb = (v: string, a = 1) => {
+    probe.style.color = a === 1 ? v : `color-mix(in srgb, ${v} ${a * 100}%, transparent)`;
+    return getComputedStyle(probe).color;
+  };
+  const st = getComputedStyle(probe);
+  return {
+    fg: rgb("var(--foreground)"),
+    fgSoft: rgb("var(--foreground)", 0.22),
+    muted: rgb("var(--muted-foreground)"),
+    dim: rgb("var(--ui-text-dimmed)"),
+    line: rgb("var(--border)"),
+    line2: rgb("var(--input)"),
+    sunk: rgb("var(--secondary)"),
+    group: rgb("var(--background)"),
+    acc: rgb("var(--acc)"),
+    accSoft: rgb("var(--acc)", 0.22),
+    accHl: rgb("var(--acc)", 0.07),
+    onAcc: rgb("var(--background)"),
+    other: rgb("var(--k-harness)"),
+    sub: rgb("var(--k-agent)"),
+    idle: rgb("var(--input)"),
+    harness: { "claude-code": rgb("var(--logo-claude)"), codex: rgb("var(--logo-codex)") },
+    // A host page may not set the kit's font tokens.
+    mono: st.getPropertyValue("--font-mono").trim() || "ui-monospace, monospace",
+    sans: st.getPropertyValue("--font-sans").trim() || "system-ui, sans-serif",
+  };
+}
+
+/** One drawing of the timeline: `span` milliseconds ending at `t1`, across `w` by `h` CSS pixels. */
+export interface Frame {
+  w: number;
+  h: number;
+  dpr: number;
+  t1: number;
+  span: number;
+  act: Activity;
+  C: Palette;
+}
+
+/** The width and time range a pixel-to-time conversion needs. */
+type Span = Pick<Frame, "w" | "t1" | "span">;
+
+/** Where a time falls across the frame, in pixels. */
+const xOf = (f: Span, t: number) => ((t - (f.t1 - f.span)) / f.span) * f.w;
+/** The time at a pixel across the frame. */
+export const tOf = (f: Span, x: number) => f.t1 - f.span + (x / f.w) * f.span;
+
+/** The axis ticks: the smallest round step at least 64 pixels apart, on local time. */
+function ticks(f: Frame) {
+  const steps = [5, 10, 15, 30, 60, 120, 180, 360, 720].map((m) => m * MIN);
+  const step = steps.find((s) => (s / f.span) * f.w >= 64) ?? DAY;
+  const off = new Date().getTimezoneOffset() * MIN;
+  const out: number[] = [];
+  for (let t = Math.ceil((f.t1 - f.span - off) / step) * step + off; t <= f.t1; t += step)
+    out.push(t);
+  return out;
+}
+
+/** The axis, `h` pixels high: days, hour ticks, how many agents worked at once, and "now". */
+export function drawAxis(c: CanvasRenderingContext2D, f: Frame, conc: Concurrency) {
+  const { C, w, h } = f;
+  const X = (t: number) => xOf(f, t);
+  const { since, now } = f.act;
+  const { main, sub, peak } = conc;
+  c.setTransform(f.dpr, 0, 0, f.dpr, 0, 0);
+  c.clearRect(0, 0, w, h);
+  const stripTop = 30;
+  const stripH = h - stripTop - 4;
+  c.font = `500 11px ${C.sans}`;
+  c.textBaseline = "middle";
+  const d0 = new Date(f.t1 - f.span);
+  d0.setHours(0, 0, 0, 0);
+  for (let t = d0.getTime(); t < f.t1; t += DAY) {
+    c.fillStyle = C.fg;
+    c.fillText(dayName(t), Math.max(0, X(t)) + 6, 10);
+    if (X(t) > 0) {
+      c.fillStyle = C.line2;
+      c.fillRect(Math.round(X(t)), 0, 1, h);
+    }
+  }
+  c.font = `11px ${C.mono}`;
+  for (const t of ticks(f)) {
+    c.fillStyle = C.dim;
+    c.fillText(hm(t), X(t) + 4, 23);
+    c.fillStyle = C.line;
+    c.fillRect(Math.round(X(t)), 16, 1, 14);
+  }
+  c.fillStyle = C.sunk;
+  if (X(since) > 0) c.fillRect(0, stripTop, X(since), stripH);
+  if (peak) {
+    const sy = (v: number) => stripTop + stripH - (v / peak) * stripH;
+    const cols = Math.ceil(w);
+    const chats = new Float32Array(cols);
+    const all = new Float32Array(cols);
+    for (let x = 0; x < cols; x++) {
+      const a = Math.floor((tOf(f, x) - since) / MIN);
+      const b = Math.floor((tOf(f, x + 1) - since) / MIN);
+      let m = 0;
+      let s = 0;
+      // `i` stays inside the minute arrays, which noUncheckedIndexedAccess can't see.
+      for (let i = Math.max(0, a); i <= Math.min(main.length - 1, Math.max(a, b)); i++)
+        if (main[i]! + sub[i]! > s) {
+          s = main[i]! + sub[i]!;
+          m = main[i]!;
+        }
+      chats[x] = m;
+      all[x] = s;
+    }
+    const area = (arr: Float32Array, fill: string) => {
+      c.fillStyle = fill;
+      c.beginPath();
+      c.moveTo(0, sy(0));
+      arr.forEach((v, x) => {
+        c.lineTo(x, sy(v));
+        c.lineTo(x + 1, sy(v));
+      });
+      c.lineTo(cols, sy(0));
+      c.fill();
+    };
+    area(all, C.accSoft);
+    area(chats, C.acc);
+  }
+  const nx = X(now);
+  if (nx >= 0 && nx <= w) {
+    c.fillStyle = C.acc;
+    c.fillRect(Math.round(nx), stripTop - 4, 1.5, h);
+    const label = `now ${hm(now)}`;
+    c.font = `600 11px ${C.mono}`;
+    const lw = c.measureText(label).width + 10;
+    const lx = Math.min(w - lw - 2, nx - lw / 2);
+    c.beginPath();
+    c.roundRect(lx, 2, lw, 17, 4);
+    c.fill();
+    c.fillStyle = C.onAcc;
+    c.fillText(label, lx + 5, 11);
+  }
+}
+
+/** The timeline beside the list, scrolled `scroll` pixels down, with the `hover`ed chat or subagent lit. */
+export function drawRows(
+  c: CanvasRenderingContext2D,
+  f: Frame,
+  rows: readonly Row[],
+  scroll: number,
+  hover: { c: Chat; s?: Sub } | undefined,
+) {
+  const { C, w, h } = f;
+  const X = (t: number) => xOf(f, t);
+  const { since, now } = f.act;
+  c.setTransform(f.dpr, 0, 0, f.dpr, 0, 0);
+  c.clearRect(0, 0, w, h);
+  const lo = f.t1 - f.span;
+  const hi = f.t1;
+  c.fillStyle = C.line;
+  for (const t of ticks(f)) c.fillRect(Math.round(X(t)), 0, 1, h);
+  const d0 = new Date(lo);
+  d0.setHours(0, 0, 0, 0);
+  c.fillStyle = C.line2;
+  for (let t = d0.getTime() + DAY; t < hi; t += DAY) c.fillRect(Math.round(X(t)), 0, 1, h);
+  if (X(since) > 0) {
+    c.fillStyle = C.sunk;
+    c.fillRect(0, 0, X(since), h);
+  }
+  for (const r of rows) {
+    if (r.y + r.h <= scroll || r.y >= scroll + h) continue;
+    const y = r.y - scroll;
+    if (r.kind === "g") {
+      c.fillStyle = C.group;
+      c.fillRect(0, y, w, r.h);
+      if (r.y) {
+        c.fillStyle = C.line;
+        c.fillRect(0, y, w, 1);
+      }
+      c.fillStyle = C.fgSoft;
+      for (const ch of r.chats)
+        for (const b of ch.bursts)
+          if (b.b > lo && b.a < hi)
+            c.fillRect(X(b.a), y + r.h / 2 - 1, Math.max(1, X(b.b) - X(b.a)), 2);
+      continue;
+    }
+    if (hover && hover.c === r.c && (r.kind === "r" ? !hover.s : hover.s === r.s)) {
+      c.fillStyle = C.accHl;
+      c.fillRect(0, y, w, r.h);
+    }
+    if (r.kind === "r") drawChat(c, f, r.c, y);
+    else drawSub(c, f, r.s, y);
+  }
+  const nx = X(now);
+  if (nx >= 0 && nx <= w) {
+    c.fillStyle = C.acc;
+    c.fillRect(Math.round(nx), 0, 1.5, h);
+  }
+}
+
+const inView = (f: Frame, b: Burst) => b.b >= f.t1 - f.span && b.a <= f.t1;
+
+function drawChat(c: CanvasRenderingContext2D, f: Frame, ch: Chat, y: number) {
+  const { C, w } = f;
+  const X = (t: number) => xOf(f, t);
+  const now = f.act.now;
+  c.font = `11px ${C.mono}`;
+  c.textBaseline = "middle";
+  if (ch.end < f.t1 - f.span || ch.start > f.t1) {
+    c.fillStyle = C.dim;
+    if (ch.end < f.t1 - f.span) c.fillText(`← ${hm(ch.end)}`, 6, y + 15);
+    else {
+      const t = `${hm(ch.start)} →`;
+      c.fillText(t, w - c.measureText(t).width - 6, y + 15);
+    }
+    return;
+  }
+  const by = y + 8;
+  const bh = 14;
+  c.fillStyle = C.idle;
+  const sa = Math.max(X(ch.start), -5);
+  const sb = Math.min(X(ch.end), w + 5);
+  c.fillRect(sa, by + bh / 2 - 0.5, sb - sa, 1);
+  c.fillStyle = C.harness[ch.harness] ?? C.other;
+  for (const b of ch.bursts) {
+    if (!inView(f, b)) continue;
+    c.beginPath();
+    c.roundRect(X(b.a), by, Math.max(2, X(b.b) - X(b.a)), bh, 3);
+    c.fill();
+  }
+  c.fillStyle = C.sub;
+  for (const s of ch.subs) {
+    const ly = by + bh + 4 + s.lane * 4;
+    for (const b of s.bursts)
+      if (inView(f, b)) c.fillRect(X(b.a), ly, Math.max(2, X(b.b) - X(b.a)), 2.5);
+  }
+  const lx = Math.max(X(ch.end), ch.live ? X(now) + 4 : 0);
+  const txt = `${dur(ch.active)} active · ${plural(ch.requests, "request")}`;
+  if (lx + 8 + c.measureText(txt).width < w - 4) {
+    c.fillStyle = ch.live ? C.acc : C.muted;
+    c.fillText(txt, lx + 8, by + bh / 2 + 1);
+  }
+  if (ch.live) {
+    c.fillStyle = C.acc;
+    c.beginPath();
+    c.arc(X(now), by + bh / 2, 4, 0, 7);
+    c.fill();
+  }
+}
+
+function drawSub(c: CanvasRenderingContext2D, f: Frame, s: Sub, y: number) {
+  const { C, w } = f;
+  const X = (t: number) => xOf(f, t);
+  c.fillStyle = C.idle;
+  const a = Math.max(X(s.start), -5);
+  const b = Math.min(X(s.end), w + 5);
+  if (b > a) c.fillRect(a, y + 13, b - a, 1);
+  c.fillStyle = C.sub;
+  for (const r of s.bursts) {
+    if (!inView(f, r)) continue;
+    c.beginPath();
+    c.roundRect(X(r.a), y + 9, Math.max(2, X(r.b) - X(r.a)), 8, 2);
+    c.fill();
+  }
+  if (X(s.end) < w - 40 && X(s.end) > 0) {
+    c.font = `10.5px ${C.mono}`;
+    c.textBaseline = "middle";
+    c.fillStyle = C.dim;
+    c.fillText(dur(s.end - s.start), X(s.end) + 6, y + 13.5);
+  }
+}
+
+// ─── tooltips
+/** A model's display name; empty when there is none. */
+export const model = (id: string) => (id ? modelName(id) : "");
+const kv = (rows: readonly (readonly [string, string])[]) =>
+  rows.map(([k, v]) => `<br><span class="dim">${k}</span> <b>${esc(v)}</b>`).join("");
+/** A chat's tooltip at time `t`, naming the burst `t` falls in. */
+export function chatTip(c: Chat, t: number) {
+  const b = c.bursts.find((x) => t >= x.a && t <= x.b);
+  return (
+    `<strong>${esc(c.title)}</strong><br>${esc(`${c.project}, ${harnessName(c.harness)}`)}` +
+    kv([
+      ["Model", model(c.model) || "–"],
+      ["Span", `${hm(c.start)} → ${c.live ? "now" : hm(c.end)}`],
+      ["Active", `${dur(c.active)} in ${plural(c.bursts.length, "burst")}`],
+      ...(b
+        ? [["This burst", `${hm(b.a)}–${hm(b.b)}, ${plural(b.requests, "request")}`] as const]
+        : []),
+      ["Requests", fmt(c.requests)],
+      ["Subagents", fmt(c.subs.length)],
+    ])
+  );
+}
+export function subTip(s: Sub, c: Chat) {
+  return (
+    `<strong>${esc(s.type || "Subagent")}</strong><br>${esc(`in ${c.title}`)}` +
+    kv([
+      ["Model", model(s.model) || "–"],
+      ["Ran", `${hm(s.start)} → ${s.live ? "now" : hm(s.end)}, ${dur(s.end - s.start)}`],
+      ["Requests", fmt(s.requests)],
+    ])
+  );
+}

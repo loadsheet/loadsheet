@@ -2,10 +2,16 @@
 // 2.1 transcripts: `attachment` lines carry what a session listed, `assistant` lines the model's
 // tool calls and usage, `user` lines slash commands, `system` lines compactions, `custom-title`
 // and `ai-title` lines the conversation's title.
-import { threadHash, threadTitle, type Fact, type TranscriptFormat } from "@loadsheet/kit";
+import {
+  threadHash,
+  threadTitle,
+  type Fact,
+  type TranscriptFormat,
+  isRecord,
+} from "@loadsheet/kit";
 import type { Day, Id, Thread } from "@loadsheet/schema";
 import { NAME } from "./claude-code-machine.ts";
-import { isRecord, jsonRecord, parseJson } from "./json.ts";
+import { jsonRecord, parseJson } from "./json.ts";
 import { projectOfCwd } from "./path.ts";
 import { AGENT_ID, AGENT_SIDECAR } from "./claude-code-transcripts/agents.ts";
 import {

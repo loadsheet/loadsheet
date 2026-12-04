@@ -62,8 +62,8 @@ function expandAll() {
   st.flash = null;
   if (!st.all) st.src.clear();
 }
-const exact = (e: MouseEvent) =>
-  showTip(e, `<b>${fmt(ctx.value!.total)} tokens</b> before you type`);
+const exact = (e: MouseEvent, total: number) =>
+  showTip(e, `<b>${fmt(total)} tokens</b> before you type`);
 const take = computed(() => ctx.value && takeaway(ctx.value, harnessName(h.current.value)));
 const tokenHelpId = useId();
 const tokenFocus = (e: FocusEvent) => tipBeside(e, TOKEN_ABOUT);
@@ -74,9 +74,11 @@ const tokenFocus = (e: FocusEvent) => tipBeside(e, TOKEN_ABOUT);
   <main v-else class="ctx">
     <div class="lead">
       <h1 class="big">
-        <span @mouseenter="exact" @mousemove="exact" @mouseleave="hideTip">{{
-          short(ctx.total)
-        }}</span
+        <span
+          @mouseenter="exact($event, ctx.total)"
+          @mousemove="exact($event, ctx.total)"
+          @mouseleave="hideTip"
+          >{{ short(ctx.total) }}</span
         ><span class="of"
           ><span class="unit">tokens</span>
           {{ ctx.measured ? "used before you type" : "from your setup" }}, out of a

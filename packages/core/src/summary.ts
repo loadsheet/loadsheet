@@ -252,6 +252,8 @@ const INSTALLER: Record<string, string> = { skills: "the skills CLI", fleetrc: "
 
 /** Findings with no fix, grouped by what installed their lines: those are the person's call. */
 const askRows = (report: Report, sheet: Sheet): AskRow[] => {
+  const { include, exclude } = report.config.via;
+  const filteredByEntrypoint = include.length > 0 || exclude.length > 0;
   const groups = new Map<
     string,
     { rule: string; source?: string; how?: string; findings: Finding[] }
@@ -264,7 +266,15 @@ const askRows = (report: Report, sheet: Sheet): AskRow[] => {
     let how: string | undefined;
     if (line?.managedBy === "plugin") {
       source = `${line.pack ?? "a"} plugin`;
-      how = "turn it off in /plugin";
+      // Turning the plugin off would also take the skills of it in use.
+      const inUse = sheet.lines.some(
+        (other) => other.pack === line.pack && other.use.byModel + other.use.byUser > 0,
+      );
+      if (inUse) {
+        how = "it also ships skills in use, so keep it on and hide the unused ones at its source";
+      } else if (!filteredByEntrypoint) {
+        how = "turn it off in /plugin";
+      }
     } else if (line?.managedBy && INSTALLER[line.managedBy]) {
       source = line.pack ?? INSTALLER[line.managedBy];
       how = `change it with ${INSTALLER[line.managedBy]}`;

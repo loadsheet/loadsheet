@@ -2,7 +2,8 @@
 // it never runs fleetrc or the skills CLI.
 import type { Files } from "@loadsheet/kit";
 import type { ManagedBy } from "@loadsheet/schema";
-import { isRecord, parseJson } from "./json.ts";
+import { parseJson } from "./json.ts";
+import { isRecord } from "@loadsheet/kit";
 
 /** What installed one entry and where it came from. */
 export interface Manager {

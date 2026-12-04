@@ -225,6 +225,12 @@ const removeOne = (
   // had, so nothing about it is dead there.
   const here = [item, ...items.filter((other) => other.path === item.path)];
   if (here.some((other) => unfiltered.usedBy(other.id).includes(sheet.harness))) return undefined;
+  // Codex ships its `.system` skills with itself and may restore a deleted folder, so they are
+  // turned off in its config, never removed.
+  if (sheet.harness === "codex" && /\/skills\/\.system\//u.test(item.path))
+    return item.modelInvocable
+      ? withMachine(machine, table?.off?.(item, sheet, machine))
+      : undefined;
   // A remove is offered only when what it reaches is known and none of it is in use or out of
   // sight; everything else is hidden or turned off.
   const reach = reachOf(items, item);
