@@ -20,7 +20,15 @@
     "packages/ui": { "entry": ["src/index.ts!"], "project": ["src/**/*.{ts,vue}!"] },
     "apps/page": { "project": ["src/**/*.{ts,vue}!"] },
     "apps/site": {
-      "entry": ["app/**/*.{ts,vue}!", "server/**/*.ts!"],
+      // What Nuxt loads by folder convention; every other file must be imported from one of these.
+      "entry": [
+        "nuxt.config.ts!",
+        "app/{app,error}.vue!",
+        "app/{layouts,pages}/**/*.vue!",
+        "app/plugins/*.ts!",
+        "server/api/**/*.ts!",
+        "server/{content,databases/*}.ts!",
+      ],
       "project": ["app/**/*.{ts,vue}!", "server/**/*.ts!"],
       // Nuxt's `~` alias and its generated `#app` module, which knip does not follow.
       "paths": { "~/*": ["app/*"] },
