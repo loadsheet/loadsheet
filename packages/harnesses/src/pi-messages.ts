@@ -8,10 +8,11 @@
 // and `src/core/messages.ts` (`BashExecutionMessage`, `CustomMessage`) and
 // `src/core/agent-session.ts` (`_expandSkillCommand`, `parseSkillBlock`).
 import { threadHash, viaT3, writtenBy } from "@loadsheet/kit";
-import type { Message, MessageBy, MessageFormat, MessageLine } from "@loadsheet/kit/messages";
+import type { MessageFormat, MessageLine } from "@loadsheet/kit/messages";
 import { isRecord, jsonRecord } from "./json.ts";
 import { PI_VIA, piCopied, piRoots, piSession, piSessionId } from "./pi-transcripts.ts";
 import { instantOf } from "./store-facts.ts";
+import { messageLine, type Written } from "./written-messages.ts";
 
 /**
  * What one session file remembers between lines: what its header said of the session, as the
@@ -28,10 +29,6 @@ export interface PiMessagesState {
   /** When the header was written, in epoch milliseconds: older entries are a fork's copies. */
   since?: number;
 }
-
-/** Who wrote a line, and the text that goes with it; a harness's line has none. */
-type Authored = readonly [by: Exclude<MessageBy, { by: "harness" }>, text: string];
-type Written = Authored | Extract<MessageBy, { by: "harness" }>;
 
 /**
  * How Pi writes `/skill:<name> <args>` into the session: the skill's file in a `<skill>` block,
@@ -163,12 +160,7 @@ export const piMessages: MessageFormat<PiMessagesState> = {
         ? `${thread ?? file ?? ""}|${entry.id}`
         : `${file ?? ""}|${thread ?? ""}|${String(entry.timestamp)}|${entry.type}|${lineIndex}`,
     );
-    const said = (written: Written): MessageLine => {
-      const message: Message = Array.isArray(written)
-        ? { ...written[0], id, at, text: written[1] }
-        : { ...(written as Extract<MessageBy, { by: "harness" }>), id, at };
-      return { ...where, message };
-    };
+    const said = (written: Written): MessageLine => messageLine(where, id, at, written);
 
     if (piCopied(at, state.since)) {
       return role === "user" ? [said({ by: "harness", reason: "other" })] : [];
