@@ -229,9 +229,9 @@ const askGh: Ask = (query) =>
 
 const RATE_LIMIT = /rate limit/iu;
 const isRateLimit = (reply: Reply) =>
-  RATE_LIMIT.test(reply.message ?? "") ||
+  RATE_LIMIT.test(String(reply.message)) ||
   (reply.errors ?? []).some(
-    (each) => each?.type === "RATE_LIMITED" || RATE_LIMIT.test(each?.message ?? ""),
+    (each) => each?.type === "RATE_LIMITED" || RATE_LIMIT.test(String(each?.message)),
   );
 
 /** The errors `reply` names under `alias`. */
