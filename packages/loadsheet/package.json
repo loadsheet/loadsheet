@@ -30,10 +30,10 @@
   },
   "dependencies": {
     "@loadsheet/core": "workspace:*",
-    "@loadsheet/fleet": "workspace:*",
     "@loadsheet/harnesses": "workspace:*",
     "@loadsheet/kit": "workspace:*",
-    "@loadsheet/schema": "workspace:*"
+    "@loadsheet/schema": "workspace:*",
+    "fleethosts": "https://pkg.pr.new/words-with-agents/fleethosts@73b9e77"
   },
   "devDependencies": {
     "@loadsheet/fixtures": "workspace:*",

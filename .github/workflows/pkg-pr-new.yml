@@ -36,7 +36,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # ci.yml already runs the checks and tests; this job only builds what it publishes.
       - run: pnpm build
-      - run: pnpm dlx pkg-pr-new@0.0.95 publish --pnpm ./packages/schema ./packages/kit ./packages/harnesses ./packages/fleet
+      - run: pnpm dlx pkg-pr-new@0.0.95 publish --pnpm ./packages/schema ./packages/kit ./packages/harnesses
         env:
           # pnpm build above already built the packages.
           pnpm_config_ignore_scripts: "true"

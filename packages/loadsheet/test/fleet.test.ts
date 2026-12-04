@@ -11,7 +11,7 @@ import {
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { recordHosts } from "@loadsheet/fleet/hosts";
+import { recordHosts } from "fleethosts";
 import { parseReport, parseScan } from "@loadsheet/schema";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import { fleetScans, scanOf } from "../src/fleet.ts";
@@ -302,7 +302,7 @@ describe("loadsheet with a fleet", () => {
     });
   });
 
-  it("uses the configured manifest when an older sync wrote no record or another profile wrote it", () => {
+  it("reads no manifest: without a record for this profile it reports this machine alone", () => {
     const configHome = join(root, "personal");
     const config = join(configHome, "fleetrc");
     const manifest = join(config, "manifest.json");
@@ -310,16 +310,19 @@ describe("loadsheet with a fleet", () => {
     writeFileSync(manifest, JSON.stringify({ fleet: ["box"] }));
     writeFileSync(join(config, "config.json"), JSON.stringify({ manifest }));
     const run = () => loadsheet(["--fleet", "--json"], { XDG_CONFIG_HOME: configHome });
+    const alone = () => {
+      const result = run();
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stderr).toContain("run `npx fleetrc sync` once, or pass --fleet a,b");
+      expect(parseReport(JSON.parse(result.stdout)).mode).toBe("local");
+    };
     try {
-      expect(machinesOf(run())).toEqual([
-        [hostname(), true],
-        [`${hostname()} (box)`, true],
-      ]);
+      rmSync(log, { force: true });
+      alone();
+      // A record another profile wrote is no record for this one.
       recorded(["work-box"]);
-      expect(machinesOf(run())).toEqual([
-        [hostname(), true],
-        [`${hostname()} (box)`, true],
-      ]);
+      alone();
+      expect(sshCalls()).toBe(false);
     } finally {
       rmSync(join(root, "state", "fleetrc", "hosts.json"), { force: true });
       rmSync(configHome, { recursive: true, force: true });

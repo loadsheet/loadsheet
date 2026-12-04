@@ -85,7 +85,7 @@ graph TD
   kit["@loadsheet/kit"]
   harnesses["@loadsheet/harnesses"]
   core["@loadsheet/core"]
-  fleet["@loadsheet/fleet"]
+  fleethosts["fleethosts (own repository)"]
   cli["loadsheet (CLI)"]
   resolve["@loadsheet/resolve"]
   ui["@loadsheet/ui"]
@@ -100,7 +100,7 @@ graph TD
   cli --> core
   cli --> harnesses
   cli --> kit
-  cli --> fleet
+  cli --> fleethosts
   cli --> schema
   cli -. bundles the build of .-> page
   resolve --> core
@@ -113,10 +113,10 @@ graph TD
   site --> ui
   site --> resolve
   site --> schema
-  fleetrc -. depends on .-> fleet
+  fleetrc -. depends on .-> fleethosts
 ```
 
-`core` never imports `kit` or `harnesses`, so the rules depend only on schema types. `fleet` imports nothing from loadsheet.
+`core` never imports `kit` or `harnesses`, so the rules depend only on schema types.
 
 ### `@loadsheet/schema` (`packages/schema`)
 
@@ -193,22 +193,11 @@ The npm bin. `cli.ts` routes to one of five places:
 
 `scan-worker.ts` is the worker module `scanMachine` starts. `fleet.ts` (`fleetScans`) checks the Scans other machines send back and strips any key the schema doesn't name. A host that fails becomes one of the fixed `Unread` phrases.
 
-`main.ts` (`askFleet`) builds the remote scan command: `npx -y loadsheet@<version>` by default, or the nonempty `LOADSHEET_FLEET_COMMAND` override, followed by `--scan --days <window>` and `--no-cache` if requested. The hosts come from `--fleet <a,b>` or `--fleet=<a,b>`, which `takeFleetList` takes out of argv before `parseArgs` (whose boolean `--fleet` has no value) and checks with `fleetEntryProblem`, else from fleetrc's `hosts.json` for the current config profile. Without a matching record, it reads hosts from the configured manifest, using only existing files and cached checkouts. For those hosts it calls `resolveHosts` and `runOnHosts` from `@loadsheet/fleet/hosts`. Without a fleet it reports this machine alone.
+`main.ts` (`askFleet`) builds the remote scan command: `npx -y loadsheet@<version>` by default, or the nonempty `LOADSHEET_FLEET_COMMAND` override, followed by `--scan --days <window>` and `--no-cache` if requested. The hosts come from `--fleet <a,b>` or `--fleet=<a,b>`, which `takeFleetList` takes out of argv before `parseArgs` (whose boolean `--fleet` has no value) and checks with `fleetEntryProblem`, else from fleetrc's `hosts.json` for the current config profile (`recordedHosts`). For those hosts it calls `resolveHosts` and `runOnHosts` from `fleethosts`. Without either it reports this machine alone and says to run `npx fleetrc sync` once or pass `--fleet a,b`.
 
-### `@loadsheet/fleet` (`packages/fleet`)
+### Hosts
 
-The library [fleetrc](https://github.com/words-with-agents/fleetrc) is built on. fleetrc is the CLI and lives in its own repository: manifests, the session hooks, timers, `fleetrc fleet run`. This package has no CLI and no root entry. It ships four entries, one per folder of `src/`, with `"sideEffects": false`. The build leaves `jsonc-parser`, `smol-toml` and `tar` external. It vendors `skills` and the code it bundles with it, with their notices in `dist/third-party` for downstream redistributors.
-
-Every function that writes beside the user's files or reads a program's folders takes a frozen `Places` (`places.ts`: `program`, `state`, `config`, optionally `formerProgram` and `legacyHookMark`) as its first argument. `standardPlaces(program)` resolves them from the environment. `program` names everything the core writes or reads under a program's name: scratch files, records, git refs, `<PROGRAM>_*` variables such as `<PROGRAM>_SSH`, and `hosts.json`. The core never names fleetrc; fleetrc passes its names in `Places`. `test/core-boundary.test.ts` checks that each folder imports nothing outside the four, that `src` holds only them, and that no built file names fleetrc.
-
-- `src/io/` (`@loadsheet/fleet/io`) holds the read/write primitives: files and trees, config files, JSON and TOML edits that keep the rest of the file, links, locks, git and npm fetches, archives and globs.
-- `src/definitions/` (`@loadsheet/fleet/definitions`) parses MCP server and hook definition files and translates them per agent: `parseMcpFile`, `mcpEntries`, `parseHookFile`, `codexHooksWith` and the Claude plugin and Grok hook file builders.
-- `src/hosts/` (`@loadsheet/fleet/hosts`) checks fleet entries (`hostProblem`, `tagProblem`, `fleetEntryProblem`), asks Tailscale (`tailscaleStatus`, `tailnet`), resolves entries to targets (`resolveHosts`, `notInFleet`) and runs a command on them over ssh (`runOnHosts`, `shCommand`). `resolveHosts` takes the command the run will hand ssh and the peers an earlier run kept. `recordHosts` writes `<state>/hosts.json` whole with version 1, the hosts and a hash of the config directory as the profile. `recordedHosts` ignores missing, malformed or differently scoped records. `configuredManifestHosts` is the read-only compatibility path for older writers.
-- `src/sync/` (`@loadsheet/fleet/sync`) is the sync engine: sources, sync, entries (MCP servers and hooks), files, forks, merges and adopts, and state. It works on a `Plan` (`plan.ts`): the root file's agents, sources, forks, hooks, hub and report, every source the root pulls in, and the warnings from reading them. `sync(places, host, options)` gets the rest from a `SyncHost`. `load` reads the plan inside the lock and the watchdog. `targets` and `formerTargets` give the agents' skills folders, `replacementTargets` names the targets that took a former folder's place, so a skill stays there until each of them has a usable copy, and `kinds` where each agent reads files, MCP servers and hooks. `notes` and `hookEnv` add the program's own warnings and hook variables, and `command` and `version` name it. `diffSkill`, `diffPending`, `diffEntry`, `mergeSkill`, `forkSkill` and `adoptSkill` take a plan the caller loaded. `forkSkill` and `mergeSkill` also take an `editForks` that returns a `PlanEdit`, so a plan that can't take the change stops them before any file moves. It also re-exports the parts of the `skills` package a caller needs, such as `detectAgents` and `listSkills`. `skills` has no fetch option, so `skills-fetch.ts` holds the fetch a sync scopes to one source (`withSkillsFetch`): size caps, digest checks, a team manifest's host rules and the run's signal. The library bundles the copy of `skills` it uses and binds that copy to the scoped fetcher at build time, also when a caller imports the packed entry directly.
-
-The watchdog aborts the run's signal and rejects the sync without exiting the caller. Async host callbacks (`load`, `targets`, `beforeReport`) get that signal to stop their work, and sync waits for them to settle before it releases its lock. `beforeReport` runs under the lock, before `report.run` and hub posting, and not in a preview; fleetrc records its fleet there. Reports keep the caller's name and version in `program`, separate from the report's schema `version`, and `legacyVersionKey` adds the version under one more top-level key.
-
-The library writes only when its caller asks.
+loadsheet reaches other machines through [fleethosts](https://github.com/words-with-agents/fleethosts), its own repository and npm package: it checks fleet entries, resolves hosts and Tailscale tags, runs a command on each over ssh, and reads the fleet fleetrc recorded. loadsheet imports only its root entry; a lint rule refuses `fleethosts/*` in `packages/loadsheet/src`. Syncing skills, hooks and MCP servers is [skillrc](https://github.com/words-with-agents/skillrc)'s, and fleetrc is the CLI built on both.
 
 ### `@loadsheet/resolve` (`packages/resolve`)
 

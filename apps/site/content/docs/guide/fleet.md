@@ -12,10 +12,10 @@ If you run agents on more than one machine, a skill you never use on your laptop
 npx loadsheet --fleet
 ```
 
-loadsheet reads this machine, then asks each other machine of your fleet for its Scan over ssh. On each one it runs:
+loadsheet reads this machine, then asks each other machine of your fleet for its Scan over ssh. On each one it runs the version you ran here, such as:
 
 ```sh
-npx -y loadsheet@0.1.0 --scan --days 30
+npx -y loadsheet@0.2.0 --scan --days 30
 ```
 
 That machine reads its own transcripts and sends back counters, names and skill descriptions as JSON. No transcript text leaves it. loadsheet then prints one Report for all machines, and says on stderr how many it read, such as `Read 3 of 4 machines`.

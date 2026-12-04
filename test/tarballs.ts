@@ -17,7 +17,6 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { type Routes, serveIndexV2 } from "../packages/fleet/test/index-fixture.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const keep = process.argv.includes("--keep");
@@ -120,18 +119,6 @@ try {
     // `loadsheet build` and `loadsheet --ui` read the web UI's page from here.
     if (name === "loadsheet" && !files.includes("dist/web/index.html"))
       problem(`${name}: no dist/web/index.html, so this build has no web UI`);
-    if (name === "@loadsheet/fleet") {
-      for (const notice of [
-        "skills/LICENSE",
-        "skills/ThirdPartyNoticeText.txt",
-        "skills/THIRD-PARTY-LICENSES.md.gz",
-        "nostics/LICENSE",
-        "yaml/LICENSE",
-      ]) {
-        if (!files.includes(`dist/third-party/${notice}`))
-          problem(`${name}: missing vendored notice ${notice}`);
-      }
-    }
     for (const required of [/^README(?:\.md)?$/iu, /^LICENSE(?:\.md)?$/iu]) {
       if (!files.some((path) => required.test(path)))
         problem(`${name}: no ${required.source.slice(1, 7)}`);
@@ -270,58 +257,9 @@ try {
   if (fleet.status !== 2 || !fleet.stderr.includes("with `npx fleetrc`"))
     problem(`npx loadsheet fleet sync exited ${fleet.status}: ${fleet.stderr}`);
 
-  // The library's four entries load in plain Node, with their dependencies from npm.
-  const entries = ["io", "definitions", "hosts", "sync"].map(
-    (entry) => `@loadsheet/fleet/${entry}`,
-  );
-  const loaded = run(
-    process.execPath,
-    ["--input-type=module", "-e", entries.map((entry) => `await import("${entry}");`).join("")],
-    { cwd: project, env },
-  );
-  if (loaded.status !== 0) problem(`@loadsheet/fleet's entries do not load: ${loaded.stderr}`);
-
-  const routes: Routes = new Map();
-  serveIndexV2(routes, [
-    { name: "tool", files: { "SKILL.md": "---\nname: tool\ndescription: A tool\n---\n" } },
-  ]);
-  const index = run(
-    process.execPath,
-    [
-      "--input-type=module",
-      "-e",
-      `
-    import assert from "node:assert/strict";
-    import { resolve } from "node:path";
-    import { sync } from "@loadsheet/fleet/sync";
-    const routes = new Map(${JSON.stringify([...routes].map(([path, { body, type }]) => [path, { body: Buffer.from(body).toString("base64"), type }]))});
-    let archiveSignal;
-    globalThis.fetch = async (input, init) => {
-      const { pathname } = new URL(input instanceof Request ? input.url : input);
-      const route = routes.get(pathname);
-      if (pathname.endsWith(".tar.gz")) archiveSignal = init?.signal;
-      return route
-        ? new Response(Buffer.from(route.body, "base64"), { headers: { "content-type": route.type } })
-        : new Response(null, { status: 404 });
-    };
-    const file = resolve("manifest.json");
-    const sources = [{ kind: "index", id: "site", index: "https://site.example/", update: "auto", origin: file }];
-    const plan = { root: { file, agents: [], sources, forks: {}, hooks: [] }, sources, warnings: [] };
-    const report = await sync({ program: "smoke", state: resolve("fleet-state"), config: resolve("fleet-config") }, {
-      load: async () => ({ plan, name: file }),
-      targets: async () => [], formerTargets: () => [], kinds: {}, command: "smoke", version: "0.0.0",
-    });
-    assert(report.ok, JSON.stringify(report));
-    assert(archiveSignal instanceof AbortSignal, "index archive fetch did not receive the sync signal");
-  `,
-    ],
-    { cwd: project, env },
-  );
-  if (index.status !== 0) problem(`@loadsheet/fleet's packed index fetch failed: ${index.stderr}`);
-
   if (problems.length) throw new Error("the installed packages do not run");
   console.log(
-    `npm installed them together: --version ${version}, --json a Report (sessions: ${harnesses}), build a page with that Report, fleet points to fleetrc, @loadsheet/fleet's entries load`,
+    `npm installed them together: --version ${version}, --json a Report (sessions: ${harnesses}), build a page with that Report, fleet points to fleetrc`,
   );
 } catch (error) {
   for (const text of problems) console.error(`- ${text}`);

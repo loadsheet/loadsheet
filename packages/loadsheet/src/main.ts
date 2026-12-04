@@ -14,14 +14,13 @@ import {
   type TallyPart,
 } from "@loadsheet/core";
 import {
-  configuredManifestHosts,
   fleetEntryProblem,
   recordedHosts,
   resolveHosts,
   runOnHosts,
   type RunResult,
   standardPlaces,
-} from "@loadsheet/fleet/hosts";
+} from "fleethosts";
 import {
   claudeCode,
   findHarness,
@@ -373,11 +372,7 @@ const askFleet = async (): Promise<RunResult[] | undefined> => {
   try {
     const places = standardPlaces("fleetrc");
     // An empty entry names no host: ssh could not try it, and a Report has no name to list it under.
-    const hosts = (
-      fleetList.list ??
-      recordedHosts(places) ??
-      (await configuredManifestHosts(places, [".fleetrc/manifest.json"]))
-    )?.filter((entry) => entry.trim() !== "");
+    const hosts = (fleetList.list ?? recordedHosts(places))?.filter((entry) => entry.trim() !== "");
     if (hosts === undefined) {
       process.stderr.write(
         "No fleet to ask, so only this machine is read: run `npx fleetrc sync` once, or pass --fleet a,b\n",
