@@ -1,5 +1,4 @@
 import {
-  activeGap,
   requestHours,
   lengthsPassed,
   byAgent,
@@ -17,6 +16,19 @@ import {
 import { agentLocations } from "./locations.ts";
 import { isRecord } from "./managed.ts";
 import { projectOfCwd } from "./path.ts";
+import {
+  activeSince,
+  BACKSLASH,
+  BRACKET,
+  CLOSE,
+  COLON,
+  COMMA,
+  isSpace,
+  OPEN,
+  QUOTE,
+  timelineAt,
+  toneCounts,
+} from "./transcript-usage.ts";
 
 /** The folders Codex keeps its rollouts under: its sessions, and the ones it archived. */
 export const codexRoots = (place: Place): string[] => {
@@ -368,13 +380,6 @@ const READ = new Set([
   "compacted",
 ]);
 const HEAD_BYTES = 256;
-const QUOTE = 0x22;
-const COMMA = 0x2c;
-const COLON = 0x3a;
-const BACKSLASH = 0x5c;
-const OPEN = 0x7b;
-const CLOSE = 0x7d;
-const isSpace = (code: number) => code === 0x20 || code === 0x0a || code === 0x0d || code === 0x09;
 const skipSpace = (text: string, at: number) => {
   while (at < text.length && isSpace(text.charCodeAt(at))) at += 1;
   return at;
@@ -417,7 +422,7 @@ const leading = (
     if (text.charCodeAt(at) !== COLON) return undefined;
     at = skipSpace(text, at + 1);
     const first = text.charCodeAt(at);
-    if (first === OPEN || first === 0x5b) return { key, at };
+    if (first === OPEN || first === BRACKET) return { key, at };
     if (first === QUOTE) {
       const close = stringEnd(text, at);
       if (close === -1) return undefined;
@@ -862,10 +867,7 @@ const promptFacts = (text: string | undefined, state: CodexState, time: number):
       day: task.day,
       ...where,
       spoke: 1,
-      ...(tone.yelled ? { yelled: 1 } : {}),
-      ...(tone.shouted ? { shouted: 1 } : {}),
-      ...(tone.swore ? { swore: 1 } : {}),
-      ...(tone.thanked ? { thanked: 1 } : {}),
+      ...toneCounts(tone),
     },
   ];
   if (!state.spoke) {
@@ -1114,9 +1116,8 @@ export const codexTranscripts: TranscriptFormat<CodexState> = {
         const cacheWrite = Math.min(write, input - cacheRead);
         if (input + output > 0) {
           const time = Date.parse(value.timestamp as string);
-          const activeSeconds = Number.isNaN(time) ? undefined : activeGap(state.at, time);
+          const activeSeconds = Number.isNaN(time) ? undefined : activeSince(state, time);
           const active = activeSeconds === undefined ? {} : { activeSeconds };
-          if (!Number.isNaN(time) && (state.at === undefined || time > state.at)) state.at = time;
           facts.push({
             type: "usage-tokens",
             day: moment.day,
@@ -1136,10 +1137,7 @@ export const codexTranscripts: TranscriptFormat<CodexState> = {
             ...(state.threadId ? { threadId: state.threadId } : {}),
             ...(state.agent ? { agent: state.agent } : {}),
             ...(state.thread === "subagent" ? {} : { since: state.prompt ?? 0 }),
-            // A subagent with no parent to put it under stays off the timeline, as in Claude Code.
-            ...(Number.isNaN(time) || (state.thread === "subagent" && !state.agent)
-              ? {}
-              : { at: Math.floor(time / 1000) }),
+            ...timelineAt(time, state.thread ?? "main", state.agent),
           });
           const thread = state.thread ?? "main";
           facts.push(

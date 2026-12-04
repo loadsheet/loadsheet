@@ -3,7 +3,6 @@
 // tool calls and usage, `user` lines slash commands, `system` lines compactions, `custom-title`
 // and `ai-title` lines the conversation's title.
 import {
-  activeGap,
   requestHours,
   lengthsPassed,
   promptTone,
@@ -23,6 +22,19 @@ import { MCP_NAME, mcpToolName, NAME, strings } from "./claude-code-machine.ts";
 import { isRecord } from "./managed.ts";
 import { projectOfCwd } from "./path.ts";
 import { SKILL_NAME } from "./skill-md.ts";
+import {
+  activeSince,
+  BACKSLASH,
+  BRACKET,
+  CLOSE,
+  COLON,
+  COMMA,
+  isSpace,
+  OPEN,
+  QUOTE,
+  timelineAt,
+  toneCounts,
+} from "./transcript-usage.ts";
 
 /**
  * What one transcript remembers between lines: the session's day, entrypoint and version, which
@@ -432,14 +444,6 @@ const USAGE = '"usage"';
 const HEAD_BYTES = 512;
 const TAIL_BYTES = 1024;
 
-const QUOTE = 0x22;
-const COMMA = 0x2c;
-const COLON = 0x3a;
-const BACKSLASH = 0x5c;
-const OPEN = 0x7b;
-const CLOSE = 0x7d;
-const isSpace = (code: number | undefined) =>
-  code === 0x20 || code === 0x0a || code === 0x0d || code === 0x09;
 /** The first index from `at` on that is not JSON whitespace. */
 const skipSpace = (bytes: Uint8Array, at: number) => {
   while (at < bytes.length && isSpace(bytes[at])) at += 1;
@@ -578,7 +582,7 @@ const readHead = (bytes: Uint8Array): Head => {
       }
     } else {
       // An array, or the end of `bytes`.
-      if (first === 0x5b || at >= bytes.length) return head;
+      if (first === BRACKET || at >= bytes.length) return head;
       const start = at;
       at = scalarEnd(bytes, at);
       if (at === bytes.length) return head;
@@ -614,7 +618,7 @@ const lastMembersType = (bytes: Uint8Array, key: number) => {
   if (close < after || bytes[close] !== CLOSE) return undefined;
   for (let at = after; at < close; at += 1) {
     const code = bytes[at];
-    if (code === OPEN || code === CLOSE || code === 0x5b) return undefined;
+    if (code === OPEN || code === CLOSE || code === BRACKET) return undefined;
   }
   return tokenIn(bytes, value, valueEnd, HEAD_TYPES);
 };
@@ -730,9 +734,7 @@ const usageTokens = (
   let activeSeconds: number | undefined;
   if (!Number.isNaN(time)) {
     day = new Date(time).toISOString().slice(0, 10);
-    activeSeconds = activeGap(state.at, time);
-    // A line written out of order adds no time and leaves the latest request where it was.
-    if (state.at === undefined || time > state.at) state.at = time;
+    activeSeconds = activeSince(state, time);
     const minute = Math.floor(time / MINUTE_MS);
     if (state.minute !== undefined && modelName !== undefined && modelName === state.requestModel) {
       const gap = minute - state.minute;
@@ -761,10 +763,7 @@ const usageTokens = (
     ...(activeSeconds === undefined ? {} : { activeSeconds }),
     ...(threadId === undefined ? {} : { threadId }),
     ...(agent === undefined ? {} : { agent }),
-    // A subagent that does not say which it is would draw as its parent, so it adds no activity.
-    ...(Number.isNaN(time) || (thread === "subagent" && agent === undefined)
-      ? {}
-      : { at: Math.floor(time / 1000) }),
+    ...timelineAt(time, thread, agent),
   };
 };
 
@@ -1183,10 +1182,7 @@ export const claudeTranscripts: TranscriptFormat<ClaudeState> = {
         turnFact(turn, {
           turns: 1,
           ...(spoke ? { spoke: 1 } : {}),
-          ...(tone?.yelled ? { yelled: 1 } : {}),
-          ...(tone?.shouted ? { shouted: 1 } : {}),
-          ...(tone?.swore ? { swore: 1 } : {}),
-          ...(tone?.thanked ? { thanked: 1 } : {}),
+          ...toneCounts(tone),
         });
         // A session's tone counts only for the thread the file was counted as a session of.
         const counted = state.session === thread;
