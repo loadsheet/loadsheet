@@ -259,23 +259,26 @@ describe("the views on a server", () => {
 
   const source = exampleReport.sheet.find((sheet) => sheet.harness === "claude-code")!;
 
-  it("lists harnesses with sessions and the current one, not those known from config alone", async () => {
+  it("lists harnesses with sessions, setup or fixes, plus the current one", async () => {
     const report = {
       ...exampleReport,
       coverage: [],
       sheet: [
-        { ...source, sessions: 5 },
+        { ...source, sessions: 0, lines: [] },
         { ...source, harness: "opencode", sessions: 3 },
         { ...source, harness: "gemini", sessions: 0 },
         { ...source, harness: "cursor", sessions: 0, lines: [] },
       ],
+      usage: undefined,
+      findings: exampleReport.findings.filter((finding) => finding.rule === "heavy-memory"),
     };
     const html = await render("/report", undefined, report);
     expect(html).toMatch(/aria-label="Harness"/);
     expect(html).toContain("OpenCode");
-    expect(html).not.toContain("Gemini");
+    expect(html).toContain("Gemini");
+    expect(html).toContain("Claude Code");
     expect(html).not.toContain("Cursor");
-    expect(await render("/report?h=gemini", undefined, report)).toContain("Gemini");
+    expect(await render("/report?h=cursor", undefined, report)).toContain("Cursor");
   });
 
   it("keeps the actual limit when startup goes over it", async () => {

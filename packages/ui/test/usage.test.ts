@@ -188,11 +188,11 @@ describe("the usage page", () => {
     const projects = await render("/report/usage", withSkills);
     expect(projects).toContain(">Skill calls<");
     expect(projects).not.toContain('class="sb"');
-    const html = await render("/report/usage?tab=skills", withSkills);
+    const html = (await render("/report/usage?tab=skills", withSkills)).replace(/<!--.*?-->/g, "");
     expect(html).toContain("42 skill calls");
     expect(html).toContain("By harness, project and skill,");
     expect(html).toContain('class="sb-chart"');
-    expect(html).toMatch(/aria-sort="descending">(?:<!--[^>]*-->)*<button[^>]*class="on sh"[^>]*><!--\[-->Calls/);
+    expect(html).toMatch(/aria-sort="descending"><button[^>]*class="on sh"[^>]*>Calls/);
     expect(html).toContain('class="tcell"');
     // A skill unused in two harnesses reads as two rows: each names its harness, not just a dot.
     expect(html).toMatch(/class="sb-dh-n">(Claude Code|Codex)</);

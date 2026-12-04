@@ -22,14 +22,9 @@ const h = useHarness();
 const route = useRoute();
 const router = useRouter();
 // The switch changes Setup, its fixes and Skills; Usage and Activity count every harness at once.
-// It lists harnesses with sessions in the window and the current one; a report with no sessions at all
-// (shared, or a machine that never ran an agent) keeps every harness that has something to show.
 const shown = computed(() => {
   if (route.name !== "report" && route.name !== "fixes" && route.name !== "my-skills") return [];
-  const ran = h.all.value.some((x) => x.sessions > 0);
-  return h.all.value.filter(
-    (x) => x.id === h.current.value || (ran ? x.sessions > 0 : x.hasReport),
-  );
+  return h.all.value.filter((entry) => entry.id === h.current.value || entry.hasReport);
 });
 const pickReport = usePickReport();
 

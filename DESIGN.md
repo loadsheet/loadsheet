@@ -159,7 +159,7 @@ On every pressable thing, `:active` scales to .96. Hover styles live only inside
 
 ## Controls and chips
 
-- Switching between peer views in place: the `@ui-sdk/vue` SegmentedControl. The harness switch sits centred in the report header, each item with its mark (`components/HarnessMark.vue`) and name. It lists harnesses with sessions in the report's window, and the current harness, and is hidden when that leaves one; a report with no sessions at all lists every harness that has report lines. Claude Code and Codex have their own colour marks; Copilot CLI, Cursor, Gemini CLI, Grok and OpenCode have mono marks from @lobehub/icons in the text colour, and any other harness a plain square. The Map / Table switch sits above the view, right-aligned.
+- Switching between peer views in place: the `@ui-sdk/vue` SegmentedControl. The harness switch sits centred in the report header, each item with its mark (`components/HarnessMark.vue`) and name. It lists the current harness and those with sessions in the report's window, setup lines or fixes. It is hidden when that leaves one. Claude Code and Codex have their own colour marks; Copilot CLI, Cursor, Gemini CLI, Grok and OpenCode have mono marks from @lobehub/icons in the text colour, and any other harness a plain square. The Map / Table switch sits above the view, right-aligned.
 - Switching between peer content panels: `@ui-sdk/vue` Tabs (the landing start card).
 - Filtering a list: `.fchip` buttons with `aria-pressed`. Status labels: `.chip`; "never used" is `.chip.no`. Kind labels: `.kchip` (square plus name).
 - Commands: `components/Cmd.vue`, given `fixView(f)`. `cmd` shows a `$` prompt in `--acc`, `set` shows a front-matter key, and `ask` is a plain sentence for the agent in an outlined well.

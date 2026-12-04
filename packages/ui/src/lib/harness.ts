@@ -19,11 +19,7 @@ export function useHarness() {
       if (!sessions.has(s.harness)) sessions.set(s.harness, s.sessions);
     const withFixes = new Set(
       report.value.findings
-        .filter(
-          (finding) =>
-            (finding.rule === "heavy-memory" || finding.rule === "stale-memory") &&
-            finding.fixes.length,
-        )
+        .filter((finding) => finding.level !== "info" && finding.fixes.length)
         .flatMap((finding) => finding.where.map(({ harness }) => harness)),
     );
     for (const harness of withFixes) if (!sessions.has(harness)) sessions.set(harness, 0);

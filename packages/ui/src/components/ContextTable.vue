@@ -168,10 +168,12 @@ const room = ref(false);
 const unlight = () => (lit.value = false);
 useEventListener(["pointerdown", "keydown"], unlight, { capture: true });
 watch(
-  () => st.flash,
-  async (f) => {
-    lit.value = !!f;
-    if (!f) return;
+  () => st.revealPending,
+  async (pending) => {
+    if (!pending) return;
+    st.revealPending = false;
+    if (!st.flash) return;
+    lit.value = true;
     room.value = true;
     // The router scrolls to the top once the switch to the table has rendered; wait it out.
     await nextTick();
