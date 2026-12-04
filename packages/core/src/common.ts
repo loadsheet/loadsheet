@@ -20,6 +20,9 @@ export type Style = (format: Format | Format[], text: string) => string;
 /** The Style that leaves text as it is. */
 export const plain: Style = (_format, text) => text;
 
+/** A count as two digits: `05`. */
+export const pad = (n: number) => String(n).padStart(2, "0");
+
 export const num = (n: number) => n.toLocaleString("en-US");
 
 export const plural = (n: number, one: string, many = `${one}s`) =>

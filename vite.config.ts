@@ -249,6 +249,7 @@ export default defineConfig({
         rules: {
           "typescript/no-explicit-any": "error",
           "typescript/no-unnecessary-type-assertion": "error",
+          "typescript/no-unnecessary-condition": "error",
         },
       },
     ],

@@ -196,7 +196,10 @@ export async function copyStep(s: Session) {
 /* ---------- posts: no numbers in the text, so the toggles stay the only thing that decides what is shared ---------- */
 export type Network = keyof ShareCopy["networks"];
 
-/** Each network's compose link; the image can't ride along, so it goes on the clipboard. */
+/**
+ * Each network's compose link; the image can't ride along, so it goes on the clipboard.
+ * @internal
+ */
 export function intents(T: ShareCopy): Record<Network, string> {
   const text = fill(T.post, { cmd: CMD });
   return {

@@ -16,7 +16,7 @@ export interface Records {
 }
 
 /** A `files` entry that is an object: its path, its provider when a string, and its record arrays. */
-export interface CacheEntry {
+interface CacheEntry {
   readonly path: string;
   readonly provider: string | undefined;
   /** `r`, when an array. */
@@ -29,7 +29,7 @@ export interface CacheEntry {
  * Each record's dedupe key, the string at its index 8, as three numbers per slot: its `keyHash`,
  * or -1 for one written with a `\u` escape, then where its quotes sit.
  */
-export interface Keys {
+interface Keys {
   readonly slots: Int32Array;
 }
 

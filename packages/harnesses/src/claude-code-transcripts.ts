@@ -25,7 +25,6 @@ import {
 import { momentOf, parent } from "./claude-code-transcripts/records.ts";
 import { AI_TITLE, CUSTOM_TITLE, skip } from "./claude-code-transcripts/skip.ts";
 export {
-  type NotPrompt,
   instructionName,
   notPrompt,
   stopsTurn,
@@ -248,7 +247,7 @@ export const claudeTranscripts: TranscriptFormat<ClaudeState> = {
     }
     delete state.command;
     if (type === "system") readSystem(read);
-    else if (type === "assistant" && isRecord(record.message)) readAssistant(read, record.message);
+    else if (isRecord(record.message)) readAssistant(read, record.message);
     return facts;
   },
 };

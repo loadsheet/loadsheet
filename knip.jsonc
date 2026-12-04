@@ -1,0 +1,38 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  // `knip --production` reads only the entry patterns that end in `!`, and finds nothing else
+  // used: tests, scripts and fixtures are outside that pass, so an export only a test reads is
+  // reported unless it carries `@internal`. Package entries that knip finds from package.json
+  // and tsdown need no line here.
+  "workspaces": {
+    ".": { "entry": ["test/*.ts", "scripts/*.mjs"], "project": ["test/*.ts", "scripts/*.mjs"] },
+    "packages/schema": { "entry": ["src/index.ts!"], "project": ["src/**/*.ts!"] },
+    "packages/core": { "entry": ["src/index.ts!"], "project": ["src/**/*.ts!"] },
+    "packages/kit": {
+      "entry": ["src/index.ts!", "src/node/index.ts!", "src/node/messages.ts!"],
+      "project": ["src/**/*.ts!"],
+    },
+    "packages/harnesses": { "project": ["src/**/*.ts!"] },
+    "packages/history": { "project": ["src/**/*.ts!"] },
+    "packages/loadsheet": { "project": ["src/**/*.ts!"] },
+    "packages/resolve": { "project": ["src/**/*.ts!"] },
+    "packages/fixtures": { "entry": ["src/index.ts!", "src/cli.ts!"], "project": ["src/**/*.ts!"] },
+    "packages/ui": { "entry": ["src/index.ts!"], "project": ["src/**/*.{ts,vue}!"] },
+    "apps/page": { "project": ["src/**/*.{ts,vue}!"] },
+    "apps/site": {
+      // What Nuxt loads by folder convention; every other file must be imported from one of these.
+      "entry": [
+        "nuxt.config.ts!",
+        "app/{app,error}.vue!",
+        "app/{layouts,pages}/**/*.vue!",
+        "app/plugins/*.ts!",
+        "server/api/**/*.ts!",
+        "server/{content,databases/*}.ts!",
+      ],
+      "project": ["app/**/*.{ts,vue}!", "server/**/*.ts!"],
+      // Nuxt's `~` alias and its generated `#app` module, which knip does not follow.
+      "paths": { "~/*": ["app/*"] },
+      "ignoreUnresolved": ["#app"],
+    },
+  },
+}

@@ -1,7 +1,7 @@
 import { joinRuns, type Scan } from "@loadsheet/schema";
 import { describe, expect, it } from "vite-plus/test";
 import { foldFacts, type Fact } from "../src/index.ts";
-import { joinSpend } from "../src/sum.ts";
+import { joinSpend } from "../src/sum-spend.ts";
 import { recentActivity } from "../src/node/index.ts";
 
 const T = Date.parse("2026-11-22T10:00:00Z") / 1000;

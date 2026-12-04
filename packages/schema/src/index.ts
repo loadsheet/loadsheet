@@ -49,6 +49,10 @@ export const MEMORY_ARCHIVABLE_FRONTMATTER = String.raw`^(?:[ \t]*(?:#[^\r\n]*)?
 /** Maximum bytes read by the standard file inventory and the stale-memory fix. */
 export const MAX_FILE_BYTES = 1024 * 1024;
 
+/** The key of a thread in maps of titles and counted threads: its harness and id. */
+export const titleKey = (title: { harness: string; id: string }) =>
+  [title.harness, title.id].join("\u0000");
+
 /**
  * Lists of runs, flattened as an activity cell's `runs`, joined into the fewest runs, oldest
  * first: runs that overlap or are at most `RUN_GAP_SECONDS` apart become one, their requests
@@ -266,7 +270,7 @@ export const resolveConfig = (config: Config = {}): ResolvedConfig => {
     if (override === false) rules[rule].enabled = false;
     else if (override) {
       // An option set to undefined keeps its default.
-      const set = Object.entries(override).filter(([, value]) => value !== undefined);
+      const set = Object.entries<unknown>(override).filter(([, value]) => value !== undefined);
       Object.assign(rules[rule], Object.fromEntries(set));
     }
   }

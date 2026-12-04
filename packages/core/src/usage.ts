@@ -1,7 +1,7 @@
 // Usage counters summed over machines. core cannot import kit's Accumulator, so this sums the
 // cells a Scan already holds; the cells are additive, so summing them is all a Report needs, but
 // for the limits, a gauge that keeps the latest reading.
-import { joinRuns, mergeUsageLimit, retainUsageAgents } from "@loadsheet/schema";
+import { joinRuns, mergeUsageLimit, retainUsageAgents, titleKey } from "@loadsheet/schema";
 import type {
   Usage,
   UsageActivityCell,
@@ -36,7 +36,6 @@ const skillKey = (cell: UsageSkillCell) =>
   [cell.day, cell.harness, cell.via, cell.project, cell.thread, cell.item].join(SEP);
 const threadKey = (cell: UsageThreadCell) =>
   [cell.day, cell.harness, cell.via, cell.project, cell.id].join(SEP);
-const titleKey = (cell: { harness: string; id: string }) => [cell.harness, cell.id].join(SEP);
 const activityKey = (cell: UsageActivityCell) =>
   [cell.harness, cell.id, cell.via, cell.agent ?? "", cell.project, cell.model].join(SEP);
 const agentKey = (cell: { harness: string; id: string; agent?: string }) =>

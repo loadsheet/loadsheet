@@ -1,6 +1,7 @@
 // Wrapped's words, as approved in the v5 prototype. {name} is filled from the data; \n is a line break.
 // The layout fits up to: HEAD 2 lines x 14 characters, SIDE 80, BODY 110, NOTE 60.
 // {n|one|many} picks the word for the count in {n}: "{n} {n|time|times}" reads "1 time" and "3 times".
+/** @internal */
 export const COPY = {
   title: "loadsheet Wrapped — your last {days} days",
   titleOne: "loadsheet Wrapped — one day",
