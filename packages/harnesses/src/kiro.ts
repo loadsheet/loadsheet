@@ -14,10 +14,12 @@
 import { defineHarness, type Files, type Place } from "@loadsheet/kit";
 import type { Item } from "@loadsheet/schema";
 import {
+  filesDirectlyIn,
   findSkills,
   instructionItem,
   jsonMcpItems,
   keyOf,
+  mcpEnabled,
   NO_USAGE,
   placeOr,
   plainListedChars,
@@ -25,7 +27,6 @@ import {
   skillItem,
   trimSlash,
 } from "./inventory.ts";
-import { isRecord } from "./json.ts";
 import { agentLocations } from "./locations.ts";
 import { skillsLockPath } from "./managed.ts";
 import { packInventory } from "./pack.ts";
@@ -68,10 +69,7 @@ const machineInventory = async (files: Files, given?: Place): Promise<Item[]> =>
   }
 
   // Steering: the `.md` files directly in `~/.kiro/steering`.
-  const steering = `${home}/steering/`;
-  for (const path of files.paths) {
-    const rest = path.startsWith(steering) ? path.slice(steering.length) : "";
-    if (!rest.endsWith(".md") || rest.includes("/") || rest.startsWith(".")) continue;
+  for (const { path, name: rest } of filesDirectlyIn(files, `${home}/steering`)) {
     const source = await files.text(path);
     if (source === undefined) continue;
     const { chars, modelInvocable } = steeringChars(path, source);
@@ -86,7 +84,7 @@ const machineInventory = async (files: Files, given?: Place): Promise<Item[]> =>
       HARNESS,
       (await readJsonc(files, mcpPath)).mcpServers,
       mcpPath,
-      (_name, config) => !isRecord(config) || config.disabled !== true,
+      mcpEnabled,
     )),
   );
   return items;

@@ -19,6 +19,7 @@ import { readCodexConfig, readTomlFlags } from "./codex-toml.ts";
 import { grokHome, grokSessions } from "./grok-sessions.ts";
 import {
   envFlag,
+  filesDirectlyIn,
   findSkills,
   instructionItem,
   instructionName,
@@ -32,6 +33,7 @@ import {
   readJsonc,
   skillItem,
   trimSlash,
+  userKey,
   type FoundSkill,
 } from "./inventory.ts";
 import { isRecord } from "./json.ts";
@@ -69,13 +71,10 @@ const strings = (value: boolean | string[] | undefined) => (Array.isArray(value)
 const commandSkills = async (files: Files, dir: string): Promise<FoundSkill[]> => {
   const managers = await readManagers(files, dir);
   const found: FoundSkill[] = [];
-  for (const file of files.paths) {
-    if (!file.startsWith(`${dir}/`)) continue;
-    const rest = file.slice(dir.length + 1);
-    if (rest.includes("/") || rest.startsWith(".") || !rest.endsWith(".md")) continue;
+  for (const { path: file, name: base } of filesDirectlyIn(files, dir)) {
     const source = await files.text(file);
     if (source === undefined) continue;
-    const name = rest.slice(0, -3);
+    const name = base.slice(0, -3);
     const skill = readSkillMd(source);
     found.push({ file, path: file, folder: name, name, source, skill, manager: managers(name) });
   }
@@ -97,7 +96,6 @@ const grokDescription = (found: FoundSkill) => {
 const machineInventory = async (files: Files, given?: Place): Promise<Item[]> => {
   const place = placeOr(given);
   const home = keyOf(grokHome(place), place);
-  const user = (path: string) => keyOf(`${trimSlash(place.home)}/${path}`, place);
   const configPath = `${home}/config.toml`;
   const configText = (await files.text(configPath)) ?? "";
   const flags = readTomlFlags(configText);
@@ -107,15 +105,15 @@ const machineInventory = async (files: Files, given?: Place): Promise<Item[]> =>
   // The first of a name wins, and a folder's `skills/` wins over its `commands/`.
   const folders = [
     home,
-    user(".agents"),
-    ...(on("claude", "skills") ? [user(".claude")] : []),
-    ...(on("cursor", "skills") ? [user(".cursor")] : []),
+    userKey(place, ".agents"),
+    ...(on("claude", "skills") ? [userKey(place, ".claude")] : []),
+    ...(on("cursor", "skills") ? [userKey(place, ".cursor")] : []),
   ];
   const found: FoundSkill[] = [];
   for (const folder of folders) {
     const skills = await findSkills(files, { dir: `${folder}/skills`, depth: Infinity });
     found.push(
-      ...(folder === user(".cursor")
+      ...(folder === userKey(place, ".cursor")
         ? skills.filter((skill) => !CURSOR_DEFAULTS.has(skill.name))
         : skills),
       ...(await commandSkills(files, `${folder}/commands`)),
@@ -149,13 +147,13 @@ const machineInventory = async (files: Files, given?: Place): Promise<Item[]> =>
   const instructionFolders = [
     { dir: home, display: "~/.grok", named: true, rules: true },
     {
-      dir: user(".claude"),
+      dir: userKey(place, ".claude"),
       display: "~/.claude",
       named: on("claude", "agents"),
       rules: on("claude", "rules"),
     },
     {
-      dir: user(".cursor"),
+      dir: userKey(place, ".cursor"),
       display: "~/.cursor",
       named: on("cursor", "agents"),
       rules: on("cursor", "rules"),
@@ -196,8 +194,8 @@ const machineInventory = async (files: Files, given?: Place): Promise<Item[]> =>
     if (keep(server)) items.push(mcpItem(HARNESS, server, configPath, configDigest));
   }
   for (const [vendor, path] of [
-    ["claude", user(".claude.json")],
-    ["cursor", user(".cursor/mcp.json")],
+    ["claude", userKey(place, ".claude.json")],
+    ["cursor", userKey(place, ".cursor/mcp.json")],
   ] as const) {
     if (!on(vendor, "mcps")) continue;
     const servers = (await readJsonc(files, path)).mcpServers;

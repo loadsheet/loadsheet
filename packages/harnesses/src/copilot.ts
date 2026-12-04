@@ -20,6 +20,7 @@ import type { Item, Scope } from "@loadsheet/schema";
 import { copilotTranscripts } from "./copilot-transcripts.ts";
 import {
   envDir,
+  filesDirectlyIn,
   findSkills,
   instructionItem,
   jsonMcpItems,
@@ -31,9 +32,10 @@ import {
   readJsonc,
   skillItem,
   trimSlash,
+  userKey,
   type FoundSkill,
 } from "./inventory.ts";
-import { isRecord } from "./json.ts";
+import { isRecord, stringList } from "./json.ts";
 import { agentLocations } from "./locations.ts";
 import { skillsLockPath } from "./managed.ts";
 import { packInventory } from "./pack.ts";
@@ -139,9 +141,7 @@ export const agentItems = async (
   pattern = /\.md$/u,
 ): Promise<Item[]> => {
   const items: Item[] = [];
-  for (const file of files.paths) {
-    const rest = file.startsWith(`${dir}/`) ? file.slice(dir.length + 1) : "";
-    if (!pattern.test(rest) || rest.includes("/") || rest.startsWith(".")) continue;
+  for (const { path: file } of filesDirectlyIn(files, dir, pattern)) {
     const source = await files.text(file);
     if (source === undefined) continue;
     const md = readSkillMd(source);
@@ -167,7 +167,6 @@ export const agentItems = async (
 const machineInventory = async (files: Files, given?: Place): Promise<Item[]> => {
   const place = placeOr(given);
   const home = keyOf(copilotHome(place), place);
-  const user = (path: string) => keyOf(`${trimSlash(place.home)}/${path}`, place);
   const settings = await readJsonc(files, `${home}/settings.json`);
   const config = await readJsonc(files, `${home}/config.json`);
   const plugins = installedPlugins(config, settings, home, place);
@@ -188,7 +187,7 @@ const machineInventory = async (files: Files, given?: Place): Promise<Item[]> =>
   // Skills: personal (Copilot's home, then `~/.agents` unless `COPILOT_HOME` moves the home), then
   // the plugins', then `COPILOT_SKILLS_DIRS`. The first of a name wins.
   const found: { skill: FoundSkill; location: string; plugin?: string }[] = [];
-  const personal = [home, ...(place.env.COPILOT_HOME?.trim() ? [] : [user(".agents")])];
+  const personal = [home, ...(place.env.COPILOT_HOME?.trim() ? [] : [userKey(place, ".agents")])];
   for (const dir of personal) {
     for (const skill of await findSkills(files, { dir: `${dir}/skills`, depth: 1 })) {
       found.push({ skill, location: "user" });
@@ -207,11 +206,7 @@ const machineInventory = async (files: Files, given?: Place): Promise<Item[]> =>
       found.push({ skill, location: "user" });
     }
   }
-  const disabled = new Set(
-    Array.isArray(settings.disabledSkills)
-      ? settings.disabledSkills.filter((name): name is string => typeof name === "string")
-      : [],
-  );
+  const disabled = new Set(stringList(settings.disabledSkills));
   for (const { skill, location, plugin } of oneByKey(found, (entry) => entry.skill.name, "first")) {
     const off = disabled.has(skill.name) || skill.skill.disableModelInvocation;
     // A skill without a description is listed with an empty one.
@@ -253,11 +248,7 @@ const machineInventory = async (files: Files, given?: Place): Promise<Item[]> =>
   }
 
   // MCP servers: `mcp-config.json`, then the plugins in load order. The last definition wins.
-  const off = new Set(
-    Array.isArray(settings.disabledMcpServers)
-      ? settings.disabledMcpServers.filter((name): name is string => typeof name === "string")
-      : [],
-  );
+  const off = new Set(stringList(settings.disabledMcpServers));
   const keep = (name: string) => !off.has(name);
   const mcpPath = `${home}/mcp-config.json`;
   const mcp = await jsonMcpItems(

@@ -42,6 +42,26 @@ export const keyOf = (path: string, place: Place) => {
   return at.startsWith(`${home}/`) ? `~/${at.slice(home.length + 1)}` : at;
 };
 
+/** A path below the user's home, as kit keys it. */
+export const userKey = (place: Place, path: string) =>
+  keyOf(`${trimSlash(place.home)}/${path}`, place);
+
+/**
+ * The files directly in `dir` whose name `pattern` matches, hidden ones aside, each with its name:
+ * the `.md` files of a folder a harness reads flat.
+ */
+export const filesDirectlyIn = (
+  files: Files,
+  dir: string,
+  pattern = /\.md$/u,
+): { path: string; name: string }[] =>
+  files.paths.flatMap((path) => {
+    const name = path.startsWith(`${dir}/`) ? path.slice(dir.length + 1) : "";
+    return pattern.test(name) && !name.includes("/") && !name.startsWith(".")
+      ? [{ path, name }]
+      : [];
+  });
+
 /** A Files key as the absolute path the harness itself sees; the key itself when home is `~`. */
 export const absoluteOf = (key: string, place: Place) =>
   key === "~" || key.startsWith("~/") ? `${normalPath(place.home)}${key.slice(1)}` : key;
@@ -326,7 +346,12 @@ export const mcpItem = (
   };
 };
 
+/** Whether an MCP server's JSON config leaves it on: off only with `disabled: true`. */
+export const mcpEnabled = (_name: string, config: unknown) =>
+  !isRecord(config) || config.disabled !== true;
+
 /** The servers of a JSON `mcpServers` object, each with its config's digest; `keep` filters them. */
+
 export const jsonMcpItems = async (
   harness: string,
   servers: unknown,

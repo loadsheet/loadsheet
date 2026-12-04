@@ -36,6 +36,7 @@ import {
   readJsonc,
   skillItem,
   trimSlash,
+  userKey,
 } from "./inventory.ts";
 import { isRecord } from "./json.ts";
 import { agentLocations, vscodeDataDirs } from "./locations.ts";
@@ -89,7 +90,6 @@ const machineInventory = async (files: Files, given?: Place): Promise<Item[]> =>
   const original = placeOr(given);
   const home = homeOf(original);
   const place = { ...original, home };
-  const user = (path: string) => keyOf(`${home}/${path}`, place);
   const dirs = vscodeDataDirs(place).map((dir) => filesKey(`${dir}/User`, home));
   const profile =
     dirs.find((dir) => files.paths.some((path) => path.startsWith(`${dir}/`))) ?? dirs[0]!;
@@ -106,7 +106,7 @@ const machineInventory = async (files: Files, given?: Place): Promise<Item[]> =>
       "~/.copilot/skills",
       "~/.claude/skills",
     ])) {
-      found.push(...(await findSkills(files, { dir: user(folder.slice(2)), depth: 1 })));
+      found.push(...(await findSkills(files, { dir: userKey(place, folder.slice(2)), depth: 1 })));
     }
     for (const skill of oneByKey(found, (entry) => entry.name, "first")) {
       const description = skill.skill.description;
@@ -143,7 +143,7 @@ const machineInventory = async (files: Files, given?: Place): Promise<Item[]> =>
     "~/.copilot/agents",
     "~/.claude/agents",
   ])) {
-    items.push(...(await agentItems(HARNESS, files, user(folder.slice(2)))));
+    items.push(...(await agentItems(HARNESS, files, userKey(place, folder.slice(2)))));
   }
   items.push(
     ...(await agentItems(HARNESS, files, prompts, undefined, /\.(?:agent|chatmode)\.md$/u)),
@@ -157,13 +157,13 @@ const machineInventory = async (files: Files, given?: Place): Promise<Item[]> =>
     "~/.claude/rules",
   ])) {
     const pattern = folder === "~/.claude/rules" ? /\.md$/u : /\.instructions\.md$/u;
-    instructionFiles.push(...filesIn(files, user(folder.slice(2)), pattern));
+    instructionFiles.push(...filesIn(files, userKey(place, folder.slice(2)), pattern));
   }
   instructionFiles.push(...filesIn(files, prompts, /^[^/]+\.instructions\.md$/u));
   if (flag(settings, "chat.useClaudeMdFile", true))
-    instructionFiles.push(user(".claude/CLAUDE.md"));
+    instructionFiles.push(userKey(place, ".claude/CLAUDE.md"));
   if (flag(settings, "github.copilot.chat.codeGeneration.useInstructionFiles", true)) {
-    instructionFiles.push(user(".copilot/copilot-instructions.md"));
+    instructionFiles.push(userKey(place, ".copilot/copilot-instructions.md"));
   }
   for (const path of instructionFiles) {
     const source = await files.text(path);
@@ -190,8 +190,8 @@ const machineInventory = async (files: Files, given?: Place): Promise<Item[]> =>
     items.push(...(await jsonMcpItems(HARNESS, inSettings, `${profile}/settings.json`, keep)));
     const others: [string, boolean, string][] = [
       ["copilot", true, keyOf(`${copilotHome(place)}/mcp-config.json`, place)],
-      ["cursor-global", false, user(".cursor/mcp.json")],
-      ["windsurf", false, user(".codeium/windsurf/mcp_config.json")],
+      ["cursor-global", false, userKey(place, ".cursor/mcp.json")],
+      ["windsurf", false, userKey(place, ".codeium/windsurf/mcp_config.json")],
     ];
     for (const [source, fallback, path] of others) {
       if (!discovered(source, fallback)) continue;

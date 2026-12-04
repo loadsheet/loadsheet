@@ -32,6 +32,7 @@ import {
   readJsonc,
   skillItem,
   trimSlash,
+  userKey,
   type FoundSkill,
 } from "./inventory.ts";
 import { isRecord } from "./json.ts";
@@ -120,7 +121,6 @@ const mcpServers = async (files: Files, paths: readonly string[]): Promise<Item[
 const machineInventory = async (files: Files, given?: Place): Promise<Item[]> => {
   const place = placeOr(given);
   const config = keyOf(configDir(place), place);
-  const user = (path: string) => keyOf(`${trimSlash(place.home)}/${path}`, place);
   const noClaudeSkills = envFlag(place, "OPENCODE_DISABLE_CLAUDE_CODE") === true;
   const noClaudePrompt =
     noClaudeSkills || envFlag(place, "OPENCODE_DISABLE_CLAUDE_CODE_PROMPT") === true;
@@ -130,8 +130,8 @@ const machineInventory = async (files: Files, given?: Place): Promise<Item[]> =>
   // A skill's id is its folder or file name, and a later source's skill of an id replaces it.
   const found: FoundSkill[] = [];
   for (const dir of [
-    ...(noClaudeSkills ? [] : [user(".claude/skills")]),
-    user(".agents/skills"),
+    ...(noClaudeSkills ? [] : [userKey(place, ".claude/skills")]),
+    userKey(place, ".agents/skills"),
     `${config}/skills`,
   ]) {
     found.push(...(await findSkills(files, { dir, depth: DEPTH, flat: true })));
@@ -146,7 +146,7 @@ const machineInventory = async (files: Files, given?: Place): Promise<Item[]> =>
 
   // Instructions: the config folder's AGENTS.md, or without one `~/.claude/CLAUDE.md`.
   const agents = `${config}/AGENTS.md`;
-  const claude = user(".claude/CLAUDE.md");
+  const claude = userKey(place, ".claude/CLAUDE.md");
   for (const [path, name] of [
     [agents, "~/.config/opencode/AGENTS.md"],
     [claude, instructionName(claude)],
