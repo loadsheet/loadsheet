@@ -4,6 +4,7 @@ import {
   type Fact,
   type Harness,
   type Place,
+  type SessionDriver,
   type Tally,
   type TranscriptFormat,
 } from "../index.ts";
@@ -14,7 +15,14 @@ import {
   type ReadPosition,
 } from "./reader.ts";
 import type { MachineStore } from "./scan.ts";
-import { readStores, type StoresRead, type StoresRequest } from "./scan-stores.ts";
+import {
+  readDrivers,
+  readStores,
+  type DriversRead,
+  type DriversRequest,
+  type StoresRead,
+  type StoresRequest,
+} from "./scan-stores.ts";
 
 /** One transcript file to read, from `position` when its guard still matches. */
 export interface TranscriptJob {
@@ -71,22 +79,47 @@ type Response =
   | { readonly id: number; readonly read: TranscriptRead | null }
   | { readonly id: number; readonly error: string };
 
-/** What a worker needs to read the session stores a request names: they hold functions, so they are looked up. */
+/** What a worker needs to read the stores and drivers a request names: they hold functions, so they are looked up. */
 export interface StoreLookup {
   readonly harness: (id: string) => Harness | undefined;
   /** The stores no harness owns, which `scanMachine`'s `stores` option may name. */
   readonly stores: readonly MachineStore[];
+  /** The drivers `scanMachine`'s `drivers` option may name. */
+  readonly drivers: readonly SessionDriver[];
 }
 
-type StoresMessage = { readonly stores: StoresRequest };
-type StoresResponse = { readonly read: StoresRead } | { readonly error: string };
+/** A read of the drivers' records, or of the session stores, that a worker thread does. */
+export type StoreRequest =
+  | { readonly drivers: DriversRequest }
+  | { readonly stores: StoresRequest };
+type StoreResponse = { readonly id: number; readonly read: DriversRead | StoresRead } | Response;
+
+const serveStores = async (request: StoreRequest, lookup: StoreLookup) => {
+  if ("drivers" in request) {
+    const { names, place, sinceMs } = request.drivers;
+    // In the order the scan names them: the Facts of a harness do not depend on the listing.
+    const drivers = names.flatMap((name) =>
+      lookup.drivers.filter((driver) => driver.name === name),
+    );
+    return readDrivers(drivers, place, sinceMs);
+  }
+  const { machines, extra, place, usage, listed, withSessions, driven } = request.stores;
+  const owned = machines.flatMap((id) => {
+    const harness = lookup.harness(id);
+    return harness?.machine ? [{ harness, machine: harness.machine }] : [];
+  });
+  const named = extra.flatMap(({ harness, name }) =>
+    lookup.stores.filter((store) => store.harness === harness && store.name === name),
+  );
+  return readStores(owned, named, place, usage, listed, withSessions, driven);
+};
 
 /**
  * Serves `scanMachine`'s reads in a worker thread. The module passed as its `worker` option calls
  * it with the formats of the harnesses it may be asked to read, by harness id, and with where to
- * find the harnesses and stores it may be asked to read the stores of:
+ * find the harnesses, stores and drivers whose records it may be asked to read:
  *
- *   serveTranscripts((id) => findHarness(id)?.machine?.transcripts, { harness: findHarness, stores });
+ *   serveTranscripts((id) => findHarness(id)?.machine?.transcripts, { harness: findHarness, stores, drivers });
  */
 export const serveTranscripts = (
   formatOf: (harness: string) => TranscriptFormat<unknown> | undefined,
@@ -94,37 +127,24 @@ export const serveTranscripts = (
 ): void => {
   if (isMainThread || !parentPort) throw new Error("serveTranscripts runs in a worker thread");
   const port = parentPort;
-  port.on("message", async (message: Request | StoresMessage) => {
-    if ("stores" in message) {
-      let response: StoresResponse;
-      try {
-        if (!lookup) throw new Error("This worker reads no stores");
-        const { machines, extra, place, usage, listed, withSessions, driven } = message.stores;
-        const owned = machines.flatMap((id) => {
-          const harness = lookup.harness(id);
-          return harness?.machine ? [{ harness, machine: harness.machine }] : [];
-        });
-        const named = extra.flatMap(({ harness, name }) =>
-          lookup.stores.filter((store) => store.harness === harness && store.name === name),
-        );
-        response = {
-          read: await readStores(owned, named, place, usage, listed, withSessions, driven),
-        };
-      } catch (error) {
-        response = { error: error instanceof Error ? error.message : String(error) };
-      }
-      port.postMessage(response);
-      return;
-    }
-    const { id, job } = message;
-    let response: Response;
+  port.on("message", async (message: Request | { id: number; store: StoreRequest }) => {
+    let response: StoreResponse;
     try {
-      const format = formatOf(job.harness);
-      if (!format) throw new Error(`No transcript format for ${job.harness}`);
-      // A worker does nothing but read, so blocking reads cost it no other work.
-      response = { id, read: await readTranscriptTally(format, job, { sync: true }) };
+      if ("store" in message) {
+        if (!lookup) throw new Error("This worker reads no stores");
+        response = { id: message.id, read: await serveStores(message.store, lookup) };
+      } else {
+        const { id, job } = message;
+        const format = formatOf(job.harness);
+        if (!format) throw new Error(`No transcript format for ${job.harness}`);
+        // A worker does nothing but read, so blocking reads cost it no other work.
+        response = { id, read: await readTranscriptTally(format, job, { sync: true }) };
+      }
     } catch (error) {
-      response = { id, error: error instanceof Error ? error.message : String(error) };
+      response = {
+        id: message.id,
+        error: error instanceof Error ? error.message : String(error),
+      };
     }
     port.postMessage(response);
   });
@@ -278,30 +298,50 @@ export const openTranscriptPool = (url: URL | string, size = 0): TranscriptPool 
   return pool;
 };
 
-/**
- * Reads the session stores in a worker thread running a module that calls `serveTranscripts` with a
- * `StoreLookup`, so the SQLite reads and the folding of their Facts do not hold this thread. The
- * thread ends with the read, or when `signal` aborts.
- */
-export const readStoresInWorker = (
-  url: URL | string,
-  request: StoresRequest,
-  signal: AbortSignal,
-): Promise<StoresRead> =>
-  new Promise((resolve, reject) => {
-    const worker = new Worker(url);
-    const stop = () => void worker.terminate();
-    signal.addEventListener("abort", stop, { once: true });
-    worker.once("message", (response: StoresResponse) => {
-      signal.removeEventListener("abort", stop);
-      void worker.terminate();
-      if ("error" in response) reject(new Error(response.error));
-      else resolve(response.read);
-    });
-    worker.once("error", reject);
-    worker.once("exit", (code) => reject(new Error(`The store reader exited with code ${code}`)));
-    // Place's environment may be a live process.env, which cannot be cloned.
-    worker.postMessage({
-      stores: { ...request, place: { ...request.place, env: { ...request.place.env } } },
-    } satisfies StoresMessage);
+/** One worker thread that reads the drivers' records and the session stores, as `serveTranscripts` serves them. */
+export interface StoreReader {
+  drivers(request: DriversRequest): Promise<DriversRead>;
+  stores(request: StoresRequest): Promise<StoresRead>;
+  close(): Promise<void>;
+}
+
+/** The place as a worker can be given it: `process.env` itself cannot be cloned. */
+const cloneable = (place: Place): Place => ({ ...place, env: { ...place.env } });
+
+export const openStoreReader = (url: URL | string): StoreReader => {
+  const worker = new Worker(url);
+  const pending = new Map<
+    number,
+    { resolve: (read: never) => void; reject: (error: Error) => void }
+  >();
+  let next = 0;
+  let failure: Error | undefined;
+  const fail = (error: Error) => {
+    failure ??= error;
+    for (const { reject } of pending.values()) reject(failure);
+    pending.clear();
+  };
+  worker.on("message", (response: StoreResponse) => {
+    const waiting = pending.get(response.id);
+    if (!waiting) return;
+    pending.delete(response.id);
+    if ("error" in response) waiting.reject(new Error(response.error));
+    else waiting.resolve(response.read as never);
   });
+  worker.on("error", fail);
+  worker.on("exit", (code) => fail(new Error(`A store reader exited with code ${code}`)));
+  const ask = <Read>(store: StoreRequest): Promise<Read> =>
+    new Promise((resolve, reject) => {
+      if (failure) return reject(failure);
+      const id = next++;
+      pending.set(id, { resolve, reject });
+      worker.postMessage({ id, store });
+    });
+  return {
+    drivers: (request) => ask({ drivers: { ...request, place: cloneable(request.place) } }),
+    stores: (request) => ask({ stores: { ...request, place: cloneable(request.place) } }),
+    close: async () => {
+      await worker.terminate();
+    },
+  };
+};

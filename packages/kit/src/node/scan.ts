@@ -40,7 +40,12 @@ import {
   type MachineHarness,
   type StoresRead,
 } from "./scan-stores.ts";
-import { openTranscriptPool, readStoresInWorker, type TranscriptPool } from "./workers.ts";
+import {
+  openStoreReader,
+  openTranscriptPool,
+  type StoreReader,
+  type TranscriptPool,
+} from "./workers.ts";
 
 export interface ScanMachineOptions {
   /** The harnesses to read; those without a `machine` reader are skipped. */
@@ -257,17 +262,22 @@ const planAll = async (
   place: Place,
   since: { listMs: number; windowMs: number },
   options: { tool: string; cacheDir: string | false; concurrency: number },
-  driven: DriversRead,
+  driven: Promise<DriversRead>,
   planned: (plan: TranscriptPlan) => void,
 ): Promise<Map<string, TranscriptPlan>> => {
   const settled = await Promise.allSettled(
     machines.map(({ harness, machine }) =>
-      planTranscripts(machine, harness.id, place, since, options, driven.ids.get(harness.id)).then(
-        (plan) => {
-          if (plan) planned(plan);
-          return plan;
-        },
-      ),
+      planTranscripts(
+        machine,
+        harness.id,
+        place,
+        since,
+        options,
+        driven.then(({ ids }) => ids.get(harness.id)),
+      ).then((plan) => {
+        if (plan) planned(plan);
+        return plan;
+      }),
     ),
   );
   const plans = new Map<string, TranscriptPlan>();
@@ -347,7 +357,14 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
   let stored: StoresRead = { unread: new Map(), backfill: new Map() };
   let reaches = new Map<string, string[] | undefined>();
   let resolve: ((key: string) => string) | undefined;
-  const stopStores = new AbortController();
+  // One thread reads the drivers' records and then the stores, when there is a worker module.
+  const reader: StoreReader | undefined =
+    options.worker &&
+    ((options.drivers ?? []).length ||
+      (options.stores ?? []).length ||
+      machines.some(({ machine }) => machine.stores !== undefined))
+      ? openStoreReader(options.worker)
+      : undefined;
   try {
     // What is installed for every harness is read at once, beside the listing and the reads: it
     // waits on the disk, and once the stores are being read this thread is seldom free.
@@ -355,7 +372,17 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
     // Awaited below; this only keeps a rejection before then from going unhandled.
     inventoried.catch(() => {});
     // The drivers' records are small and few, and the plans route by them, so they come first.
-    const driven = await readDrivers(options.drivers ?? [], place, usage.sinceMs);
+    // The drivers' records are read on the store reader's thread, while the plans list the files;
+    // a plan waits for them only when it sorts its files.
+    const driven = reader
+      ? reader.drivers({
+          names: (options.drivers ?? []).map(({ name }) => name),
+          place,
+          sinceMs: usage.sinceMs,
+        })
+      : readDrivers(options.drivers ?? [], place, usage.sinceMs);
+    // Awaited below; this only keeps a rejection before then from going unhandled.
+    driven.catch(() => {});
     const concurrency = options.concurrency ?? 16;
     const plans = await planAll(
       machines,
@@ -379,24 +406,19 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
         [...plans].map(([harness, plan]) => [harness, plan.idsWithSessions]),
       );
       const extra = options.stores ?? [];
-      // The stores' SQLite and folder reads run on a worker thread when there is one, while this
-      // thread sums, saves and resolves; their Facts do not feed the sum.
-      if (options.worker && (extra.length || machines.some(({ machine }) => machine.stores !== undefined))) {
-        return readStoresInWorker(
-          options.worker,
-          {
-            machines: machines.map(({ harness }) => harness.id),
-            extra: extra.map(({ harness, name }) => ({ harness, name })),
-            place,
-            usage,
-            listed: native,
-            withSessions,
-            driven,
-          },
-          stopStores.signal,
-        );
+      const read = await driven;
+      if (reader) {
+        return reader.stores({
+          machines: machines.map(({ harness }) => harness.id),
+          extra: extra.map(({ harness, name }) => ({ harness, name })),
+          place,
+          usage,
+          listed: native,
+          withSessions,
+          driven: read,
+        });
       }
-      return readStores(machines, extra, place, usage, native, withSessions, driven);
+      return readStores(machines, extra, place, usage, native, withSessions, read);
     });
     // Awaited below; this only keeps a rejection before then from going unhandled.
     storesRead.catch(() => {});
@@ -438,8 +460,7 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
     await saved;
     parts.push(...unownedParts(parts, stored));
   } finally {
-    stopStores.abort();
-    await state.pool?.close();
+    await Promise.all([reader?.close(), state.pool?.close()]);
   }
 
   options.onTallies?.(parts, {

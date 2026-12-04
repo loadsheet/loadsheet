@@ -31,6 +31,13 @@ export interface DriversRead {
   readonly unread: Map<string, string[]>;
 }
 
+/** What `readDrivers` is given, with the drivers by name, so it can be posted to a worker thread. */
+export interface DriversRequest {
+  readonly names: readonly string[];
+  readonly place: Place;
+  readonly sinceMs: number;
+}
+
 export const readDrivers = async (
   drivers: readonly SessionDriver[],
   place: Place,

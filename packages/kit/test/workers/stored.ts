@@ -1,4 +1,9 @@
-import { defineHarness, type FolderStore, type Harness } from "../../src/index.ts";
+import {
+  defineHarness,
+  type FolderStore,
+  type Harness,
+  type SessionDriver,
+} from "../../src/index.ts";
 import type { MachineStore } from "../../src/node/index.ts";
 
 /** A store over `<home>/.fold/<id>/meta.json`, whose `day` it counts a session on. */
@@ -43,4 +48,22 @@ export const storedHarness: Harness = defineHarness({
 export const driverStore: MachineStore = {
   ...folder("driver-sessions", ".driver"),
   harness: "driver",
+};
+
+/** A driver whose record `<home>/.drive/<folder>/<id>.json` names a session of `stored` no store has. */
+export const jsonDriver: SessionDriver = {
+  name: "drive-records",
+  harness: "stored",
+  root: (at) => `${at.home}/.drive`,
+  depth: 1,
+  read: (text) => {
+    const { id, day } = JSON.parse(text) as { id: string; day: string };
+    return {
+      harness: "stored",
+      ids: [id],
+      via: "driver",
+      fallback: "missing-transcript",
+      facts: [{ type: "usage-session", day, via: "driver", project: "~/code", thread: "main" }],
+    };
+  },
 };
