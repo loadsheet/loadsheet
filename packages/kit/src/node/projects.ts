@@ -43,7 +43,9 @@ const nodeFs: ProjectFs = {
       const stats = statSync(path, { throwIfNoEntry: false });
       if (stats?.isDirectory()) return "dir";
       if (stats?.isFile()) return "file";
-    } catch {}
+    } catch {
+      // A path that cannot be stat'ed, such as one under a folder without read access, is no kind.
+    }
     return undefined;
   },
   read: (path) => {
