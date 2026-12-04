@@ -177,7 +177,25 @@ export const openedAgents = (
   return facts;
 };
 
-/** Retire all answered calls; count errors against the original call's cell. */
+/**
+ * The MCP label of each call to a tool no listing named, by the hash of its id. It stays out of
+ * the state the cache keeps until a result shows the tool ran.
+ */
+const unlisted = new WeakMap<ClaudeState, Map<string, string>>();
+
+export const forkState = (state: ClaudeState): ClaudeState => {
+  const fork = structuredClone(state);
+  const pending = unlisted.get(state);
+  if (pending?.size) unlisted.set(fork, new Map(pending));
+  return fork;
+};
+
+export const unlistedCall = (state: ClaudeState, id: string, label: string): void => {
+  const calls = unlisted.get(state) ?? new Map<string, string>();
+  unlisted.set(state, calls.set(id, label));
+};
+
+/** Retire all answered calls; count errors against the original call's cell, and name the MCP tools that ran. */
 export const toolResults = (record: Json, state: ClaudeState): Fact[] => {
   const calls = state.calls;
   if (!calls) return [];
@@ -188,11 +206,20 @@ export const toolResults = (record: Json, state: ClaudeState): Fact[] => {
     if (!isRecord(block) || block.type !== "tool_result" || typeof block.tool_use_id !== "string")
       continue;
     const id = idHash(block.tool_use_id);
-    const pending = calls[id];
-    if (!pending) continue;
+    const call = calls[id];
+    if (!call) continue;
+    const { needsReplay: _needsReplay, ...pending } = call;
     delete calls[id];
+    const named = unlisted.get(state)?.get(id);
+    unlisted.get(state)?.delete(id);
     if (block.is_error === true)
       facts.push({ type: "usage-tool", ...pending, calls: 0, errors: 1 });
+    else if (named !== undefined) {
+      // A tool that ran is registered under its name, though no listing named it, as for the
+      // tools a session loads up front.
+      (state.listedMcpTools ??= {})[named] = true;
+      facts.push({ type: "usage-tool", ...pending, calls: 0, named });
+    }
   }
   if (Object.keys(calls).length === 0) delete state.calls;
   return facts;

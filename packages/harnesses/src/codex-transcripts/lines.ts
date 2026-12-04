@@ -1,5 +1,5 @@
 // Reading each type of dated line into Facts.
-import { requestHours, type Fact, type Place } from "@loadsheet/kit";
+import { requestHours, threadHash, type Fact, type Place } from "@loadsheet/kit";
 import { activeSince, timelineAt } from "../transcript-usage.ts";
 import type { CodexState } from "../codex-transcripts.ts";
 import {
@@ -27,8 +27,10 @@ import {
 } from "./listing.ts";
 import { awaitsPrompt, requestOf } from "./skip.ts";
 import {
+  callThreadTool,
   callTool,
   codexSession,
+  executedMcpTool,
   endsCopy,
   limitFacts,
   momentOf,
@@ -173,7 +175,7 @@ export const worldState = (read: LineRead, payload: Record<string, unknown>): Fa
   return facts;
 };
 
-/** An `event_msg` line: a task's start or end, or a `token_count`. */
+/** An `event_msg` line: a task, token reading, or confirmed MCP invocation. */
 export const eventMsg = (
   read: LineRead,
   payload: Record<string, unknown>,
@@ -184,6 +186,7 @@ export const eventMsg = (
   if (endsCopy(payload, state.since)) state.copying = false;
   if (payload.type === "task_started") {
     if (state.copying) return [];
+    delete state.mcpCalls;
     const moment = momentOf(payload.started_at) ?? momentOf(timestamp);
     if (moment === undefined) return [];
     const thread = state.thread ?? "main";
@@ -201,8 +204,11 @@ export const eventMsg = (
     ];
   }
   if (payload.type === "task_complete" || payload.type === "turn_aborted") {
+    delete state.mcpCalls;
     return state.copying ? [] : taskEnd(payload, state);
   }
+  if (payload.type === "mcp_tool_call_end" || payload.type === "item_completed")
+    return executedMcpTool(payload, state);
   if (payload.type !== "token_count") return [];
   return tokenCount(read, payload, timestamp);
 };
@@ -338,11 +344,20 @@ export const toolCall = (
   const { state, facts, day, via } = read;
   const thread = state.thread ?? "main";
   const callDay = momentOf(timestamp)?.day ?? state.task?.day ?? day;
+  const tool = callTool(kind, payload, state);
+  const candidate = kind === "function_call" ? callThreadTool(payload, state) : undefined;
+  if (candidate !== undefined && typeof payload.call_id === "string" && state.threadId) {
+    (state.mcpCalls ??= {})[threadHash(payload.call_id)] = {
+      tool,
+      day: callDay,
+      labelHash: threadHash(candidate),
+    };
+  }
   facts.push({
     type: "usage-tool",
     day: callDay,
     thread,
-    tool: callTool(kind, payload, state),
+    tool,
     ...(state.threadId ? { threadId: state.threadId } : {}),
     ...(state.agent ? { agent: state.agent } : {}),
   });
