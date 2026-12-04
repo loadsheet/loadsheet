@@ -192,7 +192,7 @@ describe("the usage page", () => {
     expect(html).toContain("42 skill calls");
     expect(html).toContain("By harness, project and skill,");
     expect(html).toContain('class="sb-chart"');
-    expect(html).toMatch(/aria-sort="descending"><button[^>]*class="on sh"[^>]*><!--\[-->Calls/);
+    expect(html).toMatch(/aria-sort="descending">(?:<!--[^>]*-->)*<button[^>]*class="on sh"[^>]*><!--\[-->Calls/);
     expect(html).toContain('class="tcell"');
     // A skill unused in two harnesses reads as two rows: each names its harness, not just a dot.
     expect(html).toMatch(/class="sb-dh-n">(Claude Code|Codex)</);
