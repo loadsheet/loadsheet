@@ -51,7 +51,7 @@ export function mountShareModal(root: HTMLElement, input: ShareInput, copy: Shar
     if (!(target instanceof Element)) return;
     const act = target.closest<HTMLElement>("[data-act]")?.dataset.act;
     if (act === "items") {
-      setPopover(s.dom, s.dom.popover.hidden);
+      setPopover(s.dom, s.dom.popover.hidden !== false);
       return;
     }
     if (!target.closest(".lss-pop")) setPopover(s.dom, false);

@@ -120,6 +120,17 @@ describe("mountCells", () => {
     `);
   });
 
+  it("measures no distances on an empty layout", () => {
+    const cells = mountCells(document.createElement("div"), {
+      layout: layoutCells([], fit),
+      cells: [],
+      unit: 1,
+      stage: { w: 900, h: 700 },
+      start: "grown",
+    });
+    expect(cells.distances(0)).toEqual([]);
+  });
+
   it("highlights one cell and takes the highlight back", () => {
     const { cells } = mount("grown");
     const g = [...cells.svg.querySelectorAll("g.cell")];

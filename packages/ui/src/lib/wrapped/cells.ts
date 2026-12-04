@@ -522,6 +522,7 @@ export function mountCells(parent: HTMLElement, o: CellsOptions) {
     count: nodes.length,
     /** Each cell's distance from cell `from`, 0 to 1 at the farthest. */
     distances(from: number) {
+      if (nodes.length === 0) return [];
       const c = at(nodes, from),
         d = nodes.map((n) => Math.hypot(n.x - c.x, n.y - c.y)),
         far = Math.max(...d, 1);

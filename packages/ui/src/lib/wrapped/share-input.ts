@@ -91,7 +91,7 @@ export function shareInputFromWrapped(d: WrappedData, opt: ShareInputOptions = {
   return {
     days: d.window.days,
     tokens: d.totals.tokens,
-    usd: d.dollars.unpricedTokens === 0 && d.dollars.usd > 0 ? d.dollars.usd : null,
+    usd: d.dollars?.unpricedTokens === 0 && d.dollars.usd > 0 ? d.dollars.usd : null,
     topModel: top
       ? { name: name(top.model), share: top.share, logo: logo(provider(top.model)) }
       : null,
