@@ -776,6 +776,18 @@ export interface Line {
   managedBy?: ManagedBy;
   /** Machines where it is installed or was seen; empty in pack mode. */
   machines: string[];
+  /** Machine-local listing measurements used for fleet projections. Kept out of share links. */
+  listings?: {
+    /** The machine with this install. */
+    machine: string;
+    scope: Scope;
+    /** The file or folder of this install. */
+    path: string;
+    /** Characters in the listing. */
+    listed: number;
+    /** Where it came from. */
+    pack?: string;
+  }[];
   /** Its file or folder, relative to the home directory or the project; absent when it is no longer installed on any machine read. */
   path?: string;
   /** Its size in characters; body is 0 when it is no longer installed, because nothing is left to measure. */

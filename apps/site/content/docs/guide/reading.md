@@ -24,13 +24,16 @@ For each harness with chats in the window: how many tokens every chat sends befo
 ## Breakdown
 
 ```txt
-Breakdown                                                 saved per chat
-  Claude Code  shorten 1 skill description over 300 chars          −0.1k
-               remove 1 skill never used in 30 days                  −53
-  Needs your OK data-toolkit plugin: 6 skills never used           −0.3k
+Breakdown                                       saved per chat   a month
+  Behaviour    downsize 3 subagent types over 100.0k a request      44.4B
+               post-link PR spend (all joined threads)              27.3B
+               quiet threads pull-request updates keep waking
+  Claude Code  shorten 1 skill description over 300 chars  −0.1k  −66.4k
+               remove 1 skill never used in 30 days          −53  −31.7k
+  Needs your OK data-toolkit plugin: 6 skills never used  −0.3k  −112.1k
 ```
 
-Each row is one kind of change, with the tokens every chat would save once it is made. A skill that two rules flag is counted once. `Needs your OK` is the biggest change loadsheet has no safe edit for, such as skills that come with a plugin: turning the plugin off also turns off its hooks and commands, so that call is yours. [Rules](/docs/reference/rules) lists what each rule checks.
+Each setup row is one kind of change, with the tokens a chat would save once it is made. The monthly estimate uses chats on the affected machines and harnesses; it leaves out project installs and other places where the affected chat count is unknown. `Behaviour` rows have no edit to make. They show how much context oversized subagents send and whether pull request updates keep waking threads. Where available, post-link PR spend counts all threads joined to pull requests in the flagged harnesses, not just the threads that woke. It is spend, not an estimate of what quieting wakes would save. The summary counts a skill flagged by two rules once in the total. `Needs your OK` is the biggest change loadsheet has no safe edit for, such as skills that come with a plugin: turning the plugin off also turns off its hooks and commands, so that call is yours. [Rules](/docs/reference/rules) lists what each rule checks.
 
 On a stock install with nothing added, the summary says that skills, MCP servers and instruction files show up once you add them.
 

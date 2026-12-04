@@ -99,7 +99,8 @@ export const unionSavings = (findings: Finding[], sheet: Sheet, { exactRemovals 
         : undefined;
       for (const line of lines) {
         if (edits !== undefined && !removesMeasuredListing(line, edits)) continue;
-        items.set(line.item, Math.max(items.get(line.item) ?? 0, line.tokens.value));
+        const saves = edits === undefined ? line.tokens.value : removedPerChat(line);
+        items.set(line.item, Math.max(items.get(line.item) ?? 0, saves));
       }
     } else if (finding.item !== undefined) {
       const saves = finding.savesTokens?.value ?? 0;
@@ -135,16 +136,42 @@ const removesListing = (
   }
 };
 
+/** What every chat saves when a line's listing goes: the smallest machine's, none where the model never sees it. */
+const removedPerChat = (line: Line) => {
+  const { listings } = line;
+  if (listings === undefined) return line.tokens.value;
+  const local = line.machines.map((machine) =>
+    Math.max(
+      0,
+      ...listings
+        .filter((listing) => listing.machine === machine)
+        .map(({ listed }) => estimateTokens(listed)),
+    ),
+  );
+  return Math.min(line.tokens.value, ...local);
+};
+
 const removesMeasuredListing = (line: Line, edits: Fix[]) => {
-  if (line.path === undefined || line.machines.length === 0) return false;
-  const path = line.ref.kind === "skill" ? skillFile(line.path) : line.path;
-  return line.machines.every((machine) =>
-    edits.some((edit) => removesListing(edit, { machine, path }, line.item)),
+  const file = (path: string) => (line.ref.kind === "skill" ? skillFile(path) : path);
+  // Each machine's own install path; a report without listings has only the line's one path.
+  const targets =
+    line.listings?.map(({ machine, path }) => ({ machine, path: file(path) })) ??
+    (line.path === undefined
+      ? []
+      : line.machines.map((machine) => ({ machine, path: file(line.path!) })));
+  return (
+    targets.length > 0 &&
+    targets.every((target) => edits.some((edit) => removesListing(edit, target, line.item)))
   );
 };
 
 /** Scope shortening to surviving installs and use the sheet's size only for its own file. */
-export const survivingDescriptions = (findings: Finding[], edits: Fix[], sheet: Sheet) =>
+export const survivingDescriptions = (
+  findings: Finding[],
+  edits: Fix[],
+  sheet: Sheet,
+  maxCharsFallback?: number,
+) =>
   findings.flatMap((finding) => {
     const { harness } = sheet;
     const machines = new Set(
@@ -158,13 +185,14 @@ export const survivingDescriptions = (findings: Finding[], edits: Fix[], sheet: 
     );
     if (!remaining.length) return [];
     if (
+      maxCharsFallback === undefined &&
       remaining.length === finding.fixes.length &&
       finding.where.every((where) => where.harness === harness)
     )
       return [finding];
 
     const [line] = linesOf(finding, sheet);
-    const { maxChars } = finding.evidence;
+    const maxChars = finding.evidence.maxChars ?? maxCharsFallback;
     const canEstimate =
       line?.path !== undefined &&
       line.machines.length === 1 &&

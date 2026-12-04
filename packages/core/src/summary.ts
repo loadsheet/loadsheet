@@ -2,6 +2,7 @@ import type { Finding, Fix, Kind, Line, Report, Sheet } from "@loadsheet/schema"
 import { harnessTokens, setupTokens } from "./setup.ts";
 import { PROMPT_DOC, visible } from "./text.ts";
 import { cell, fit, num, plain, plural, type Format, type Style } from "./common.ts";
+import { estimateTokens } from "./rules/rule.ts";
 import {
   concerns,
   fixesFor,
@@ -71,7 +72,8 @@ const LOADED = 40;
 const WIDTH = 80;
 /** Harness names are padded to this width. */
 const NAME = 13;
-/** The savings column ends at this column. */
+/** The per-chat savings column ends at CHAT and the tokens-a-month column at RIGHT. */
+const CHAT = 62;
 const RIGHT = 72;
 /** In the breakdown, token counts end at TOKENS and uses at USES. */
 const TOKENS = 42;
@@ -84,6 +86,11 @@ const k = (n: number) => (n < 100 ? String(Math.round(n)) : `${(n / 1000).toFixe
 /** Tokens in thousands, with anything under 100 as `<0.1k`. */
 const thousands = (n: number) => (n < 100 ? "<0.1k" : k(n));
 const minus = (n: number) => `−${k(n)}`;
+/** Tokens a month, in the unit that keeps the figure short: 41.7B, 3.2M, 12.0k. */
+const big = (n: number) =>
+  n >= 1e9 ? `${(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : k(n);
+/** Tokens counted over the report's window, as a 30-day month. */
+const monthly = (report: Report, tokens: number) => (tokens * 30) / report.config.window;
 
 // What the context holds
 
@@ -142,6 +149,7 @@ const cellsOf = (tokens: number[], cells: number) => {
 interface Row {
   text: string;
   saves: number;
+  month: number;
   /** Where the change goes, for the breakdown. */
   places: string[];
 }
@@ -149,6 +157,7 @@ interface Row {
 interface AskRow {
   text: string;
   saves: number;
+  month: number;
   how?: string;
 }
 
@@ -226,7 +235,83 @@ const namesOf = (finding: Finding, sheet: Sheet) =>
     .flatMap((line) => [line.ref.name, line.ref.name.split(":").pop()!])
     .sort((a, b) => b.length - a.length);
 
-const fixRows = (report: Report, sheet: Sheet): Row[] => {
+const exactSavings = (findings: Finding[], sheet: Sheet, maxCharsFallback?: number) => {
+  const edits = findings.flatMap((finding) => fixesFor(finding, sheet.harness));
+  const descriptions = findings.filter((finding) => finding.rule === "expensive-description");
+  const other = findings.filter((finding) => finding.rule !== "expensive-description");
+  return unionSavings(
+    [...other, ...survivingDescriptions(descriptions, edits, sheet, maxCharsFallback)],
+    sheet,
+    { exactRemovals: true },
+  ).tokensPerChat;
+};
+
+/** Project only affected chats; the report does not count sessions by project install. */
+const setupMonth = (report: Report, sheet: Sheet, findings: Finding[], exact: boolean) => {
+  if (!findings.length) return 0;
+  const machines = report.machines.filter((machine) => machine.reachable);
+  const tokens = machines.reduce((total, { name }) => {
+    const coverage = report.coverage.find(
+      (row) => row.machine === name && row.harness === sheet.harness,
+    );
+    const sessions = coverage?.sessions ?? (machines.length === 1 ? sheet.sessions : 0);
+    if (!sessions) return total;
+    const scoped = {
+      ...sheet,
+      lines: installed(sheet).flatMap((line): Line[] => {
+        if (line.listings === undefined) {
+          return line.machines.length === 1 && line.machines[0] === name && line.scope !== "project"
+            ? [line]
+            : [];
+        }
+        const local = line.listings.filter(({ machine }) => machine === name);
+        if (local.length !== 1 || local[0]!.scope === "project") return [];
+        const { path, pack, scope, listed } = local[0]!;
+        return [
+          {
+            ...line,
+            machines: [name],
+            listings: local,
+            path,
+            pack,
+            scope,
+            chars: { ...line.chars, listed },
+            tokens: { value: estimateTokens(listed), basis: "estimated" },
+          },
+        ];
+      }),
+    };
+    const maxChars = report.config.rules["expensive-description"].maxChars;
+    const applicable = findings.flatMap((finding) => {
+      const where = finding.where.filter(
+        ({ machine, harness }) => machine === name && harness === sheet.harness,
+      );
+      const lines = linesOf(finding, scoped);
+      if (!where.length || !lines.length) return [];
+      const fixes = fixesFor(finding, sheet.harness).filter((fix) => fix.machine === name);
+      if (exact && !fixes.length) return [];
+      const savings =
+        !exact && finding.rule === "expensive-description"
+          ? {
+              savesTokens: {
+                value: estimateTokens(
+                  Math.max(0, lines[0]!.chars.listed - (finding.evidence.maxChars ?? maxChars)),
+                ),
+                basis: "estimated" as const,
+              },
+            }
+          : {};
+      return [{ ...finding, ...savings, where, fixes }];
+    });
+    const saves = exact
+      ? exactSavings(applicable, scoped, maxChars)
+      : tally(applicable, scoped).saves;
+    return total + sessions * saves;
+  }, 0);
+  return monthly(report, tokens);
+};
+
+const fixRows = (report: Report, sheet: Sheet, project = false): Row[] => {
   const groups = new Map<string, Finding[]>();
   for (const finding of report.findings) {
     if (!concerns(finding, sheet) || !fixesFor(finding, sheet.harness).length) continue;
@@ -235,7 +320,9 @@ const fixRows = (report: Report, sheet: Sheet): Row[] => {
     groups.set(key, [...(groups.get(key) ?? []), finding]);
   }
   return [...groups].map(([rule, findings]) => {
-    const { count, saves } = tally(findings, sheet);
+    const { count } = tally(findings, sheet);
+    // The same per-chat figure the linked summary prints: a fix on one machine saves nothing in a fleet chat.
+    const saves = exactSavings(findings, sheet);
     const noun = NOUN[rule]?.(count, report) ?? `${plural(count, "item")} (${rule})`;
     const fixes = findings.flatMap((finding) =>
       fixesFor(finding, sheet.harness).map((fix) => ({ fix, finding })),
@@ -244,14 +331,15 @@ const fixRows = (report: Report, sheet: Sheet): Row[] => {
     const actions = new Set(fixes.map(({ fix }) => fix.action));
     const action = actions.size === 1 ? [...actions][0]! : "set";
     const verb = action === "set" ? (VERB[rule] ?? "fix") : ACTION[action];
-    return { text: `${verb} ${noun}`, saves, places: [...places] };
+    const month = project ? setupMonth(report, sheet, findings, true) : 0;
+    return { text: `${verb} ${noun}`, saves, month, places: [...places] };
   });
 };
 
 const INSTALLER: Record<string, string> = { skills: "the skills CLI", fleetrc: "fleetrc" };
 
 /** Findings with no fix, grouped by what installed their lines: those are the person's call. */
-const askRows = (report: Report, sheet: Sheet): AskRow[] => {
+const askRows = (report: Report, sheet: Sheet, project = false): AskRow[] => {
   const { include, exclude } = report.config.via;
   const filteredByEntrypoint = include.length > 0 || exclude.length > 0;
   const groups = new Map<
@@ -287,8 +375,39 @@ const askRows = (report: Report, sheet: Sheet): AskRow[] => {
   return [...groups.values()].map(({ rule, source, how, findings }) => {
     const { count, saves } = tally(findings, sheet);
     const noun = NOUN[rule]?.(count, report, true) ?? `${plural(count, "item")} (${rule})`;
-    return { text: visible(source ? `${source}: ${noun}` : noun), saves, how };
+    const month = project ? setupMonth(report, sheet, findings, false) : 0;
+    return { text: visible(source ? `${source}: ${noun}` : noun), saves, month, how };
   });
+};
+
+const leverRows = (report: Report) => {
+  const rows: { text: string; month: number }[] = [];
+  const subagents = report.findings.filter(({ rule }) => rule === "oversized-subagent");
+  if (subagents.length) {
+    const types = new Set(subagents.map(({ item }) => item));
+    const tokens = subagents.reduce(
+      (total, { evidence }) => total + (evidence.contextTokens ?? 0),
+      0,
+    );
+    rows.push({
+      text: `downsize ${plural(types.size, "subagent type")} over ${k(report.config.rules["oversized-subagent"].maxContext)} a request`,
+      month: monthly(report, tokens),
+    });
+  }
+  const pulls = report.findings.filter(({ rule }) => rule === "pull-waiting");
+  if (pulls.length) {
+    rows.push({ text: `quiet ${NOUN["pull-waiting"]!(pulls.length, report)}`, month: 0 });
+    const tokens = pulls.reduce(
+      (total, { evidence }) => total + (evidence.tokensAfterPull ?? 0),
+      0,
+    );
+    if (tokens > 0)
+      rows.push({
+        text: "post-link PR spend (all joined threads)",
+        month: monthly(report, tokens),
+      });
+  }
+  return rows.sort((a, b) => b.month - a.month);
 };
 
 const bySaves = <T extends { saves: number }>(rows: T[]) =>
@@ -356,13 +475,16 @@ const savingsLine = (
   name: string,
   nameFormat: Format | undefined,
   text: string,
-  saves: string,
+  chat: string,
+  month: string,
 ) => {
   // A name as wide as the column, such as "Needs your OK", still keeps a space before the change.
   const width = Math.max(NAME, name.length + 1);
   const head = `  ${name.padEnd(width)}${text}`;
-  const gap = Math.max(2, RIGHT - head.length - saves.length);
-  return `  ${cell(style, nameFormat, name, width)}${text}${" ".repeat(gap)}${saves ? style(["green", "bold"], saves) : ""}`.trimEnd();
+  const gap = Math.max(2, CHAT - head.length - chat.length);
+  const left = `${head}${" ".repeat(gap)}${chat}`;
+  const green = (value: string) => (value ? style(["green", "bold"], value) : "");
+  return `  ${cell(style, nameFormat, name, width)}${text}${" ".repeat(gap)}${green(chat)}${" ".repeat(Math.max(2, RIGHT - left.length - month.length))}${green(month)}`.trimEnd();
 };
 
 const overview = (report: Report, sheets: Sheet[], style: Style, command: FollowUp) => {
@@ -370,14 +492,32 @@ const overview = (report: Report, sheets: Sheet[], style: Style, command: Follow
   const scale = Math.max(...sheets.map(totalOf), 1);
   for (const sheet of sheets) out.push("", ...harnessBlock(style, sheet, scale));
 
-  const rows = sheets.map((sheet) => ({
-    sheet,
-    rows: bySaves(fixRows(report, sheet)).filter((row) => row.saves > 0),
+  const groups = sheets.map((sheet) => ({
+    name: harnessName(sheet.harness),
+    rows: fixRows(report, sheet, true)
+      .filter((row) => row.saves > 0 || row.month > 0)
+      .sort((a, b) => b.month - a.month || b.saves - a.saves)
+      .map((row) => ({ text: row.text, chat: row.saves, month: row.month, saving: true })),
   }));
-  const ask = bySaves(sheets.flatMap((sheet) => askRows(report, sheet)))[0];
+  const levers = leverRows(report);
+  if (levers.length)
+    groups.push({
+      name: "Behaviour",
+      rows: levers.map((lever) => ({
+        text: lever.text,
+        chat: 0,
+        month: lever.month,
+        saving: false,
+      })),
+    });
+  const shown = groups
+    .filter(({ rows }) => rows.length)
+    .sort((a, b) => b.rows[0]!.month - a.rows[0]!.month);
+  const asks = sheets.flatMap((sheet) => askRows(report, sheet, true));
+  const ask = [...asks].sort((a, b) => b.saves - a.saves)[0];
   const hasEdits = report.findings.some((finding) => finding.fixes.length > 0);
   out.push("");
-  if (!rows.some(({ rows }) => rows.length) && !ask) {
+  if (!shown.length && !ask) {
     out.push(
       hasEdits
         ? "Exact fixes are available, with no estimated token savings here."
@@ -385,26 +525,36 @@ const overview = (report: Report, sheets: Sheet[], style: Style, command: Follow
     );
   } else {
     const title = "Breakdown";
-    const unit = "saved per chat";
+    const chat = "saved per chat";
+    const perMonth = "a month";
     out.push(
-      `${style("bold", title)}${" ".repeat(Math.max(2, RIGHT - title.length - unit.length))}${style("dim", unit)}`,
+      `${style("bold", title)}${" ".repeat(Math.max(2, CHAT - title.length - chat.length))}${style("dim", chat)}${" ".repeat(Math.max(2, RIGHT - CHAT - perMonth.length))}${style("dim", perMonth)}`,
     );
-    for (const { sheet, rows: harnessRows } of rows) {
-      harnessRows.forEach((row, index) =>
+    for (const { name, rows } of shown) {
+      rows.forEach((row, index) =>
         out.push(
           savingsLine(
             style,
-            index ? "" : harnessName(sheet.harness),
+            index ? "" : name,
             undefined,
             row.text,
-            row.saves ? minus(row.saves) : "",
+            row.chat ? minus(row.chat) : "",
+            // A behaviour lever's tokens are spend to cut, not a sum the setup gets back.
+            row.month ? `${row.saving ? "−" : ""}${big(row.month)}` : "",
           ),
         ),
       );
     }
     if (ask)
       out.push(
-        savingsLine(style, "Needs your OK", "yellow", ask.text, ask.saves ? minus(ask.saves) : ""),
+        savingsLine(
+          style,
+          "Needs your OK",
+          "yellow",
+          ask.text,
+          ask.saves ? minus(ask.saves) : "",
+          ask.month ? `−${big(ask.month)}` : "",
+        ),
       );
   }
 
@@ -442,37 +592,40 @@ const brief = (
     const findings = report.findings.filter((finding) => concerns(finding, sheet));
     const exact = findings.filter((finding) => fixesFor(finding, sheet.harness).length > 0);
     const edits = exact.flatMap((finding) => fixesFor(finding, sheet.harness));
-    const descriptions = exact.filter((finding) => finding.rule === "expensive-description");
-    const other = exact.filter((finding) => finding.rule !== "expensive-description");
-    const savings = unionSavings(
-      [...other, ...survivingDescriptions(descriptions, edits, sheet)],
-      sheet,
-      { exactRemovals: true },
-    );
     return {
       sheet,
-      saves: savings.tokensPerChat,
+      saves: exactSavings(exact, sheet),
+      month: setupMonth(report, sheet, exact, true),
       hasEdits: edits.length > 0,
       needsDecision: exact.length < findings.length,
     };
   });
   const saves = byHarness.filter(({ saves }) => saves > 0);
+  const month = byHarness.reduce((total, row) => total + row.month, 0);
+  const monthlyText = month ? `${style("bold", big(month))} a month` : "";
   const hasEdits = byHarness.some((harness) => harness.hasEdits);
   const decisions = byHarness.filter((harness) => harness.needsDecision);
   out.push("");
   if (!saves.length) {
-    if (hasEdits) out.push("Exact fixes are available, with no estimated token savings here.");
+    if (month) out.push(`You can save ${monthlyText}.`);
+    else if (hasEdits) out.push("Exact fixes are available, with no estimated token savings here.");
     else if (!decisions.length) out.push(nothingToCut(sheets));
   } else if (saves.length === 1 && sheets.length === 1) {
-    out.push(`You can save ${style("bold", k(saves[0]!.saves))} tokens per chat.`);
+    out.push(
+      `You can save ${style("bold", k(saves[0]!.saves))} tokens per chat${monthlyText ? `, ${monthlyText}` : ""}.`,
+    );
   } else {
     // Each harness's chat drops its own tokens: a sum across harnesses would be no chat's figure.
     const parts = saves.map(
       ({ sheet, saves }, index) =>
         `${style("bold", k(saves))}${index ? "" : " tokens"} per ${harnessName(sheet.harness)} chat`,
     );
-    out.push(`You can save ${listOf(parts)}.`);
+    out.push(`You can save ${listOf(parts)}${monthlyText ? `; ${monthlyText}` : ""}.`);
   }
+  for (const lever of leverRows(report))
+    out.push(
+      `${lever.text}${lever.month ? `: ${style("bold", big(lever.month))} tokens a month` : ""}.`,
+    );
   if (decisions.length) {
     const commands = decisions.map(({ sheet }) => command(sheet.harness));
     out.push(`Some findings need your decision. See the breakdown: ${listOf(commands)}.`);

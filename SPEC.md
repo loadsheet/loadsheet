@@ -174,7 +174,7 @@ For a custom Windows `Place` whose home and working directory use forward-slash 
 
 ### `@loadsheet/core` (`packages/core`)
 
-- `buildReport` (`report.ts`) takes one Scan per machine and the resolved config. It filters by harness and entrypoint, sums lines over machines, and runs the rules. The `ignore` list filters the lines the rules see, not the lines or costs in the Report.
+- `buildReport` (`report.ts`) takes one Scan per machine and the resolved config. It filters by harness and entrypoint, sums lines over machines, and runs the rules. Lines retain machine-local listing measurements for the terminal's monthly projections; shared links omit them. The `ignore` list filters the lines the rules see, not the lines or costs in the Report.
 - `packReport` (`pack.ts`) does the same for a pack, with `NO_SIGNALS`.
 - `engine.ts` (`runRules`) runs each enabled rule on the sheets that can answer it. A sheet without a required signal is skipped as `missing-signal`, and one with too little history as `not-enough-data`. It also drops a fix that a cut finding already covers.
 - `rules/` has one file per rule. A rule declares the signals it needs and returns findings. `cache-ttl` and `cache-off` read a machine's usage and settings through `sheet.usageOn` and `sheet.settingsOn`; `prompt-cache.ts` turns usage into the cache's lifetime day by day, for the rule and for the views. `short-history` also offers a fix when Claude Code's `cleanupPeriodDays` deletes transcripts the window needs.

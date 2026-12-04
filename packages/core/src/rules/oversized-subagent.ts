@@ -68,6 +68,7 @@ export const oversizedSubagent = defineRule({
         evidence: {
           context,
           requests: group.requests,
+          contextTokens: group.context,
           maxContext: options.maxContext,
           minRequests: options.minRequests,
         },

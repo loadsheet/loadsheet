@@ -789,6 +789,44 @@
                   },
                   "description": "Machines where it is installed or was seen; empty in pack mode."
                 },
+                "listings": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "machine": {
+                        "type": "string",
+                        "minLength": 1,
+                        "pattern": "^(?!(?:(?:\\/(?:\\.{1,2}(?=\\/))?)+(?:home|Users|var(?:\\/(?:\\.{1,2}(?=\\/))?)+home)(?:\\/(?:\\.{1,2}(?=\\/))?)+|(?:\\/(?:\\.{1,2}(?=\\/))?)+root(?:\\/|$)|[A-Za-z]:[\\\\/]))",
+                        "description": "The machine with this install."
+                      },
+                      "scope": {
+                        "enum": ["user", "project", "plugin"],
+                        "type": "string",
+                        "description": "Where it is installed: the user's home, a project, or a plugin."
+                      },
+                      "path": {
+                        "type": "string",
+                        "minLength": 1,
+                        "pattern": "^(?!(?:(?:\\/(?:\\.{1,2}(?=\\/))?)+(?:home|Users|var(?:\\/(?:\\.{1,2}(?=\\/))?)+home)(?:\\/(?:\\.{1,2}(?=\\/))?)+|(?:\\/(?:\\.{1,2}(?=\\/))?)+root(?:\\/|$)|[A-Za-z]:(?:[\\\\/](?:\\.{1,2}(?=[\\\\/]))?)+(?:[uU][sS][eE][rR][sS]|[dD][oO][cC][uU][mM][eE][nN][tT][sS] [aA][nN][dD] [sS][eE][tT][tT][iI][nN][gG][sS])(?:[\\\\/](?:\\.{1,2}(?=[\\\\/]))?)+))",
+                        "description": "The file or folder of this install."
+                      },
+                      "listed": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "Characters in the listing."
+                      },
+                      "pack": {
+                        "type": "string",
+                        "minLength": 1,
+                        "pattern": "^(?!(?:(?:\\/(?:\\.{1,2}(?=\\/))?)+(?:home|Users|var(?:\\/(?:\\.{1,2}(?=\\/))?)+home)(?:\\/(?:\\.{1,2}(?=\\/))?)+|(?:\\/(?:\\.{1,2}(?=\\/))?)+root(?:\\/|$)|[A-Za-z]:[\\\\/]))",
+                        "description": "Where it came from."
+                      }
+                    },
+                    "required": ["machine", "scope", "path", "listed"]
+                  },
+                  "description": "Machine-local listing measurements used for fleet projections."
+                },
                 "path": {
                   "type": "string",
                   "minLength": 1,
