@@ -1,0 +1,472 @@
+{
+  "version": 2,
+  "fingerprintScheme": 5,
+  "doctorVersion": "0.3.3",
+  "diagnostics": [
+    {
+      "ruleId": "doctor/config/unused-suppression",
+      "file": "doctor.config.json",
+      "fingerprint": "49b02181637759ce17b1b809556072cea0927a88f374d2334172a4b359298634"
+    },
+    {
+      "ruleId": "typescript/boundaries/no-inherited-key-lookup",
+      "file": "src/components/HarnessMark.vue",
+      "fingerprint": "c59c3a52f74891656735fac197d69e63c90e08a5ba3d451789c5bdb322edf9df"
+    },
+    {
+      "ruleId": "typescript/boundaries/no-inherited-key-lookup",
+      "file": "src/lib/context.ts",
+      "fingerprint": "1908f7ba28643af7f91d1935a94edf4a0379c0dc677eed83909a1090e7d15e47"
+    },
+    {
+      "ruleId": "typescript/boundaries/no-inherited-key-lookup",
+      "file": "src/lib/report.ts",
+      "fingerprint": "505e12ff4229181bcbd32568edd03d35173d854a9f6b6c9cd91c35ab2cab20a7"
+    },
+    {
+      "ruleId": "typescript/boundaries/no-inherited-key-lookup",
+      "file": "src/lib/report.ts",
+      "fingerprint": "6e01aa66a27ff015e5c19bb8c92e675f303aa17bec03f31714522131c91120d5"
+    },
+    {
+      "ruleId": "typescript/boundaries/no-inherited-key-lookup",
+      "file": "src/lib/report.ts",
+      "fingerprint": "af3d92eda581bc4ec79c01401c207a9c546b527009e5504cf0a53b4803bbddcc"
+    },
+    {
+      "ruleId": "typescript/boundaries/no-inherited-key-lookup",
+      "file": "src/lib/report.ts",
+      "fingerprint": "e8e74dadf52dd6224da48e7143acc592713623ecbb001b84644617a7295aa2a3"
+    },
+    {
+      "ruleId": "typescript/boundaries/no-inherited-key-lookup",
+      "file": "src/lib/wrapped/copy.ts",
+      "fingerprint": "94aaf05135b356cec7842f7c0b061c77e46fe12608007b1213d5c2d5424d0e2f"
+    },
+    {
+      "ruleId": "typescript/boundaries/no-inherited-key-lookup",
+      "file": "src/lib/wrapped/copy.ts",
+      "fingerprint": "a747f52e3c1df0f38edf8678a0aab020b7a30d9e48461685eec9fd13de077dbc"
+    },
+    {
+      "ruleId": "typescript/boundaries/no-inherited-key-lookup",
+      "file": "src/lib/wrapped/copy.ts",
+      "fingerprint": "dfd2748bf672b03300e592bbbdafdc833aff6c1a9a696a0b9d1435cca7edaa37"
+    },
+    {
+      "ruleId": "typescript/boundaries/no-inherited-key-lookup",
+      "file": "src/lib/wrapped/share-input.ts",
+      "fingerprint": "57032374aa29cd3b1be2995629fe64fdce6843ffcbb48ad4d7c5c5b55f47bbd9"
+    },
+    {
+      "ruleId": "typescript/boundaries/no-inherited-key-lookup",
+      "file": "src/lib/wrapped/story/blocks.ts",
+      "fingerprint": "d496ce6bc0e503d8bc87b32274e554465717c3cf98170c37c2858ca6804e0549"
+    },
+    {
+      "ruleId": "typescript/boundaries/no-inherited-key-lookup",
+      "file": "src/lib/wrapped/story/blocks.ts",
+      "fingerprint": "e9456266242ba3bdce90409cd416d6db86e14b8663f156ce8db46b7f69ed25f5"
+    },
+    {
+      "ruleId": "typescript/boundaries/no-inherited-key-lookup",
+      "file": "src/lib/wrapped/story/nav.ts",
+      "fingerprint": "483d54c3cdf29567b71fde21087656633e4a532408ea11f6916cd21df2cd9bc3"
+    },
+    {
+      "ruleId": "typescript/boundaries/no-inherited-key-lookup",
+      "file": "src/lib/wrapped/story/nav.ts",
+      "fingerprint": "a82615822c97f86de1b0d434bbb476f68e1fddf0af17ac15543dafb75467ce40"
+    },
+    {
+      "ruleId": "typescript/boundaries/no-inherited-key-lookup",
+      "file": "src/lib/wrapped/story/state.ts",
+      "fingerprint": "05646af821ce7b7fda2400211ed02531e35bec75178decbdba7a9c5bba1b407a"
+    },
+    {
+      "ruleId": "typescript/boundaries/no-inherited-key-lookup",
+      "file": "src/lib/wrapped/story/style.ts",
+      "fingerprint": "90c2f554b95da59196da61d0bdf0cd261f3f3c6e29f925ac8a4841ad9d5043b5"
+    },
+    {
+      "ruleId": "typescript/boundaries/no-inherited-key-lookup",
+      "file": "src/lib/wrapped/story/text.ts",
+      "fingerprint": "b9fbfd72ea8a3ea4cca71e5cd38581954c5b66ccc567e69584860129d1d4d89e"
+    },
+    {
+      "ruleId": "typescript/boundaries/no-inherited-key-lookup",
+      "file": "src/views/Fixes.vue",
+      "fingerprint": "33883950d8471d69b71c528cac984a73bd9b2a5afd0bcf0d1e7791b0c6225478"
+    },
+    {
+      "ruleId": "typescript/boundaries/no-inherited-key-lookup",
+      "file": "src/views/Fixes.vue",
+      "fingerprint": "b87b3bc5b64210df3300c3e22cc234ee372ec3e0f4affab519f63ed24c161e16"
+    },
+    {
+      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
+      "file": "src/lib/folders.ts",
+      "fingerprint": "416bba68301257a6ad3b4ef8fc3bc1a20e9dc3d53e849d761b2f267db9f24792"
+    },
+    {
+      "ruleId": "typescript/evidence/no-caller-chosen-result-type",
+      "file": "src/lib/folders.ts",
+      "fingerprint": "0d3d55e30ad189c362202ca89ed1d102ecf9329d388a57cf587549f7f0c7f060"
+    },
+    {
+      "ruleId": "typescript/evidence/no-caller-chosen-result-type",
+      "file": "src/lib/wrapped/share-modal/markup.ts",
+      "fingerprint": "5bfa0d4b94714dd38e8c68281704c8fad7cb3ee7c0c7ff5bf3f6748e5f267acc"
+    },
+    {
+      "ruleId": "typescript/evidence/no-known-value-widening",
+      "file": "src/lib/wrapped/story/slides-usage.ts",
+      "fingerprint": "3932464753ad106066a1912058af5531b642050dd1cb96f60baa8aa927b3532e"
+    },
+    {
+      "ruleId": "typescript/evidence/no-known-value-widening",
+      "file": "src/lib/wrapped/story/state.ts",
+      "fingerprint": "448d7a6b78db457c50a09b57ea83924a0ee0c0bfabbc0523fbea86190d0462fa"
+    },
+    {
+      "ruleId": "typescript/evidence/no-known-value-widening",
+      "file": "src/lib/wrapped/story/state.ts",
+      "fingerprint": "85428963462fe651d1fff46885a6d89c7269c29fa135975e15ceeb509f662ce3"
+    },
+    {
+      "ruleId": "typescript/evidence/no-known-value-widening",
+      "file": "src/lib/wrapped/story/state.ts",
+      "fingerprint": "9e0f869a46dd26ca1b734c4ece41390371da3cf77464b7730fab00db946c3bec"
+    },
+    {
+      "ruleId": "typescript/performance/no-array-filter-map",
+      "file": "src/components/ContextMap.vue",
+      "fingerprint": "0345d9d4c75ce951032808d5d21af8ab4f2509eb4303bb86152cebb062024b2f"
+    },
+    {
+      "ruleId": "typescript/performance/no-array-filter-map",
+      "file": "src/components/ContextMap.vue",
+      "fingerprint": "94b82afafe5870e0d229d1c219e56782710de281fc3deffb5f8bc0401ea22650"
+    },
+    {
+      "ruleId": "typescript/performance/no-array-filter-map",
+      "file": "src/lib/report.ts",
+      "fingerprint": "7d3b8879653b0d53111891d95a26c7ec6a43fdbf34ab17ae1d7496dc57f76664"
+    },
+    {
+      "ruleId": "typescript/performance/no-array-filter-map",
+      "file": "src/lib/wrapped/story.ts",
+      "fingerprint": "131615c62148cf22b91128a6b36a4270e0a56db72fac9463ea0ef1fc648f1117"
+    },
+    {
+      "ruleId": "typescript/performance/no-array-filter-map",
+      "file": "src/lib/wrapped/story/slides-work.ts",
+      "fingerprint": "2356aee3d58ba08a70da463a0effe76287b4092960e62e25b998be1a320193e0"
+    },
+    {
+      "ruleId": "typescript/performance/no-array-filter-map",
+      "file": "src/lib/wrapped/story/text.ts",
+      "fingerprint": "6cd8c1460a3840c15b28972ecd0f91b3790395afb5bf50e833e576481095fb47"
+    },
+    {
+      "ruleId": "typescript/performance/no-array-filter-map",
+      "file": "src/views/Fixes.vue",
+      "fingerprint": "44ba95c83216a578f3ee77ff2f521b3d03cbf9c1af257ab97beb6e5d2ac876f6"
+    },
+    {
+      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
+      "file": "src/lib/ui.ts",
+      "fingerprint": "e03b2a06425c8e16819063632a714fe415701029ea4df3385d9752ac0df9c856"
+    },
+    {
+      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
+      "file": "src/lib/wrapped/story/nav.ts",
+      "fingerprint": "d692b613cf267f902177a2ea238c76b005675aa66f4ab165a2dc3e35464955a1"
+    },
+    {
+      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
+      "file": "src/lib/wrapped/story/nav.ts",
+      "fingerprint": "f21166af827c558678d0e94fe3245009d4e859ed5a64d262964ab2a58ed20be7"
+    },
+    {
+      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
+      "file": "src/views/MySkills.vue",
+      "fingerprint": "2abeed1d2a5812e04fe621d91caa6399927354043ed3751f79886224739498f3"
+    },
+    {
+      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
+      "file": "src/views/MySkills.vue",
+      "fingerprint": "9e74c7f83624cdd80176f9a170c13d22f7749327d5767f38bd7c9714af5d3e3d"
+    },
+    {
+      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
+      "file": "src/views/Wrapped.vue",
+      "fingerprint": "d139b3bccdda24d676da4d9b6313f370dbd8dfe608223a8d71ff0c27bdea0914"
+    },
+    {
+      "ruleId": "vite/imports/no-barrel-files",
+      "file": "src/components/SkillCoverage.vue",
+      "fingerprint": "d65741e01e119917c09ac4757efd499284faa00ec7202fa78b5c216822f5bdc1"
+    },
+    {
+      "ruleId": "vite/imports/no-barrel-files",
+      "file": "src/lib/context.ts",
+      "fingerprint": "7ee8f4d270c1baec12fea91f152d812dfdea35648be1072f92c3c80b20c9b4f2"
+    },
+    {
+      "ruleId": "vite/imports/no-barrel-files",
+      "file": "src/lib/coverage.ts",
+      "fingerprint": "0120a25a8146593c1f9de8bbe9cd217dcdaceec60d5dd334eb2abd361dc4a159"
+    },
+    {
+      "ruleId": "vite/imports/no-barrel-files",
+      "file": "src/lib/report.ts",
+      "fingerprint": "ca49025c6bd30d13189bf2da9a42830b01b1ec1dfc3ed99d1fe6af7a50bc795e"
+    },
+    {
+      "ruleId": "vite/imports/no-barrel-files",
+      "file": "src/lib/skills.ts",
+      "fingerprint": "a721b3e5683de830241c887cc9c9fbe7bf91d6f18fe1cf7ef1edbb74b6a8a56f"
+    },
+    {
+      "ruleId": "vite/imports/no-barrel-files",
+      "file": "src/lib/usage.ts",
+      "fingerprint": "bd1c991f489067cb977154bf178fa163c592ccdfa544115cf97bd6afba833d9f"
+    },
+    {
+      "ruleId": "vite/imports/no-barrel-files",
+      "file": "src/lib/wrapped/story/state.ts",
+      "fingerprint": "68b0805c6e124c9653f47f908130737ea58dc8269269983e525b4ede489028da"
+    },
+    {
+      "ruleId": "vite/imports/no-barrel-files",
+      "file": "src/views/MySkills.vue",
+      "fingerprint": "18f9a3ee0a4d5760a348a693705b7832121dc56bde639f81682d08d70ddc30b6"
+    },
+    {
+      "ruleId": "vite/imports/no-barrel-files",
+      "file": "src/views/Usage.vue",
+      "fingerprint": "07e5b09df13a2ef3eaa37a2eacaba5fa4e0858ea47d4a58877d2a1ccd5af9872"
+    },
+    {
+      "ruleId": "vue/security/restrict-v-html",
+      "file": "src/components/Overlays.vue",
+      "fingerprint": "1bbd64b854e24969781fbbb9f35975a7cb3f831995d0df18e0285f7d8a5ff477"
+    },
+    {
+      "ruleId": "vue/security/restrict-v-html",
+      "file": "src/views/MySkills.vue",
+      "fingerprint": "82af831dc7f370d48eee3d0d69642acebdf13dfb798ed4a8241d415afe312655"
+    },
+    {
+      "ruleId": "vue/style/prefer-props-destructure-defaults",
+      "file": "src/components/ContextTable.vue",
+      "fingerprint": "511367ae1e33e1bf2e81723876dab1131012b116335866c83bc5f0f45e0c2715"
+    },
+    {
+      "ruleId": "vue/style/prefer-props-destructure-defaults",
+      "file": "src/components/CopyButton.vue",
+      "fingerprint": "44439f71bf5ad1118ea4d26c106af0052d21ec7961214d537287be1eacb99f80"
+    },
+    {
+      "ruleId": "vue/style/prefer-props-destructure-defaults",
+      "file": "src/components/Logo.vue",
+      "fingerprint": "ac26015e2c37ca1116e048068c8888e7ad41815e4d729d0486e56ead8a3cfa56"
+    },
+    {
+      "ruleId": "vue/style/prefer-props-destructure-defaults",
+      "file": "src/components/TableHeat.vue",
+      "fingerprint": "6eff261b7fce3a6eabc9ea63225f71c38bed29471bac2cffb4404da335affcbe"
+    },
+    {
+      "ruleId": "vue/style/prefer-props-destructure-defaults",
+      "file": "src/components/Treemap.vue",
+      "fingerprint": "8e812cb35cac2cd071dc50f0f03483eb747f2d5c599a943beca05135acd676a0"
+    },
+    {
+      "ruleId": "vue/template/prefer-same-name-prop-shorthand",
+      "file": "src/components/SkillCoverage.vue",
+      "fingerprint": "0a3840e5320c9970d6743f55dcfe1c8a8685a677fb346d50f3e5bc82ee9dff7b"
+    },
+    {
+      "ruleId": "vue/template/prefer-same-name-prop-shorthand",
+      "file": "src/components/SkillCoverage.vue",
+      "fingerprint": "1d166941e5091f9ff9f3980f3808d2720f548744e2fd2dce8581b224cf1d04a8"
+    },
+    {
+      "ruleId": "vue/template/prefer-same-name-prop-shorthand",
+      "file": "src/components/SkillCoverage.vue",
+      "fingerprint": "b869714cb1df8b3378b9b3ffae0abf9a43aa963e58963379951e82cb0884e487"
+    },
+    {
+      "ruleId": "vue/template/prefer-same-name-prop-shorthand",
+      "file": "src/components/SkillSunburst.vue",
+      "fingerprint": "b1bff7ba2cb4fbd7f3534061aea462ac527c14dcb9e258f793f9556ce6890900"
+    },
+    {
+      "ruleId": "vue/template/prefer-same-name-prop-shorthand",
+      "file": "src/components/SkillSunburst.vue",
+      "fingerprint": "dbd4d2cabe06e40d5644ae8b0aeaa8db8961fb62130052c72b3e86749cdf9b3d"
+    },
+    {
+      "ruleId": "vue/template/prefer-same-name-prop-shorthand",
+      "file": "src/components/TableSpark.vue",
+      "fingerprint": "48dddc85492f8763c011d992d825b809ddc87cf0aea21f8c7b17e0553a1ba854"
+    },
+    {
+      "ruleId": "vue/template/prefer-same-name-prop-shorthand",
+      "file": "src/views/Activity.vue",
+      "fingerprint": "e73ea56ee5b092bb92a13b880e1a00db581041179383d92c85d051b635435a7b"
+    },
+    {
+      "ruleId": "vue/template/prefer-same-name-prop-shorthand",
+      "file": "src/views/Landing.vue",
+      "fingerprint": "f5a7b833b74bdc10b528d0294f58dc2036398b4846107698c892e194dafe6a7b"
+    },
+    {
+      "ruleId": "vue/template/prefer-same-name-prop-shorthand",
+      "file": "src/views/MySkills.vue",
+      "fingerprint": "09ec3701b739fcacc90fa73dc0bcc424eb6d50defd9da6b652887fc22d2c38a1"
+    },
+    {
+      "ruleId": "vue/template/prefer-same-name-prop-shorthand",
+      "file": "src/views/MySkills.vue",
+      "fingerprint": "155d8c63ecec44e5a493c43274e7734ff61dfe41c9e217beb7ecb90664aaa289"
+    },
+    {
+      "ruleId": "vue/template/prefer-same-name-prop-shorthand",
+      "file": "src/views/MySkills.vue",
+      "fingerprint": "464cb1f27a04820e5000164a395bb38ac931763b9dc03d523227679793f41582"
+    },
+    {
+      "ruleId": "vue/template/prefer-same-name-prop-shorthand",
+      "file": "src/views/MySkills.vue",
+      "fingerprint": "8191125f54cdb445ab19f711289e88232d9ed365949f9850b95a50eef56b1459"
+    },
+    {
+      "ruleId": "vue/template/prefer-same-name-prop-shorthand",
+      "file": "src/views/MySkills.vue",
+      "fingerprint": "b0d014caddd1e8eec3e68378ec6c87b9bd2055b888762624c584efe3ccbd146e"
+    },
+    {
+      "ruleId": "vue/template/prefer-same-name-prop-shorthand",
+      "file": "src/views/Pack.vue",
+      "fingerprint": "0dff97bbc90251ae1a53c49ceb7d74bf93b484b86d351cc6638f6aeb2f5e6285"
+    },
+    {
+      "ruleId": "vue/template/prefer-same-name-prop-shorthand",
+      "file": "src/views/ReportShell.vue",
+      "fingerprint": "46cb357a7e03d2a5f652c6165f5867f95acece40f5682b2d36c97c05f1fd7ec0"
+    },
+    {
+      "ruleId": "vue/template/prefer-same-name-prop-shorthand",
+      "file": "src/views/SkillPack.vue",
+      "fingerprint": "590cda947e097b79ed162e7fe01ed241a9e55ee35242eddda2adbf46fd1c24d3"
+    },
+    {
+      "ruleId": "vue/template/prefer-same-name-prop-shorthand",
+      "file": "src/views/Usage.vue",
+      "fingerprint": "1e43f54a698ccd8af9f978547dae8d61eecb72fb5701eb439408607e2d4a48e5"
+    },
+    {
+      "ruleId": "vue/template/prefer-same-name-prop-shorthand",
+      "file": "src/views/Usage.vue",
+      "fingerprint": "2966ff79e1dd9301e2b1019601357c7776eba6bf70903f135b752fd7201b186c"
+    },
+    {
+      "ruleId": "vue/template/prefer-same-name-prop-shorthand",
+      "file": "src/views/Usage.vue",
+      "fingerprint": "5ae1b3884dae0aa1fc072b6c63ac16921d9a067892c94c36f169970cdccda64f"
+    },
+    {
+      "ruleId": "vue/template/prefer-same-name-prop-shorthand",
+      "file": "src/views/Usage.vue",
+      "fingerprint": "5cd34b10cc10db51305481aa6d13947bc79f5fbb9b786226df9e58c1cd86ccac"
+    },
+    {
+      "ruleId": "vue/template/prefer-same-name-prop-shorthand",
+      "file": "src/views/Usage.vue",
+      "fingerprint": "742a10ba5d30cc17c02b9e5c9d8fb38065054bac1304cccd470a25395c9b3317"
+    },
+    {
+      "ruleId": "vue/template/prefer-same-name-prop-shorthand",
+      "file": "src/views/Usage.vue",
+      "fingerprint": "a40c9bc2e71171dab3b08aaa880c0dece0c96c02b12f7e5a3af0b91f54503ee9"
+    },
+    {
+      "ruleId": "vue/template/prefer-same-name-prop-shorthand",
+      "file": "src/views/Usage.vue",
+      "fingerprint": "e8e7a1a68928062e9d0c91bf5b2ea08be802b8f06ef05e7b42a2615e261dc633"
+    },
+    {
+      "ruleId": "vue/template/prefer-use-template-ref",
+      "file": "src/components/ContextMap.vue",
+      "fingerprint": "5ad916c6ab6867aa65392ba4909daa90c0f4f3161fd36a4114b337a69fdf7330"
+    },
+    {
+      "ruleId": "vue/template/prefer-use-template-ref",
+      "file": "src/components/ShareDialog.vue",
+      "fingerprint": "e908187b80e3d67714bd972e79363f3495b90eac67f6140e20d25d366ec2a55c"
+    },
+    {
+      "ruleId": "vue/template/prefer-use-template-ref",
+      "file": "src/components/SkillSunburst.vue",
+      "fingerprint": "6613adc5166959baaf9a24c0defa1a847a33d27b2aadaae3c39875cf8ec82a25"
+    },
+    {
+      "ruleId": "vue/template/prefer-use-template-ref",
+      "file": "src/components/SkillSunburst.vue",
+      "fingerprint": "8d02242bc9869e2cb68637d5412cb1621cf0b0fa1abb79cb61f7903ef28f9c9e"
+    },
+    {
+      "ruleId": "vue/template/prefer-use-template-ref",
+      "file": "src/components/SkillSunburst.vue",
+      "fingerprint": "e124a97d93f4acd823be3b2a885aab0259759d24927644bf6ad8c45b29fdfaa0"
+    },
+    {
+      "ruleId": "vue/template/prefer-use-template-ref",
+      "file": "src/components/Treemap.vue",
+      "fingerprint": "69acb31edc6a767dfd64bf3cf152df01505e0c0578669f4c102d72aa0a8f8bfe"
+    },
+    {
+      "ruleId": "vue/template/prefer-use-template-ref",
+      "file": "src/views/Activity.vue",
+      "fingerprint": "0145aca9d42af602401cacbcd0288fed5054076d8b49a08a21fa97814bcc70a3"
+    },
+    {
+      "ruleId": "vue/template/prefer-use-template-ref",
+      "file": "src/views/Activity.vue",
+      "fingerprint": "60c4daad854b871fb78764719726e82202d6f1de65baaa84c87a341ad9151270"
+    },
+    {
+      "ruleId": "vue/template/prefer-use-template-ref",
+      "file": "src/views/Activity.vue",
+      "fingerprint": "67ff1b7ff4674d4b570ae6c2d8f250afaacf8f387269cbb1d43b8688660b5dba"
+    },
+    {
+      "ruleId": "vue/template/prefer-use-template-ref",
+      "file": "src/views/Activity.vue",
+      "fingerprint": "739a7272000eac785d2ec6b9571a834707c659e9ee5abda35af413f19543c882"
+    },
+    {
+      "ruleId": "vue/template/prefer-use-template-ref",
+      "file": "src/views/Activity.vue",
+      "fingerprint": "92f38ddeea4904af9de7126712cae528e1715ba90fac59b3ec9b0847c114ca74"
+    },
+    {
+      "ruleId": "vue/template/prefer-use-template-ref",
+      "file": "src/views/Activity.vue",
+      "fingerprint": "a47f19d57f3f5bf884ef7b0e864c6722f80424ec3934951fe9e06e60ac3b0688"
+    },
+    {
+      "ruleId": "vue/template/prefer-use-template-ref",
+      "file": "src/views/ReportShell.vue",
+      "fingerprint": "668af3363bb734c2fecbe200f173e190e21c38f556f4cebcd56ed4e58bea9356"
+    },
+    {
+      "ruleId": "vue/template/prefer-use-template-ref",
+      "file": "src/views/Wrapped.vue",
+      "fingerprint": "22d9db99a9e03fd5edb46128fdf71a87b4532b7ab688736741899657152b703d"
+    }
+  ]
+}

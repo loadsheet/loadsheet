@@ -8,7 +8,7 @@
     "dev": "vp dev",
     "build": "vp build",
     "preview": "vp preview",
-    "check:doctor": "vite-doctor . --max-warnings 0"
+    "check:doctor": "node ../../scripts/check-doctor.mjs"
   },
   "dependencies": {
     "@loadsheet/ui": "workspace:*",

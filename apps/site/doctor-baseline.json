@@ -1,0 +1,52 @@
+{
+  "version": 2,
+  "fingerprintScheme": 5,
+  "doctorVersion": "0.3.3",
+  "diagnostics": [
+    {
+      "ruleId": "design-system/prefer-project-component",
+      "file": "app/error.vue",
+      "fingerprint": "a339ca9449290fbf2a581adf005084cdee44d0e2dbb7278c451786d1dbfa8d91"
+    },
+    {
+      "ruleId": "typescript/boundaries/no-inherited-key-lookup",
+      "file": "app/plugins/legacy-hash.client.ts",
+      "fingerprint": "b4603457e8960c792e90696823487671013273581be2c8e3be3ec26c21c1e5ac"
+    },
+    {
+      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
+      "file": "app/skills/catalog.ts",
+      "fingerprint": "51d4cb3f815138e01f14929911a68656d3fd71a5df6efc394aed855a2984283b"
+    },
+    {
+      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
+      "file": "scripts/skill-packs.ts",
+      "fingerprint": "f151c5529542d2d8434376018d746ee5123c10ad006f07e7fc2b66d40e53a62c"
+    },
+    {
+      "ruleId": "vue/template/prefer-same-name-prop-shorthand",
+      "file": "app/pages/pack/[...slug].vue",
+      "fingerprint": "511848d75077adc3885bbd8d3c2fc5924375717f7c4652a2c86a6490a04cc854"
+    },
+    {
+      "ruleId": "vue/template/prefer-same-name-prop-shorthand",
+      "file": "app/pages/pack/[...slug].vue",
+      "fingerprint": "90ebf006a6153474427b63199ec29aa29f8f2eefaa4326c5a3c4b14e22464db7"
+    },
+    {
+      "ruleId": "vue/template/prefer-same-name-prop-shorthand",
+      "file": "app/pages/skills/[...slug].vue",
+      "fingerprint": "58181e866aaa0836204f682e7fb1acfc39fa57268cf28a314ad1aa1307cfafdb"
+    },
+    {
+      "ruleId": "vue/template/prefer-same-name-prop-shorthand",
+      "file": "app/pages/skills/compare/[job].vue",
+      "fingerprint": "0c3a6f5f1d2d8d5bcd886c36ccd55f82b7bcb8246f4bce9fc2cab55856b2f2eb"
+    },
+    {
+      "ruleId": "vue/template/prefer-same-name-prop-shorthand",
+      "file": "app/pages/skills/index.vue",
+      "fingerprint": "a399ff99c4db0dd988a2cb67ee6bc7b3bc19e0a1ff2e9a937a45730a8e4d157d"
+    }
+  ]
+}
