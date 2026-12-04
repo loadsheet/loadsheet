@@ -15,7 +15,7 @@
 // source list fixed before config is read cannot follow; built-in skills. OpenCode's skill listing
 // holds each skill's id, name and description; its exact wording is not documented, so a skill's
 // listed size is the plain `- name: description` form.
-import { defineHarness, type Files, type Place } from "@loadsheet/kit";
+import { defineHarness, type Files, type Place, isRecord } from "@loadsheet/kit";
 import type { Item } from "@loadsheet/schema";
 import {
   envFlag,
@@ -35,7 +35,6 @@ import {
   userKey,
   type FoundSkill,
 } from "./inventory.ts";
-import { isRecord } from "./json.ts";
 import { agentLocations } from "./locations.ts";
 import { skillsLockPath } from "./managed.ts";
 import { opencodeDb } from "./opencode-db.ts";

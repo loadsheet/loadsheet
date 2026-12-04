@@ -33,6 +33,8 @@ export interface Sub extends Lane {
   id: string;
   /** Its type, such as `Explore`; empty when its parent named none. */
   type: string;
+  /** The lane it draws in under its chat's bursts. */
+  lane: number;
 }
 
 /** One thread's main conversation and its subagents. */
@@ -45,8 +47,6 @@ export interface Chat extends Lane {
   titled: boolean;
   project: string;
   subs: Sub[];
-  /** The lane each subagent draws in, by index into `subs`. */
-  lanes: number[];
   /** Time inside bursts, the main conversation's only. */
   active: number;
 }
@@ -80,16 +80,19 @@ function lane(runs: number[], models: Map<string, number>, now: number): Lane {
   return { bursts, start, end, live: now - last < LIVE_MS, requests, model };
 }
 
-/** Greedy lanes for subagents sorted by start: the first lane free again, else the one that frees soonest. */
-export function packLanes(subs: readonly { start: number; end: number }[], max = LANES): number[] {
+/** Greedy lanes for subagents taken in order of start: the first lane free again, else the one that frees soonest. */
+function laneTaker(max: number) {
   const ends: number[] = [];
-  return subs.map((x) => {
+  return (x: { start: number; end: number }) => {
     let i = ends.findIndex((e) => e <= x.start);
     if (i < 0) i = ends.length < max ? ends.length : ends.indexOf(Math.min(...ends));
     ends[i] = x.end;
     return i;
-  });
+  };
 }
+/** The lane of each subagent, sorted by start. */
+export const packLanes = (subs: readonly { start: number; end: number }[], max = LANES): number[] =>
+  subs.map(laneTaker(max));
 
 /**
   The chats of the report's activity, newest last activity first: each thread's main conversation with its runs joined
@@ -146,13 +149,15 @@ export function activityOf(report: Report): Activity {
   const chats: Chat[] = [];
   let liveChats = 0;
   for (const [key, t] of threads) {
+    const take = laneTaker(LANES);
     const subs: Sub[] = [...t.subs]
       .map(([id, s]) => ({
         ...lane(joinRuns(...s.runs), s.models, now),
         id,
         type: types.get(`${key}\0${id}`) ?? "",
       }))
-      .sort((x, y) => x.start - y.start);
+      .sort((x, y) => x.start - y.start)
+      .map((s) => ({ ...s, lane: take(s) }));
     const main = lane(joinRuns(...t.runs), t.models, now);
     if (main.live) liveChats += 1;
     const start = Math.min(main.bursts.length ? main.start : Infinity, ...subs.map((s) => s.start));
@@ -172,7 +177,6 @@ export function activityOf(report: Report): Activity {
       titled: title !== undefined,
       project,
       subs,
-      lanes: packLanes(subs),
       active: main.bursts.reduce((n, b) => n + b.b - b.a, 0),
     });
   }
@@ -249,3 +253,52 @@ export function concurrency(chats: readonly Chat[], since: number, now: number) 
     peakAt: since + at * MIN,
   };
 }
+
+export type Concurrency = ReturnType<typeof concurrency>;
+
+/** Row heights; the list's CSS sets the same. */
+const ROW = { g: 32, r: 44, s: 26 } as const;
+/** A row of the list and the timeline beside it: a project's heading, a chat, or one of its subagents. */
+export type Row =
+  | { kind: "g"; y: number; h: number; project: string; chats: Chat[] }
+  | { kind: "r"; y: number; h: number; c: Chat }
+  | { kind: "s"; y: number; h: number; c: Chat; s: Sub };
+
+/** The rows of the groups, top to bottom: `closed` projects show only their heading, `open` chats their subagents. */
+export function rowsOf(groups: readonly Group[], closed: Set<string>, open: Set<string>) {
+  const list: Row[] = [];
+  let y = 0;
+  for (const g of groups) {
+    list.push({ kind: "g", y, h: ROW.g, project: g.project, chats: g.chats });
+    y += ROW.g;
+    if (closed.has(g.project)) continue;
+    for (const c of g.chats) {
+      list.push({ kind: "r", y, h: ROW.r, c });
+      y += ROW.r;
+      if (open.has(c.key))
+        for (const s of c.subs) {
+          list.push({ kind: "s", y, h: ROW.s, c, s });
+          y += ROW.s;
+        }
+    }
+  }
+  return { list, height: y };
+}
+
+// ─── formatting
+const pad = (n: number) => String(n).padStart(2, "0");
+/** A time of day as `14:05`. */
+export const hm = (t: number) => {
+  const d = new Date(t);
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
+/** A day as `Thu 3`. */
+export const dayName = (t: number) =>
+  new Date(t).toLocaleDateString("en", { weekday: "short", day: "numeric" });
+/** A duration as `<1m`, `25m` or `2h 05m`. */
+export const dur = (ms: number) => {
+  const m = Math.round(ms / MIN);
+  if (m < 1) return "<1m";
+  if (m < 60) return `${m}m`;
+  return `${Math.floor(m / 60)}h${m % 60 ? ` ${pad(m % 60)}m` : ""}`;
+};

@@ -1,5 +1,5 @@
 import { parse } from "tinyaml";
-import { isRecord } from "./json.ts";
+import { isRecord } from "@loadsheet/kit";
 
 /** What every harness reads from a SKILL.md, command or subagent file. */
 export interface SkillMd {

@@ -15,7 +15,7 @@
 // GitHub MCP server it adds when signed in, which no file names. Before `COPILOT_HOME` existed the
 // CLI kept these files under `$XDG_CONFIG_HOME/.copilot` and `$XDG_STATE_HOME/.copilot`; it moves
 // them to its home when it starts, so only the home is read.
-import { defineHarness, sha256, type Files, type Place } from "@loadsheet/kit";
+import { defineHarness, sha256, type Files, type Place, isRecord } from "@loadsheet/kit";
 import type { Item, Scope } from "@loadsheet/schema";
 import { copilotTranscripts } from "./copilot-transcripts.ts";
 import {
@@ -35,7 +35,7 @@ import {
   userKey,
   type FoundSkill,
 } from "./inventory.ts";
-import { isRecord, stringList } from "./json.ts";
+import { stringList } from "./json.ts";
 import { agentLocations } from "./locations.ts";
 import { skillsLockPath } from "./managed.ts";
 import { packInventory } from "./pack.ts";

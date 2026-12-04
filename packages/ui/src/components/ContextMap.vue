@@ -1,16 +1,16 @@
 <script setup lang="ts">
 import { useResizeObserver } from "@vueuse/core";
-import { computed, inject, ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import {
   type CItem,
   type Segment,
   HDOC,
   KVAR,
-  VIEW,
   count,
   groupName,
   short,
   tok,
+  useView,
 } from "../lib/context";
 import { squarify } from "../lib/squarify";
 import { esc, hideTip, showTip } from "../lib/ui";
@@ -19,14 +19,16 @@ import { esc, hideTip, showTip } from "../lib/ui";
   The window's used part as a treemap: one box per segment, its items inside. The harness can't be trimmed, so it
   sits apart as a strip along the bottom; the rest share the space above in importance order.
 */
-const view = inject(VIEW)!;
+const view = useView();
 const st = view.st;
 const el = ref<HTMLElement>();
 const W = ref(0);
 const H = ref(0);
-useResizeObserver(el, ([e]) => {
-  W.value = Math.round(e!.contentRect.width);
-  H.value = Math.round(e!.contentRect.height);
+useResizeObserver(el, (entries) => {
+  for (const e of entries) {
+    W.value = Math.round(e.contentRect.width);
+    H.value = Math.round(e.contentRect.height);
+  }
 });
 
 const G = 6;

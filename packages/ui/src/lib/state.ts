@@ -5,6 +5,7 @@ import {
   type ShareForm,
   bundledPacks,
   exampleReport,
+  lastSegment,
   packRoute,
   packSlug,
 } from "./report";
@@ -102,7 +103,7 @@ export function cliHome(r: Report): {
     "pack";
   return {
     route: packRoute(slug),
-    packs: { [slug]: { report: r, title: slug.split("/").at(-1)! } },
+    packs: { [slug]: { report: r, title: lastSegment(slug) } },
   };
 }
 

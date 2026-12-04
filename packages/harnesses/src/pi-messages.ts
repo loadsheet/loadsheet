@@ -7,9 +7,9 @@
 // Source: https://github.com/earendil-works/pi, `packages/coding-agent/docs/session-format.md`,
 // and `src/core/messages.ts` (`BashExecutionMessage`, `CustomMessage`) and
 // `src/core/agent-session.ts` (`_expandSkillCommand`, `parseSkillBlock`).
-import { threadHash, viaT3, writtenBy } from "@loadsheet/kit";
+import { threadHash, viaT3, writtenBy, isRecord } from "@loadsheet/kit";
 import type { MessageFormat, MessageLine } from "@loadsheet/kit/messages";
-import { isRecord, jsonRecord } from "./json.ts";
+import { jsonRecord } from "./json.ts";
 import { PI_VIA, piCopied, piRoots, piSession, piSessionId } from "./pi-transcripts.ts";
 import { instantOf } from "./store-facts.ts";
 import { messageLine, type Written } from "./written-messages.ts";

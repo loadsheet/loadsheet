@@ -6,8 +6,14 @@
 // `inputTokens` holding what was read from and written to the cache, and `outputTokens` holding
 // the reasoning. A turn's day is the UTC day it ended. `usage.json` gives the same numbers as the
 // `turn_completed` events of `updates.jsonl`, which ccusage reads, in a file a hundred times smaller.
-import { repoOfRemote, type FolderStore, type Place, type StoreFact } from "@loadsheet/kit";
-import { isRecord, jsonObject } from "./json.ts";
+import {
+  repoOfRemote,
+  type FolderStore,
+  type Place,
+  type StoreFact,
+  isRecord,
+} from "@loadsheet/kit";
+import { jsonObject } from "./json.ts";
 import { agentLocations } from "./locations.ts";
 import { count, modelName, noTokens, projectOfCwd, tokensOf, utcDay } from "./store-facts.ts";
 

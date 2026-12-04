@@ -31,7 +31,7 @@ import { fmt, harnessName, plural } from "../lib/report";
 import { useLoadsheet } from "../lib/state";
 import { skillLinks } from "../lib/sunburst";
 import { LOW_SAMPLE, compareBy, spreadOf, useSort } from "../lib/table";
-import { esc, hideTip, showTip } from "../lib/ui";
+import { esc, hideTip, onKey, showTip, tipBeside } from "../lib/ui";
 import { SPARK_DAYS, usageDaily, usageRows } from "../lib/usage";
 
 /**
@@ -116,9 +116,9 @@ const head = computed(() => {
   };
 });
 
-/** The usage's days as a phrase for the move prompts: "in the last 30 days", or "from … to …". */
 /** The Skill calls tab's harness, set by the sunburst's chips and followed by the grid under it. */
 const harness = ref<string | null>(null);
+/** The usage's days as a phrase for the move prompts: "in the last 30 days", or "from … to …". */
 const span = computed(() => {
   const days = report.value.config.usageWindow;
   if (days !== undefined) return `in the last ${plural(days, "day")}`;
@@ -149,11 +149,6 @@ const daily = computed(() => usageDaily(report.value.usage));
 function toggle(key: string) {
   if (open.has(key)) open.delete(key);
   else open.add(key);
-}
-function onKey(e: KeyboardEvent, go: () => void) {
-  if (e.key !== "Enter" && e.key !== " ") return;
-  e.preventDefault();
-  go();
 }
 
 // Threads.
@@ -228,17 +223,21 @@ const models = computed(() =>
 );
 const pullMax = computed(() => models.value.reduce((max, row) => Math.max(max, row.pulls), 0));
 const pullAll = computed(() => (pulls.value ? pullRates(pulls.value.all) : undefined));
-const pullSpread = computed(() => {
-  const out = {} as Record<Rate, number>;
-  for (const key of Object.keys(RATES) as Rate[]) {
+const pullSpread = computed((): Record<Rate, number> => {
+  const spread = (key: Rate) => {
     const all = pullAll.value?.[key];
     const values = models.value.flatMap((row) => {
       const value = pullRates(row)[key];
       return value === undefined || rateLow(row, key) ? [] : [value];
     });
-    out[key] = all === undefined ? 0 : spreadOf(values, all);
-  }
-  return out;
+    return all === undefined ? 0 : spreadOf(values, all);
+  };
+  return {
+    inDay: spread("inDay"),
+    toMerge: spread("toMerge"),
+    followUps: spread("followUps"),
+    oneShot: spread("oneShot"),
+  };
 });
 /** Models with enough pull requests behind both of their plotted rates, when at least two have. */
 const scatter = computed(() => {
@@ -265,10 +264,6 @@ const pullNote = computed(() => {
   return terms;
 });
 const pullHelpId = useId();
-function helpFocus(e: FocusEvent, note: string) {
-  const r = (e.target as HTMLElement).getBoundingClientRect();
-  showTip({ clientX: r.right, clientY: r.bottom } as MouseEvent, esc(note));
-}
 const compactNote =
   "The share of sessions that filled the context window, so the harness replaced the chat's history with a summary (auto-compact or /compact).";
 const compactHelpId = useId();
@@ -294,7 +289,7 @@ const compactHelpId = useId();
                 @mouseenter="showTip($event, esc(pullNote))"
                 @mousemove="showTip($event, esc(pullNote))"
                 @mouseleave="hideTip"
-                @focus="helpFocus($event, pullNote)"
+                @focus="tipBeside($event, esc(pullNote))"
                 @blur="hideTip"
                 @keydown.esc="hideTip"
               >
@@ -327,7 +322,7 @@ const compactHelpId = useId();
                         @mouseenter="showTip($event, esc(compactNote))"
                         @mousemove="showTip($event, esc(compactNote))"
                         @mouseleave="hideTip"
-                        @focus="helpFocus($event, compactNote)"
+                        @focus="tipBeside($event, esc(compactNote))"
                         @blur="hideTip"
                         @keydown.esc="hideTip"
                       >

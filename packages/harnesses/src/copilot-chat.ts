@@ -17,7 +17,7 @@
 // config. Of sessions: those saved before the log format (`.json`), those of other harnesses VS
 // Code runs, such as the Copilot CLI agent host, which save their own, and a log whose first line
 // is past kit's line limit.
-import { defineHarness, sha256, type Files, type Place } from "@loadsheet/kit";
+import { defineHarness, sha256, type Files, type Place, isRecord } from "@loadsheet/kit";
 import type { Item } from "@loadsheet/schema";
 import { agentItems, copilotHome } from "./copilot.ts";
 import { copilotChatTranscripts } from "./copilot-chat-transcripts.ts";
@@ -38,7 +38,6 @@ import {
   trimSlash,
   userKey,
 } from "./inventory.ts";
-import { isRecord } from "./json.ts";
 import { agentLocations, vscodeDataDirs } from "./locations.ts";
 import { skillsLockPath } from "./managed.ts";
 import { packInventory } from "./pack.ts";

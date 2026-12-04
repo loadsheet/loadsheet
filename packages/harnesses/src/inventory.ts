@@ -1,11 +1,11 @@
 // What the inventory-only adapters share: finding skill folders, naming them as the full adapters
 // do, and building Items. Pure string work on the Files kit reads: nothing here touches the
 // filesystem.
-import { sha256, type Files, type Place } from "@loadsheet/kit";
+import { sha256, type Files, type Place, isRecord } from "@loadsheet/kit";
 import type { Grade, Item, Scope, Signal } from "@loadsheet/schema";
 import { mcpToolName } from "./claude-code-machine.ts";
 import { baseOf, dirOf, envDir, normalPath, trimSlash } from "./dirs.ts";
-import { isRecord, jsonObject } from "./json.ts";
+import { jsonObject } from "./json.ts";
 import { readManagers, type Manager } from "./managed.ts";
 import { readSkillMd, SKILL_NAME, type SkillMd } from "./skill-md.ts";
 

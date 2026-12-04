@@ -345,8 +345,8 @@ export function doctorSlide(st: Ctx): Slide {
       w: 9,
       o: 0.8,
       html: fixRows(st)
-        .flatMap(({ title, saves }) =>
-          saves !== undefined && saves > 0
+        .flatMap(({ title, saves = 0 }) =>
+          saves > 0
             ? [`<span>${esc(title)}${esc(fill(C.saves, { n: shortK(saves) }))}</span>`]
             : [],
         )

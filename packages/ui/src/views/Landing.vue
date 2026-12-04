@@ -32,7 +32,7 @@ function go() {
 }
 
 // The map of the example report's busiest harness, with the harness itself in it.
-const sheet = [...exampleReport.sheet].sort((a, b) => b.sessions - a.sessions)[0]!;
+const sheet = exampleReport.sheet.reduce((a, b) => (b.sessions > a.sessions ? b : a));
 const harness = harnessName(sheet.harness);
 const sum = totals(sheet);
 const cost = costOn(sheet);
@@ -60,8 +60,8 @@ const examples = [
     label: `${harness} report`,
     title: `A month of ${harness}, an example report`,
   },
-  ...["mattpocock/skills", "cursor/plugins/pstack"].map((slug) => {
-    const p = bundledPacks[slug]!;
+  ...(["mattpocock/skills", "cursor/plugins/pstack"] as const).map((slug) => {
+    const p = bundledPacks[slug];
     return {
       to: packRoute(slug),
       label: slug,

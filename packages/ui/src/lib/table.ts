@@ -95,6 +95,6 @@ export function niceAxis(max: number, count = 5): { end: number; ticks: number[]
   const step = ([1, 2, 5, 10].find((m) => m * power >= raw - 1e-9) ?? 10) * power;
   const digits = Math.max(0, -Math.floor(Math.log10(step) + 1e-9));
   const steps = Math.ceil(max / step - 1e-9);
-  const ticks = Array.from({ length: steps + 1 }, (_, i) => Number((i * step).toFixed(digits)));
-  return { end: ticks[steps]!, ticks };
+  const tick = (i: number) => Number((i * step).toFixed(digits));
+  return { end: tick(steps), ticks: Array.from({ length: steps + 1 }, (_, i) => tick(i)) };
 }

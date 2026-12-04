@@ -11,6 +11,7 @@ import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path";
 import type { Day } from "@loadsheet/schema";
 import type { Tally, TranscriptFormat } from "../index.ts";
+import { isRecord } from "../helpers.ts";
 import { Accumulator } from "../sum.ts";
 import { Decoder, Malformed, StringTable } from "./cache-table.ts";
 import {
@@ -118,8 +119,6 @@ const formatFingerprint = (format: TranscriptFormat<unknown>) => {
   );
 };
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 // The adapter's state is any JSON value, opaque to kit. Encoded, each JSON type stands for
 // another so no tags are needed: a string is its table index, a number its decimal string, an
 // object a flat [key, value, ...] array with keys as indices, and an array `{ a: items }`. true,

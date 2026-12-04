@@ -13,7 +13,7 @@
 // name folders anywhere, which a source list fixed before config is read cannot follow. Skills a
 // managed workspace syncs from its server. How Grok words its skill listing is not documented, so a
 // skill's listed size is the plain `- name: description` form.
-import { defineHarness, sha256, type Files, type Place } from "@loadsheet/kit";
+import { defineHarness, sha256, type Files, type Place, isRecord } from "@loadsheet/kit";
 import type { Item } from "@loadsheet/schema";
 import { readCodexConfig, readTomlFlags } from "./codex-toml.ts";
 import { grokHome, grokSessions } from "./grok-sessions.ts";
@@ -36,7 +36,6 @@ import {
   userKey,
   type FoundSkill,
 } from "./inventory.ts";
-import { isRecord } from "./json.ts";
 import { GROK_INSTRUCTION_FILES } from "./locations.ts";
 import { readManagers, skillsLockPath } from "./managed.ts";
 import { packInventory } from "./pack.ts";

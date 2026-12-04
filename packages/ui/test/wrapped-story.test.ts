@@ -364,7 +364,23 @@ describe("the Wrapped story", () => {
     `);
   });
 
-  it("starts on the slide asked for, and answers keys, wheel and taps", async () => {
+  it("advances and goes back when tapping the story", async () => {
+    const { host, story } = await start(data);
+    const storyEl = host.querySelector("#story")!;
+    const tap = async (clientX: number) => {
+      const init = { bubbles: true, clientX, pointerType: "touch" };
+      storyEl.dispatchEvent(new PointerEvent("pointerdown", init));
+      storyEl.dispatchEvent(new PointerEvent("pointerup", init));
+      await vi.advanceTimersByTimeAsync(2000);
+    };
+    await tap(1200);
+    expect(story.api.slide).toBe(2);
+    await tap(120);
+    expect(story.api.slide).toBe(1);
+    story.destroy();
+  });
+
+  it("starts on the slide asked for, and answers keys and wheel", async () => {
     const { host, story } = await start(data, { slide: 3 });
     expect(story.api.slide).toBe(3);
     const key = (k: string) => window.dispatchEvent(new KeyboardEvent("keydown", { key: k }));
