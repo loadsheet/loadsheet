@@ -149,6 +149,8 @@ export default defineConfig({
           name: "packages",
           include: ["packages/*/test/**/*.test.ts"],
           exclude: ["**/node_modules/**", "packages/ui/**"],
+          // The CLI under test is read by a plain reader, not by the agent that runs the tests: readerly reads AI_AGENT.
+          env: { AI_AGENT: "0" },
         },
       },
       // The report UI, with Vue's plugin and its aliases to the workspace sources.

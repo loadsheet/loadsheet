@@ -19,7 +19,7 @@
   - `@loadsheet/schema`, `@loadsheet/core`, kit's `.` and `@loadsheet/harnesses` run in the browser. Only `@loadsheet/kit/node` touches the disk; a harness adapter receives `Files` from it.
   - `@loadsheet/ui` renders in Nuxt SSR and in the CLI's single HTML file, so it reads `document` or `location` only inside handlers and never imports Nuxt.
   - `@loadsheet/resolve` runs in a Cloudflare Worker: `fetch` is injected, and there is no git or `child_process`.
-  - `loadsheet` is the only package that parses argv.
+  - `loadsheet` is the only package that parses argv, and prints through readerly: `reader` in `packages/loadsheet/src/common.ts` decides who reads (person, agent, CI, pipe, `--json`) and shapes errors, notes and progress; the Report and query text stay loadsheet's own.
   - `@loadsheet/fixtures` is for tests and scripts only.
 - `--fleet` reaches other machines through `fleethosts`, its own repository and npm package. loadsheet imports its root entry only; a lint rule refuses `fleethosts/*` in `packages/loadsheet/src`. fleetrc, which syncs skills and records the fleet, lives in its own repository too.
 - Agent paths live in one table, `packages/harnesses/src/locations.ts`; adapters read it, and fleetrc can through `@loadsheet/harnesses/locations`. Change a path there and nowhere else.
@@ -39,13 +39,13 @@
 
 ## Quick checks
 
-| Change                 | Command                                                                             |
-| ---------------------- | ----------------------------------------------------------------------------------- |
-| One package            | `pnpm build`, then `vp test packages/<name>`                                        |
-| Lint and format        | `vp check --fix <files>`                                                            |
-| Lint, format and types | `pnpm check`                                                                        |
-| The docs and site app  | `pnpm --filter @loadsheet/site build`, `pnpm --filter @loadsheet/site check:doctor` |
-| Everything before a PR | `pnpm ready`                                                                        |
+| Change                 | Command                                                                                                     |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------- |
+| One package            | `pnpm build`, then `vp test packages/<name>`                                                                |
+| Lint and format        | `vp check --fix <files>`                                                                                    |
+| Lint, format and types | `pnpm check`                                                                                                |
+| The docs and site app  | `pnpm build`, then `pnpm --filter @loadsheet/site build`, then `pnpm --filter @loadsheet/site check:doctor` |
+| Everything before a PR | `pnpm ready`                                                                                                |
 
 ## Conventions
 
