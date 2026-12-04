@@ -32,7 +32,19 @@ const tokensOf = (usage: Record<string, unknown>): SessionUsage => {
   };
 };
 
-const queuedPrompt = (attachment: unknown): string | undefined => {
+const promptText = (content: unknown): string => {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .flatMap((block) =>
+      isRecord(block) && block.type === "text" && typeof block.text === "string"
+        ? [block.text]
+        : [],
+    )
+    .join("\n");
+};
+
+const queuedPrompt = (attachment: unknown): { text: string } | undefined => {
   if (
     !isRecord(attachment) ||
     attachment.type !== "queued_command" ||
@@ -43,8 +55,9 @@ const queuedPrompt = (attachment: unknown): string | undefined => {
   if (notPrompt({ message, isMeta: attachment.isMeta, origin: attachment.origin }) !== undefined) {
     return undefined;
   }
-  const text = userText(message);
-  return text !== undefined && wakeKind(text) === undefined ? text : undefined;
+  const first = userText(message);
+  if (first !== undefined && wakeKind(first) !== undefined) return undefined;
+  return { text: promptText(message.content) };
 };
 
 /** One Claude Code transcript file's text, read into a session. Unmarked fork copies cannot be distinguished. */
@@ -87,7 +100,7 @@ export const readClaudeCodeSession = (text: string): Session => {
       ...(agent === undefined ? {} : { agent }),
     };
     if (queued !== undefined) {
-      session.steps.push({ ...place, type: "user", text: queued });
+      if (queued.text.trim()) session.steps.push({ ...place, type: "user", text: queued.text });
       if (thread === "main") delete session.error;
       continue;
     }
@@ -106,8 +119,8 @@ export const readClaudeCodeSession = (text: string): Session => {
         if (!Number.isNaN(at)) call.endedAt = at;
       }
       if (notPrompt(record) === undefined) {
-        const prompt = userText(message);
-        if (prompt !== undefined) session.steps.push({ ...place, type: "user", text: prompt });
+        const prompt = promptText(message.content);
+        if (prompt.trim()) session.steps.push({ ...place, type: "user", text: prompt });
         if (thread === "main") delete session.error;
       } else if (thread === "main" && stopsTurn(record)) {
         session.error = { kind: "aborted" };

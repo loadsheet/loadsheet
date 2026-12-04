@@ -156,21 +156,61 @@ describe("readClaudeCodeSession", () => {
       { ...base, type: "queue-operation", operation: "enqueue", content: "Never delivered." },
       delivery("Task complete.", "task-notification"),
       delivery("<task-notification>Task complete.</task-notification>"),
+      delivery(undefined),
     ];
     expect(readClaudeCodeSession(jsonl(...lines)).error).toEqual({ kind: "aborted" });
     const read = readClaudeCodeSession(
       jsonl(
         ...lines,
         delivery("Try again."),
-        delivery([{ type: "image" }, { type: "text", text: "Use this image." }]),
+        delivery([
+          { type: "text", text: "Use this image." },
+          { type: "image" },
+          { type: "text", text: "Describe it in one sentence." },
+        ]),
       ),
     );
     expect(read.steps).toEqual([
       { type: "user", thread: "main", text: "Start." },
       { type: "user", thread: "main", text: "Try again." },
-      { type: "user", thread: "main", text: "Use this image." },
+      { type: "user", thread: "main", text: "Use this image.\nDescribe it in one sentence." },
     ]);
     expect(read.error).toBeUndefined();
+  });
+
+  it("clears an interrupted turn on image-only queued delivery without emitting a text step", () => {
+    const read = readClaudeCodeSession(
+      jsonl(
+        { ...base, type: "user", message: { content: "[Request interrupted by user]" } },
+        {
+          ...base,
+          type: "attachment",
+          attachment: {
+            type: "queued_command",
+            prompt: [{ type: "image" }],
+            commandMode: "prompt",
+          },
+        },
+      ),
+    );
+    expect(read.error).toBeUndefined();
+    expect(read.steps).toEqual([]);
+  });
+
+  it("preserves every text block of a user prompt", () => {
+    const read = readClaudeCodeSession(
+      jsonl({
+        ...base,
+        type: "user",
+        message: {
+          content: [
+            { type: "text", text: "First." },
+            { type: "text", text: "Second." },
+          ],
+        },
+      }),
+    );
+    expect(read.steps).toEqual([{ type: "user", thread: "main", text: "First.\nSecond." }]);
   });
 
   it("excludes marked branch copies from steps and usage", () => {
