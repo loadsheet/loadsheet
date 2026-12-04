@@ -18,6 +18,7 @@
     ".": "./dist/index.mjs",
     "./locations": "./dist/locations.mjs",
     "./messages": "./dist/messages.mjs",
+    "./sessions": "./dist/sessions.mjs",
     "./package.json": "./package.json"
   },
   "publishConfig": {
