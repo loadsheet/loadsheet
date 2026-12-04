@@ -63,7 +63,7 @@ const dead = computed(() => neverCalled(props.sheets, links.value));
 /** The harness on view, or all of them. Usage holds it so the grid under the sunburst shows the same one. */
 const hf = defineModel<string | null>("harness", { default: null });
 const flip = ref(false);
-const order = computed<Ring[]>(() => (flip.value ? ["s", "p", "h"] : ["h", "p", "s"]));
+const order = computed<[Ring, Ring, Ring]>(() => (flip.value ? ["s", "p", "h"] : ["h", "p", "s"]));
 const shown = computed(() => links.value.filter((l) => !hf.value || l.h === hf.value));
 const root = computed(() => sunTree(shown.value, order.value));
 const nodes = computed(() => descendants(root.value));

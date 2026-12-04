@@ -349,15 +349,6 @@
   color: var(--k-dead);
   background: color-mix(in srgb, var(--k-dead) 10%, transparent);
 }
-:where(.loadsheet) .kchip {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  color: var(--muted-foreground);
-  font-size: 13px;
-  font-weight: 500;
-}
-:where(.loadsheet) .kchip i,
 :where(.loadsheet) .sq {
   flex: none;
   display: inline-block;

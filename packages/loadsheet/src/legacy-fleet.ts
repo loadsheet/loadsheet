@@ -2,13 +2,12 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { isRecord } from "@loadsheet/kit";
 import { fleetEntryProblem, type standardPlaces } from "fleethosts";
 
 const defaultFile = ".fleetrc/manifest.json";
 const legacyDefaultFile = ".skillfleet/manifest.json";
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 function readJson(path: string): unknown {
   if (!existsSync(path)) return undefined;

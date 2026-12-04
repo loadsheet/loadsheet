@@ -7,7 +7,7 @@ import {
   DialogDescription,
   DialogTitle,
 } from "@ui-sdk/vue/dialog";
-import { ref } from "vue";
+import { ref, useTemplateRef } from "vue";
 import { copied, copy } from "../lib/ui";
 import CopyIcon from "./CopyIcon.vue";
 
@@ -28,7 +28,8 @@ async function show() {
   url.value = await props.link();
   open.value = true;
 }
-const selectAll = (e: FocusEvent) => (e.target as HTMLInputElement).select(); // only the link input binds it
+const input = useTemplateRef<HTMLInputElement>("input");
+const selectAll = () => input.value?.select();
 </script>
 
 <template>
@@ -81,6 +82,7 @@ const selectAll = (e: FocusEvent) => (e.target as HTMLInputElement).select(); //
       <p class="sh-note">It’s compressed, not encrypted: anyone with the link can read it.</p>
       <div class="sh-link">
         <input
+          ref="input"
           class="inp"
           readonly
           :value="url"

@@ -10,7 +10,8 @@
     "./styles.css": "./src/styles/index.css"
   },
   "scripts": {
-    "check:doctor": "vite-doctor . --max-warnings 0"
+    "check:doctor": "vite-doctor . --max-warnings 0",
+    "typecheck": "vue-tsc --noEmit"
   },
   "dependencies": {
     "@loadsheet/core": "workspace:*",
@@ -25,7 +26,9 @@
   "devDependencies": {
     "@vitejs/plugin-vue": "^6.0.11",
     "happy-dom": "catalog:",
+    "typescript": "~6.0.3",
     "vite-doctor": "catalog:",
-    "vite-plus": "catalog:"
+    "vite-plus": "catalog:",
+    "vue-tsc": "^3.3.14"
   }
 }

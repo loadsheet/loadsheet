@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, inject } from "vue";
-import { type Segment, KVAR, VIEW, share, tok } from "../lib/context";
+import { computed } from "vue";
+import { type Segment, KVAR, share, tok, useView } from "../lib/context";
 import { esc, hideTip, showTip } from "../lib/ui";
 
 /** The whole context window as one bar, each segment at its true share of it, and a key beneath that names each colour. */
-const view = inject(VIEW)!;
+const view = useView();
 const st = view.st;
 const bars = computed(() => {
   const { segments, total, window } = view.ctx();

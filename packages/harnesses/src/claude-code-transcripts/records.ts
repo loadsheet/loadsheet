@@ -1,7 +1,7 @@
 // What a line's record says: built-in agents and tools, prompts, errors, instructions, skills.
-import type { TranscriptParent } from "@loadsheet/kit";
+import { isRecord, type TranscriptParent } from "@loadsheet/kit";
 import { MCP_NAME, mcpToolName } from "../claude-code-machine.ts";
-import { isRecord, jsonRecord, stringList } from "../json.ts";
+import { jsonRecord, stringList } from "../json.ts";
 import type { ClaudeState } from "../claude-code-transcripts.ts";
 
 /**

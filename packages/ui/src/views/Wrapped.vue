@@ -37,7 +37,7 @@ function enqueue(work: () => Promise<void>) {
 async function drain() {
   draining = true;
   try {
-    while (pending.length) await pending.shift()!();
+    for (let work = pending.shift(); work; work = pending.shift()) await work();
   } finally {
     pending.length = 0;
     draining = false;

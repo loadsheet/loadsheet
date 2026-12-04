@@ -73,7 +73,7 @@ export function usageRows(
     const key = `org:${org.name}`;
     const projects = totals.projects.filter((p) => orgOfProject(p.name) === org.name);
     // A single project under the org's own name, "no repository", opens onto nothing new.
-    const canOpen = !(projects.length === 1 && projects[0]!.name === org.name);
+    const canOpen = !(projects.length === 1 && projects[0]?.name === org.name);
     const isOpen = canOpen && open.has(key);
     out.push({ t: "grp", key, row: org, label: org.name, canOpen, open: isOpen });
     if (isOpen)
@@ -109,7 +109,7 @@ export function usageDaily(usage: Usage | undefined, days = SPARK_DAYS): Map<str
   const cells = usage?.tokens ?? [];
   const seen = new Set(cells.map((cell) => cell.day));
   if (seen.size < 2) return out;
-  const last = [...seen].sort().at(-1)!;
+  const last = [...seen].reduce((a, b) => (b > a ? b : a));
   const end = Date.parse(`${last}T00:00:00Z`);
   const index = new Map<string, number>();
   for (let i = 0; i < days; i++)

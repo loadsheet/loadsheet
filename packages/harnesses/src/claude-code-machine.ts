@@ -1,7 +1,7 @@
 // Where Claude Code keeps what is installed for the user, and the Items in it. Pure string work on
 // the Files kit reads: nothing here touches the filesystem.
 import type { Files, Place, ProjectHint } from "@loadsheet/kit";
-import { sha256 } from "@loadsheet/kit";
+import { sha256, isRecord } from "@loadsheet/kit";
 import { isRepositoryKey, type Item, type Kind, type Settings } from "@loadsheet/schema";
 import {
   claudeCodeAgentChars,
@@ -11,7 +11,7 @@ import {
   claudeCodeListedChars,
 } from "./claude-code-listing.ts";
 import { claudeMemoryItems, claudeProjectFolder } from "./claude-code-memory.ts";
-import { isRecord, jsonObject, stringList } from "./json.ts";
+import { jsonObject, stringList } from "./json.ts";
 import { readManagers, skillsLockPath, type Manager } from "./managed.ts";
 import { packInventory } from "./pack.ts";
 import { trimSlash } from "./dirs.ts";

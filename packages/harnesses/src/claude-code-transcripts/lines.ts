@@ -1,5 +1,6 @@
 // Reading each type of line into Facts.
 import {
+  isRecord,
   requestHours,
   lengthsPassed,
   promptTone,
@@ -10,7 +11,7 @@ import {
 } from "@loadsheet/kit";
 import type { Day, Id, Thread } from "@loadsheet/schema";
 import { NAME } from "../claude-code-machine.ts";
-import { isRecord, stringList } from "../json.ts";
+import { stringList } from "../json.ts";
 import { SKILL_NAME } from "../skill-md.ts";
 import { toneCounts } from "../transcript-usage.ts";
 import type { ClaudeState, OpenTurn } from "../claude-code-transcripts.ts";
