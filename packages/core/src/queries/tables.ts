@@ -377,6 +377,111 @@ export interface TableRange {
   harnesses?: readonly string[];
 }
 
+/** Which days and harnesses a TableRange keeps. */
+interface Keep {
+  wanted: (harness: string) => boolean;
+  inRange: (day: Day) => boolean;
+}
+
+/** One row per run in the harness's spend, with the agent type and opener its usage names. */
+const runRows = (tally: TallyPart["tally"], keep: Keep): RunRow[] => {
+  const types = new Map(
+    (tally.usage?.agents ?? []).map((each) => [
+      [each.harness, each.id, each.agent].join(" "),
+      each.type,
+    ]),
+  );
+  const openers = new Map(
+    (tally.usage?.agentTree ?? []).map((each) => [
+      [each.harness, each.id, each.agent].join(" "),
+      each.parent,
+    ]),
+  );
+  const rows: RunRow[] = [];
+  for (const cell of tally.spend ?? []) {
+    if (!keep.wanted(cell.harness)) continue;
+    const { via, project, id, model } = cell;
+    const agent = cell.agent ?? null;
+    const key = [cell.harness, id, agent].join(" ");
+    const agentType = types.get(key) ?? null;
+    const parent = openers.get(key) ?? null;
+    for (let index = 0; index + 5 < cell.runs.length; index += 6) {
+      const [first, last, requests, tokens, context, since] = cell.runs.slice(index, index + 6);
+      const day = new Date(first! * 1000).toISOString().slice(0, 10);
+      if (!keep.inRange(day)) continue;
+      rows.push({
+        day,
+        harness: cell.harness,
+        via,
+        project,
+        thread: agent === null ? "main" : "subagent",
+        id,
+        agent,
+        agentType,
+        parent,
+        model,
+        first: first!,
+        last: last!,
+        requests: requests!,
+        tokens: tokens!,
+        context: context!,
+        since: agent === null && since! >= 0 ? since! : null,
+      });
+    }
+  }
+  return rows;
+};
+
+/** The token, conversation and skill-call rows of one harness's usage, added to `tables`. */
+const addUsage = (tables: QueryTables, { items, tally }: TallyPart, usage: Usage, keep: Keep) => {
+  for (const cell of usage.tokens) {
+    if (!keep.inRange(cell.day) || !keep.wanted(cell.harness)) continue;
+    tables.tokens.push({
+      day: cell.day,
+      harness: cell.harness,
+      via: cell.via,
+      project: cell.project,
+      thread: cell.thread,
+      model: cell.model,
+      requests: cell.requests,
+      input: cell.input,
+      output: cell.output,
+      reasoning: cell.reasoning,
+      cacheRead: cell.cacheRead,
+      cacheWrite: cell.cacheWrite,
+      cacheWrite5m: cell.cacheWrite5m,
+      cacheWrite1h: cell.cacheWrite1h,
+      unsplit: cell.unsplit ?? 0,
+      activeSeconds: cell.activeSeconds ?? 0,
+      usd: cellUsd(cell) ?? null,
+    });
+  }
+  for (const cell of usage.sessions) {
+    if (!keep.inRange(cell.day) || !keep.wanted(cell.harness)) continue;
+    tables.conversations.push({
+      day: cell.day,
+      harness: cell.harness,
+      via: cell.via,
+      project: cell.project,
+      thread: cell.thread,
+      sessions: cell.sessions,
+      compacted: cell.compacted,
+      compactions: cell.compactions,
+      manualCompactions: cell.manualCompactions,
+    });
+  }
+  const named = new Set([
+    ...items.map((item) => item.id),
+    ...tally.cells.filter((cell) => cell.sessions > 0).map((cell) => cell.item),
+    ...(tally.listedSkills ?? []).map((listed) => listed.item),
+  ]);
+  for (const cell of usage.skills ?? []) {
+    if (!keep.inRange(cell.day) || !keep.wanted(cell.harness) || !named.has(cell.item)) continue;
+    const { day, via, project, thread, item, calls } = cell;
+    tables.skillCalls.push({ day, harness: cell.harness, via, project, thread, item, calls });
+  }
+};
+
 /**
  * The rows of every table from each harness's Tally and Items, inside `range`. A skill call
  * counts only when an Item or a listing names its skill, as in a Scan: its name comes from
@@ -387,8 +492,11 @@ export const queryTables = (
   range: TableRange,
   stores: { readonly pulls: readonly StorePull[] } = { pulls: [] },
 ): QueryTables => {
-  const wanted = (harness: string) => !range.harnesses || range.harnesses.includes(harness);
-  const inRange = (day: Day) => day >= range.since && day <= range.until;
+  const keep: Keep = {
+    wanted: (harness) => !range.harnesses || range.harnesses.includes(harness),
+    inRange: (day) => day >= range.since && day <= range.until,
+  };
+  const { wanted, inRange } = keep;
   const tables: QueryTables = {
     tokens: [],
     conversations: [],
@@ -414,7 +522,8 @@ export const queryTables = (
       linkedAt: pull.linkedAt ?? null,
     });
   }
-  for (const { harness, items, tally } of parts) {
+  for (const part of parts) {
+    const { harness, items, tally } = part;
     if (!wanted(harness)) continue;
     for (const item of items) {
       tables.items.push({
@@ -450,97 +559,8 @@ export const queryTables = (
       const { day, via, project, id, kind, wakes } = cell;
       tables.wakes.push({ day, harness: cell.harness, via, project, id, kind, wakes });
     }
-    const types = new Map(
-      (tally.usage?.agents ?? []).map((each) => [
-        [each.harness, each.id, each.agent].join(" "),
-        each.type,
-      ]),
-    );
-    const openers = new Map(
-      (tally.usage?.agentTree ?? []).map((each) => [
-        [each.harness, each.id, each.agent].join(" "),
-        each.parent,
-      ]),
-    );
-    for (const cell of tally.spend ?? []) {
-      if (!wanted(cell.harness)) continue;
-      const { via, project, id, model } = cell;
-      const agent = cell.agent ?? null;
-      const key = [cell.harness, id, agent].join(" ");
-      const agentType = types.get(key) ?? null;
-      const parent = openers.get(key) ?? null;
-      for (let index = 0; index + 5 < cell.runs.length; index += 6) {
-        const [first, last, requests, tokens, context, since] = cell.runs.slice(index, index + 6);
-        const day = new Date(first! * 1000).toISOString().slice(0, 10);
-        if (!inRange(day)) continue;
-        tables.runs.push({
-          day,
-          harness: cell.harness,
-          via,
-          project,
-          thread: agent === null ? "main" : "subagent",
-          id,
-          agent,
-          agentType,
-          parent,
-          model,
-          first: first!,
-          last: last!,
-          requests: requests!,
-          tokens: tokens!,
-          context: context!,
-          since: agent === null && since! >= 0 ? since! : null,
-        });
-      }
-    }
-    const usage = tally.usage;
-    if (!usage) continue;
-    for (const cell of usage.tokens) {
-      if (!inRange(cell.day) || !wanted(cell.harness)) continue;
-      tables.tokens.push({
-        day: cell.day,
-        harness: cell.harness,
-        via: cell.via,
-        project: cell.project,
-        thread: cell.thread,
-        model: cell.model,
-        requests: cell.requests,
-        input: cell.input,
-        output: cell.output,
-        reasoning: cell.reasoning,
-        cacheRead: cell.cacheRead,
-        cacheWrite: cell.cacheWrite,
-        cacheWrite5m: cell.cacheWrite5m,
-        cacheWrite1h: cell.cacheWrite1h,
-        unsplit: cell.unsplit ?? 0,
-        activeSeconds: cell.activeSeconds ?? 0,
-        usd: cellUsd(cell) ?? null,
-      });
-    }
-    for (const cell of usage.sessions) {
-      if (!inRange(cell.day) || !wanted(cell.harness)) continue;
-      tables.conversations.push({
-        day: cell.day,
-        harness: cell.harness,
-        via: cell.via,
-        project: cell.project,
-        thread: cell.thread,
-        sessions: cell.sessions,
-        compacted: cell.compacted,
-        compactions: cell.compactions,
-        manualCompactions: cell.manualCompactions,
-      });
-    }
-    const named = new Set([
-      ...items.map((item) => item.id),
-      ...tally.cells.filter((cell) => cell.sessions > 0).map((cell) => cell.item),
-      ...(tally.listedSkills ?? []).map((listed) => listed.item),
-    ]);
-    for (const cell of usage.skills ?? []) {
-      if (!inRange(cell.day) || !wanted(cell.harness) || !named.has(cell.item)) continue;
-      const { day, via, project, thread, item, calls } = cell;
-      tables.skillCalls.push({ day, harness: cell.harness, via, project, thread, item, calls });
-    }
+    tables.runs.push(...runRows(tally, keep));
+    if (tally.usage) addUsage(tables, part, tally.usage, keep);
   }
   return tables;
 };
