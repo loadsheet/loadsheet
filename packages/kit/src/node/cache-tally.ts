@@ -3,7 +3,7 @@
 //
 // A Tally encodes as [sessions, cells, versions, windows, usageSessions, usageTokens, usageTurns,
 // usageHours, usageTools, usageLimits, usageThreads, titles, usageSkills, listedSkills, activity,
-// agents, spend, firsts, wakes, openers]:
+// agents, spend, firsts, wakes, openers, threadTokens, threadTools]:
 //   sessions:      day, harness, via, sessions, fixedTokens, measured, ...
 //   cells:         day, harness, via, [item, sessions, bare, chars, byModel, byUser, ...], ...
 //   versions:      harness, day, version, ...
@@ -34,10 +34,17 @@
 //   wakes:         day, harness, via, project, id, kind, wakes, ...
 //   openers:       harness, id, agent, parent, ... the subagents another subagent opened; an
 //                  entry written before they were read has no such part, and reads as none
+//   threadTokens:  day, harness, id, agent ("" for the main conversation), via, project, model,
+//                  requests, input, output, reasoning, cacheRead, cacheWrite, cacheWrite5m,
+//                  cacheWrite1h, unsplit, activeSeconds, first, last, ...
+//   threadTools:   day, harness, id, agent ("" for the main conversation), tool, calls, ...
+//                  an entry written before `openers`, `threadTokens` or `threadTools` has no such
+//                  part, and reads as none
 // Within each tuple the strings come first. `SECTIONS` holds every part but `cells`, in order.
 import { TURN_LENGTH_SECONDS } from "@loadsheet/schema";
 import type { Cell, Day, Thread } from "@loadsheet/schema";
 import type { Tally } from "../index.ts";
+import { THREAD_TOKEN_COUNTS } from "../fold.ts";
 import { Accumulator, SPEND_FIELDS } from "../sum.ts";
 import { Decoder, Malformed, type StringTable } from "./cache-table.ts";
 
@@ -595,6 +602,69 @@ const openers: Section = {
   },
 };
 
+const threadTokens: Section = {
+  fields: tupleFields(["day", "text", "text", "text", "text", "text", "text"], 12),
+  encode: (tally, ref) =>
+    (tally.threadTokens ?? []).flatMap((cell) => [
+      ...[
+        cell.day,
+        cell.harness,
+        cell.id,
+        cell.agent ?? "",
+        cell.via,
+        cell.project,
+        cell.model,
+      ].map(ref),
+      ...THREAD_TOKEN_COUNTS.map((name) => cell[name]),
+      cell.first,
+      cell.last,
+    ]),
+  add(sum, tuple) {
+    const day = tuple.text(0);
+    if (!sum.keepUsage(day)) return;
+    const agent = tuple.text(3);
+    const counts = THREAD_TOKEN_COUNTS.length;
+    sum.addThreadTokens({
+      day,
+      harness: tuple.text(1),
+      id: tuple.text(2),
+      ...(agent ? { agent } : {}),
+      via: tuple.text(4),
+      project: tuple.text(5),
+      model: tuple.text(6),
+      first: tuple.at(7 + counts),
+      last: tuple.at(8 + counts),
+      ...(Object.fromEntries(THREAD_TOKEN_COUNTS.map((name, at) => [name, tuple.at(7 + at)])) as {
+        [K in (typeof THREAD_TOKEN_COUNTS)[number]]: number;
+      }),
+    });
+  },
+};
+
+const threadTools: Section = {
+  fields: tupleFields(["day", "text", "text", "text", "text"], 1),
+  encode: (tally, ref) =>
+    (tally.threadTools ?? []).flatMap((cell) => [
+      ...[cell.day, cell.harness, cell.id, cell.agent ?? "", cell.tool].map(ref),
+      cell.calls,
+    ]),
+  add(sum, tuple) {
+    const day = tuple.text(0);
+    if (!sum.keepUsage(day)) return;
+    const agent = tuple.text(3);
+    sum.addThreadTools(
+      {
+        day,
+        harness: tuple.text(1),
+        id: tuple.text(2),
+        ...(agent ? { agent } : {}),
+        tool: tuple.text(4),
+      },
+      tuple.at(5),
+    );
+  },
+};
+
 /** The parts of an encoded tally after `cells`, in order; `sessions` comes before it. */
 const LATER: readonly Section[] = [
   versions,
@@ -615,6 +685,8 @@ const LATER: readonly Section[] = [
   firsts,
   wakes,
   openers,
+  threadTokens,
+  threadTools,
 ];
 
 // `cells` nests one item list per day, harness and entrypoint: day, harness, via, [item,
@@ -701,14 +773,14 @@ const checkPart = (section: Section, raw: unknown, decoder: Decoder): Part => {
 
 /** Throws Malformed unless `raw` is an encoded tally. */
 export const checkTally = (raw: unknown, decoder: Decoder): EncodedTally => {
-  if (!Array.isArray(raw) || (raw.length !== 19 && raw.length !== 20)) throw new Malformed();
+  if (!Array.isArray(raw) || ![19, 20, 22].includes(raw.length)) throw new Malformed();
   const [first, cells, ...rest] = raw;
   return {
     sessions: checkPart(sessions, first, decoder),
     cells: checkCells(cells, decoder),
-    // `openers` came last: an entry written before it has none.
+    // `openers`, `threadTokens` and `threadTools` came last: an entry written before them has none.
     later: LATER.map((section, index) =>
-      checkPart(section, section === openers && raw.length === 19 ? [] : rest[index], decoder),
+      checkPart(section, index < rest.length ? rest[index] : [], decoder),
     ),
   };
 };

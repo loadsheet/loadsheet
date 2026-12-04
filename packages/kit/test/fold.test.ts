@@ -531,6 +531,60 @@ describe("foldFacts", () => {
     );
   });
 
+  it("keeps tokens and tool calls of the requests that name their thread, by day and conversation", () => {
+    const time = Date.parse("2026-11-20T10:00:00Z") / 1000;
+    const named = (thread: "main" | "subagent", n: number, offset: number): Fact => ({
+      ...tokens("2026-11-20", thread, n),
+      threadId: "thread-a",
+      ...(thread === "subagent" ? { agent: "worker" } : {}),
+      at: time + offset,
+    });
+    const tool = (agent?: string): Fact => ({
+      type: "usage-tool",
+      day: "2026-11-20",
+      thread: agent ? "subagent" : "main",
+      tool: "Bash",
+      threadId: "thread-a",
+      ...(agent ? { agent } : {}),
+    });
+    const facts: Fact[] = [
+      named("main", 1, 0),
+      named("main", 2, 60),
+      named("subagent", 3, 30),
+      tokens("2026-11-20", "main", 9),
+      tool(),
+      tool("worker"),
+      tool("worker"),
+      { type: "usage-tool", day: "2026-11-20", thread: "main", tool: "Bash" },
+    ];
+    const tally = foldFacts("h", facts);
+    expect(tally.threadTokens).toHaveLength(2);
+    expect(tally.threadTokens![0]).toMatchObject({
+      id: "thread-a",
+      input: 3,
+      output: 30,
+      requests: 2,
+      first: time,
+      last: time + 60,
+    });
+    expect(tally.threadTokens![0]).not.toHaveProperty("agent");
+    expect(tally.threadTokens![1]).toMatchObject({ agent: "worker", input: 3, cacheRead: 300 });
+    expect(tally.threadTools!.map(({ agent, tool, calls }) => [agent, tool, calls])).toEqual([
+      [undefined, "Bash", 1],
+      ["worker", "Bash", 2],
+    ]);
+    // Summed in any grouping, and cut by the usage window like the rest of usage.
+    const [a, b] = [facts.slice(0, 4), facts.slice(4)].map((part) => foldFacts("h", part)) as [
+      Tally,
+      Tally,
+    ];
+    expect(sumTallies([a, b]).threadTokens).toEqual(tally.threadTokens);
+    expect(sumTallies([a, b]).threadTools).toEqual(tally.threadTools);
+    const later = sumTallies([tally], false, ["2026-11-21", "2026-11-22"]);
+    expect(later.threadTokens).toBeUndefined();
+    expect(later.threadTools).toBeUndefined();
+  });
+
   it("relabels every via, sums the cells that then share a key and keeps every counter", () => {
     const inputs: Fact[] = [
       ...all,
@@ -559,6 +613,7 @@ describe("foldFacts", () => {
       ...tally.usage!.skills!,
       ...tally.usage!.pulls!,
       ...tally.usage!.activity!,
+      ...tally.threadTokens!,
     ].map((cell) => cell.via);
     expect(new Set(vias)).toEqual(new Set(["driver"]));
     // The 20th's cli sessions and the 21st's app one keep their days; nothing else changes.

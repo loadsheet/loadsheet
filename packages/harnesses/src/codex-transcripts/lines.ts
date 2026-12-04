@@ -338,6 +338,8 @@ export const toolCall = (
     day: callDay,
     thread,
     tool: callTool(kind, payload, state),
+    ...(state.threadId ? { threadId: state.threadId } : {}),
+    ...(state.agent ? { agent: state.agent } : {}),
   });
   if (state.task !== undefined) {
     const spawns = payload.name === SPAWN_AGENT && !state.task.subagents;

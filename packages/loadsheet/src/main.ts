@@ -64,6 +64,8 @@ Usage: loadsheet [options]                     Scan this machine's sessions: how
                                                and org, and the settings behind them
        loadsheet usage query [<id>] [options]  Answer a question from the scan cache, such as
                                                spend-share; \`loadsheet usage query --help\`
+       loadsheet usage thread <match> [options] One thread's cost, tokens, subagents and
+                                               tools, by id, id prefix or title
        loadsheet usage audit [options]         Run every named query, each with its join coverage
        loadsheet <dir | GitHub URL> [options]  Weigh a skill pack, with no usage data
        loadsheet build [--out <dir>] [options] Write the report as a web page to <dir>

@@ -88,8 +88,19 @@ export {
   type StorePull,
   type TableRange,
   type TallyPart,
+  type ThreadTokenRow,
+  type ThreadToolRow,
+  type TitleRow,
   type TokenRow,
   type WakeRow,
 } from "./queries/tables.ts";
+export {
+  candidatesAnswer,
+  findThreads,
+  threadAnswer,
+  threadStats,
+  type ThreadCandidate,
+  type ThreadStats,
+} from "./queries/thread.ts";
 export { pullSpends, type PullSpend } from "./queries/spend-after-pull.ts";
 export { ruleUsage, withRuleUsage } from "./queries/rule-usage.ts";

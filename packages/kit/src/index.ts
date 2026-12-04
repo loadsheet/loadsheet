@@ -256,6 +256,9 @@ export interface UsageToolFact {
   readonly tool: string;
   readonly calls?: number;
   readonly unattributedMcp?: number;
+  /** The thread the call belongs to and the subagent that made it, as on `UsageTokensFact`. */
+  readonly threadId?: string;
+  readonly agent?: string;
 }
 
 /** Invocations of one skill (`calls`, default 1) by the model or the user. `item` is `skill:<name>`. */

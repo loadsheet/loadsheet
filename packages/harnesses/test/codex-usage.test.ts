@@ -544,7 +544,14 @@ describe("codex turns, hours, tools and limits", () => {
       all: { turns: 1, toolCalls: 1 },
     });
     expect(ofType(facts, "usage-tool")).toEqual([
-      { type: "usage-tool", day: "2026-11-10", thread: "subagent", tool: "apply_patch" },
+      {
+        type: "usage-tool",
+        day: "2026-11-10",
+        thread: "subagent",
+        tool: "apply_patch",
+        threadId: threadHash("parent-id"),
+        agent: expect.any(String),
+      },
     ]);
   });
 

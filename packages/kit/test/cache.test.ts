@@ -353,6 +353,41 @@ describe("the scan cache file", () => {
     expect((await open()).get("one")?.tally.spend).toEqual(tally.spend);
   });
 
+  it("round-trips tokens and tool calls per thread", async () => {
+    const file = cachedFile(1);
+    const time = at("2026-11-22T10:00:00Z");
+    const key = { day: "2026-11-22", harness: "fake", id: "session" };
+    const counts = {
+      requests: 3,
+      input: 4,
+      output: 5,
+      reasoning: 2,
+      cacheRead: 600,
+      cacheWrite: 70,
+      cacheWrite5m: 60,
+      cacheWrite1h: 10,
+      unsplit: 0,
+      activeSeconds: 90,
+      first: time,
+      last: time + 120,
+    };
+    const tally = {
+      ...file.tally,
+      threadTokens: [
+        { ...key, via: "cli", project: "unknown", model: "model", ...counts },
+        { ...key, agent: "worker", via: "cli", project: "unknown", model: "model", ...counts },
+      ],
+      threadTools: [
+        { ...key, tool: "Bash", calls: 7 },
+        { ...key, agent: "worker", tool: "Read", calls: 2 },
+      ],
+    };
+    await (await open()).save(new Map([["one", { ...file, tally }]]));
+    const back = (await open()).get("one")?.tally;
+    expect(back?.threadTokens).toEqual(tally.threadTokens);
+    expect(back?.threadTools).toEqual(tally.threadTools);
+  });
+
   it("gives back the CachedFiles it saved, state included", async () => {
     const first = await open();
     const one = cachedFile(1);
@@ -425,6 +460,7 @@ describe("the scan cache file", () => {
       (entry) => (entry[8] = "tally"),
       (entry) => ((entry[8] as unknown[])[5] = null),
       (entry) => ((entry[8] as unknown[])[19] = null),
+      (entry) => ((entry[8] as unknown[])[21] = null),
       // A day that is a string but not YYYY-MM-DD, in sessions, a cell group and versions.
       (entry, strings) => ((entry[8] as unknown[][])[0]![0] = strings.indexOf("fake")),
       (entry, strings) => ((entry[8] as unknown[][])[1]![0] = strings.indexOf("cli")),
@@ -472,7 +508,7 @@ describe("the scan cache file", () => {
   it("opens empty a file saved in another layout", async () => {
     await (await open()).save(new Map([["one", cachedFile(1)]]));
     const file = await readFile();
-    expect(file.layout).toBe(17);
+    expect(file.layout).toBe(18);
     // Layout 2 kept the document's fields beside its sum.
     await NodeFSP.writeFile(cacheFile(), JSON.stringify({ layout: 2, ...file.doc, sum: file.sum }));
     expect((await open()).get("one")).toBeUndefined();
@@ -480,7 +516,7 @@ describe("the scan cache file", () => {
     await NodeFSP.writeFile(cacheFile(), JSON.stringify(file));
     expect((await open()).get("one")).toEqual(cachedFile(1));
     const text = await NodeFSP.readFile(cacheFile(), "utf8");
-    await NodeFSP.writeFile(cacheFile(), text.replace('"layout":17', '"layout":16'));
+    await NodeFSP.writeFile(cacheFile(), text.replace('"layout":18', '"layout":17'));
     expect((await open()).get("one")).toBeUndefined();
   });
 
@@ -489,7 +525,7 @@ describe("the scan cache file", () => {
     const stored = await readStored();
     const entry = stored.files.one!;
     const tally = entry[8] as unknown[];
-    expect(tally).toHaveLength(20);
+    expect(tally).toHaveLength(22);
     // Such an entry's tally ended at its wakes.
     await writeStored({ ...stored, files: { one: entry.with(8, tally.slice(0, 19)) } });
     const file = cachedFile(1);
@@ -501,6 +537,17 @@ describe("the scan cache file", () => {
         usage,
       },
     });
+  });
+
+  it("reads an entry saved before tokens and tool calls were kept per thread, without them", async () => {
+    await (await open()).save(new Map([["one", cachedFile(1)]]));
+    const stored = await readStored();
+    const entry = stored.files.one!;
+    await writeStored({
+      ...stored,
+      files: { one: entry.with(8, (entry[8] as unknown[]).slice(0, 20)) },
+    });
+    expect((await open()).get("one")).toEqual(cachedFile(1));
   });
 
   it("opens empty a file another tool version saved, renamed to this one", async () => {
