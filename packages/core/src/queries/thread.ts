@@ -124,9 +124,10 @@ const span = (rows: readonly ThreadTokenRow[]) => ({
 
 /** A T3 Code thread another one opened, with what its sessions spent in the range. */
 export interface Delegate extends Sums {
-  /** Its first session's harness and key. */
+  /** Its representative session's harness and key. */
   harness: string;
   id: string;
+  idKind: "session" | "agent";
   title: string | null;
   relation: string;
   /** How many threads sit between it and the one asked about: 1 for a direct child. */
@@ -169,27 +170,24 @@ const delegatesOf = (
         seen.add(child);
         next.push(child);
         const sessions = byThread.get(child) ?? [];
-        const matching = sessions.filter((link) => {
+        const matching = sessions.flatMap((link) => {
           const key = keyOf(link.harness, link.id);
-          return bySession.has(key) || byAgent.has(key);
+          const agents = byAgent.get(key);
+          const rows = agents ?? bySession.get(key);
+          const idKind: Delegate["idKind"] = agents ? "agent" : "session";
+          return rows ? [{ link, idKind, rows }] : [];
         });
-        const main = matching[0];
-        if (!main) continue;
-        const rows = [
-          ...new Set(
-            matching.flatMap((link) => {
-              const key = keyOf(link.harness, link.id);
-              return [...(bySession.get(key) ?? []), ...(byAgent.get(key) ?? [])];
-            }),
-          ),
-        ];
+        const primary = matching.find(({ idKind }) => idKind === "session") ?? matching[0];
+        if (!primary) continue;
+        const rows = [...new Set(matching.flatMap((match) => match.rows))];
         for (const row of rows) countedRows.add(row);
         delegates.push({
-          harness: main.harness,
-          id: main.id,
+          harness: primary.link.harness,
+          id: primary.link.id,
+          idKind: primary.idKind,
           title:
             tables.titles.find((title) =>
-              matching.some((link) => link.harness === title.harness && link.id === title.id),
+              matching.some(({ link }) => link.harness === title.harness && link.id === title.id),
             )?.title ??
             links.find((link) => link.title !== null)?.title ??
             null,
@@ -469,12 +467,15 @@ export const threadAnswer = (stats: ThreadStats, full: boolean): QueryAnswer => 
         { key: "usd", label: "usd", format: "usd" },
       ],
       rows: stats.delegates.map((each) =>
-        row(`${"  ".repeat(each.depth - 1)}${each.id.slice(0, 8)} ${each.title ?? "(no title)"}`, {
-          harness: each.harness,
-          model: each.models.map(shortModel).join(", "),
-          requests: each.requests,
-          usd: each.unpriced === each.requests ? null : each.usd,
-        }),
+        row(
+          `${"  ".repeat(each.depth - 1)}${each.idKind === "agent" ? "agent:" : ""}${each.id.slice(0, 8)} ${each.title ?? "(no title)"}`,
+          {
+            harness: each.harness,
+            model: each.models.map(shortModel).join(", "),
+            requests: each.requests,
+            usd: each.unpriced === each.requests ? null : each.usd,
+          },
+        ),
       ),
     });
   const tools = full ? stats.tools.rows : stats.tools.rows.slice(0, TOP_TOOLS);

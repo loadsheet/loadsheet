@@ -60,6 +60,7 @@ export interface TallyPart {
       readonly day: Day;
       readonly harness: string;
       readonly id: string;
+      readonly thread: "main" | "subagent";
       readonly agent?: string;
       readonly compactions: number;
       readonly manual: number;

@@ -744,7 +744,7 @@ describe("one thread's stats", () => {
     ).toHaveLength(1);
   });
 
-  it("shows T3-projected native children without counting their spend twice", () => {
+  it("shows native delegate agent IDs without charging unrelated forks", () => {
     const native: TallyPart = {
       harness: "codex",
       items: [],
@@ -771,6 +771,16 @@ describe("one thread's stats", () => {
             first: t0,
             last: t0,
           },
+          {
+            ...base,
+            ...counts,
+            harness: "codex",
+            day: "2026-11-21",
+            id: "child",
+            agent: "unlinked-fork",
+            first: t0,
+            last: t0,
+          },
         ],
       },
     };
@@ -788,8 +798,11 @@ describe("one thread's stats", () => {
       ],
     });
     const stats = threadStats(linked, { harness: "codex", id: "parent" });
-    expect(stats.delegates).toMatchObject([{ id: "child", requests: 2 }]);
+    expect(stats.delegates).toMatchObject([{ id: "child", idKind: "agent", requests: 2 }]);
     expect(stats.usdWithDelegates).toBe(stats.totals.usd);
+    expect(
+      threadAnswer(stats, false).sections.find(({ title }) => title === "Delegates (1)")?.rows,
+    ).toMatchObject([{ name: "agent:child (no title)" }]);
   });
 
   it("distinguishes untracked compactions from a measured zero", () => {
