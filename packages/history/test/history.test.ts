@@ -2,7 +2,7 @@ import * as NodeFS from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { claudeMessages } from "@loadsheet/harnesses/messages";
+import { claudeMessages, piMessages } from "@loadsheet/harnesses/messages";
 import { describe, expect, it, onTestFinished } from "vite-plus/test";
 import { readHistory } from "../src/index.ts";
 
@@ -131,6 +131,32 @@ describe("readHistory", () => {
       ["prompt", "First prompt"],
       ["prompt", "Second prompt"],
       ["reply", "Newest reply"],
+    ]);
+  });
+
+  it("keeps each reply when transcripts have no session identity", async () => {
+    const home = await tempHome();
+    for (const [file, minute] of [
+      ["a", "01"],
+      ["b", "02"],
+    ]) {
+      const line = JSON.stringify({
+        type: "message",
+        timestamp: `2026-01-10T10:${minute}:00.000Z`,
+        message: { role: "assistant", content: [{ type: "text", text: `Reply ${file}` }] },
+      });
+      await NodeFS.writeFile(NodePath.join(home, `${file}.jsonl`), `${line}\n`);
+    }
+
+    const rows = await readHistory({
+      place: { home, env: { PI_CODING_AGENT_SESSION_DIR: home } },
+      since: Date.parse("2026-01-10T00:00:00.000Z"),
+      until: Date.parse("2026-01-11T00:00:00.000Z"),
+      formats: [piMessages],
+    });
+    expect(rows.map(({ thread, kind, text }) => [thread, kind, text])).toEqual([
+      ["unknown", "reply", "Reply a"],
+      ["unknown", "reply", "Reply b"],
     ]);
   });
 });

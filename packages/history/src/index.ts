@@ -18,7 +18,7 @@ export interface HistoryRow {
   readonly harness: string;
   /** The folder the session ran in, `~/...` under the home. */
   readonly project: string;
-  /** The session's thread, hashed: the same for every row of one thread. */
+  /** The session's hashed thread ID, or `unknown` when the transcript has no ID. */
   readonly thread: string;
   /** The T3 Code thread's title, when T3 Code drove the session. */
   readonly title?: string;
@@ -81,16 +81,20 @@ export const readHistory = async (options: HistoryOptions): Promise<HistoryRow[]
     }
     const reply = session.lastReply;
     if (reply) {
-      const key = JSON.stringify([session.harness, session.thread]);
-      const previous = replies.get(key);
-      if (previous && Date.parse(previous.at) >= reply.at) continue;
-      replies.set(key, {
+      const row: HistoryRow = {
         at: new Date(reply.at).toISOString(),
         ...where,
         kind: "reply",
         text: reply.text,
         id: reply.id,
-      });
+      };
+      if (session.thread === "unknown") {
+        add(row);
+      } else {
+        const key = JSON.stringify([session.harness, session.thread]);
+        const previous = replies.get(key);
+        if (!previous || Date.parse(previous.at) < reply.at) replies.set(key, row);
+      }
     }
   }
   for (const reply of replies.values()) add(reply);

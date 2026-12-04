@@ -16,7 +16,7 @@ beforeEach(async () => {
   out = NodePath.join(home, "history.jsonl");
 });
 
-const run = () =>
+const run = (env = process.env) =>
   spawnSync(
     process.execPath,
     [
@@ -33,12 +33,13 @@ const run = () =>
     {
       encoding: "utf8",
       env: {
-        ...process.env,
+        ...env,
         HOME: home,
         USERPROFILE: home,
         CLAUDE_CONFIG_DIR: CONFIG,
         CODEX_HOME: home,
         PI_CODING_AGENT_DIR: home,
+        PI_CODING_AGENT_SESSION_DIR: NodePath.join(home, "sessions"),
       },
     },
   );
@@ -58,4 +59,11 @@ it("refuses to overwrite a file", async () => {
   const result = run();
   expect(result.status, result.stderr).toBe(1);
   expect(await NodeFS.readFile(out, "utf8")).toBe("keep this\n");
+});
+
+it("isolates Pi sessions from an inherited session directory", async () => {
+  const override = NodePath.join(home, "not-a-directory");
+  await NodeFS.writeFile(override, "");
+  const result = run({ ...process.env, PI_CODING_AGENT_SESSION_DIR: override });
+  expect(result.status, result.stderr).toBe(0);
 });
