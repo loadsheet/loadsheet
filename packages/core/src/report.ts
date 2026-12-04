@@ -82,7 +82,7 @@ const unfilteredOf = (
     ),
   );
   const byMachine = new Map(scans.map((scan) => [scan.machine, scan]));
-  const sessionsOf = (machine: string, harness: string) => {
+  const harnessSessions = (machine: string, harness: string) => {
     const scan = byMachine.get(machine);
     const row = scan?.coverage.find((c) => c.harness === harness);
     if (!scan || !row || row.signals.listing === "none") return undefined;
@@ -100,7 +100,7 @@ const unfilteredOf = (
         ? scans.flatMap((scan) => scan.items)
         : (byMachine.get(machine)?.items ?? []),
     cells: (machine) => (byMachine.get(machine)?.cells ?? []).filter((cell) => inWindow(cell.day)),
-    sessions: sessionsOf,
+    sessions: harnessSessions,
   };
 };
 
@@ -123,14 +123,8 @@ const keptCoverage = (
   return kept;
 };
 
-/** One harness's sheet and what its rules see behind it. */
-const buildSheet = (
-  harness: string,
-  scans: Scan[],
-  keep: (cell: { day: Day; via?: string }) => boolean,
-  last: Day,
-  omitPullSpend: boolean,
-): { sheet: Sheet; rules: RuleSheet } => {
+/** Each item the harness has installed, by id and by machine, sorted. */
+const harnessInstalls = (harness: string, scans: Scan[]) => {
   const installs = new Map<Id, Install[]>();
   const itemsOn = new Map<string, Item[]>();
   for (const scan of scans) {
@@ -146,7 +140,16 @@ const buildSheet = (
     list.sort((a, b) => compare(a.machine, b.machine) || compare(a.item.path, b.item.path));
   }
   for (const list of itemsOn.values()) list.sort((a, b) => compare(a.path, b.path));
+  return { installs, itemsOn };
+};
 
+/** The harness's sessions the report keeps, and each item's use in them. */
+const keptSessions = (
+  harness: string,
+  scans: Scan[],
+  keep: (cell: { day: Day; via?: string }) => boolean,
+  last: Day,
+) => {
   let sessions = 0;
   const perMachine = new Map<string, number>();
   const firstOn = new Map<string, Day>();
@@ -206,9 +209,22 @@ const buildSheet = (
       usage.set(cell.item, known);
     }
   }
+  // The last days' sessions, as the setup is now; the whole window's when none of those reported.
+  const startsWith =
+    recentMeasured > 0
+      ? Math.round(recentTokens / recentMeasured)
+      : measured > 0
+        ? Math.round(fixedTokens / measured)
+        : undefined;
+  return { sessions, perMachine, firstOn, firstDay, lastDay, usage, skillLoads, startsWith };
+};
 
-  // A project's auto memory loads only in that project's sessions, which the sheet does not split
-  // by, so it is no line of the setup: the memory rules read it from `itemsOn`.
+/**
+ * One line per item installed or used, the heaviest first. A project's auto memory loads only in
+ * that project's sessions, which the sheet does not split by, so it is no line of the setup: the
+ * memory rules read it from `itemsOn`.
+ */
+const sheetLines = (installs: Map<Id, Install[]>, usage: Map<Id, Usage>, sessions: number) => {
   const ids = new Set(
     [...installs.keys(), ...usage.keys()].filter((id) => !id.startsWith("memory:")),
   );
@@ -251,7 +267,21 @@ const buildSheet = (
     }
     lines.push(line);
   }
-  lines.sort(byTokens);
+  return lines.sort(byTokens);
+};
+
+/** One harness's sheet and what its rules see behind it. */
+const buildSheet = (
+  harness: string,
+  scans: Scan[],
+  keep: (cell: { day: Day; via?: string }) => boolean,
+  last: Day,
+  omitPullSpend: boolean,
+): { sheet: Sheet; rules: RuleSheet } => {
+  const { installs, itemsOn } = harnessInstalls(harness, scans);
+  const { sessions, perMachine, firstOn, firstDay, lastDay, usage, skillLoads, startsWith } =
+    keptSessions(harness, scans, keep, last);
+  const lines = sheetLines(installs, usage, sessions);
 
   const coverage = scans.flatMap((scan) => scan.coverage.filter((c) => c.harness === harness));
   const active = coverage.filter((c) => c.installed || c.sessions > 0);
@@ -262,12 +292,7 @@ const buildSheet = (
   ]);
 
   const sheet: Sheet = { harness, sessions, lines };
-  // The last days' sessions, as the setup is now; the whole window's when none of those reported.
-  if (recentMeasured > 0) {
-    sheet.fixedTokens = { value: Math.round(recentTokens / recentMeasured), basis: "measured" };
-  } else if (measured > 0) {
-    sheet.fixedTokens = { value: Math.round(fixedTokens / measured), basis: "measured" };
-  }
+  if (startsWith !== undefined) sheet.fixedTokens = { value: startsWith, basis: "measured" };
   const windows = coverage.flatMap((row) =>
     row.contextWindow === undefined ? [] : [row.contextWindow],
   );
