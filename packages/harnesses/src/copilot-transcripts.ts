@@ -11,7 +11,14 @@
 // `session.usage_checkpoint` holds none, so neither is read. A fork copies its source's events
 // behind a new `session.start`; the copied usage records keep the source's id in
 // `accounting.sourceSessionId`, and every copied event is older than that start, so none counts.
-import { activeGap, threadHash, toolName, type Fact, type TranscriptFormat } from "@loadsheet/kit";
+import {
+  activeGap,
+  threadHash,
+  toolName,
+  type Fact,
+  type Place,
+  type TranscriptFormat,
+} from "@loadsheet/kit";
 import type { Day, Thread } from "@loadsheet/schema";
 import { mcpToolName } from "./claude-code-machine.ts";
 import { isRecord, jsonRecord, stringOf } from "./json.ts";
@@ -112,6 +119,141 @@ const closeTurn = (state: CopilotState, interrupted: boolean): Fact[] => {
   return [turnFact(turn.day, state.via, state.project ?? "unknown", ended)];
 };
 
+/** An event in an open session, as the handlers below read it. */
+interface InSession {
+  event: Record<string, unknown>;
+  data: Record<string, unknown>;
+  moment: NonNullable<ReturnType<typeof instantOf>>;
+  day: Day;
+  via: string;
+  project: string;
+  on: Thread;
+}
+
+/** `session.start`: the session's day, folder and thread, counted unless a journal replays it. */
+const sessionStarted = (
+  event: Record<string, unknown>,
+  data: Record<string, unknown>,
+  moment: ReturnType<typeof instantOf>,
+  state: CopilotState,
+  place: Place | undefined,
+): Fact[] => {
+  if (state.day !== undefined) return [];
+  const started = instantOf(data.startTime) ?? moment;
+  const id = stringOf(data.sessionId);
+  if (started === undefined || !id) return [];
+  const context = isRecord(data.context) ? data.context : {};
+  state.day = started.day;
+  state.via = VIA;
+  state.since = started.ms;
+  state.threadId = threadHash(id);
+  state.project = projectOfCwd(context.cwd, place);
+  // A rotated journal's head replays the start it continues; the archive counts the session.
+  if (event.checkpoint === true) return [];
+  const version = stringOf(data.copilotVersion);
+  const known = version && VERSION.test(version) ? version : undefined;
+  return sessionStart(started.day, VIA, state.project, known);
+};
+
+/** `session.usage_record`: one model call's tokens, and the session's first prompt and window. */
+const usageRecorded = (
+  state: CopilotState,
+  { event, data, moment, day, via, project, on }: InSession,
+): Fact[] => {
+  const usage = isRecord(data.usage) ? data.usage : undefined;
+  if (usage === undefined) return [];
+  const accounting = isRecord(usage.accounting) ? usage.accounting : {};
+  const source = stringOf(accounting.sourceSessionId);
+  if (source !== undefined && threadHash(source) !== state.threadId) return [];
+  const tokens = tokensOf({
+    input: count(usage.inputTokens),
+    cacheRead: count(usage.cacheReadTokens),
+    cacheWrite: count(usage.cacheWriteTokens),
+    output: count(usage.outputTokens),
+    reasoning: count(usage.reasoningTokens),
+  });
+  const key = conversation(event);
+  const active = activeGap(state.at[key], moment.ms);
+  if (state.at[key] === undefined || moment.ms > state.at[key]) state.at[key] = moment.ms;
+  const facts: Fact[] = [
+    {
+      type: "usage-tokens",
+      day: moment.day,
+      via,
+      project,
+      thread: on,
+      model: modelIdOf(usage.model) ?? "unknown",
+      ...tokens,
+      activeSeconds: active,
+      ...(state.threadId ? { threadId: state.threadId } : {}),
+    },
+    { type: "usage-hour", day: moment.day, hour: moment.hour, thread: on, requests: 1 },
+  ];
+  if (!state.tokens && on === "main" && count(usage.inputTokens) > 0) {
+    state.tokens = true;
+    facts.push({ type: "tokens", day, via, tokens: count(usage.inputTokens) });
+    const window = count(usage.maxPromptTokens);
+    if (window > 0) facts.push({ type: "window", day, via, tokens: window });
+  }
+  return facts;
+};
+
+/** `system.message`: the main thread's first skill listing. */
+const skillsListed = (state: CopilotState, { data, day, via, on }: InSession): Fact[] => {
+  if (state.listed || on !== "main" || data.role !== "system") return [];
+  const content = stringOf(data.content);
+  if (content === undefined || !content.includes(SKILLS_OPEN)) return [];
+  state.listed = true;
+  const seen = new Set<string>();
+  return skillListing(content).flatMap(({ name, chars, bare }): Fact[] => {
+    if (seen.has(name)) return [];
+    seen.add(name);
+    return [{ type: "listed", day, via, item: `skill:${name}`, chars, bare }];
+  });
+};
+
+/** `skill.invoked`: a skill the user or the model invoked. */
+const skillInvoked = ({ data, day, via, project, on }: InSession): Fact[] => {
+  const by =
+    data.trigger === "user-invoked"
+      ? "user"
+      : data.trigger === "agent-invoked"
+        ? "model"
+        : undefined;
+  const name = stringOf(data.name);
+  const plugin = stringOf(data.pluginName);
+  if (by === undefined || !name) return [];
+  const qualified = plugin ? `${plugin}:${name}` : name;
+  if (!SKILL_NAME.test(qualified)) return [];
+  const item = `skill:${qualified}`;
+  return [
+    { type: "used", day, via, item, by },
+    { type: "usage-skill", day, via, project, thread: on, item },
+  ];
+};
+
+/** `session.compaction_complete`: a compaction, and whether it was its conversation's first. */
+const compactionCompleted = (
+  state: CopilotState,
+  { event, data, day, via, project, on }: InSession,
+): Fact[] => {
+  if (data.success !== true) return [];
+  const key = conversation(event);
+  const first = !state.compacted.includes(key);
+  if (first) state.compacted.push(key);
+  return [
+    {
+      type: "compaction",
+      day,
+      via,
+      project,
+      thread: on,
+      manual: state.manualCompaction,
+      first,
+    },
+  ];
+};
+
 /**
  * Copilot CLI's `events.jsonl`. `session.start` opens a session; `system.message` holds its
  * skill listing; `skill.invoked` says who invoked a skill; `session.usage_record` holds each model
@@ -150,81 +292,19 @@ export const copilotTranscripts: TranscriptFormat<CopilotState> = {
     const { type, data } = event;
     const moment = instantOf(event.timestamp);
 
-    if (type === "session.start") {
-      if (state.day !== undefined) return [];
-      const started = instantOf(data.startTime) ?? moment;
-      const id = stringOf(data.sessionId);
-      if (started === undefined || !id) return [];
-      const context = isRecord(data.context) ? data.context : {};
-      state.day = started.day;
-      state.via = VIA;
-      state.since = started.ms;
-      state.threadId = threadHash(id);
-      state.project = projectOfCwd(context.cwd, place);
-      // A rotated journal's head replays the start it continues; the archive counts the session.
-      if (event.checkpoint === true) return [];
-      const version = stringOf(data.copilotVersion);
-      const known = version && VERSION.test(version) ? version : undefined;
-      return sessionStart(started.day, VIA, state.project, known);
-    }
+    if (type === "session.start") return sessionStarted(event, data, moment, state, place);
     const { day, via } = state;
     if (day === undefined || via === undefined || event.checkpoint === true) return [];
     // A fork's copy of its source's history, all of it older than the fork's start.
     if (moment === undefined || (state.since !== undefined && moment.ms < state.since)) return [];
     const project = state.project ?? "unknown";
     const on = thread(event);
+    const inSession: InSession = { event, data, moment, day, via, project, on };
 
-    if (type === "session.usage_record") {
-      const usage = isRecord(data.usage) ? data.usage : undefined;
-      if (usage === undefined) return [];
-      const accounting = isRecord(usage.accounting) ? usage.accounting : {};
-      const source = stringOf(accounting.sourceSessionId);
-      if (source !== undefined && threadHash(source) !== state.threadId) return [];
-      const tokens = tokensOf({
-        input: count(usage.inputTokens),
-        cacheRead: count(usage.cacheReadTokens),
-        cacheWrite: count(usage.cacheWriteTokens),
-        output: count(usage.outputTokens),
-        reasoning: count(usage.reasoningTokens),
-      });
-      const key = conversation(event);
-      const active = activeGap(state.at[key], moment.ms);
-      if (state.at[key] === undefined || moment.ms > state.at[key]) state.at[key] = moment.ms;
-      const facts: Fact[] = [
-        {
-          type: "usage-tokens",
-          day: moment.day,
-          via,
-          project,
-          thread: on,
-          model: modelIdOf(usage.model) ?? "unknown",
-          ...tokens,
-          activeSeconds: active,
-          ...(state.threadId ? { threadId: state.threadId } : {}),
-        },
-        { type: "usage-hour", day: moment.day, hour: moment.hour, thread: on, requests: 1 },
-      ];
-      if (!state.tokens && on === "main" && count(usage.inputTokens) > 0) {
-        state.tokens = true;
-        facts.push({ type: "tokens", day, via, tokens: count(usage.inputTokens) });
-        const window = count(usage.maxPromptTokens);
-        if (window > 0) facts.push({ type: "window", day, via, tokens: window });
-      }
-      return facts;
-    }
-
-    if (type === "system.message") {
-      if (state.listed || on !== "main" || data.role !== "system") return [];
-      const content = stringOf(data.content);
-      if (content === undefined || !content.includes(SKILLS_OPEN)) return [];
-      state.listed = true;
-      const seen = new Set<string>();
-      return skillListing(content).flatMap(({ name, chars, bare }): Fact[] => {
-        if (seen.has(name)) return [];
-        seen.add(name);
-        return [{ type: "listed", day, via, item: `skill:${name}`, chars, bare }];
-      });
-    }
+    if (type === "session.usage_record") return usageRecorded(state, inSession);
+    if (type === "system.message") return skillsListed(state, inSession);
+    if (type === "skill.invoked") return skillInvoked(inSession);
+    if (type === "session.compaction_complete") return compactionCompleted(state, inSession);
 
     if (type === "session.tool_baseline") {
       const tools = Array.isArray(data.tools) ? data.tools : [];
@@ -274,47 +354,11 @@ export const copilotTranscripts: TranscriptFormat<CopilotState> = {
       return facts;
     }
 
-    if (type === "skill.invoked") {
-      const by =
-        data.trigger === "user-invoked"
-          ? "user"
-          : data.trigger === "agent-invoked"
-            ? "model"
-            : undefined;
-      const name = stringOf(data.name);
-      const plugin = stringOf(data.pluginName);
-      if (by === undefined || !name) return [];
-      const qualified = plugin ? `${plugin}:${name}` : name;
-      if (!SKILL_NAME.test(qualified)) return [];
-      const item = `skill:${qualified}`;
-      return [
-        { type: "used", day, via, item, by },
-        { type: "usage-skill", day, via, project, thread: on, item },
-      ];
-    }
-
     if (type === "session.compaction_start") {
       state.manualCompaction = data.trigger === "manual";
       return [];
     }
 
-    if (type === "session.compaction_complete") {
-      if (data.success !== true) return [];
-      const key = conversation(event);
-      const first = !state.compacted.includes(key);
-      if (first) state.compacted.push(key);
-      return [
-        {
-          type: "compaction",
-          day,
-          via,
-          project,
-          thread: on,
-          manual: state.manualCompaction,
-          first,
-        },
-      ];
-    }
     return [];
   },
 };
