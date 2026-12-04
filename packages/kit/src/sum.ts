@@ -32,6 +32,8 @@ import type {
   SkillListed,
   SpendCell,
   Tally,
+  ThreadCompactionCell,
+  ThreadLink,
   ThreadTokenCell,
   ThreadToolCell,
   VersionSeen,
@@ -51,6 +53,7 @@ import {
   sessionKey,
   sortedBy,
   type Span,
+  threadCompactionKey,
   threadTokenKey,
   threadToolKey,
   titleKey,
@@ -164,10 +167,12 @@ export class Accumulator {
   readonly #spend = new Map<string, SpendCell>();
   readonly #threadTokens = new Map<string, ThreadTokenCell>();
   readonly #threadTools = new Map<string, ThreadToolCell>();
+  readonly #threadCompactions = new Map<string, ThreadCompactionCell>();
   /** Each thread's first request: the earliest one wins. */
   readonly #firsts = new Map<string, FirstTurn>();
   readonly #wakes = new Map<string, WakeCell>();
   readonly #links: PullLink[] = [];
+  readonly #threadLinks: ThreadLink[] = [];
 
   constructor(window?: Span | false, usageWindow?: Span) {
     this.keep = inSpan(window);
@@ -401,6 +406,25 @@ export class Accumulator {
     cell.errors += errors;
   }
 
+  addThreadCompactions(
+    from: Omit<ThreadCompactionCell, "compactions" | "manual">,
+    counts: Pick<ThreadCompactionCell, "compactions" | "manual">,
+  ): void {
+    const { day, harness, id, thread, agent } = from;
+    const blank: ThreadCompactionCell = {
+      day,
+      harness,
+      id,
+      thread,
+      ...(agent === undefined ? {} : { agent }),
+      compactions: 0,
+      manual: 0,
+    };
+    const cell = cellIn(this.#threadCompactions, threadCompactionKey(blank), blank);
+    cell.compactions += counts.compactions;
+    cell.manual += counts.manual;
+  }
+
   /** Notes a thread's first request; of two, the earlier one wins, then the larger. */
   first(first: FirstTurn): void {
     if (!this.keepUsage(first.day)) return;
@@ -594,6 +618,15 @@ export class Accumulator {
     addFact(this, harness, fact);
   }
 
+  /** Notes a session's T3 thread and opener. */
+  threadLink(link: ThreadLink): void {
+    this.#threadLinks.push(link);
+  }
+
+  threadLinks(): ThreadLink[] {
+    return [...this.#threadLinks];
+  }
+
   /** Notes a pull request a Fact counted, with the thread that linked it. */
   link(pull: PullLink): void {
     this.#links.push(pull);
@@ -633,6 +666,8 @@ export class Accumulator {
       if (this.keepUsage(cell.day)) this.addThreadTokens(cell);
     for (const cell of tally.threadTools ?? [])
       if (this.keepUsage(cell.day)) this.addThreadTools(cell, cell.calls, cell.errors);
+    for (const cell of tally.threadCompactions ?? [])
+      if (this.keepUsage(cell.day)) this.addThreadCompactions(cell, cell);
     for (const first of tally.firsts ?? []) this.first(first);
     for (const cell of tally.wakes ?? []) this.addWakes(cell, cell.wakes);
   }
@@ -670,6 +705,9 @@ export class Accumulator {
         : {}),
       ...(this.#threadTools.size
         ? { threadTools: sortedBy(this.#threadTools.values(), threadToolKey) }
+        : {}),
+      ...(this.#threadCompactions.size
+        ? { threadCompactions: sortedBy(this.#threadCompactions.values(), threadCompactionKey) }
         : {}),
       ...(this.#firsts.size ? { firsts: sortedBy(this.#firsts.values(), firstKey) } : {}),
       ...(this.#wakes.size ? { wakes: sortedBy(this.#wakes.values(), wakeKey) } : {}),

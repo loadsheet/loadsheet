@@ -388,6 +388,21 @@ describe("the scan cache file", () => {
     expect(back?.threadTools).toEqual(tally.threadTools);
   });
 
+  it("round-trips compactions per thread", async () => {
+    const file = cachedFile(1);
+    const key = { day: "2026-11-22", harness: "fake", id: "session" };
+    const tally = {
+      ...file.tally,
+      threadCompactions: [
+        { ...key, thread: "main" as const, compactions: 3, manual: 1 },
+        { ...key, thread: "subagent" as const, compactions: 1, manual: 0 },
+        { ...key, thread: "subagent" as const, agent: "worker", compactions: 2, manual: 0 },
+      ],
+    };
+    await (await open()).save(new Map([["one", { ...file, tally }]]));
+    expect((await open()).get("one")?.tally.threadCompactions).toEqual(tally.threadCompactions);
+  });
+
   it("gives back the CachedFiles it saved, state included", async () => {
     const first = await open();
     const one = cachedFile(1);
@@ -508,7 +523,7 @@ describe("the scan cache file", () => {
   it("opens empty a file saved in another layout", async () => {
     await (await open()).save(new Map([["one", cachedFile(1)]]));
     const file = await readFile();
-    expect(file.layout).toBe(19);
+    expect(file.layout).toBe(21);
     // Layout 2 kept the document's fields beside its sum.
     await NodeFSP.writeFile(cacheFile(), JSON.stringify({ layout: 2, ...file.doc, sum: file.sum }));
     expect((await open()).get("one")).toBeUndefined();
@@ -516,7 +531,7 @@ describe("the scan cache file", () => {
     await NodeFSP.writeFile(cacheFile(), JSON.stringify(file));
     expect((await open()).get("one")).toEqual(cachedFile(1));
     const text = await NodeFSP.readFile(cacheFile(), "utf8");
-    await NodeFSP.writeFile(cacheFile(), text.replace('"layout":19', '"layout":18'));
+    await NodeFSP.writeFile(cacheFile(), text.replace('"layout":21', '"layout":20'));
     expect((await open()).get("one")).toBeUndefined();
   });
 
@@ -525,7 +540,7 @@ describe("the scan cache file", () => {
     const stored = await readStored();
     const entry = stored.files.one!;
     const tally = entry[8] as unknown[];
-    expect(tally).toHaveLength(22);
+    expect(tally).toHaveLength(23);
     // Such an entry's tally ended at its wakes.
     await writeStored({ ...stored, files: { one: entry.with(8, tally.slice(0, 19)) } });
     const file = cachedFile(1);

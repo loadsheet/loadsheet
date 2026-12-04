@@ -120,7 +120,7 @@ it("finds a native Codex rollout named only in T3 Code by ID and title", () => {
   expect(run("thread", title, "--harness", "codex")).toMatchObject(expected);
 });
 
-it("counts the Pi session's recorded tools, including when using the scan cache", () => {
+it("counts the Pi session's tools and compactions, including when using the scan cache", () => {
   const folder = join(home, ".pi", "agent", "sessions", "--fixture--");
   mkdirSync(folder, { recursive: true });
   copyFileSync(
@@ -129,7 +129,9 @@ it("counts the Pi session's recorded tools, including when using the scan cache"
   );
 
   for (const match of ["Fix the login form", "00000000-0000-4000-8000-000000000001"]) {
-    expect(run("thread", match, "--harness", "pi").tools).toEqual({
+    const stats = run("thread", match, "--harness", "pi");
+    expect(stats.compactions).toEqual({ main: 1, subagent: 0, manual: 0 });
+    expect(stats.tools).toEqual({
       total: 2,
       main: 2,
       subagent: 0,

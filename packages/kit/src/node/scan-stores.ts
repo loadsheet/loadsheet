@@ -6,6 +6,7 @@ import type {
   MachineReader,
   Place,
   PullLink,
+  ThreadLink,
   SessionDriver,
 } from "../index.ts";
 import { Accumulator } from "../sum.ts";
@@ -65,6 +66,7 @@ export const readDrivers = async (
 export interface StoresRead {
   readonly usage?: Usage;
   readonly pulls?: PullLink[];
+  readonly threadLinks?: ThreadLink[];
   readonly unread: Map<string, string[]>;
   readonly backfill: Map<string, Backfill[]>;
 }
@@ -156,7 +158,12 @@ export const readStores = async (
       const about = fact.harness ?? harness;
       if (supplies.has(about)) {
         if (!listed.has(about)) continue;
-        if (fact.type !== "usage-title" && fact.day >= firstDay && fact.day <= lastDay) {
+        if (
+          fact.type !== "usage-title" &&
+          fact.type !== "usage-lineage" &&
+          fact.day >= firstDay &&
+          fact.day <= lastDay
+        ) {
           const known = added.get(about);
           const sessions = fact.type === "usage-session" ? 1 : 0;
           added.set(
@@ -178,9 +185,11 @@ export const readStores = async (
   }
   const usage = counters.usageResult();
   const pulls = counters.pullLinks();
+  const threadLinks = counters.threadLinks();
   return {
     ...(usage ? { usage } : {}),
     ...(pulls.length ? { pulls } : {}),
+    ...(threadLinks.length ? { threadLinks } : {}),
     unread,
     backfill,
   };

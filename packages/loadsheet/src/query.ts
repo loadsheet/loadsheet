@@ -19,7 +19,7 @@ import {
   type Style,
   type TallyPart,
 } from "@loadsheet/core";
-import { harnesses, sessionDrivers, t3Pulls, t3Titles } from "@loadsheet/harnesses";
+import { harnesses, sessionDrivers, t3Lineage, t3Pulls, t3Titles } from "@loadsheet/harnesses";
 import { scanMachine, type StoresQueried } from "@loadsheet/kit/node";
 import pkg from "../package.json" with { type: "json" };
 import {
@@ -70,7 +70,8 @@ calls and first turns on the day the session started; project is as the transcri
 ${sqlSchema()}
 
 thread_tokens is one conversation's tokens a day (id is the thread's hash, agent the subagent's,
-null for the main one), with usd; thread_tools its tool calls and how many errored; titles each thread's title.
+null for the main one), with usd; thread_tools its tool calls and how many errored; thread_compactions its compactions;
+thread_links T3 Code's thread of a session and the one that opened it; titles each thread's title.
 \`loadsheet usage thread --help\` names a thread by id, id prefix or title.
 
 Every answer says how much of each join found its other side.
@@ -130,18 +131,18 @@ const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
 /** The transcript tallies, stored titles and linked pull requests as typed tables for `range`. */
 async function scanTables(
   values: Values,
-  range: { since: string; until: string },
+  range: { since: string; until: string; includeAllThreadLinks?: boolean },
   days: number,
 ): Promise<QueryTables> {
   let parts: TallyPart[] = [];
-  let stores: StoresQueried = { pulls: [], titles: [] };
+  let stores: StoresQueried = { pulls: [], titles: [], threadLinks: [] };
   const progress = reader.progress(PROGRESS);
   try {
     // The cache is shared with every other command: the same tool, so the same cached tallies.
     await scanMachine({
       harnesses,
       drivers: sessionDrivers,
-      stores: [t3Titles, t3Pulls],
+      stores: [t3Titles, t3Pulls, t3Lineage],
       days,
       tool: TOOL,
       onProgress: (read) => progress.update(read),
@@ -309,7 +310,11 @@ export async function runThread(argv: string[]): Promise<void> {
   const since = dayFlag("since", values.since) ?? daysBefore(until, DEFAULT_DAYS - 1);
   if (since > until) failThread(`--since ${since} is after --until ${until}`);
   const range = { since, until };
-  const tables = await scanTables(values, range, Math.max(1, daysFrom(since, today())));
+  const tables = await scanTables(
+    values,
+    { ...range, includeAllThreadLinks: true },
+    Math.max(1, daysFrom(since, today())),
+  );
 
   const found = findThreads(tables, { hash: threadHash(match), text: match });
   const meta = { tool: `loadsheet ${pkg.version}`, range: `${since} to ${until}` };

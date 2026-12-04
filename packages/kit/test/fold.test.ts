@@ -618,6 +618,63 @@ describe("foldFacts", () => {
     ]);
   });
 
+  it("keeps an off-timeline request in its thread's tokens, out of its activity and spend", () => {
+    const time = Date.parse("2026-11-20T10:00:00Z") / 1000;
+    const fact: Fact = {
+      ...tokens("2026-11-20", "subagent", 4),
+      threadId: "thread-b",
+      at: time,
+      offTimeline: true,
+    };
+    const tally = foldFacts("h", [fact]);
+    expect(tally.threadTokens).toHaveLength(1);
+    expect(tally.threadTokens![0]).toMatchObject({ id: "thread-b", input: 4, first: time });
+    expect(tally.spend).toBeUndefined();
+    expect(tally.usage?.activity).toBeUndefined();
+  });
+
+  it("counts compactions per thread and subagent, and the manual ones, only for facts that name a thread", () => {
+    const compaction = (agent?: string, manual = false, threadId = "thread-a"): Fact => ({
+      type: "compaction",
+      day: "2026-11-20",
+      via: "cli",
+      project: "unknown",
+      thread: agent ? "subagent" : "main",
+      manual,
+      first: false,
+      ...(threadId ? { threadId } : {}),
+      ...(agent ? { agent } : {}),
+    });
+    const facts = [
+      compaction(),
+      compaction(undefined, true),
+      { ...compaction(), thread: "subagent" } as Fact,
+      compaction("worker"),
+      { ...compaction(), threadId: undefined } as Fact,
+    ];
+    const tally = foldFacts("h", facts);
+    expect(
+      tally.threadCompactions!.map(({ thread, agent, compactions, manual }) => [
+        thread,
+        agent,
+        compactions,
+        manual,
+      ]),
+    ).toEqual([
+      ["main", undefined, 2, 1],
+      ["subagent", undefined, 1, 0],
+      ["subagent", "worker", 1, 0],
+    ]);
+    const [a, b] = [facts.slice(0, 1), facts.slice(1)].map((part) => foldFacts("h", part)) as [
+      Tally,
+      Tally,
+    ];
+    expect(sumTallies([a, b]).threadCompactions).toEqual(tally.threadCompactions);
+    expect(
+      sumTallies([tally], false, ["2026-11-21", "2026-11-22"]).threadCompactions,
+    ).toBeUndefined();
+  });
+
   it("relabels every via, sums the cells that then share a key and keeps every counter", () => {
     const inputs: Fact[] = [
       ...all,

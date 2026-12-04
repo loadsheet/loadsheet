@@ -64,7 +64,7 @@ export { readSkillMd, type SkillMd } from "./skill-md.ts";
 export { grokSessions } from "./grok-sessions.ts";
 export { opencodeDb } from "./opencode-db.ts";
 export { paseo } from "./paseo.ts";
-export { T3_CODE, t3Code, t3Titles } from "./t3-code.ts";
+export { T3_CODE, t3Code, t3Lineage, t3Titles } from "./t3-code.ts";
 export {
   githubPullsPath,
   githubRows,

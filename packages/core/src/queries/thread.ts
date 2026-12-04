@@ -122,6 +122,87 @@ const span = (rows: readonly ThreadTokenRow[]) => ({
   last: Math.max(...rows.map((row) => row.last)),
 });
 
+/** A T3 Code thread another one opened, with what its sessions spent in the range. */
+export interface Delegate extends Sums {
+  /** Its representative session's harness and key. */
+  harness: string;
+  id: string;
+  idKind: "session" | "agent";
+  title: string | null;
+  relation: string;
+  /** How many threads sit between it and the one asked about: 1 for a direct child. */
+  depth: number;
+  models: string[];
+}
+
+/**
+ * The T3 Code subagent threads this thread opened, and the ones they opened, each with the tokens of its
+ * sessions and their subagents. A thread is the sessions `thread_links` gives one `thread`.
+ */
+const delegatesOf = (
+  tables: QueryTables,
+  thread: { harness: string; id: string },
+  countedRows: Set<ThreadTokenRow>,
+): Delegate[] => {
+  const own = tables.threadLinks.find(
+    (link) => link.harness === thread.harness && link.id === thread.id,
+  );
+  if (!own) return [];
+  const byThread = groupBy(tables.threadLinks, (link) => link.thread);
+  const children = groupBy(
+    tables.threadLinks.filter((link) => link.opener !== null && link.relation === "subagent"),
+    (link) => link.opener!,
+  );
+  const bySession = groupBy(tables.threadTokens, (row) => keyOf(row.harness, row.id));
+  const byAgent = groupBy(
+    tables.threadTokens.filter((row) => row.agent !== null),
+    (row) => keyOf(row.harness, row.agent!),
+  );
+  const delegates: Delegate[] = [];
+  const seen = new Set([own.thread]);
+  let level = [own.thread];
+  for (let depth = 1; level.length > 0; depth += 1) {
+    const next: string[] = [];
+    for (const parent of level) {
+      const opened = [...groupBy(children.get(parent) ?? [], (link) => link.thread)];
+      for (const [child, links] of opened) {
+        if (seen.has(child)) continue;
+        seen.add(child);
+        next.push(child);
+        const sessions = byThread.get(child) ?? [];
+        const matching = sessions.flatMap((link) => {
+          const key = keyOf(link.harness, link.id);
+          const agents = byAgent.get(key);
+          const rows = agents ?? bySession.get(key);
+          const idKind: Delegate["idKind"] = agents ? "agent" : "session";
+          return rows ? [{ link, idKind, rows }] : [];
+        });
+        const primary = matching.find(({ idKind }) => idKind === "session") ?? matching[0];
+        if (!primary) continue;
+        const rows = [...new Set(matching.flatMap((match) => match.rows))];
+        for (const row of rows) countedRows.add(row);
+        delegates.push({
+          harness: primary.link.harness,
+          id: primary.link.id,
+          idKind: primary.idKind,
+          title:
+            tables.titles.find((title) =>
+              matching.some(({ link }) => link.harness === title.harness && link.id === title.id),
+            )?.title ??
+            links.find((link) => link.title !== null)?.title ??
+            null,
+          relation: "subagent",
+          depth,
+          models: [...new Set(rows.map((row) => row.model))].sort(),
+          ...sumRows(rows),
+        });
+      }
+    }
+    level = next;
+  }
+  return delegates.sort((a, b) => a.depth - b.depth || b.usd - a.usd || compare(a.id, b.id));
+};
+
 /** One thread's numbers. Times are whole seconds since the epoch. */
 export interface ThreadStats {
   harness: string;
@@ -159,6 +240,12 @@ export interface ThreadStats {
     errorsTracked: boolean;
     rows: { tool: string; main: number; subagent: number; errors: number }[];
   };
+  /** Compactions of the main conversation and subagents, or null when not tracked per thread. */
+  compactions: { main: number; subagent: number; manual: number } | null;
+  /** T3 Code threads this one opened, and theirs, with what they spent; empty for any other thread. */
+  delegates: Delegate[];
+  /** USD of the thread and delegates, with shared usage counted once. */
+  usdWithDelegates: number;
   wakes: Record<string, number>;
   pulls: Record<string, number>;
 }
@@ -188,6 +275,18 @@ export const threadStats = (
   }
   const toolRows = [...calls].map(([tool, entry]) => ({ tool, ...entry }));
   toolRows.sort((a, b) => b.main + b.subagent - a.main - a.subagent || compare(a.tool, b.tool));
+  const countedRows = new Set(rows);
+  const delegates = delegatesOf(tables, thread, countedRows);
+  const compactions = ["claude-code", "codex", "pi"].includes(harness)
+    ? { main: 0, subagent: 0, manual: 0 }
+    : null;
+  if (compactions) {
+    for (const row of tables.threadCompactions) {
+      if (row.harness !== harness || row.id !== id) continue;
+      compactions[row.thread] += row.compactions;
+      compactions.manual += row.manual;
+    }
+  }
   const wakes: Record<string, number> = {};
   for (const row of tables.wakes)
     if (row.harness === harness && row.id === id)
@@ -230,6 +329,9 @@ export const threadStats = (
       errorsTracked: harness === "claude-code",
       rows: toolRows,
     },
+    compactions,
+    delegates,
+    usdWithDelegates: [...countedRows].reduce((sum, row) => sum + (row.usd ?? 0), 0),
     wakes,
     pulls,
   };
@@ -259,6 +361,9 @@ const usdText = (value: number) =>
   value >= 100 ? `$${Math.round(value)}` : `$${value.toFixed(2)}`;
 const shortModel = (model: string) => model.replace(/^claude-/u, "");
 
+const compactionsText = ({ main, subagent, manual }: NonNullable<ThreadStats["compactions"]>) =>
+  `${main} main, ${subagent} in subagents, ${manual} manual`;
+
 const row = (name: string, values: Record<string, string | number | null>): QueryRow => ({
   name,
   ...values,
@@ -282,6 +387,9 @@ export const threadAnswer = (stats: ThreadStats, full: boolean): QueryAnswer => 
         row("Last request", { value: utc(stats.last) }),
         row("Wall span", { value: duration(stats.wallSeconds) }),
         row("Active time", { value: duration(stats.activeSeconds) }),
+        row("Compactions", {
+          value: stats.compactions ? compactionsText(stats.compactions) : "Not tracked",
+        }),
       ],
     },
     {
@@ -301,6 +409,9 @@ export const threadAnswer = (stats: ThreadStats, full: boolean): QueryAnswer => 
           value: totals.cacheHitRate === null ? "–" : `${(totals.cacheHitRate * 100).toFixed(1)}%`,
         }),
         row("USD at list prices", { value: usdText(totals.usd) }),
+        ...(stats.delegates.length
+          ? [row("USD with delegates", { value: usdText(stats.usdWithDelegates) })]
+          : []),
       ],
     },
     {
@@ -345,6 +456,28 @@ export const threadAnswer = (stats: ThreadStats, full: boolean): QueryAnswer => 
       }),
     ),
   });
+  if (stats.delegates.length)
+    sections.push({
+      title: `Delegates (${stats.delegates.length})`,
+      columns: [
+        { key: "name", label: "" },
+        { key: "harness", label: "harness" },
+        { key: "model", label: "model" },
+        { key: "requests", label: "requests", format: "count" },
+        { key: "usd", label: "usd", format: "usd" },
+      ],
+      rows: stats.delegates.map((each) =>
+        row(
+          `${"  ".repeat(each.depth - 1)}${each.idKind === "agent" ? "agent:" : ""}${each.id.slice(0, 8)} ${each.title ?? "(no title)"}`,
+          {
+            harness: each.harness,
+            model: each.models.map(shortModel).join(", "),
+            requests: each.requests,
+            usd: each.unpriced === each.requests ? null : each.usd,
+          },
+        ),
+      ),
+    });
   const tools = full ? stats.tools.rows : stats.tools.rows.slice(0, TOP_TOOLS);
   sections.push({
     title: `Tools (${stats.tools.total.toLocaleString("en-US")} calls)`,

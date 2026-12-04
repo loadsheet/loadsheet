@@ -56,6 +56,15 @@ export interface TallyPart {
       readonly calls: number;
       readonly errors: number;
     }[];
+    readonly threadCompactions?: readonly {
+      readonly day: Day;
+      readonly harness: string;
+      readonly id: string;
+      readonly thread: "main" | "subagent";
+      readonly agent?: string;
+      readonly compactions: number;
+      readonly manual: number;
+    }[];
     readonly firsts?: readonly {
       readonly day: Day;
       readonly harness: string;
@@ -87,6 +96,16 @@ export interface StorePull {
   readonly state: "open" | "merged" | "closed";
   readonly id?: string;
   readonly linkedAt?: number;
+}
+
+/** A session's T3 Code thread and the thread that opened it, all hashes, as a store read them. */
+export interface StoreThreadLink {
+  readonly harness: string;
+  readonly id: string;
+  readonly thread: string;
+  readonly title?: string;
+  readonly opener?: string;
+  readonly relation?: "subagent" | "fork" | "other";
 }
 
 export type ColumnType = "text" | "integer" | "real";
@@ -259,6 +278,34 @@ export interface ThreadToolRow {
   errors: number;
 }
 
+/** Compactions of one conversation on one day, and how many the user asked for. */
+export interface ThreadCompactionRow {
+  day: Day;
+  harness: string;
+  id: string;
+  thread: "main" | "subagent";
+  /** A subagent's own key, when known. */
+  agent: string | null;
+  compactions: number;
+  manual: number;
+}
+
+/**
+ * A session's T3 Code thread and the T3 thread that opened it, in hash space: `id` is a
+ * `thread_tokens.id`, `thread` the hash of the T3 thread, which every session of it shares, `title` its title, and
+ * `opener` the `thread` of the thread that opened this one. Only T3 Code's own threads have one.
+ */
+export interface ThreadLinkRow {
+  harness: string;
+  id: string;
+  thread: string;
+  /** T3's title of the thread, cut to 120 characters. */
+  title: string | null;
+  opener: string | null;
+  /** `subagent` for a delegate, `fork` for a copy of the opener's conversation, else `other`. */
+  relation: string | null;
+}
+
 /** A thread's title, as its harness names it, cut to 120 characters. */
 export interface TitleRow {
   harness: string;
@@ -320,6 +367,8 @@ export interface QueryTables {
   pulls: PullLinkRow[];
   threadTokens: ThreadTokenRow[];
   threadTools: ThreadToolRow[];
+  threadCompactions: ThreadCompactionRow[];
+  threadLinks: ThreadLinkRow[];
   titles: TitleRow[];
 }
 
@@ -478,6 +527,25 @@ const THREAD_TOOL_COLUMNS = {
   errors: "integer",
 } as const satisfies Record<keyof ThreadToolRow, ColumnType>;
 
+const THREAD_COMPACTION_COLUMNS = {
+  day: "text",
+  harness: "text",
+  id: "text",
+  thread: "text",
+  agent: "text",
+  compactions: "integer",
+  manual: "integer",
+} as const satisfies Record<keyof ThreadCompactionRow, ColumnType>;
+
+const THREAD_LINK_COLUMNS = {
+  harness: "text",
+  id: "text",
+  thread: "text",
+  title: "text",
+  opener: "text",
+  relation: "text",
+} as const satisfies Record<keyof ThreadLinkRow, ColumnType>;
+
 const TITLE_COLUMNS = {
   harness: "text",
   id: "text",
@@ -497,6 +565,8 @@ export const QUERY_TABLES = [
   { name: "pulls", key: "pulls", columns: PULL_COLUMNS },
   { name: "thread_tokens", key: "threadTokens", columns: THREAD_TOKEN_COLUMNS },
   { name: "thread_tools", key: "threadTools", columns: THREAD_TOOL_COLUMNS },
+  { name: "thread_compactions", key: "threadCompactions", columns: THREAD_COMPACTION_COLUMNS },
+  { name: "thread_links", key: "threadLinks", columns: THREAD_LINK_COLUMNS },
   { name: "titles", key: "titles", columns: TITLE_COLUMNS },
 ] as const satisfies readonly {
   name: string;
@@ -509,6 +579,7 @@ export interface TableRange {
   since: Day;
   until: Day;
   harnesses?: readonly string[];
+  includeAllThreadLinks?: boolean;
 }
 
 /** Which days and harnesses a TableRange keeps. */
@@ -608,6 +679,19 @@ const addThreads = (tables: QueryTables, tally: TallyPart["tally"], keep: Keep) 
     const { day, harness, id, tool, calls, errors } = cell;
     tables.threadTools.push({ day, harness, id, agent: cell.agent ?? null, tool, calls, errors });
   }
+  for (const cell of tally.threadCompactions ?? []) {
+    if (!keep.inRange(cell.day) || !keep.wanted(cell.harness)) continue;
+    const { day, harness, id, thread, compactions, manual } = cell;
+    tables.threadCompactions.push({
+      day,
+      harness,
+      id,
+      thread,
+      agent: cell.agent ?? null,
+      compactions,
+      manual,
+    });
+  }
 };
 
 /** The token, conversation and skill-call rows of one harness's usage, added to `tables`. */
@@ -668,9 +752,11 @@ const addUsage = (tables: QueryTables, { items, tally }: TallyPart, usage: Usage
 export const queryTables = (
   parts: readonly TallyPart[],
   range: TableRange,
-  stores: { readonly pulls: readonly StorePull[]; readonly titles?: readonly TitleRow[] } = {
-    pulls: [],
-  },
+  stores: {
+    readonly pulls: readonly StorePull[];
+    readonly titles?: readonly TitleRow[];
+    readonly threadLinks?: readonly StoreThreadLink[];
+  } = { pulls: [] },
 ): QueryTables => {
   const keep: Keep = {
     wanted: (harness) => !range.harnesses || range.harnesses.includes(harness),
@@ -693,8 +779,22 @@ export const queryTables = (
     pulls: [],
     threadTokens: [],
     threadTools: [],
+    threadCompactions: [],
+    threadLinks: [],
     titles: [],
   };
+  for (const link of stores.threadLinks ?? []) {
+    if (!range.includeAllThreadLinks && !wanted(link.harness)) continue;
+    const { harness, id, thread } = link;
+    tables.threadLinks.push({
+      harness,
+      id,
+      thread,
+      title: link.title ?? null,
+      opener: link.opener ?? null,
+      relation: link.relation ?? null,
+    });
+  }
   for (const pull of stores.pulls) {
     if (!inRange(pull.day) || !wanted(pull.harness)) continue;
     const { day, harness, via, project, model, state } = pull;

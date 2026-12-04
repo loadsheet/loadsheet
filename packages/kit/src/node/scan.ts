@@ -21,6 +21,7 @@ import {
   type Place,
   type ProjectHint,
   type PullLink,
+  type ThreadLink,
   type SessionDriver,
   type SessionStore,
   type Tally,
@@ -103,6 +104,8 @@ export interface ScanMachineOptions {
 export interface StoresQueried {
   readonly pulls: readonly PullLink[];
   readonly titles: readonly UsageTitle[];
+  /** Each session's T3 Code thread and the thread that opened it, for the stores that say. */
+  readonly threadLinks: readonly ThreadLink[];
 }
 
 /** A session store and the id its Coverage row takes when it cannot be read. */
@@ -406,7 +409,11 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
     await state.pool?.close();
   }
 
-  options.onTallies?.(parts, { pulls: stored.pulls ?? [], titles: stored.usage?.titles ?? [] });
+  options.onTallies?.(parts, {
+    pulls: stored.pulls ?? [],
+    titles: stored.usage?.titles ?? [],
+    threadLinks: stored.threadLinks ?? [],
+  });
   const built = buildScan({
     tool: options.tool,
     machine: options.machine ?? hostname(),

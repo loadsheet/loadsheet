@@ -105,6 +105,17 @@ export interface ThreadToolCell {
   errors: number;
 }
 
+/** Compactions of one conversation on one UTC day, and how many the user asked for. */
+export interface ThreadCompactionCell {
+  readonly day: Day;
+  readonly harness: string;
+  readonly id: string;
+  readonly thread: "main" | "subagent";
+  readonly agent?: string;
+  compactions: number;
+  manual: number;
+}
+
 /** The input tokens of one thread's first request, and when it was made, in seconds since the epoch. */
 export interface FirstTurn {
   readonly day: Day;
@@ -143,6 +154,16 @@ export interface PullLink {
   readonly linkedAt?: number;
 }
 
+/** A session's T3 Code thread and the thread that opened it, as `UsageLineageFact` says. */
+export interface ThreadLink {
+  readonly harness: string;
+  readonly id: string;
+  readonly thread: string;
+  readonly title?: string;
+  readonly opener?: string;
+  readonly relation?: "subagent" | "fork" | "other";
+}
+
 export interface Tally {
   readonly sessions: SessionCell[];
   readonly cells: Cell[];
@@ -163,6 +184,8 @@ export interface Tally {
   readonly threadTokens?: ThreadTokenCell[];
   /** Tool calls per conversation and day; kept by the usage window. Never in a Scan. */
   readonly threadTools?: ThreadToolCell[];
+  /** Compactions per conversation and day; kept by the usage window. Never in a Scan. */
+  readonly threadCompactions?: ThreadCompactionCell[];
   /** Each thread's first request; kept by the usage window. Never in a Scan. */
   readonly firsts?: FirstTurn[];
   /** Turns a notification started; kept by the usage window. Never in a Scan. */

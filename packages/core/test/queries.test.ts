@@ -560,6 +560,33 @@ describe("one thread's stats", () => {
         },
         { ...base, ...counts, day: "2026-11-21", id: "bbbbbbbbbbbbbbbb", first: t0, last: t0 },
       ],
+      threadCompactions: [
+        {
+          day: "2026-11-21",
+          harness: "claude-code",
+          id: "aaaaaaaaaaaaaaaa",
+          thread: "main",
+          compactions: 2,
+          manual: 1,
+        },
+        {
+          day: "2026-11-21",
+          harness: "claude-code",
+          id: "aaaaaaaaaaaaaaaa",
+          thread: "subagent",
+          agent: "w1",
+          compactions: 3,
+          manual: 0,
+        },
+        {
+          day: "2026-11-21",
+          harness: "claude-code",
+          id: "aaaaaaaaaaaaaaaa",
+          thread: "subagent",
+          compactions: 1,
+          manual: 0,
+        },
+      ],
       threadTools: [
         {
           day: "2026-11-21",
@@ -584,6 +611,214 @@ describe("one thread's stats", () => {
   const range = { since: "2026-11-09", until: "2026-11-30" };
   const threads = queryTables([part], range, {
     pulls: [{ ...pull, state: "merged", id: "aaaaaaaaaaaaaaaa", linkedAt: t0 }],
+  });
+
+  it("rolls the T3 threads a thread opened, and theirs, into its delegates", () => {
+    const codex: TallyPart = {
+      harness: "codex",
+      items: [],
+      tally: {
+        sessions: [],
+        cells: [],
+        threadTokens: [
+          {
+            ...base,
+            ...counts,
+            harness: "codex",
+            day: "2026-11-21",
+            id: "cccccccccccccccc",
+            first: t0,
+            last: t0 + 30,
+          },
+        ],
+      },
+    };
+    const links = [
+      { harness: "claude-code", id: "aaaaaaaaaaaaaaaa", thread: "t3-a", title: "Parent" },
+      {
+        harness: "codex",
+        id: "cccccccccccccccc",
+        thread: "t3-c",
+        title: "Review",
+        opener: "t3-a",
+        relation: "subagent",
+      },
+      // The delegate's own delegate, on another harness.
+      {
+        harness: "claude-code",
+        id: "bbbbbbbbbbbbbbbb",
+        thread: "t3-b",
+        opener: "t3-c",
+        relation: "subagent",
+      },
+      {
+        harness: "claude-code",
+        id: "eeeeeeeeeeeeeeee",
+        thread: "t3-e",
+        opener: "t3-a",
+        relation: "fork",
+      },
+      // Opened by the parent, but with nothing in the range.
+      {
+        harness: "codex",
+        id: "dddddddddddddddd",
+        thread: "t3-d",
+        opener: "t3-a",
+        relation: "subagent",
+      },
+    ] as const;
+    const withFork: TallyPart = {
+      ...part,
+      tally: {
+        ...part.tally,
+        threadTokens: [
+          ...part.tally.threadTokens!,
+          { ...base, ...counts, day: "2026-11-21", id: "eeeeeeeeeeeeeeee", first: t0, last: t0 },
+        ],
+      },
+    };
+    const linked = queryTables([withFork, codex], range, { pulls: [], threadLinks: links });
+    expect(linked.threadLinks).toHaveLength(5);
+    expect(linked.threadLinks.find((link) => link.id === "eeeeeeeeeeeeeeee")?.relation).toBe(
+      "fork",
+    );
+    const stats = threadStats(linked, { harness: "claude-code", id: "aaaaaaaaaaaaaaaa" });
+    expect(
+      stats.delegates.map(({ harness, id, title, relation, depth, requests }) => ({
+        harness,
+        id,
+        title,
+        relation,
+        depth,
+        requests,
+      })),
+    ).toEqual([
+      {
+        harness: "codex",
+        id: "cccccccccccccccc",
+        title: "Review",
+        relation: "subagent",
+        depth: 1,
+        requests: 2,
+      },
+      {
+        harness: "claude-code",
+        id: "bbbbbbbbbbbbbbbb",
+        // A title the transcript gives wins.
+        title: "Brewery Menu",
+        relation: "subagent",
+        depth: 2,
+        requests: 2,
+      },
+    ]);
+    const delegated = stats.delegates.reduce((sum, each) => sum + each.usd, 0);
+    expect(delegated).toBeGreaterThan(0);
+    expect(stats.usdWithDelegates).toBeCloseTo(stats.totals.usd + delegated);
+    const filter = { ...range, harnesses: ["claude-code"] };
+    const stores = { pulls: [], threadLinks: links };
+    const filtered = queryTables([withFork, codex], filter, stores);
+    expect(filtered.threadLinks.every((link) => link.harness === "claude-code")).toBe(true);
+    const traversable = queryTables(
+      [withFork, codex],
+      { ...filter, includeAllThreadLinks: true },
+      stores,
+    );
+    const filteredStats = threadStats(traversable, {
+      harness: "claude-code",
+      id: "aaaaaaaaaaaaaaaa",
+    });
+    expect(filteredStats.delegates).toEqual([stats.delegates[1]]);
+    expect(filteredStats.usdWithDelegates).toBeCloseTo(stats.totals.usd + stats.delegates[1]!.usd);
+    const text = renderQuery(findQuery("spend-share")!, threadAnswer(stats, false), {
+      tool: "loadsheet",
+      range: "r",
+    });
+    expect(text).toContain("Delegates (2)");
+    expect(text).toContain("USD with delegates");
+    // A thread with no link, or no delegates, has none.
+    expect(
+      threadStats(threads, { harness: "claude-code", id: "aaaaaaaaaaaaaaaa" }).delegates,
+    ).toEqual([]);
+    expect(
+      threadStats(linked, { harness: "codex", id: "cccccccccccccccc" }).delegates,
+    ).toHaveLength(1);
+  });
+
+  it("shows native delegate agent IDs without charging unrelated forks", () => {
+    const native: TallyPart = {
+      harness: "codex",
+      items: [],
+      tally: {
+        sessions: [],
+        cells: [],
+        threadTokens: [
+          {
+            ...base,
+            ...counts,
+            harness: "codex",
+            day: "2026-11-21",
+            id: "parent",
+            first: t0,
+            last: t0,
+          },
+          {
+            ...base,
+            ...counts,
+            harness: "codex",
+            day: "2026-11-21",
+            id: "parent",
+            agent: "child",
+            first: t0,
+            last: t0,
+          },
+          {
+            ...base,
+            ...counts,
+            harness: "codex",
+            day: "2026-11-21",
+            id: "child",
+            agent: "unlinked-fork",
+            first: t0,
+            last: t0,
+          },
+        ],
+      },
+    };
+    const linked = queryTables([native], range, {
+      pulls: [],
+      threadLinks: [
+        { harness: "codex", id: "parent", thread: "t3-parent" },
+        {
+          harness: "codex",
+          id: "child",
+          thread: "t3-child",
+          opener: "t3-parent",
+          relation: "subagent",
+        },
+      ],
+    });
+    const stats = threadStats(linked, { harness: "codex", id: "parent" });
+    expect(stats.delegates).toMatchObject([{ id: "child", idKind: "agent", requests: 2 }]);
+    expect(stats.usdWithDelegates).toBe(stats.totals.usd);
+    expect(
+      threadAnswer(stats, false).sections.find(({ title }) => title === "Delegates (1)")?.rows,
+    ).toMatchObject([{ name: "agent:child (no title)" }]);
+  });
+
+  it("distinguishes untracked compactions from a measured zero", () => {
+    expect(
+      threadStats(threads, { harness: "claude-code", id: "bbbbbbbbbbbbbbbb" }).compactions,
+    ).toEqual({ main: 0, subagent: 0, manual: 0 });
+    const unknown = {
+      ...threads,
+      threadTokens: threads.threadTokens.map((token) => ({ ...token, harness: "copilot" })),
+    };
+    const stats = threadStats(unknown, { harness: "copilot", id: "aaaaaaaaaaaaaaaa" });
+    expect(stats.compactions).toBeNull();
+    expect(threadAnswer(stats, false).sections[0]?.rows).toContainEqual({
+      name: "Compactions",
+      value: "Not tracked",
+    });
   });
 
   it("finds a thread by the hash of its id, an id prefix or a part of its title", () => {
@@ -622,12 +857,14 @@ describe("one thread's stats", () => {
     expect(stats.tools).toMatchObject({ total: 7, main: 4, subagent: 3, errors: 3 });
     expect(stats.tools.rows[0]).toMatchObject({ tool: "Bash", errors: 3 });
     expect(stats.pulls).toEqual({ merged: 1 });
+    expect(stats.compactions).toEqual({ main: 2, subagent: 4, manual: 1 });
     const text = renderQuery(findQuery("spend-share")!, threadAnswer(stats, false), {
       tool: "loadsheet",
       range: "r",
     });
     expect(text).toContain("Subagents (1)");
     expect(text).toContain("Bash");
+    expect(text).toContain("2 main, 4 in subagents, 1 manual");
     expect(text).toContain("errors");
   });
 

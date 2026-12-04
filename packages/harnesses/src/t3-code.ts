@@ -537,6 +537,69 @@ WHERE t.default_provider NOT IN (${NATIVE_LIST}) AND t.title IS NOT NULL AND NOT
   AND ${SUBAGENT_PARENT_ID} IS NULL
 ORDER BY at, id`;
 
+const LINEAGE = (field: string) => `json_extract(t.payload_json, '$.lineage.${field}')`;
+const LINEAGE_COLUMNS = `t.thread_id AS thread, t.title AS title, t.updated_at AS at,
+  ${LINEAGE("parentThreadId")} AS opener, ${LINEAGE("relationshipToParent")} AS relation`;
+
+// Each session's T3 thread and the thread that opened it, as T3's lineage says: the sessions
+// `NATIVE_THREADS` names, then the Claude session a runtime last resumed where no provider thread
+// names it. A session a provider thread names comes after one only a runtime resumed, and a thread
+// updated later after an earlier one, so the last row of a session is the one to keep.
+const LINEAGE_QUERY = `WITH ${PI_REFS}, ${NATIVE_THREADS}
+SELECT n.provider AS provider, n.id AS id, 1 AS named, ${LINEAGE_COLUMNS}
+FROM native_threads n
+JOIN orchestration_v2_projection_threads t ON t.thread_id = n.app
+UNION ALL
+SELECT '${CLAUDE}', r.id, 0, ${LINEAGE_COLUMNS}
+FROM (${RESUMED_SESSIONS}) r
+JOIN orchestration_v2_projection_threads t ON t.thread_id = r.thread_id
+WHERE r.id IS NOT NULL
+ORDER BY named, at, id`;
+
+/**
+ * Which T3 Code thread each session belongs to and which thread opened it, as hashes, with the
+ * thread's title: what `loadsheet usage thread` rolls a thread's delegates up by. It names threads only.
+ */
+export const t3Lineage: SqliteStore & { readonly harness: string } = {
+  kind: "sqlite",
+  harness: T3_CODE,
+  name: "statev2.sqlite-lineage",
+  titles: true,
+  path: t3StatePath,
+  query: LINEAGE_QUERY,
+  since: "none",
+  facts: (rows) => {
+    // The last row of a session wins.
+    const sessions = new Map<string, StoreFact>();
+    for (const row of rows) {
+      const harness = harnessOf(row.provider);
+      const native = typeof row.id === "string" ? row.id : undefined;
+      const id = native && harness === "pi" ? piSessionId(native) : native;
+      const thread = typeof row.thread === "string" ? row.thread : undefined;
+      if (!harness || !id || !thread) continue;
+      const opener =
+        typeof row.opener === "string" && row.opener !== thread ? row.opener : undefined;
+      // A lineage older than the relationship names only the parent, which was a subagent's.
+      const relation = row.relation ?? "subagent";
+      const title = threadTitle(row.title);
+      sessions.set(`${harness} ${id}`, {
+        type: "usage-lineage",
+        harness,
+        threadId: threadHash(id),
+        thread: threadHash(thread),
+        ...(title ? { title } : {}),
+        ...(opener
+          ? {
+              opener: threadHash(opener),
+              relation: relation === "subagent" || relation === "fork" ? relation : "other",
+            }
+          : {}),
+      });
+    }
+    return [...sessions.values()];
+  },
+};
+
 /** T3 Code's thread titles, for the threads loadsheet counts from any source. */
 export const t3Titles: SqliteStore & { readonly harness: string } = {
   kind: "sqlite",

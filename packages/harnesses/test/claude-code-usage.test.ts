@@ -34,7 +34,16 @@ type Totals = {
   -readonly [
     Key in keyof Omit<
       UsageTokensFact,
-      "type" | "via" | "project" | "thread" | "threadId" | "agent" | "at" | "model" | "day"
+      | "type"
+      | "via"
+      | "project"
+      | "thread"
+      | "threadId"
+      | "agent"
+      | "at"
+      | "offTimeline"
+      | "model"
+      | "day"
     >
   ]: UsageTokensFact[Key];
 };
@@ -550,9 +559,20 @@ describe("Claude Code usage", () => {
     ]);
     expect(state.compacted).toBe(true);
 
-    const side = parseLines([compact("auto", { isSidechain: true, agentId: "a1" })], jo);
+    const side = parseLines(
+      [compact("auto", { isSidechain: true, agentId: "a1", sessionId: "session-one" })],
+      jo,
+    );
     expect(side.facts.filter((fact) => fact.type !== "usage-session")).toEqual([
-      { type: "compaction", ...at, thread: "subagent", manual: false, first: true },
+      {
+        type: "compaction",
+        ...at,
+        thread: "subagent",
+        threadId: threadHash("session-one"),
+        agent: threadHash("a1"),
+        manual: false,
+        first: true,
+      },
     ]);
   });
 

@@ -37,11 +37,12 @@ const addUsageTokens = (sum: Accumulator, harness: string, fact: FactOf<"usage-t
     project: fact.project,
     model: fact.model,
   };
-  sum.activity(conversation, [fact.at, fact.at, requests]);
+  if (!fact.offTimeline) sum.activity(conversation, [fact.at, fact.at, requests]);
   if (!sum.keepUsage(fact.day)) return;
   const context = fact.input + fact.cacheRead + fact.cacheWrite;
   // -1: the harness records no prompts, so the run's turn is unknown.
-  sum.spend(conversation, [fact.at, fact.at, requests, tokens, context, fact.since ?? -1]);
+  if (!fact.offTimeline)
+    sum.spend(conversation, [fact.at, fact.at, requests, tokens, context, fact.since ?? -1]);
   sum.addThreadTokens({
     ...conversation,
     day: fact.day,
@@ -138,6 +139,13 @@ export const addFact = (sum: Accumulator, harness: string, fact: Fact): void => 
       cell.compactions += 1;
       if (fact.first) cell.compacted += 1;
       if (fact.manual) cell.manualCompactions += 1;
+      if (fact.threadId !== undefined && sum.keepUsage(fact.day)) {
+        const { day, threadId: id, thread, agent } = fact;
+        sum.addThreadCompactions(
+          { day, harness, id, thread, ...(agent === undefined ? {} : { agent }) },
+          { compactions: 1, manual: fact.manual ? 1 : 0 },
+        );
+      }
       return;
     }
     case "usage-spoke": {
@@ -207,6 +215,17 @@ export const addFact = (sum: Accumulator, harness: string, fact: Fact): void => 
     case "usage-pull":
       addUsagePull(sum, harness, fact);
       return;
+    case "usage-lineage": {
+      const { threadId: id, thread, title, opener, relation } = fact;
+      sum.threadLink({
+        harness,
+        id,
+        thread,
+        ...(title === undefined ? {} : { title }),
+        ...(opener === undefined ? {} : { opener, relation: relation ?? "other" }),
+      });
+      return;
+    }
     case "usage-title":
       sum.title({ harness, id: fact.threadId, title: fact.title });
       return;

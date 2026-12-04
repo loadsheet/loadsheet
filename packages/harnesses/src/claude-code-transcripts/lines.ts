@@ -294,7 +294,7 @@ export const readUser = (read: LineRead) => {
 
 /** A `system` line: a retried request's rate limit, or a compaction. */
 export const readSystem = (read: LineRead) => {
-  const { record, state, facts, day, via, project, thread } = read;
+  const { record, state, facts, day, via, project, thread, threadId, agent } = read;
   const error = isRecord(record.error) ? record.error : undefined;
   if (record.subtype === API_ERROR && error?.status === RATE_LIMITED) {
     // Each retry writes a line; a run of them is one limit hit.
@@ -309,6 +309,8 @@ export const readSystem = (read: LineRead) => {
       via,
       project,
       thread,
+      ...(threadId === undefined ? {} : { threadId }),
+      ...(agent === undefined ? {} : { agent }),
       manual: metadata.trigger === "manual",
       first: state.compacted !== true,
     });
