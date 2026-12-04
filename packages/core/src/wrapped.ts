@@ -996,8 +996,7 @@ export const wrappedData = (
   const perDay = [...days.values()].sort((a, b) => a.day.localeCompare(b.day));
   const most = (key: "tokens" | "sessions") =>
     perDay.reduce((best, day) => (day[key] > best[key] ? day : best));
-  const top2 = (map: Map<string, number>) =>
-    [...map].sort((a, b) => b[1] - a[1]).slice(0, 2) as [string, number][];
+  const top2 = (map: Map<string, number>) => [...map].sort((a, b) => b[1] - a[1]).slice(0, 2);
   const dayMix: Record<Day, WrappedDayMix> = {};
   for (const day of perDay) {
     const split = mix.get(day.day);

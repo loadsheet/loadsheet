@@ -225,6 +225,7 @@ export default defineConfig({
           "packages/resolve/src/**",
           "packages/loadsheet/src/**",
           "packages/kit/src/**",
+          "packages/core/src/**",
           "apps/page/src/**",
           "apps/page/vite.config.ts",
           "apps/site/app/**",

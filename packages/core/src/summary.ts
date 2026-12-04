@@ -151,7 +151,7 @@ const sum = (lines: Line[]) => lines.reduce((total, line) => total + line.tokens
 const partsOf = (sheet: Sheet) =>
   PARTS.map((entry) => {
     if (entry.part === "harness") return { ...entry, tokens: harnessTokens(sheet) ?? 0, note: "" };
-    const lines = installed(sheet, entry.part as Kind);
+    const lines = installed(sheet, entry.part);
     const note =
       entry.part === "skill"
         ? ` (${plural(lines.filter((line) => line.tokens.value > 0).length, "skill")})`
