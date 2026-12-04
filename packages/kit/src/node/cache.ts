@@ -115,6 +115,7 @@ const formatFingerprint = (format: TranscriptFormat<unknown>) => {
       format.parent?.path.toString(),
       format.parent?.collect.toString(),
       ...(format.provisional ? [format.provisional.toString()] : []),
+      ...(format.quick ? [format.quick.toString()] : []),
     ]),
   );
 };

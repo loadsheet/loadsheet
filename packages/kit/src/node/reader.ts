@@ -50,6 +50,8 @@ export interface LineFormat<State, Entry> {
    * marker test and before the line is decoded; the line counts as read either way.
    */
   skip?(line: LineBytes, state: State): boolean;
+  /** Records for a line `skip` and the gate kept, read from its bytes; undefined to parse it. */
+  quick?(line: LineBytes, state: State): readonly Entry[] | undefined;
   /**
    * May mutate `state`. A throw fails the whole read (null), so catch malformed lines inside.
    * `place` is the one the read was given. The splitter supplies the zero-based line index
@@ -402,10 +404,11 @@ class LineSplitter<State, Entry> {
    */
   finish(): { tail: Entry[]; state: State; skippedTail: boolean } {
     const tail: Entry[] = [];
-    const text =
+    const kept =
       this.#oversized || this.#end === this.#start
         ? undefined
-        : this.#decode(this.#window.subarray(this.#start, this.#end));
+        : this.#kept(this.#window.subarray(this.#start, this.#end));
+    const text = kept?.toString("utf8");
     const state =
       text === undefined
         ? this.#state
@@ -421,23 +424,25 @@ class LineSplitter<State, Entry> {
     return { tail, state: this.#state, skippedTail: this.#oversized };
   }
 
-  /** The line's text without its carriage return, or undefined when `skip` or the gate drops it. */
-  #decode(line: Buffer): string | undefined {
+  /** The line without its carriage return, or undefined when `skip` or the gate drops it. */
+  #kept(line: Buffer): Buffer | undefined {
     const content =
       line.length > 0 && line[line.length - 1] === CARRIAGE_RETURN ? line.subarray(0, -1) : line;
-    if (this.#format.skip !== undefined) {
-      this.#view.bytes = content;
-      if (this.#format.skip(this.#view, this.#state)) return undefined;
-    }
-    if (!this.#gate(content)) return undefined;
-    return content.toString("utf8");
+    this.#view.bytes = content;
+    if (this.#format.skip?.(this.#view, this.#state)) return undefined;
+    return this.#gate(content) ? content : undefined;
   }
 
   #parse(line: Buffer): void {
-    const text = this.#decode(line);
-    if (text === undefined) return;
+    const content = this.#kept(line);
+    if (content === undefined) return;
+    const quick = this.#format.quick?.(this.#view, this.#state);
+    if (quick !== undefined) {
+      for (const record of quick) this.records.push(record);
+      return;
+    }
     for (const record of this.#format.parse(
-      text,
+      content.toString("utf8"),
       this.#state,
       undefined,
       undefined,
@@ -530,6 +535,7 @@ const placed = <State, Entry>(
   initial: () => format.initial(),
   ...(format.forkState ? { forkState: (state: State) => format.forkState!(state) } : {}),
   ...(format.skip ? { skip: (line: LineBytes, state: State) => format.skip!(line, state) } : {}),
+  ...(format.quick ? { quick: (line: LineBytes, state: State) => format.quick!(line, state) } : {}),
   parse: (line, state, _place, _parentNames, lineIndex) =>
     format.parse(line, state, place, parentNames, lineIndex),
   ...(format.provisional ? { provisional: (state: State) => format.provisional!(state) } : {}),
