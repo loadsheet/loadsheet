@@ -30,5 +30,6 @@ defineEmits<{ sort: [col: string] }>();
         />
       </svg>
     </button>
+    <slot name="help" />
   </th>
 </template>

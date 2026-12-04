@@ -53,15 +53,12 @@ const RANGES = [
 ];
 const view = reactive({
   harness: "all",
-  liveOnly: false,
   range: "24",
   closed: new Set<string>(),
   open: new Set<string>(),
 });
 const shown = computed(() =>
-  act.value.chats.filter(
-    (c) => (view.harness === "all" || c.harness === view.harness) && (!view.liveOnly || c.live),
-  ),
+  act.value.chats.filter((c) => view.harness === "all" || c.harness === view.harness),
 );
 const groups = computed(() => groupsOf(shown.value));
 const conc = computed(() => concurrency(shown.value, act.value.since, act.value.now));
@@ -666,14 +663,6 @@ watch([t1, span, hover, rows, conc], draw);
           <b class="num">{{ fmt(n) }}</b></SegmentedControlItem
         >
       </SegmentedControl>
-      <button
-        type="button"
-        class="fchip"
-        :aria-pressed="view.liveOnly"
-        @click="view.liveOnly = !view.liveOnly"
-      >
-        <span class="act-pulse" aria-hidden="true" />Only running
-      </button>
       <span class="act-sp" />
       <SegmentedControl
         class="act-seg"

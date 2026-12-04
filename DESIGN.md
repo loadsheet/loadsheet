@@ -74,6 +74,7 @@ Every table on the report pages is built from the same cells, in `components/` w
 | Tokens per day                             | `TableSpark`: a 30-day line in `--acc`, only when the report holds more than one day.                                                                     |
 
 - Never a bar and a tint in one cell. Say which way is better for each rate (`better="higher"` or `"lower"`); the full tint is the largest distance in the column (`spreadOf`).
+- Usage's Projects table is the exception: Sessions and Tokens are plain numbers beside the sparkline, since a bar there read as progress.
 - The All row is last, under a 1px `--foreground` rule, with plain numbers.
 - Headers of number columns sort (`SortHeader`, `useSort`): heaviest first, pressed again to flip.
 - A rate gets a tint only when every row's numerator is observed for all of its denominator; otherwise it is a plain number. Compacted on Usage is plain: sessions read only from Codex's state database carry no compactions, observed or not, so a low rate there would read as "better" when it is only unseen.
@@ -89,9 +90,9 @@ Every table on the report pages is built from the same cells, in `components/` w
 
 It answers one question: which agents are working, and what did they do over the last 3 days. `lib/activity.ts` turns `usage.activity` into chats (`activityOf`): one per thread, its main conversation's runs joined across models and projects, each subagent its own lane. "Now" is the report's `generatedAt`; a lane is running when its last request is under 5 minutes before it.
 
-- It is the "Activity" entry in the header's pages, after Usage, shown when the usage holds activity. While anything runs the entry carries a pulse and the number running (`.act-run`). The header hides the harness switch here, as on Usage.
+- It is the "Activity" entry in the header's pages, after Usage, shown when the usage holds activity. The header hides the harness switch here, as on Usage.
 - The Usage frame: "← Report", the pixel h1 "N agents running now" with the number in `--acc`, and one subline counting chats and subagents.
-- Tools: a SegmentedControl by harness with each one's mark and count, an "Only running" `.fchip`, a SegmentedControl for 6h, 24h and 3 days, and −, + and Now buttons.
+- Tools: a SegmentedControl by harness with each one's mark and count, a SegmentedControl for 6h, 24h and 3 days, and −, + and Now buttons.
 - One card. Its sticky top holds "Working at once" with the peak and the axis canvas, whose strip shows chats in `--acc` and chats plus subagents in `--acc-tint`, per minute. Under it a 300px list beside the timeline canvas, rows grouped by project, running projects first. A chat row is its harness mark, its title (untitled ones muted, by project) and how long ago it stopped; its bursts are its harness colour (`--logo-claude`, `--logo-codex`, else `--k-harness`) joined by an idle line, with up to 3 subagent lanes in `--k-agent` under them. Clicking a chat opens its subagents, one row each, named by type.
 - Drag or wheel pans, ctrl+wheel or the axis zooms, the arrow keys and +/− work too. Canvas colours are read from the tokens through a hidden probe and redrawn when the theme changes.
 - Under 720px the list is 140px and drops the counts, ages, models, subagent ages and the zoom buttons.
@@ -158,7 +159,7 @@ On every pressable thing, `:active` scales to .96. Hover styles live only inside
 
 ## Controls and chips
 
-- Switching between peer views in place: the `@ui-sdk/vue` SegmentedControl. The harness switch sits centred in the report header, each item with its mark (`components/HarnessMark.vue`) and name. It lists harnesses with sessions or report lines, and the current harness, and is hidden when that leaves one. The Map / Table switch sits above the view, right-aligned.
+- Switching between peer views in place: the `@ui-sdk/vue` SegmentedControl. The harness switch sits centred in the report header, each item with its mark (`components/HarnessMark.vue`) and name. It lists harnesses with sessions in the report's window, and the current harness, and is hidden when that leaves one; a report with no sessions at all lists every harness that has report lines. Claude Code and Codex have their own colour marks; Copilot CLI, Cursor, Gemini CLI, Grok and OpenCode have mono marks from @lobehub/icons in the text colour, and any other harness a plain square. The Map / Table switch sits above the view, right-aligned.
 - Switching between peer content panels: `@ui-sdk/vue` Tabs (the landing start card).
 - Filtering a list: `.fchip` buttons with `aria-pressed`. Status labels: `.chip`; "never used" is `.chip.no`. Kind labels: `.kchip` (square plus name).
 - Commands: `components/Cmd.vue`, given `fixView(f)`. `cmd` shows a `$` prompt in `--acc`, `set` shows a front-matter key, and `ask` is a plain sentence for the agent in an outlined well.

@@ -31,7 +31,12 @@ export function useHarness() {
       .sort((a, b) => b[1] - a[1])
       .map(([id, n]) => {
         const hasSetupOrSessions = n > 0 || populated.value.has(id);
-        return { id, hasSetupOrSessions, hasReport: hasSetupOrSessions || withFixes.has(id) };
+        return {
+          id,
+          sessions: n,
+          hasSetupOrSessions,
+          hasReport: hasSetupOrSessions || withFixes.has(id),
+        };
       });
   });
   const current = computed(() => {

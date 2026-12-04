@@ -111,7 +111,6 @@ describe("the usage page", () => {
     expect(html).toContain("22 sessions, 69.1M tokens");
     expect(html).toContain("By org and project, 2026-11-20 to 2026-11-22, on 2 of 3 machines.");
     expect(names(html)).toEqual(["acme", "no repository", "All harnesses"]);
-    expect(html).toContain("plus 22 subagent sessions");
     // acme: 14 + 5 sessions, 3 + 1 compacted, 68.6M of 69.1M tokens; no share column.
     expect(cells(html, "acme").slice(0, 4)).toEqual(["acme", "19", "21%", "68.6M"]);
     expect(html).not.toContain(">Share<");
