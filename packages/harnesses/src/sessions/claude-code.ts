@@ -1,6 +1,6 @@
 // Claude Code's transcript as a `Session`. A request is written as one line per content block,
 // each with the message's usage, so the last line of a message id carries the request's tokens.
-import { isRecord } from "@loadsheet/kit";
+import { isRecord, wakeKind } from "@loadsheet/kit";
 import type { Thread } from "@loadsheet/schema";
 import {
   SYNTHETIC_MODEL,
@@ -32,7 +32,22 @@ const tokensOf = (usage: Record<string, unknown>): SessionUsage => {
   };
 };
 
-/** One Claude Code transcript file's text, read into a session. */
+const queuedPrompt = (attachment: unknown): string | undefined => {
+  if (
+    !isRecord(attachment) ||
+    attachment.type !== "queued_command" ||
+    attachment.commandMode === "task-notification"
+  )
+    return undefined;
+  const message = { content: attachment.prompt };
+  if (notPrompt({ message, isMeta: attachment.isMeta, origin: attachment.origin }) !== undefined) {
+    return undefined;
+  }
+  const text = userText(message);
+  return text !== undefined && wakeKind(text) === undefined ? text : undefined;
+};
+
+/** One Claude Code transcript file's text, read into a session. Unmarked fork copies cannot be distinguished. */
 export const readClaudeCodeSession = (text: string): Session => {
   const { records, unread } = jsonLines(text);
   const session: Session = {
@@ -51,6 +66,7 @@ export const readClaudeCodeSession = (text: string): Session => {
   let main = false;
   let subagent = false;
   for (const record of records) {
+    if (isRecord(record.forkedFrom)) continue;
     const at = typeof record.timestamp === "string" ? Date.parse(record.timestamp) : Number.NaN;
     if (!Number.isNaN(at)) {
       session.startedAt ??= at;
@@ -59,7 +75,8 @@ export const readClaudeCodeSession = (text: string): Session => {
     session.id ??= stringOf(record.sessionId);
     session.cwd ??= stringOf(record.cwd);
     session.version ??= stringOf(record.version);
-    if (record.type !== "user" && record.type !== "assistant") continue;
+    const queued = record.type === "attachment" ? queuedPrompt(record.attachment) : undefined;
+    if (record.type !== "user" && record.type !== "assistant" && queued === undefined) continue;
     const thread: Thread = record.isSidechain === true ? "subagent" : "main";
     if (thread === "main") main = true;
     else subagent = true;
@@ -69,15 +86,22 @@ export const readClaudeCodeSession = (text: string): Session => {
       thread,
       ...(agent === undefined ? {} : { agent }),
     };
+    if (queued !== undefined) {
+      session.steps.push({ ...place, type: "user", text: queued });
+      if (thread === "main") delete session.error;
+      continue;
+    }
     const message = isRecord(record.message) ? record.message : {};
     const content = Array.isArray(message.content) ? message.content : [];
     if (record.type === "user") {
-      for (const block of content) {
-        if (!isRecord(block) || block.type !== "tool_result") continue;
+      const results = content.filter((block) => isRecord(block) && block.type === "tool_result");
+      for (const block of results) {
         const call = calls.get(stringOf(block.tool_use_id) ?? "");
         if (call === undefined) continue;
         call.output = block.content;
-        if (record.toolUseResult !== undefined) call.details = record.toolUseResult;
+        if (results.length === 1 && record.toolUseResult !== undefined) {
+          call.details = record.toolUseResult;
+        }
         if (block.is_error === true) call.failed = true;
         if (!Number.isNaN(at)) call.endedAt = at;
       }
@@ -109,6 +133,7 @@ export const readClaudeCodeSession = (text: string): Session => {
       if (error !== undefined) session.error = error;
       else if (model !== SYNTHETIC_MODEL) delete session.error;
     }
+    if (model === SYNTHETIC_MODEL) continue;
     for (const block of content) {
       if (!isRecord(block)) continue;
       const step = stepOf(block, id, place, failed);

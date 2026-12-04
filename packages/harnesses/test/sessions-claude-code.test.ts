@@ -144,6 +144,108 @@ describe("readClaudeCodeSession", () => {
     });
   });
 
+  it("keeps delivered queued prompts in file order and ignores queue operations and notifications", () => {
+    const delivery = (prompt: unknown, commandMode = "prompt") => ({
+      ...base,
+      type: "attachment",
+      attachment: { type: "queued_command", prompt, commandMode },
+    });
+    const lines = [
+      { ...base, type: "user", message: { content: "Start." } },
+      { ...base, type: "user", message: { content: "[Request interrupted by user]" } },
+      { ...base, type: "queue-operation", operation: "enqueue", content: "Never delivered." },
+      delivery("Task complete.", "task-notification"),
+      delivery("<task-notification>Task complete.</task-notification>"),
+    ];
+    expect(readClaudeCodeSession(jsonl(...lines)).error).toEqual({ kind: "aborted" });
+    const read = readClaudeCodeSession(
+      jsonl(
+        ...lines,
+        delivery("Try again."),
+        delivery([{ type: "image" }, { type: "text", text: "Use this image." }]),
+      ),
+    );
+    expect(read.steps).toEqual([
+      { type: "user", thread: "main", text: "Start." },
+      { type: "user", thread: "main", text: "Try again." },
+      { type: "user", thread: "main", text: "Use this image." },
+    ]);
+    expect(read.error).toBeUndefined();
+  });
+
+  it("excludes marked branch copies from steps and usage", () => {
+    const copied = (uuid: string) => ({
+      ...base,
+      uuid,
+      forkedFrom: { sessionId: "parent", uuid },
+    });
+    const read = readClaudeCodeSession(
+      jsonl(
+        { ...copied("u"), type: "user", message: { content: "Parent prompt." } },
+        {
+          ...copied("a"),
+          type: "assistant",
+          message: {
+            id: "parent-request",
+            model: "claude-haiku-5",
+            content: [{ type: "text", text: "Parent reply." }],
+            usage: { input_tokens: 100 },
+          },
+        },
+        { ...base, type: "user", message: { content: "Branch prompt." } },
+        {
+          ...base,
+          type: "assistant",
+          message: {
+            id: "branch-request",
+            model: "claude-opus-5-5",
+            content: [{ type: "text", text: "Branch reply." }],
+            usage: { input_tokens: 3 },
+          },
+        },
+      ),
+    );
+    expect(read.steps).toEqual([
+      { type: "user", thread: "main", text: "Branch prompt." },
+      { type: "assistant", thread: "main", id: "branch-request", text: "Branch reply." },
+    ]);
+    expect(read.models).toEqual(["claude-opus-5-5"]);
+    expect(sumUsage(read.usage).input).toBe(3);
+  });
+
+  it("keeps per-tool output without assigning ambiguous structured results", () => {
+    const read = readClaudeCodeSession(
+      jsonl(
+        {
+          ...base,
+          type: "assistant",
+          message: {
+            content: [
+              { type: "tool_use", id: "bash", name: "Bash" },
+              { type: "tool_use", id: "agent", name: "Agent" },
+            ],
+          },
+        },
+        {
+          ...base,
+          type: "user",
+          message: {
+            content: [
+              { type: "tool_result", tool_use_id: "bash", content: "ok" },
+              { type: "tool_result", tool_use_id: "agent", content: "done" },
+            ],
+          },
+          toolUseResult: { status: "completed", agentId: "child" },
+        },
+      ),
+    );
+    expect(read.steps).toMatchObject([
+      { id: "bash", output: "ok" },
+      { id: "agent", output: "done" },
+    ]);
+    for (const step of read.steps) expect(step).not.toHaveProperty("details");
+  });
+
   it("reads a refusal, an API error and a stopped turn as the last turn's error", () => {
     const last = (...lines: unknown[]) => readClaudeCodeSession(jsonl(...lines)).error;
     const prompt = { ...base, type: "user", message: { role: "user", content: "go" } };
@@ -289,6 +391,7 @@ describe("readClaudeCodeSession", () => {
       ),
     );
     expect(read.error).toEqual({ kind: "aborted" });
+    expect(read.steps.map((step) => step.type)).toEqual(["user"]);
   });
 
   it("marks the file a subagent's only when it holds no main conversation", () => {

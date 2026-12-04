@@ -89,8 +89,8 @@ export interface SessionError {
 
 /**
  * One transcript file, read. Its steps are in the order the file holds them, a subagent's lines
- * among them, and only the session's own: a history a fork copied from its parent is not in them,
- * nor in `usage`.
+ * among them. Identifiable copies of a fork's parent history are excluded from steps and `usage`.
+ * A single file may not have enough provenance to identify its copied history.
  *
  * @experimental
  */
