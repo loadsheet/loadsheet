@@ -115,9 +115,9 @@ const MCP_REF = /\bmcp__([A-Za-z0-9_-]+)/gu;
 /** The whole fragment Codex injects for a `$skill` mention, tags and all. */
 const USER_SKILL =
   /^<skill>\n<name>([^<\n]+)<\/name>\n<path>[^<\n]+<\/path>(?:\n<resource_access>[^\n]*<\/resource_access>)?\n[\s\S]*\n<\/skill>$/u;
-/** A name Codex takes for a skill: words with single spaces between them, and no markup, path or invisible characters. */
 /** A subagent role Codex names, kept as a plain name. */
 const AGENT_ROLE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/u;
+/** A name Codex takes for a skill: words with single spaces between them, and no markup, path or invisible characters. */
 const SKILL_NAME = /^(?=.{1,128}$)[^\s<>/\\\p{C}]+(?: [^\s<>/\\\p{C}]+)*$/u;
 /** The tool whose input is code that can call MCP tools; shell tools are never scanned for `mcp__`. */
 const CODE_TOOL = "exec";
@@ -554,7 +554,7 @@ const skip = (line: LineBytes, state: CodexState): boolean => {
  * The project a session ran in: the `owner/repo` of the git remote Codex recorded, else its
  * working directory keyed as the Files keys paths (`~/...` under the home, absolute elsewhere).
  */
-export const projectOf = (payload: Record<string, unknown>, place: Place | undefined): string => {
+const projectOf = (payload: Record<string, unknown>, place: Place | undefined): string => {
   const url = record(payload.git)?.repository_url;
   const repo = typeof url === "string" ? repoOfRemote(url) : undefined;
   return repo ?? projectOfCwd(payload.cwd, place);
@@ -629,8 +629,8 @@ const limitFacts = (
  * The name a tool call counts under: `mcp:<server>` for a tool in an `mcp__<server>` namespace or
  * named `mcp__<server>__<tool>` only if the server was listed, else a known built-in or `other`.
  */
-const callTool = (payload: Record<string, unknown>, state: CodexState): string => {
-  const native = CALLS[payload.type as string];
+const callTool = (kind: string, payload: Record<string, unknown>, state: CodexState): string => {
+  const native = CALLS[kind];
   if (native !== undefined) return native;
   const name = typeof payload.name === "string" ? payload.name : undefined;
   const namespace = payload.namespace;
@@ -824,7 +824,7 @@ export const codexSession = (
     day,
     via: codexVia(payload.originator, source, spawned),
     copying: typeof payload.forked_from_id === "string" || spawned,
-    since: Math.floor(Date.parse(stamp as string) / 1000),
+    since: Math.floor(Date.parse(String(stamp)) / 1000),
     thread,
     project: projectOf(payload, place),
     ...(id ? { threadId: threadHash(id) } : {}),
@@ -1056,14 +1056,14 @@ export const codexTranscripts: TranscriptFormat<CodexState> = {
       const tools = record(world?.tools);
       if (tools) {
         readServers(
-          Object.entries(tools).flatMap(([namespace, description]) =>
+          Object.entries(tools).flatMap(([namespace, description]): [string, number][] =>
             namespace.startsWith("mcp__")
               ? [
                   [
                     namespace.slice(5),
                     `- ${namespace}${typeof description === "string" && description ? `: ${description}` : ""}\n`
                       .length,
-                  ] as [string, number],
+                  ],
                 ]
               : [],
           ),
@@ -1115,7 +1115,7 @@ export const codexTranscripts: TranscriptFormat<CodexState> = {
         const cacheRead = Math.min(cached, input);
         const cacheWrite = Math.min(write, input - cacheRead);
         if (input + output > 0) {
-          const time = Date.parse(value.timestamp as string);
+          const time = Date.parse(String(value.timestamp));
           const activeSeconds = Number.isNaN(time) ? undefined : activeSince(state, time);
           const active = activeSeconds === undefined ? {} : { activeSeconds };
           facts.push({
@@ -1179,9 +1179,9 @@ export const codexTranscripts: TranscriptFormat<CodexState> = {
           const body = section(text, "</tools>");
           if (body === undefined) continue;
           readServers(
-            body.split("\n").flatMap((entry) => {
+            body.split("\n").flatMap((entry): [string, number][] => {
               const match = /^- mcp__([A-Za-z0-9_-]+)(?:: .*)?$/u.exec(entry);
-              return match ? [[match[1]!, entry.length + 1] as [string, number]] : [];
+              return match ? [[match[1]!, entry.length + 1]] : [];
             }),
           );
         } else if (payload.role === "user" && text.startsWith("# AGENTS.md instructions")) {
@@ -1189,7 +1189,7 @@ export const codexTranscripts: TranscriptFormat<CodexState> = {
         } else if (payload.role === "user" && !state.copying) {
           const request = awaitsPrompt(state) ? requestOf(text) : undefined;
           if (request !== undefined)
-            facts.push(...promptFacts(request, state, Date.parse(value.timestamp as string)));
+            facts.push(...promptFacts(request, state, Date.parse(String(value.timestamp))));
           const name = USER_SKILL.exec(text)?.[1];
           if (name !== undefined && SKILL_NAME.test(name) && !state.turn.includes(name)) {
             state.turn.push(name);
@@ -1203,7 +1203,7 @@ export const codexTranscripts: TranscriptFormat<CodexState> = {
         Array.isArray(payload.content) &&
         payload.content.some((part) => record(part)?.type === "input_image")
       ) {
-        facts.push(...promptFacts(undefined, state, Date.parse(value.timestamp as string)));
+        facts.push(...promptFacts(undefined, state, Date.parse(String(value.timestamp))));
       }
       return facts;
     }
@@ -1211,7 +1211,7 @@ export const codexTranscripts: TranscriptFormat<CodexState> = {
     if (typeof payload.type !== "string" || !isCall(payload.type) || state.copying) return [];
     const thread = state.thread ?? "main";
     const callDay = momentOf(value.timestamp)?.day ?? state.task?.day ?? day;
-    facts.push({ type: "usage-tool", day: callDay, thread, tool: callTool(payload, state) });
+    facts.push({ type: "usage-tool", day: callDay, thread, tool: callTool(payload.type, payload, state) });
     if (state.task !== undefined) {
       const spawns = payload.name === SPAWN_AGENT && !state.task.subagents;
       if (spawns) state.task.subagents = true;

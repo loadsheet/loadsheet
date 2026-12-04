@@ -65,12 +65,6 @@ const keyParts = (key: string): string[] => {
 };
 
 /**
- * Reads the tables of a Codex `config.toml` line by line. It keeps the names of `[mcp_servers.*]`
- * and `[plugins.*]` tables and whether each sets `enabled = false`, and each `[[skills.config]]`
- * entry's `name` or `path` and `enabled`; every other value, command, token and environment variable
- * is skipped without being kept.
- */
-/**
  * Where the multi-line string `triple` opened before `from` closes on `line`, or -1 when it runs on
  * past the line. In a `"""` string a backslash escapes the next character; in a `'''` one nothing does.
  */
@@ -194,6 +188,12 @@ export const readTomlFlags = (source: string): Map<string, boolean | string[]> =
   return flags;
 };
 
+/**
+ * Reads the tables of a Codex `config.toml` line by line. It keeps the names of `[mcp_servers.*]`
+ * and `[plugins.*]` tables and whether each sets `enabled = false`, and each `[[skills.config]]`
+ * entry's `name` or `path` and `enabled`; every other value, command, token and environment variable
+ * is skipped without being kept.
+ */
 export const readCodexConfig = (source: string): CodexConfig => {
   const mcpServers = new Map<string, boolean>();
   const plugins = new Map<string, boolean>();
