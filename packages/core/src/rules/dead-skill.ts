@@ -1,10 +1,12 @@
 import type { Finding } from "@loadsheet/schema";
 import { removeFixes, uniqueFixes } from "../fixes.ts";
-import { byWaste, defineRule, hitsByItem, sum, tokensOf, whereOf, type RuleSheet } from "./rule.ts";
+import { byWaste, defineRule, hitsByItem, sum, tokensOf, type RuleSheet } from "./rule.ts";
 
 /** Whether a session lists the skill: some install lets the model invoke it, or none is known. */
-const listedNow = (sheet: RuleSheet, item: string) => {
-  const installs = sheet.installs(item);
+const listedNow = (sheet: RuleSheet, item: string, machine?: string) => {
+  const all = sheet.installs(item);
+  const installs =
+    machine === undefined ? all : all.filter((install) => install.machine === machine);
   return installs.length === 0 || installs.some(({ item: install }) => install.modelInvocable);
 };
 
@@ -33,7 +35,11 @@ export const deadSkill = defineRule({
         rule: "dead-skill",
         level: "cut",
         item,
-        where: whereOf(group),
+        where: group.flatMap(({ sheet, line }) =>
+          line.machines
+            .filter((machine) => listedNow(sheet, item, machine))
+            .map((machine) => ({ machine, harness: sheet.harness })),
+        ),
         evidence: {
           sessions: sum(group, ({ line }) => line.exposure.sessions),
           days: Math.min(...group.map(({ sheet }) => sheet.days)),

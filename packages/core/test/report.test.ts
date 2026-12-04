@@ -382,6 +382,7 @@ describe("dead-skill", () => {
       expect(built.findings).toMatchObject([
         {
           id: "dead-skill:skill:idle",
+          where: [{ machine: visibleMachine, harness: "claude-code" }],
           savesTokens: { value: 40 },
           fixes: [{ machine: visibleMachine, action: "remove" }],
         },
@@ -986,6 +987,20 @@ describe("dead-pack", () => {
         ["dead-pack:acme/kit", ["a-laptop"], six.map(() => "a-laptop")],
       ]);
     }
+  });
+
+  it("lets the pack cut supersede a skill cut when the standalone copy is hidden", () => {
+    const built = report(
+      [
+        kit([...NAMES, "f"]),
+        scan("server", {
+          items: [skill("a", { modelInvocable: false, chars: { listed: 0, body: 900 } })],
+          cells: [cell("a", 30)],
+        }),
+      ],
+      { rules: { ...only("dead-pack").rules, "dead-skill": {} } },
+    );
+    expect(built.findings.map((finding) => finding.id)).toEqual(["dead-pack:acme/kit"]);
   });
 
   it("counts only the listings that are the pack's, not another machine's copies", () => {
