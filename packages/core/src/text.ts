@@ -9,7 +9,7 @@ import { compare, daysBetween, num, plural } from "./common.ts";
 export const PROMPT_DOC = "https://loadsheet.dev/docs/guide/fixes";
 
 /** Lines shown per sheet: the heaviest, with one line for the rest. */
-export const SHEET_ROWS = 10;
+const SHEET_ROWS = 10;
 
 /** The width the text aims for; a path or a command that does not fit runs past it, never cut. */
 const WIDTH = 100;

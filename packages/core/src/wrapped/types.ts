@@ -149,7 +149,7 @@ export interface WrappedDoctorHarness {
 }
 
 /** A finding about a harness's settings, with the values its fixes set. */
-export interface WrappedSettingsFix {
+interface WrappedSettingsFix {
   rule: string;
   harness: string;
   evidence: Record<string, number>;
@@ -163,7 +163,7 @@ export interface WrappedDoctor {
 }
 
 /** The context a harness's chats would get back from its fixes. */
-export interface WrappedContextBack {
+interface WrappedContextBack {
   tokensPerChat: number;
   pct200k: number;
   items: number;

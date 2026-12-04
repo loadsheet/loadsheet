@@ -234,7 +234,7 @@ const ACTION: Record<Fix["action"], string> = {
 };
 
 /** Rules whose fix takes the whole line out of the context, so it saves the line's tokens. */
-export const REMOVES = new Set([
+const REMOVES = new Set([
   "dead-skill",
   "dead-pack",
   "manual-only",
@@ -249,7 +249,7 @@ const SILENT = new Set(["drift"]);
 export const SETTINGS = new Set(["cache-ttl", "cache-off", "short-history"]);
 
 /** The lines still installed on the harness that a finding is about. */
-export const linesOf = (finding: Finding, sheet: Sheet) =>
+const linesOf = (finding: Finding, sheet: Sheet) =>
   installed(sheet).filter((line) =>
     finding.item !== undefined
       ? line.item === finding.item
