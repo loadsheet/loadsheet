@@ -126,11 +126,12 @@ const agentMessage = (payload: Record<string, unknown>, state: CodexMessagesStat
   const text = texts(payload).join("\n");
   if (!text.trim()) return { by: "harness", reason: "empty" };
   const author = typeof payload.author === "string" ? threadHash(payload.author) : undefined;
-  const at = author === undefined ? -1 : (state.done?.indexOf(author) ?? -1);
+  const { done } = state;
+  const at = author === undefined ? -1 : (done?.indexOf(author) ?? -1);
   const started = author === undefined ? undefined : state.agents?.[author];
-  if (at === -1 || started === undefined) return [{ by: "agent", kind: "prompt" }, text];
-  state.done!.splice(at, 1);
-  if (!state.done!.length) delete state.done;
+  if (!done || at === -1 || started === undefined) return [{ by: "agent", kind: "prompt" }, text];
+  done.splice(at, 1);
+  if (!done.length) delete state.done;
   return [{ by: "agent", kind: "result", call: started[0], agent: started[1] }, text];
 };
 

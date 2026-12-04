@@ -141,10 +141,11 @@ const agentResult = (record: Json, state: ClaudeMessagesState): Authored | undef
     if (!isRecord(block) || block.type !== "tool_result") continue;
     if (typeof block.tool_use_id !== "string") continue;
     const call = threadHash(block.tool_use_id);
-    const at = state.calls?.indexOf(call) ?? -1;
-    if (at === -1) continue;
-    state.calls!.splice(at, 1);
-    if (!state.calls!.length) delete state.calls;
+    const { calls } = state;
+    const at = calls?.indexOf(call) ?? -1;
+    if (!calls || at === -1) continue;
+    calls.splice(at, 1);
+    if (!calls.length) delete state.calls;
     if (result.status !== FINISHED) return undefined;
     return [
       { by: "agent", kind: "result", call, agent: threadHash(result.agentId) },

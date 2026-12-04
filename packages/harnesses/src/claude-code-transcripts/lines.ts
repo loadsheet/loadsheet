@@ -239,7 +239,7 @@ export const readUser = (read: LineRead) => {
   if (open && stopsTurn(record)) {
     extend(read, open);
     turnFact(read, open, { interrupted: 1 });
-    delete state.open![thread];
+    delete state.open?.[thread];
   } else if (expansion || (match === null && isPrompt(record))) {
     const turn: OpenTurn = {
       day: moment?.day ?? day,
@@ -283,7 +283,7 @@ export const readUser = (read: LineRead) => {
   ) {
     // A notification, a peer's message or a built-in command came in after the turn's last
     // reply: what answers it is no part of that turn.
-    delete state.open![thread];
+    delete state.open?.[thread];
   }
 };
 
