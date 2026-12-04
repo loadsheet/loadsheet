@@ -57,8 +57,8 @@ export interface InstructionFiles {
   /** Files read when `file` is absent, first found first (OpenCode's `~/.claude/CLAUDE.md`). */
   readonly fallbacks?: readonly string[];
   /**
-   * Other files it loads beside `file`, some only as its settings allow (Grok's other names and
-   * Claude's and Cursor's files). A writer that also fills one of these gives the agent the text twice.
+   * Other instruction candidates it reads beside `file`. Some depend on settings or are alternate
+   * spellings of one file (Kimi's `~/.agents/AGENTS.md` or `~/.agents/agents.md`).
    */
   readonly also?: readonly string[];
 }
@@ -116,7 +116,7 @@ export type HooksCell =
 
 /** What the agent reads from a project folder, as paths relative to the project's root. */
 export interface ProjectLocations {
-  /** Instruction files, its own first; the agent reads the first found or all of them, as its docs say. */
+  /** Candidate instruction files, its own first; selection and precedence depend on the agent. */
   readonly instructions?: readonly string[];
   /** Folders whose `.md` or `.mdc` files it loads as instructions. */
   readonly rules?: readonly string[];
@@ -247,7 +247,13 @@ const TABLE: { readonly [Id in AgentId]: (place: Place) => AgentLocations } = {
       ),
       hooks: { style: "plugin" },
       project: {
-        instructions: ["CLAUDE.md", ".claude/CLAUDE.md"],
+        instructions: [
+          "CLAUDE.md",
+          ".claude/CLAUDE.md",
+          "CLAUDE.local.md",
+          "AGENTS.md",
+          ".claude/AGENTS.md",
+        ],
         rules: [".claude/rules"],
         skills: [".claude/skills"],
       },
@@ -332,12 +338,11 @@ const TABLE: { readonly [Id in AgentId]: (place: Place) => AgentLocations } = {
   // https://opencode.ai/docs: `config` (`$XDG_CONFIG_HOME/opencode`), `rules` (the global AGENTS.md,
   // else `~/.claude/CLAUDE.md`), `agents`, `commands`, `skills` (`~/.claude/skills` unless
   // `OPENCODE_DISABLE_CLAUDE_CODE`, `~/.agents/skills`, its own) and `mcp-servers` (V2 `mcp.servers`
-  // of `opencode.json`, then `opencode.jsonc`, merged in that order). `OPENCODE_CONFIG_DIR` replaces
-  // the global config folder as of v2.4.4 (`packages/util/src/global.ts`, `Global.config`, which the
-  // global `AGENTS.md`, `skills` and config files resolve against; `packages/cli-rs/crates/local/src/paths.rs`:
-  // "replaces only config"). The v1 docs describe it as a folder searched after the global one.
+  // of `opencode.json`, then `opencode.jsonc`, merged in that order). V1 still reads the XDG root
+  // with `OPENCODE_CONFIG_DIR` set. Keep that root until the scanner can distinguish V2, where the
+  // override replaces it (`packages/util/src/global.ts`).
   opencode: (place) => {
-    const home = envDir(place, "OPENCODE_CONFIG_DIR") ?? `${configHome(place)}/opencode`;
+    const home = `${configHome(place)}/opencode`;
     const user = userOf(place);
     return {
       home,
@@ -489,7 +494,8 @@ const TABLE: { readonly [Id in AgentId]: (place: Place) => AgentLocations } = {
 
   // Windsurf 3.15.14's bundle: `~/.codeium/windsurf` with `memories/global_rules.md`,
   // `global_workflows` (run as slash commands), `skills` (and `~/.agents/skills`, and
-  // `~/.claude/skills` unless its setting turns that off) and `mcp_config.json`.
+  // `~/.claude/skills` unless its setting turns that off) and `mcp_config.json`. For legacy project
+  // paths, see Devin's `cli/reference/configuration/read-config-from` Windsurf imports.
   windsurf: (place) => {
     const user = userOf(place);
     const home = `${user}/.codeium/windsurf`;
@@ -500,9 +506,9 @@ const TABLE: { readonly [Id in AgentId]: (place: Place) => AgentLocations } = {
       skills: { dir: `${home}/skills`, also: [`${user}/.agents/skills`, `${user}/.claude/skills`] },
       mcp: json(`${home}/mcp_config.json`),
       project: {
-        instructions: ["AGENTS.md"],
+        instructions: ["AGENTS.md", ".windsurfrules", ".windsurf/global_rules.md"],
         rules: [".windsurf/rules"],
-        skills: [".windsurf/skills", ".agents/skills"],
+        skills: [".windsurf/skills", ".agents/skills", ".codeium/skills"],
       },
     };
   },
@@ -510,17 +516,21 @@ const TABLE: { readonly [Id in AgentId]: (place: Place) => AgentLocations } = {
   // https://github.com/MoonshotAI/kimi-code at de1460e, `docs/en/configuration/data-locations.md`
   // (`KIMI_CODE_HOME` moves the config, global `AGENTS.md`, `skills`, `agents` and `mcp.json`, and
   // not the generic `~/.agents` folders), `customization/skills.md`, `agents.md` and `mcp.md`.
+  // `agent/profile/context.ts` loads the Kimi file, then the first readable nonempty plain name.
   "kimi-code-cli": (place) => {
     const user = userOf(place);
     const home = envDir(place, "KIMI_CODE_HOME") ?? `${user}/.kimi-code`;
     return {
       home,
-      instructions: { file: `${home}/AGENTS.md`, also: [`${user}/.agents/AGENTS.md`] },
+      instructions: {
+        file: `${home}/AGENTS.md`,
+        also: [`${user}/.agents/AGENTS.md`, `${user}/.agents/agents.md`],
+      },
       subagents: { dir: `${home}/agents`, also: [`${user}/.agents/agents`] },
       skills: { dir: `${home}/skills`, also: [`${user}/.agents/skills`] },
       mcp: json(`${home}/mcp.json`),
       project: {
-        instructions: ["AGENTS.md", ".kimi-code/AGENTS.md"],
+        instructions: [".kimi-code/AGENTS.md", "AGENTS.md", "agents.md"],
         skills: [".kimi-code/skills", ".agents/skills"],
       },
     };
@@ -529,7 +539,7 @@ const TABLE: { readonly [Id in AgentId]: (place: Place) => AgentLocations } = {
   // https://antigravity.google/docs, `rules`, `skills`, `subagents`, `mcp` and `hooks` (the .md of each
   // page): the Antigravity CLI (`agy`) and App share `~/.gemini/config`. The docs name no variable that
   // moves it. The CLI also reads `~/.gemini/antigravity-cli/skills` and `~/.gemini/skills`, which the
-  // App does not, and the legacy `~/.gemini/antigravity/skills`.
+  // App does not. The `~/.gemini/antigravity/skills` folder is for the IDE.
   "antigravity-cli": (place) => {
     const user = userOf(place);
     const home = `${user}/.gemini/config`;
@@ -543,17 +553,13 @@ const TABLE: { readonly [Id in AgentId]: (place: Place) => AgentLocations } = {
       subagents: { dir: `${home}/agents` },
       skills: {
         dir: `${home}/skills`,
-        also: [
-          `${user}/.gemini/antigravity-cli/skills`,
-          `${user}/.gemini/skills`,
-          `${user}/.gemini/antigravity/skills`,
-        ],
+        also: [`${user}/.gemini/antigravity-cli/skills`, `${user}/.gemini/skills`],
       },
       mcp: json(`${home}/mcp_config.json`),
       project: {
         instructions: ["AGENTS.md", "GEMINI.md", ".agents/AGENTS.md", ".agents/GEMINI.md"],
-        rules: [".agents/rules"],
-        skills: [".agents/skills"],
+        rules: [".agents/rules", ".agent/rules"],
+        skills: [".agents/skills", ".agent/skills"],
       },
     };
   },

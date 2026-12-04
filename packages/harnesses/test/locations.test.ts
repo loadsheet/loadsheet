@@ -82,11 +82,15 @@ describe("home overrides", () => {
     expect(at("pi", { PI_CODING_AGENT_DIR: "/x/pi" }).mcp?.files).toEqual(["/x/pi/mcp.json"]);
   });
 
-  it("moves OpenCode's folder with OPENCODE_CONFIG_DIR, ahead of XDG_CONFIG_HOME", () => {
-    const moved = at("opencode", { OPENCODE_CONFIG_DIR: "/x/oc", XDG_CONFIG_HOME: "/x/config" });
-    expect(moved.home).toBe("/x/oc");
-    expect(moved.instructions?.file).toBe("/x/oc/AGENTS.md");
-    expect(moved.mcp?.files).toEqual(["/x/oc/opencode.json", "/x/oc/opencode.jsonc"]);
+  it("keeps OpenCode's XDG inventory root even when OPENCODE_CONFIG_DIR is set", () => {
+    const cell = at("opencode", { OPENCODE_CONFIG_DIR: "/x/oc", XDG_CONFIG_HOME: "/x/config" });
+    expect(cell.home).toBe("/x/config/opencode");
+    expect(cell.instructions?.file).toBe("/x/config/opencode/AGENTS.md");
+    expect(cell.skills?.dir).toBe("/x/config/opencode/skills");
+    expect(cell.mcp?.files).toEqual([
+      "/x/config/opencode/opencode.json",
+      "/x/config/opencode/opencode.jsonc",
+    ]);
   });
 
   it("resolves a relative Gemini override against the working directory", () => {
@@ -213,7 +217,13 @@ describe("skills folders an agent reads besides its own", () => {
 describe("project paths", () => {
   it("lists what each agent reads from a project folder", () => {
     expect(at("claude-code").project).toEqual({
-      instructions: ["CLAUDE.md", ".claude/CLAUDE.md"],
+      instructions: [
+        "CLAUDE.md",
+        ".claude/CLAUDE.md",
+        "CLAUDE.local.md",
+        "AGENTS.md",
+        ".claude/AGENTS.md",
+      ],
       rules: [".claude/rules"],
       skills: [".claude/skills"],
     });
@@ -242,12 +252,24 @@ describe("project paths", () => {
       ".agents/skills",
     ]);
   });
+
+  it("includes legacy Windsurf paths", () => {
+    expect(at("windsurf").project).toEqual({
+      instructions: ["AGENTS.md", ".windsurfrules", ".windsurf/global_rules.md"],
+      rules: [".windsurf/rules"],
+      skills: [".windsurf/skills", ".agents/skills", ".codeium/skills"],
+    });
+  });
 });
 
 describe("agents without a loadsheet harness", () => {
   it("moves Kimi's own folder with KIMI_CODE_HOME and leaves ~/.agents in the real home", () => {
     const moved = at("kimi-code-cli", { KIMI_CODE_HOME: "/x/kimi" });
-    expect(moved.instructions?.file).toBe("/x/kimi/AGENTS.md");
+    expect(moved.instructions).toEqual({
+      file: "/x/kimi/AGENTS.md",
+      also: ["/home/u/.agents/AGENTS.md", "/home/u/.agents/agents.md"],
+    });
+    expect(moved.project?.instructions).toEqual([".kimi-code/AGENTS.md", "AGENTS.md", "agents.md"]);
     expect(moved.skills).toEqual({ dir: "/x/kimi/skills", also: ["/home/u/.agents/skills"] });
     expect(moved.mcp?.files).toEqual(["/x/kimi/mcp.json"]);
   });
@@ -276,7 +298,12 @@ describe("agents without a loadsheet harness", () => {
   it("reads Antigravity's rules, skills and MCP from ~/.gemini/config", () => {
     const cell = at("antigravity-cli");
     expect(cell.rules).toEqual(["/home/u/.gemini/config/rules"]);
-    expect(cell.skills?.dir).toBe("/home/u/.gemini/config/skills");
+    expect(cell.skills).toEqual({
+      dir: "/home/u/.gemini/config/skills",
+      also: ["/home/u/.gemini/antigravity-cli/skills", "/home/u/.gemini/skills"],
+    });
+    expect(cell.project?.rules).toEqual([".agents/rules", ".agent/rules"]);
+    expect(cell.project?.skills).toEqual([".agents/skills", ".agent/skills"]);
     expect(cell.mcp?.files).toEqual(["/home/u/.gemini/config/mcp_config.json"]);
   });
 });
