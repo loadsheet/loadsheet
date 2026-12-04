@@ -12,7 +12,6 @@ import { RULES } from "@loadsheet/schema";
 import { rules } from "./rules/index.ts";
 import {
   NOTHING_UNFILTERED,
-  type Rule,
   type RuleContext,
   type RuleSheet,
   type Unfiltered,
@@ -59,16 +58,14 @@ export const runRules = ({ mode, sheets, config, unfiltered = NOTHING_UNFILTERED
     ...sheet,
     lines: sheet.lines.filter((line) => !ignored.has(line.item)),
   }));
-  const byId = new Map(rules.map((rule) => [rule.id, rule]));
-  for (const id of RULES as readonly RuleId[]) {
-    if (!config.rules[id].enabled) continue;
-    const rule = byId.get(id) as Rule;
-    const needs = rule.needs;
+  // Generic in the id, so the rule and its options are the same rule's.
+  const judge = <R extends RuleId>(id: R) => {
+    const rule = rules[id];
     const options = config.rules[id];
     const ready: RuleSheet[] = [];
     for (const sheet of visible) {
       const missing = [
-        ...needs.filter((signal) => sheet.signals[signal] === "none"),
+        ...rule.needs.filter((signal) => sheet.signals[signal] === "none"),
         ...(rule.blind?.(sheet, unfiltered) ?? []),
       ];
       if (missing.length) {
@@ -77,9 +74,9 @@ export const runRules = ({ mode, sheets, config, unfiltered = NOTHING_UNFILTERED
         skipped.push({ rule: id, harness: sheet.harness, reason: "not-enough-data" });
       } else ready.push(sheet);
     }
-    if (!ready.length) continue;
-    findings.push(...rule.run({ mode, sheets: ready, options, config, unfiltered }));
-  }
+    return ready.length ? rule.run({ mode, sheets: ready, options, config, unfiltered }) : [];
+  };
+  for (const id of RULES) if (config.rules[id].enabled) findings.push(...judge(id));
   const place = (item: Id, { machine, harness }: Where) => JSON.stringify([item, machine, harness]);
   // A cut on a project's memory archives some of its memories and leaves the index that loads, so
   // it covers nothing a heavy-memory finding asks.

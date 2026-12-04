@@ -1,3 +1,4 @@
+import type { RuleId } from "@loadsheet/schema";
 import { cacheOff } from "./cache-off.ts";
 import { cacheTtl } from "./cache-ttl.ts";
 import { deadPack } from "./dead-pack.ts";
@@ -18,24 +19,24 @@ import type { Rule } from "./rule.ts";
 import { shortHistory } from "./short-history.ts";
 import { staleMemory } from "./stale-memory.ts";
 
-/** The rules that run. Adding one is a file in this folder and a line here. */
-export const rules: Rule[] = [
-  invisibleSkill as Rule,
-  deadSkill as Rule,
-  manualOnly as Rule,
-  expensiveDescription as Rule,
-  deadPack as Rule,
-  duplicate as Rule,
-  heavyInstructions as Rule,
-  heavyMemory as Rule,
-  staleMemory as Rule,
-  idleMcp as Rule,
-  harnessMismatch as Rule,
-  drift as Rule,
-  shortHistory as Rule,
-  cacheTtl as Rule,
-  cacheOff as Rule,
-  heavySkill as Rule,
-  oversizedSubagent as Rule,
-  pullWaiting as Rule,
-];
+/** The rules that run, by id. Adding one is a file in this folder and a line here. */
+export const rules: { [R in RuleId]: Rule<R> } = {
+  "invisible-skill": invisibleSkill,
+  "dead-skill": deadSkill,
+  "manual-only": manualOnly,
+  "expensive-description": expensiveDescription,
+  "dead-pack": deadPack,
+  duplicate,
+  "heavy-instructions": heavyInstructions,
+  "heavy-memory": heavyMemory,
+  "stale-memory": staleMemory,
+  "idle-mcp": idleMcp,
+  "harness-mismatch": harnessMismatch,
+  drift,
+  "short-history": shortHistory,
+  "cache-ttl": cacheTtl,
+  "cache-off": cacheOff,
+  "heavy-skill": heavySkill,
+  "oversized-subagent": oversizedSubagent,
+  "pull-waiting": pullWaiting,
+};
