@@ -120,222 +120,237 @@ const callTool = (part: Record<string, unknown>) => {
   return toolName(typeof part.toolId === "string" ? part.toolId : undefined);
 };
 
-/** Reads one session's log: the session, then each request as its fields arrive. */
-const reader = (state: CopilotChatState) => {
-  const project = () => state.project ?? "unknown";
-  const tokens = (
-    request: ChatRequest,
-    model: string,
-    counts: { input: number; cacheRead: number; output: number },
-    requests: number,
-  ): UsageTokensFact => {
-    const active = request.active;
-    request.active = 0;
-    return {
-      type: "usage-tokens",
-      day: request.day,
-      via: VIA,
-      project: request.usageProject ?? project(),
-      thread: "main",
-      model,
-      requests,
-      ...tokensOf({ ...counts, cacheWrite: 0, reasoning: 0 }),
-      ...(active > 0 ? { activeSeconds: active } : {}),
-      ...(state.threadId ? { threadId: state.threadId } : {}),
-    };
-  };
+/** The session's project, or `unknown` before its first line names one. */
+const projectOf = (state: CopilotChatState) => state.project ?? "unknown";
 
-  /** Model calls up to `calls`, each in the hour it started when `starts` gives it. */
-  const callsUpTo = (request: ChatRequest, calls: number, starts: unknown[] = []): Fact[] => {
-    if (calls <= request.calls) return [];
-    request.usageProject ??= project();
-    const facts: Fact[] = [
-      tokens(request, request.model, { input: 0, cacheRead: 0, output: 0 }, calls - request.calls),
-    ];
-    for (let call = request.calls; call < calls; call += 1) {
-      const at = instantOf(starts[call]) ?? request;
-      facts.push({ type: "usage-hour", day: at.day, hour: at.hour, thread: "main", requests: 1 });
-    }
-    request.calls = calls;
-    return facts;
+const tokens = (
+  state: CopilotChatState,
+  request: ChatRequest,
+  model: string,
+  counts: { input: number; cacheRead: number; output: number },
+  requests: number,
+): UsageTokensFact => {
+  const active = request.active;
+  request.active = 0;
+  return {
+    type: "usage-tokens",
+    day: request.day,
+    via: VIA,
+    project: request.usageProject ?? projectOf(state),
+    thread: "main",
+    model,
+    requests,
+    ...tokensOf({ ...counts, cacheWrite: 0, reasoning: 0 }),
+    ...(active > 0 ? { activeSeconds: active } : {}),
+    ...(state.threadId ? { threadId: state.threadId } : {}),
   };
+};
 
-  const field = (request: ChatRequest, name: string, value: unknown): Fact[] => {
-    if (name === "modelId") {
-      request.model = modelOf(value) ?? request.model;
-      return [];
-    }
-    if (name === "result") {
-      const metadata = isRecord(value) && isRecord(value.metadata) ? value.metadata : {};
-      request.model = modelOf(metadata.resolvedModel) ?? request.model;
-      const rounds = Array.isArray(metadata.toolCallRounds) ? metadata.toolCallRounds : undefined;
-      if (rounds === undefined) return [];
-      return callsUpTo(
-        request,
-        rounds.length,
-        rounds.map((round) => (isRecord(round) ? round.timestamp : undefined)),
-      );
-    }
-    if (name === "completionTokens") {
-      const output = count(value);
-      if (Object.keys(request.totals).length > 0 || output <= request.out) return [];
-      request.out = output;
-      request.usageProject ??= project();
-      return [];
-    }
-    if (name === "modelTotals") {
-      if (!Array.isArray(value)) return [];
-      const facts: Fact[] = [];
-      for (const entry of value) {
-        if (!isRecord(entry)) continue;
-        const model = modelOf(entry.model) ?? "unknown";
-        if (Object.hasOwn(Object.prototype, model)) continue;
-        request.usageProject ??= project();
-        const [input, cached, output] = request.totals[model] ?? [0, 0, 0];
-        const next: [number, number, number] = [
-          Math.max(input, count(entry.inputTokens)),
-          Math.max(cached, count(entry.cachedTokens)),
-          Math.max(output, count(entry.outputTokens)),
-        ];
-        request.totals[model] = next;
-        const grown = {
-          input: next[0] - input,
-          cacheRead: next[1] - cached,
-          output: next[2] - output,
-        };
-        if (grown.input + grown.cacheRead + grown.output > 0)
-          facts.push(tokens({ ...request, active: 0 }, model, grown, 0));
-      }
-      if (Object.keys(request.totals).length === 0) return [];
-      request.out = 0;
-      return facts;
-    }
-    if (name === "modelState") {
-      const settled = isRecord(value) ? value.value : undefined;
-      if (request.ended || (settled !== COMPLETE && settled !== CANCELLED && settled !== FAILED)) {
-        return [];
-      }
-      request.ended = true;
-      if (request.system) return [];
-      const end = instantOf(isRecord(value) ? value.completedAt : undefined);
-      const ended = turnEnd(request.ms, end?.ms, settled === CANCELLED);
-      return [turnFact(request.day, VIA, project(), ended)];
-    }
-    if (name === "isSystemInitiated") {
-      request.system ||= value === true;
-      return [];
-    }
+/** Model calls up to `calls`, each in the hour it started when `starts` gives it. */
+const callsUpTo = (
+  state: CopilotChatState,
+  request: ChatRequest,
+  calls: number,
+  starts: unknown[] = [],
+): Fact[] => {
+  if (calls <= request.calls) return [];
+  request.usageProject ??= projectOf(state);
+  const facts: Fact[] = [
+    tokens(
+      state,
+      request,
+      request.model,
+      { input: 0, cacheRead: 0, output: 0 },
+      calls - request.calls,
+    ),
+  ];
+  for (let call = request.calls; call < calls; call += 1) {
+    const at = instantOf(starts[call]) ?? request;
+    facts.push({ type: "usage-hour", day: at.day, hour: at.hour, thread: "main", requests: 1 });
+  }
+  request.calls = calls;
+  return facts;
+};
+
+const field = (
+  state: CopilotChatState,
+  request: ChatRequest,
+  name: string,
+  value: unknown,
+): Fact[] => {
+  if (name === "modelId") {
+    request.model = modelOf(value) ?? request.model;
     return [];
-  };
-
-  const parts = (request: ChatRequest, value: unknown): Fact[] => {
+  }
+  if (name === "result") {
+    const metadata = isRecord(value) && isRecord(value.metadata) ? value.metadata : {};
+    request.model = modelOf(metadata.resolvedModel) ?? request.model;
+    const rounds = Array.isArray(metadata.toolCallRounds) ? metadata.toolCallRounds : undefined;
+    if (rounds === undefined) return [];
+    return callsUpTo(
+      state,
+      request,
+      rounds.length,
+      rounds.map((round) => (isRecord(round) ? round.timestamp : undefined)),
+    );
+  }
+  if (name === "completionTokens") {
+    const output = count(value);
+    if (Object.keys(request.totals).length > 0 || output <= request.out) return [];
+    request.out = output;
+    request.usageProject ??= projectOf(state);
+    return [];
+  }
+  if (name === "modelTotals") {
     if (!Array.isArray(value)) return [];
     const facts: Fact[] = [];
-    for (const part of value) {
-      if (!isRecord(part) || part.kind !== "toolInvocationSerialized") continue;
-      if (typeof part.toolCallId !== "string" || !part.toolCallId) continue;
-      const id = short(part.toolCallId);
-      if (request.tools.includes(id)) continue;
-      request.tools.push(id);
-      const subagent =
-        typeof part.subAgentInvocationId === "string" ? part.subAgentInvocationId : "";
-      const thread: Thread = subagent ? "subagent" : "main";
-      const at = instantOf(part.startedAt) ?? request;
-      facts.push({ type: "usage-tool", day: at.day, thread, tool: callTool(part) });
-      if (subagent) {
-        const key = short(subagent);
-        if (request.subagents.includes(key)) continue;
-        request.subagents.push(key);
-        facts.push({
-          type: "usage-session",
-          day: request.day,
-          via: VIA,
-          project: project(),
-          thread: "subagent",
-        });
-        if (request.subagents.length === 1 && !request.system) {
-          facts.push(turnFact(request.day, VIA, project(), { withSubagents: 1 }));
-        }
-      } else if (!request.system) {
-        facts.push(turnFact(request.day, VIA, project(), { toolCalls: 1 }));
-      }
-    }
-    return facts;
-  };
-
-  /** A whole request at `index`: new ones start a turn, known ones add only what grew. */
-  const whole = (index: number, value: unknown): Fact[] => {
-    if (!isRecord(value) || typeof value.requestId !== "string" || !value.requestId) return [];
-    const id = threadHash(value.requestId);
-    state.ids[index] = id;
-    const facts: Fact[] = [];
-    let request = state.requests[id];
-    if (request === undefined) {
-      const start = instantOf(value.timestamp);
-      if (start === undefined) return [];
-      request = {
-        day: start.day,
-        hour: start.hour,
-        ms: start.ms,
-        model: "unknown",
-        system: value.isSystemInitiated === true,
-        active: activeGap(state.at, start.ms),
-        out: 0,
-        totals: {},
-        calls: 0,
-        ended: false,
-        tools: [],
-        subagents: [],
-      };
-      state.requests[id] = request;
-      if (state.at === undefined || start.ms > state.at) state.at = start.ms;
-      if (!request.system) facts.push(...turnStart(start, VIA, project()));
-    }
-    // The result names the model the tokens after it are counted under.
-    for (const name of ["modelId", "result", "completionTokens", "modelTotals"]) {
-      facts.push(...field(request, name, value[name]));
-    }
-    facts.push(
-      ...parts(request, value.response),
-      ...field(request, "modelState", value.modelState),
-    );
-    return facts;
-  };
-
-  /** Requests `values` from `from` on, the list cut there first. */
-  const requests = (from: number, values: unknown): Fact[] => {
-    state.ids.length = Math.min(state.ids.length, from);
-    if (!Array.isArray(values)) return [];
-    return values.flatMap((value, offset) => whole(from + offset, value));
-  };
-
-  const provisionalUsage = (): Fact[] =>
-    Object.values(state.requests).flatMap((request): Fact[] => {
-      const inferred =
-        request.calls === 0 && (request.out > 0 || Object.keys(request.totals).length > 0);
-      if (!inferred && request.out === 0) return [];
-      const facts: Fact[] = [
-        tokens(
-          { ...request, active: inferred ? request.active : 0 },
-          request.model,
-          { input: 0, cacheRead: 0, output: request.out },
-          inferred ? 1 : 0,
-        ),
+    for (const entry of value) {
+      if (!isRecord(entry)) continue;
+      const model = modelOf(entry.model) ?? "unknown";
+      if (Object.hasOwn(Object.prototype, model)) continue;
+      request.usageProject ??= projectOf(state);
+      const [input, cached, output] = request.totals[model] ?? [0, 0, 0];
+      const next: [number, number, number] = [
+        Math.max(input, count(entry.inputTokens)),
+        Math.max(cached, count(entry.cachedTokens)),
+        Math.max(output, count(entry.outputTokens)),
       ];
-      if (inferred) {
-        facts.push({
-          type: "usage-hour",
-          day: request.day,
-          hour: request.hour,
-          thread: "main",
-          requests: 1,
-        });
-      }
-      return facts;
-    });
-
-  return { whole, requests, field, parts, provisionalUsage };
+      request.totals[model] = next;
+      const grown = {
+        input: next[0] - input,
+        cacheRead: next[1] - cached,
+        output: next[2] - output,
+      };
+      if (grown.input + grown.cacheRead + grown.output > 0)
+        facts.push(tokens(state, { ...request, active: 0 }, model, grown, 0));
+    }
+    if (Object.keys(request.totals).length === 0) return [];
+    request.out = 0;
+    return facts;
+  }
+  if (name === "modelState") {
+    const settled = isRecord(value) ? value.value : undefined;
+    if (request.ended || (settled !== COMPLETE && settled !== CANCELLED && settled !== FAILED)) {
+      return [];
+    }
+    request.ended = true;
+    if (request.system) return [];
+    const end = instantOf(isRecord(value) ? value.completedAt : undefined);
+    const ended = turnEnd(request.ms, end?.ms, settled === CANCELLED);
+    return [turnFact(request.day, VIA, projectOf(state), ended)];
+  }
+  if (name === "isSystemInitiated") {
+    request.system ||= value === true;
+    return [];
+  }
+  return [];
 };
+
+const parts = (state: CopilotChatState, request: ChatRequest, value: unknown): Fact[] => {
+  if (!Array.isArray(value)) return [];
+  const facts: Fact[] = [];
+  for (const part of value) {
+    if (!isRecord(part) || part.kind !== "toolInvocationSerialized") continue;
+    if (typeof part.toolCallId !== "string" || !part.toolCallId) continue;
+    const id = short(part.toolCallId);
+    if (request.tools.includes(id)) continue;
+    request.tools.push(id);
+    const subagent = typeof part.subAgentInvocationId === "string" ? part.subAgentInvocationId : "";
+    const thread: Thread = subagent ? "subagent" : "main";
+    const at = instantOf(part.startedAt) ?? request;
+    facts.push({ type: "usage-tool", day: at.day, thread, tool: callTool(part) });
+    if (subagent) {
+      const key = short(subagent);
+      if (request.subagents.includes(key)) continue;
+      request.subagents.push(key);
+      facts.push({
+        type: "usage-session",
+        day: request.day,
+        via: VIA,
+        project: projectOf(state),
+        thread: "subagent",
+      });
+      if (request.subagents.length === 1 && !request.system) {
+        facts.push(turnFact(request.day, VIA, projectOf(state), { withSubagents: 1 }));
+      }
+    } else if (!request.system) {
+      facts.push(turnFact(request.day, VIA, projectOf(state), { toolCalls: 1 }));
+    }
+  }
+  return facts;
+};
+
+/** A whole request at `index`: new ones start a turn, known ones add only what grew. */
+const whole = (state: CopilotChatState, index: number, value: unknown): Fact[] => {
+  if (!isRecord(value) || typeof value.requestId !== "string" || !value.requestId) return [];
+  const id = threadHash(value.requestId);
+  state.ids[index] = id;
+  const facts: Fact[] = [];
+  let request = state.requests[id];
+  if (request === undefined) {
+    const start = instantOf(value.timestamp);
+    if (start === undefined) return [];
+    request = {
+      day: start.day,
+      hour: start.hour,
+      ms: start.ms,
+      model: "unknown",
+      system: value.isSystemInitiated === true,
+      active: activeGap(state.at, start.ms),
+      out: 0,
+      totals: {},
+      calls: 0,
+      ended: false,
+      tools: [],
+      subagents: [],
+    };
+    state.requests[id] = request;
+    if (state.at === undefined || start.ms > state.at) state.at = start.ms;
+    if (!request.system) facts.push(...turnStart(start, VIA, projectOf(state)));
+  }
+  // The result names the model the tokens after it are counted under.
+  for (const name of ["modelId", "result", "completionTokens", "modelTotals"]) {
+    facts.push(...field(state, request, name, value[name]));
+  }
+  facts.push(
+    ...parts(state, request, value.response),
+    ...field(state, request, "modelState", value.modelState),
+  );
+  return facts;
+};
+
+/** Requests `values` from `from` on, the list cut there first. */
+const requests = (state: CopilotChatState, from: number, values: unknown): Fact[] => {
+  state.ids.length = Math.min(state.ids.length, from);
+  if (!Array.isArray(values)) return [];
+  return values.flatMap((value, offset) => whole(state, from + offset, value));
+};
+
+const provisionalUsage = (state: CopilotChatState): Fact[] =>
+  Object.values(state.requests).flatMap((request): Fact[] => {
+    const inferred =
+      request.calls === 0 && (request.out > 0 || Object.keys(request.totals).length > 0);
+    if (!inferred && request.out === 0) return [];
+    const facts: Fact[] = [
+      tokens(
+        state,
+        { ...request, active: inferred ? request.active : 0 },
+        request.model,
+        { input: 0, cacheRead: 0, output: request.out },
+        inferred ? 1 : 0,
+      ),
+    ];
+    if (inferred) {
+      facts.push({
+        type: "usage-hour",
+        day: request.day,
+        hour: request.hour,
+        thread: "main",
+        requests: 1,
+      });
+    }
+    return facts;
+  });
 
 /**
  * VS Code's chat session log, one file per session. The session counts once, from its first line;
@@ -347,11 +362,10 @@ export const copilotChatTranscripts: TranscriptFormat<CopilotChatState> = {
   markers: ['"kind":0', '"k":["requests"', '"k":["workingDirectory"]'],
   initial: () => ({ ids: [], requests: {} }),
   skip: (_line, state) => state.valid === false,
-  provisional: (state) => reader(state).provisionalUsage(),
+  provisional: provisionalUsage,
   parse(line, state, place) {
     const entry = jsonRecord(line);
     if (state.valid === false || !entry) return [];
-    const read = reader(state);
 
     if (entry.kind === 0) {
       const session = isRecord(entry.v) ? entry.v : undefined;
@@ -372,7 +386,7 @@ export const copilotChatTranscripts: TranscriptFormat<CopilotChatState> = {
       state.project = projectOfUri(session.workingDirectory, place);
       return [
         ...sessionStart(start.day, VIA, state.project),
-        ...read.requests(0, session.requests),
+        ...requests(state, 0, session.requests),
       ];
     }
     if (state.valid === undefined) state.valid = false;
@@ -385,22 +399,22 @@ export const copilotChatTranscripts: TranscriptFormat<CopilotChatState> = {
     }
     if (top !== "requests") return [];
     if (entry.k.length === 1) {
-      if (entry.kind === 1) return read.requests(0, entry.v);
+      if (entry.kind === 1) return requests(state, 0, entry.v);
       if (entry.kind === 2) {
         const from = typeof entry.i === "number" ? entry.i : state.ids.length;
-        return read.requests(from, entry.v);
+        return requests(state, from, entry.v);
       }
       return [];
     }
     if (typeof index !== "number") return [];
-    if (entry.k.length === 2) return entry.kind === 1 ? read.whole(index, entry.v) : [];
+    if (entry.k.length === 2) return entry.kind === 1 ? whole(state, index, entry.v) : [];
     const id = state.ids[index];
     const request = id === undefined ? undefined : state.requests[id];
     if (request === undefined || typeof name !== "string") return [];
     if (name === "response") {
       if (entry.k.length !== 3 || (entry.kind !== 1 && entry.kind !== 2)) return [];
-      return read.parts(request, entry.v);
+      return parts(state, request, entry.v);
     }
-    return entry.k.length === 3 && entry.kind === 1 ? read.field(request, name, entry.v) : [];
+    return entry.k.length === 3 && entry.kind === 1 ? field(state, request, name, entry.v) : [];
   },
 };
