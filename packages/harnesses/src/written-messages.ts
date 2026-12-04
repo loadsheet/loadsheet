@@ -3,7 +3,7 @@
 import type { Message, MessageBy, MessageLine } from "@loadsheet/kit/messages";
 
 /** Who wrote a line, and the text that goes with it; a harness's line has none. */
-export type Authored = readonly [by: Exclude<MessageBy, { by: "harness" }>, text: string];
+type Authored = readonly [by: Exclude<MessageBy, { by: "harness" }>, text: string];
 export type Written = Authored | Extract<MessageBy, { by: "harness" }>;
 
 /** The line a reader hands the walk for `written`, said at `at` under the id `id`. */

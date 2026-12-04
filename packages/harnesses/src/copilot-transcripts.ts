@@ -75,7 +75,7 @@ const conversation = (event: Record<string, unknown>) =>
  * The skills `<available_skills>` lists, each with the characters it takes: a whole `<skill>`
  * entry and its newline, or, past the listing's budget, the name and the `, ` after it.
  */
-export const skillListing = (text: string): { name: string; chars: number; bare: boolean }[] => {
+const skillListing = (text: string): { name: string; chars: number; bare: boolean }[] => {
   const start = text.indexOf(SKILLS_OPEN);
   if (start === -1) return [];
   const end = text.indexOf(SKILLS_CLOSE, start);
