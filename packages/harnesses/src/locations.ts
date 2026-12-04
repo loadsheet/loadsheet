@@ -292,9 +292,12 @@ const TABLE: { readonly [Id in AgentId]: (place: Place) => AgentLocations } = {
   // https://opencode.ai/docs: `config` (`$XDG_CONFIG_HOME/opencode`), `rules` (the global AGENTS.md,
   // else `~/.claude/CLAUDE.md`), `agents`, `commands`, `skills` (`~/.claude/skills` unless
   // `OPENCODE_DISABLE_CLAUDE_CODE`, `~/.agents/skills`, its own) and `mcp-servers` (V2 `mcp.servers`
-  // of `opencode.json`, then `opencode.jsonc`, merged in that order).
+  // of `opencode.json`, then `opencode.jsonc`, merged in that order). `OPENCODE_CONFIG_DIR` replaces
+  // the global config folder as of v2.4.4 (`packages/util/src/global.ts`, `Global.config`, which the
+  // global `AGENTS.md`, `skills` and config files resolve against; `packages/cli-rs/crates/local/src/paths.rs`:
+  // "replaces only config"). The v1 docs describe it as a folder searched after the global one.
   opencode: (place) => {
-    const home = `${configHome(place)}/opencode`;
+    const home = envDir(place, "OPENCODE_CONFIG_DIR") ?? `${configHome(place)}/opencode`;
     const user = userOf(place);
     return {
       home,

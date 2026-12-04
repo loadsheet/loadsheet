@@ -78,6 +78,13 @@ describe("home overrides", () => {
     expect(at("pi", { PI_CODING_AGENT_DIR: "/x/pi" }).mcp?.files).toEqual(["/x/pi/mcp.json"]);
   });
 
+  it("moves OpenCode's folder with OPENCODE_CONFIG_DIR, ahead of XDG_CONFIG_HOME", () => {
+    const moved = at("opencode", { OPENCODE_CONFIG_DIR: "/x/oc", XDG_CONFIG_HOME: "/x/config" });
+    expect(moved.home).toBe("/x/oc");
+    expect(moved.instructions?.file).toBe("/x/oc/AGENTS.md");
+    expect(moved.mcp?.files).toEqual(["/x/oc/opencode.json", "/x/oc/opencode.jsonc"]);
+  });
+
   it("resolves a relative Gemini override against the working directory", () => {
     const moved = at("gemini-cli", { GEMINI_CLI_HOME: "rel/g" }, "/work");
     expect(moved.instructions?.file).toBe("/work/rel/g/.gemini/GEMINI.md");
