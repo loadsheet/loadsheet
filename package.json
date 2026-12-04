@@ -15,13 +15,15 @@
     "fmt": "vp fmt",
     "typecheck": "tsrs --noEmit && pnpm --filter @loadsheet/ui typecheck",
     "test": "vp test",
-    "check": "vp check && pnpm typecheck",
+    "check": "vp check && pnpm typecheck && pnpm lint:words",
     "check:tarballs": "node test/tarballs.ts",
     "ready": "vp fmt && pnpm build && pnpm check && pnpm test",
-    "prepare": "vp config"
+    "prepare": "vp config",
+    "lint:words": "glosslint check README.md apps/site/content"
   },
   "devDependencies": {
     "@types/node": "catalog:",
+    "glosslint": "catalog:",
     "publint": "catalog:",
     "tsdown": "catalog:",
     "tsrs": "catalog:",

@@ -52,7 +52,7 @@ skills · 9 listed                     0.4k     uses
   + 3 more: 3 used, 0 never used   npx loadsheet codex --all
 ```
 
-`npx loadsheet claude-code`, or `npx loadsheet claude`, lists the harness's instruction files, skills, MCP servers and agents with their tokens and uses. Skills come in two groups, used and never used, the heaviest first; `--all` lists every one. `hide` marks a skill loadsheet has a fix for. Under "Fixes" each change names the file it edits, with the skill's name as `<name>`.
+`npx loadsheet claude-code`, or `npx loadsheet claude`, lists the harness's instruction files, skills, MCP servers and agents with their tokens and uses. Skills come in two groups, used and never used, the heaviest first; `--all` lists them all. `hide` marks a skill loadsheet has a fix for. Under "Fixes" each change names the file it edits, with the skill's name as `<name>`.
 
 ## The full report
 
