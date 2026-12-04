@@ -24,6 +24,7 @@
     "tsdown.shared.ts",
     "vite.config.ts"
   ],
-  // The report UI is Vue and DOM code with its own tsconfig.
+  // The report UI is Vue and DOM code with its own tsconfig, checked by its vue-tsc typecheck script on
+  // TypeScript 6: vue-tsc runs on the JavaScript compiler API, which TypeScript 7 no longer ships.
   "exclude": ["packages/ui"]
 }
