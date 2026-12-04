@@ -82,31 +82,37 @@ const loadsheetImports = {
   patterns: [{ group: ["fleethosts/*"], message: loadsheetMessage }],
 };
 
-// A message's text goes to the local program that calls `readMessages`, and to nothing loadsheet
-// runs or serves: the CLI, the scan and its cache, and the web never import the readers or the
-// walk. A path with no `importNames` refuses every form of import, a namespace import included.
+// A message's text goes to the local program that calls `readMessages`, and a session's steps,
+// tool input and output among them, to the one that calls a reader of `@loadsheet/harnesses/sessions`;
+// neither reaches anything loadsheet runs or serves: the CLI, the scan and its cache, and the web
+// never import the readers or the walk. A path with no `importNames` refuses every form of import,
+// a namespace import included.
 const messagesMessage =
   "A message's text never reaches a command, a Scan, a Report, the cache or the web: no @loadsheet/harnesses/messages and no @loadsheet/kit/messages here.";
-const messagesImports = {
+const sessionsMessage =
+  "A session's steps and tool input and output never reach a command, a Scan, a Report, the cache or the web: no @loadsheet/harnesses/sessions here.";
+const privateImports = {
   paths: [
     { name: "@loadsheet/harnesses/messages", message: messagesMessage },
     { name: "@loadsheet/kit/messages", message: messagesMessage },
+    { name: "@loadsheet/harnesses/sessions", message: sessionsMessage },
   ],
   patterns: [
-    // A relative path to the readers, the walk or its types gets past the names above.
+    // A relative path to the readers, the walk or their types gets past the names above.
     {
       regex: "^\\.{1,2}/(.*/)?((claude-code|codex|pi|t3|written)-)?messages(\\.ts|\\.mjs)?$",
       message: messagesMessage,
     },
+    { regex: "^\\.{1,2}/(.*/)?sessions(\\.ts|\\.mjs|/.*)?$", message: sessionsMessage },
   ],
 };
-/** `base` with the messages guard added to it. */
-const withMessagesGuard = (base: {
+/** `base` with the guard of both private entries added to it. */
+const withPrivateGuard = (base: {
   paths: { name: string; message: string }[];
   patterns: object[];
 }) => ({
-  paths: [...base.paths, ...messagesImports.paths],
-  patterns: [...base.patterns, ...messagesImports.patterns],
+  paths: [...base.paths, ...privateImports.paths],
+  patterns: [...base.patterns, ...privateImports.patterns],
 });
 
 export default defineConfig({
@@ -175,12 +181,12 @@ export default defineConfig({
       },
       {
         files: ["packages/harnesses/src/**", "packages/kit/src/**"],
-        rules: { "no-restricted-imports": ["error", withMessagesGuard(nodeFreeImports)] },
+        rules: { "no-restricted-imports": ["error", withPrivateGuard(nodeFreeImports)] },
       },
       {
         // Everything `@loadsheet/kit/node` exports, the scan, its cache and its workers among it.
         files: ["packages/kit/src/node/**"],
-        rules: { "no-restricted-imports": ["error", messagesImports] },
+        rules: { "no-restricted-imports": ["error", privateImports] },
       },
       {
         // The walk itself, the one file of kit's node folder that reads a message's text.
@@ -201,20 +207,25 @@ export default defineConfig({
         rules: { "no-restricted-imports": ["error", nodeFreeImports] },
       },
       {
+        // The session readers, which no other file of harnesses imports.
+        files: ["packages/harnesses/src/sessions.ts", "packages/harnesses/src/sessions/**"],
+        rules: { "no-restricted-imports": ["error", nodeFreeImports] },
+      },
+      {
         files: ["packages/ui/src/**"],
-        rules: { "no-restricted-imports": ["error", withMessagesGuard(uiImports)] },
+        rules: { "no-restricted-imports": ["error", withPrivateGuard(uiImports)] },
       },
       {
         files: ["packages/resolve/src/**"],
-        rules: { "no-restricted-imports": ["error", withMessagesGuard(workerImports)] },
+        rules: { "no-restricted-imports": ["error", withPrivateGuard(workerImports)] },
       },
       {
         files: ["packages/loadsheet/src/**"],
-        rules: { "no-restricted-imports": ["error", withMessagesGuard(loadsheetImports)] },
+        rules: { "no-restricted-imports": ["error", withPrivateGuard(loadsheetImports)] },
       },
       {
         files: ["apps/page/src/**", "apps/site/app/**", "apps/site/server/**"],
-        rules: { "no-restricted-imports": ["error", messagesImports] },
+        rules: { "no-restricted-imports": ["error", privateImports] },
       },
       {
         // Cleaned of any and of casts the types already prove: keep them so.

@@ -445,28 +445,109 @@ describe("codex turns, hours, tools and limits", () => {
       spawn_agent: 2,
       local_shell: 1,
     });
+    expect(tools.flatMap((fact) => fact.threadTool ?? [])).toEqual([]);
   });
 
-  it("names a listed server's tool by the longest server it starts with", () => {
-    const tools = ofType(
-      parseAll([
-        meta(),
-        {
-          timestamp: at("10:00:00"),
-          type: "response_item",
-          payload: {
-            type: "message",
-            role: "developer",
-            content: [{ type: "input_text", text: "<tools>\n- mcp__my__server: x\n</tools>" }],
+  it.each(["legacy", "paginated"])(
+    "only names matching %s MCP execution events",
+    async (format) => {
+      const dir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "codex-mcp-"));
+      const path = NodePath.join(dir, "session.jsonl");
+      const completion = (callId: string, tool: string, success = true, server = "my__server") => ({
+        timestamp: at("10:00:04", "2026-11-11"),
+        type: "event_msg",
+        payload:
+          format === "paginated"
+            ? {
+                type: "item_completed",
+                item: {
+                  type: "McpToolCall",
+                  id: callId,
+                  server,
+                  tool,
+                  status: success ? "completed" : "failed",
+                  result: success ? result : null,
+                  error: success ? null : "result_canary",
+                },
+              }
+            : {
+                type: "mcp_tool_call_end",
+                call_id: callId,
+                invocation: { server, tool },
+                result: success ? { Ok: result } : { Err: "result_canary" },
+              },
+      });
+      const result = { content: [{ type: "text", text: "result_canary" }] };
+      try {
+        const attempts = [
+          meta(),
+          {
+            timestamp: at("10:00:00"),
+            type: "response_item",
+            payload: {
+              type: "message",
+              role: "developer",
+              content: [{ type: "input_text", text: "<tools>\n- mcp__my__server: x\n</tools>" }],
+            },
           },
-        },
-        started(at("10:00:01")),
-        call("10:00:02", { name: "mcp__my__server__read" }),
-      ]).facts,
-      "usage-tool",
-    );
-    expect(tools.map((fact) => fact.tool)).toEqual(["mcp:my__server"]);
-  });
+          started(at("10:00:01")),
+          call("10:00:02", { name: "mcp__my__server__read", call_id: "flat" }),
+          call("10:00:02", { namespace: "mcp__my__server", name: "write", call_id: "namespace" }),
+          call("10:00:02", { name: "mcp__my__server__unknown_canary", call_id: "pending" }),
+          call("10:00:02", { name: "mcp__my__server__denied_canary", call_id: "denied" }),
+          call("10:00:02", { name: "mcp__my__server__mismatch_canary", call_id: "mismatch" }),
+          call("10:00:02", { name: "mcp__my__server__server_canary", call_id: "wrong-server" }),
+        ];
+        const answers = [
+          completion("flat", "read"),
+          completion("flat", "read"),
+          completion("namespace", "write"),
+          completion("denied", "denied_canary", false),
+          completion("mismatch", "unexpected_canary"),
+          completion("wrong-server", "server_canary", true, "different_server"),
+          completion("wrong-id", "unknown_canary"),
+        ];
+        const lines = (entries: unknown[]) =>
+          entries.map((entry) => `${JSON.stringify(entry)}\n`).join("");
+        await NodeFSP.writeFile(path, lines(attempts));
+        const first = (await readTranscript(path, codexTranscripts))!;
+        const saved = JSON.stringify(first.position);
+        expect(
+          findCanary({ facts: first.records, saved }, [
+            "unknown_canary",
+            "denied_canary",
+            "mismatch_canary",
+            "server_canary",
+          ]),
+        ).toEqual([]);
+        await NodeFSP.appendFile(path, lines(answers));
+        const next = (await readTranscript(path, codexTranscripts, JSON.parse(saved)))!;
+        expect(next.resumed).toBe(true);
+        expect(
+          findCanary(next, [
+            "denied_canary",
+            "unexpected_canary",
+            "server_canary",
+            "unknown_canary",
+            "result_canary",
+          ]),
+        ).toEqual([]);
+        const tally = foldFacts("codex", [...first.records, ...next.records]);
+        const cold = (await readTranscript(path, codexTranscripts))!;
+        expect(foldFacts("codex", cold.records)).toEqual(tally);
+        expect(tally.threadTools?.map(({ tool, day, calls }) => [tool, day, calls])).toEqual([
+          ["mcp:my__server", "2026-11-10", 4],
+          ["mcp:my__server/read", "2026-11-10", 1],
+          ["mcp:my__server/write", "2026-11-10", 1],
+        ]);
+        expect(tally.usage?.tools?.map(({ tool, calls }) => [tool, calls])).toEqual([
+          ["mcp:my__server", 6],
+        ]);
+      } finally {
+        await NodeFSP.rm(dir, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("reads each window's gauge, and the limit reached once, on the fuller window", () => {
     const facts = ofType(parseAll(TURNS).facts, "usage-limit");

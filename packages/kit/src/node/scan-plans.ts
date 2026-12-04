@@ -215,7 +215,12 @@ export const planTranscripts = async (
       continue;
     }
     // A file that changed without growing may have been rewritten before the cached position.
-    const resume = cached && (unchanged || file.size > cached.size) ? cached : undefined;
+    const resume =
+      cached &&
+      (unchanged || file.size > cached.size) &&
+      format.canResume?.(cached.position.state) !== false
+        ? cached
+        : undefined;
     const from = resume ? Math.min(resume.position.offset, file.size) : 0;
     cachedBytes += from;
     toRead.push({

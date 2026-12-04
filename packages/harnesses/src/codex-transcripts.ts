@@ -54,6 +54,8 @@ export interface CodexState {
   listed: [name: string, root: string, rel?: string][];
   /** Listed MCP server names, as their namespace after `mcp__`. */
   servers: string[];
+  /** MCP attempts in the current turn, by hashed call id. An execution event supplies the name. */
+  mcpCalls?: Record<string, { tool: string; day: string; labelHash: string }>;
   /** Skills used in the current turn, by either side. */
   turn: string[];
   /** Whether the session is a subagent's conversation. */
@@ -129,6 +131,8 @@ export const codexTranscripts: TranscriptFormat<CodexState> = {
     '"task_started"',
     '"task_complete"',
     '"turn_aborted"',
+    '"mcp_tool_call_end"',
+    '"McpToolCall"',
     '"custom_tool_call"',
     '"function_call"',
     '"local_shell_call"',

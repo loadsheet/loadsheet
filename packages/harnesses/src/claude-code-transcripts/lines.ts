@@ -15,7 +15,7 @@ import { stringList } from "../json.ts";
 import { SKILL_NAME } from "../skill-md.ts";
 import { toneCounts } from "../transcript-usage.ts";
 import type { ClaudeState, OpenTurn } from "../claude-code-transcripts.ts";
-import { agentType, openedAgents, toolResults, usageTokens } from "./agents.ts";
+import { agentType, openedAgents, toolResults, unlistedCall, usageTokens } from "./agents.ts";
 import {
   API_ERROR,
   BUILT_IN_AGENTS,
@@ -410,8 +410,16 @@ export const readAssistant = (read: LineRead, message: Json) => {
       ...(threadId === undefined ? {} : { threadId }),
       ...(server === undefined && block.name.startsWith("mcp__") ? { unattributedMcp: 1 } : {}),
     });
-    if (typeof block.id === "string" && threadId !== undefined)
-      (state.calls ??= {})[idHash(block.id)] = { ...call, threadId };
+    if (typeof block.id === "string" && threadId !== undefined) {
+      const id = idHash(block.id);
+      const needsReplay = label !== undefined && threadTool === undefined;
+      (state.calls ??= {})[id] = {
+        ...call,
+        threadId,
+        ...(needsReplay ? { needsReplay: true } : {}),
+      };
+      if (needsReplay) unlistedCall(state, id, label);
+    }
     if (open) {
       const spawns = (block.name === "Agent" || block.name === "Task") && !open.subagents;
       if (spawns) open.subagents = true;

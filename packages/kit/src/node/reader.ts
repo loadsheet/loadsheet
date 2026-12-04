@@ -43,6 +43,8 @@ export interface LineFormat<State, Entry> {
   readonly markers: readonly [string, ...string[]];
   /** Plain JSON data; the reader copies it with structuredClone. */
   initial(): State;
+  forkState?(state: State): State;
+  canResume?(state: State): boolean;
   /**
    * True only when `parse` would return no records and leave `state` unchanged. Called before the
    * marker test and before the line is decoded; the line counts as read either way.
@@ -404,7 +406,12 @@ class LineSplitter<State, Entry> {
       this.#oversized || this.#end === this.#start
         ? undefined
         : this.#decode(this.#window.subarray(this.#start, this.#end));
-    const state = text === undefined ? this.#state : structuredClone(this.#state);
+    const state =
+      text === undefined
+        ? this.#state
+        : this.#format.forkState
+          ? this.#format.forkState(this.#state)
+          : structuredClone(this.#state);
     if (text !== undefined) {
       for (const record of this.#format.parse(text, state, undefined, undefined, this.#lineIndex)) {
         tail.push(record);
@@ -461,7 +468,11 @@ export async function readTranscript<State, Entry>(
     (source && parent ? await readParentContext(source, parent, options) : undefined);
   const names = context?.names;
   const parentNamesHash = context?.hash;
-  const resume = resumeFrom?.parentNamesHash === parentNamesHash ? resumeFrom : undefined;
+  const resume =
+    resumeFrom?.parentNamesHash === parentNamesHash &&
+    (!resumeFrom || format.canResume?.(resumeFrom.state as State) !== false)
+      ? resumeFrom
+      : undefined;
   const lines = options?.place || names ? placed(format, options?.place, names) : format;
   const result = path.endsWith(".jsonl.zst")
     ? await readCompressed(path, lines, maxLineBytes, chunkBytes, wipe)
@@ -517,6 +528,7 @@ const placed = <State, Entry>(
 ): LineFormat<State, Entry> => ({
   markers: format.markers,
   initial: () => format.initial(),
+  ...(format.forkState ? { forkState: (state: State) => format.forkState!(state) } : {}),
   ...(format.skip ? { skip: (line: LineBytes, state: State) => format.skip!(line, state) } : {}),
   parse: (line, state, _place, _parentNames, lineIndex) =>
     format.parse(line, state, place, parentNames, lineIndex),
