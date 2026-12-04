@@ -11,7 +11,7 @@ import {
   claudeCodeListedChars,
 } from "./claude-code-listing.ts";
 import { claudeMemoryItems, claudeProjectFolder } from "./claude-code-memory.ts";
-import { isRecord } from "./json.ts";
+import { isRecord, jsonObject, stringList } from "./json.ts";
 import { readManagers, skillsLockPath, type Manager } from "./managed.ts";
 import { packInventory } from "./pack.ts";
 import { trimSlash } from "./dirs.ts";
@@ -109,19 +109,9 @@ const findConfigDir = (paths: readonly string[]): string | undefined => {
   return shortest(HOME_FILE) ?? shortest(HOME_FOLDER);
 };
 
-export const strings = (value: unknown): string[] =>
-  Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
-
 const readJson = async (files: Files, path: string): Promise<Record<string, unknown>> => {
-  const text = await files.text(path);
-  if (text === undefined) return {};
-  try {
-    const parsed = JSON.parse(text) as unknown; // JSON.parse returns any
-    return isRecord(parsed) ? parsed : {};
-  } catch {
-    // A settings file that is not JSON sets nothing.
-    return {};
-  }
+  // A settings file that is not JSON sets nothing.
+  return jsonObject(await files.text(path));
 };
 
 /** A name loadsheet will put in an id: no spaces, markup, quotes, path separators or invisible characters. */
@@ -534,7 +524,7 @@ export const claudeProjects = async (files: Files, place: Place): Promise<Projec
   const hints: ProjectHint[] = [];
   for (const [project, paths] of Object.entries(githubRepoPaths)) {
     if (!isRepositoryKey(project)) continue;
-    for (const path of strings(paths)) {
+    for (const path of stringList(paths)) {
       if (isAbsolute(path)) hints.push({ prefix: filesKey(path, place.home), project });
     }
   }

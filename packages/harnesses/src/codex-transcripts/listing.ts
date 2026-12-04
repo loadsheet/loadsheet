@@ -1,5 +1,5 @@
 // What a rollout names: its client, skills, instructions, MCP servers and tools.
-import { isRecord } from "../managed.ts";
+import { recordOf } from "../json.ts";
 import type { CodexState } from "../codex-transcripts.ts";
 
 /** The user instruction file's item name: Codex loads `AGENTS.md` (or `AGENTS.override.md`) from its home. */
@@ -69,14 +69,11 @@ export const isoDay = (value: unknown): string | undefined => {
   return Number.isNaN(time) ? undefined : new Date(time).toISOString().slice(0, 10);
 };
 
-export const record = (value: unknown): Record<string, unknown> | undefined =>
-  isRecord(value) ? value : undefined;
-
 /** The texts of a `response_item` message's content parts. */
 export const texts = (payload: Record<string, unknown>): string[] =>
   Array.isArray(payload.content)
     ? payload.content.flatMap((part) => {
-        const text = record(part)?.text;
+        const text = recordOf(part)?.text;
         return typeof text === "string" ? [text] : [];
       })
     : [];

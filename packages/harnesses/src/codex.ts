@@ -8,12 +8,12 @@ import {
   codexRoots,
   codexSessionId,
   codexTranscripts,
-  record,
 } from "./codex-transcripts.ts";
 import { baseOf, dirOf, singleLine } from "./inventory.ts";
 import { agentLocations } from "./locations.ts";
 import { readManagers, skillsLockPath, type Manager } from "./managed.ts";
 import { readSkillMd, type SkillMd } from "./skill-md.ts";
+import { jsonRecord, recordOf } from "./json.ts";
 
 /** Codex cuts a listed description to this many characters, the last three being `...`. */
 const DESCRIPTION_CAP = 1024;
@@ -22,7 +22,7 @@ const PLUGIN_MANIFESTS = [".codex-plugin/plugin.json", ".claude-plugin/plugin.js
 
 const yaml = (source: string): Record<string, unknown> => {
   try {
-    return record(parse(source)) ?? {};
+    return recordOf(parse(source)) ?? {};
   } catch {
     // YAML that does not parse sets no policy.
     return {};
@@ -54,17 +54,12 @@ export const codexListedChars = (name: string, description: string, locator: str
 /** Whether `agents/openai.yaml` beside a SKILL.md keeps it from the model (`allow_implicit_invocation: false`). */
 const hiddenByPolicy = (source: string | undefined): boolean => {
   if (source === undefined) return false;
-  return record(yaml(source).policy)?.allow_implicit_invocation === false;
+  return recordOf(yaml(source).policy)?.allow_implicit_invocation === false;
 };
 
 const readManifest = (manifest: string | undefined): Record<string, unknown> | undefined => {
-  if (manifest === undefined) return undefined;
-  try {
-    return record(JSON.parse(manifest));
-  } catch {
-    // A plugin manifest that is not JSON names nothing.
-    return undefined;
-  }
+  // A plugin manifest that is not JSON names nothing.
+  return manifest === undefined ? undefined : jsonRecord(manifest);
 };
 
 const pluginName = (manifest: Record<string, unknown> | undefined): string | undefined => {

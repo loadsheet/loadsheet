@@ -20,16 +20,16 @@ import {
   CALLS,
   codexVia,
   isoDay,
-  record,
   serverOf,
 } from "./listing.ts";
+import { recordOf } from "../json.ts";
 
 /**
  * The project a session ran in: the `owner/repo` of the git remote Codex recorded, else its
  * working directory keyed as the Files keys paths (`~/...` under the home, absolute elsewhere).
  */
 const projectOf = (payload: Record<string, unknown>, place: Place | undefined): string => {
-  const url = record(payload.git)?.repository_url;
+  const url = recordOf(payload.git)?.repository_url;
   const repo = typeof url === "string" ? repoOfRemote(url) : undefined;
   return repo ?? projectOfCwd(payload.cwd, place);
 };
@@ -49,7 +49,7 @@ export const momentOf = (value: unknown): { day: string; hour: number; at: numbe
 
 /** A rate-limit window's reading: `used_percent`, `window_minutes`, `resets_at`. */
 const windowOf = (value: unknown) => {
-  const window = record(value);
+  const window = recordOf(value);
   const used = window?.used_percent;
   const minutes = window?.window_minutes;
   if (typeof used !== "number" || !Number.isFinite(used) || used < 0) return undefined;
@@ -139,7 +139,7 @@ const counted = (value: unknown): number =>
 
 /** A usage object as `totals` keeps it: input, cached input, cache write, output, reasoning. */
 const usageOf = (value: unknown): number[] | undefined => {
-  const usage = record(value);
+  const usage = recordOf(value);
   if (usage === undefined) return undefined;
   return [
     counted(usage.input_tokens),
@@ -203,7 +203,7 @@ export const taskEnded = (
     return payload.reason === "interrupted" ? "interrupted" : "aborted";
   }
   if (payload.type !== "task_complete") return undefined;
-  if (record(payload.error) !== undefined) return "error";
+  if (recordOf(payload.error) !== undefined) return "error";
   return payload.error === null || (recordsTurnErrors && payload.error === undefined)
     ? "done"
     : "unknown";
@@ -282,9 +282,9 @@ export const codexSession = (
   const day = isoDay(stamp);
   if (day === undefined) return undefined;
   const source = payload.source;
-  const spawned = record(source)?.subagent !== undefined;
+  const spawned = recordOf(source)?.subagent !== undefined;
   const thread = spawned || payload.thread_source === "subagent" ? "subagent" : "main";
-  const spawn = record(record(record(source)?.subagent)?.thread_spawn);
+  const spawn = recordOf(recordOf(recordOf(source)?.subagent)?.thread_spawn);
   // A subagent names its parent in its spawn, else in the thread it was forked from.
   const named = (value: unknown) => (typeof value === "string" && value ? value : undefined);
   const opener = named(

@@ -11,7 +11,6 @@ import {
   codexSessionId,
   endsCopy,
   isSpawnAgent,
-  record,
   recordsTurnErrors,
   requestOf,
   SPAWN_AGENT,
@@ -19,6 +18,7 @@ import {
   texts,
 } from "./codex-transcripts.ts";
 import { messageLine, type Written } from "./written-messages.ts";
+import { jsonRecord, recordOf } from "./json.ts";
 
 /**
  * What one rollout remembers between lines: what its first `session_meta` said of the session, as
@@ -62,7 +62,7 @@ const briefText = (input: Record<string, unknown> | undefined): string | undefin
   if (!Array.isArray(input?.items)) return undefined;
   const parts: string[] = [];
   for (const value of input.items) {
-    const item = record(value);
+    const item = recordOf(value);
     if (item?.type === "text" && typeof item.text === "string") parts.push(item.text);
     else if (item?.type === "image" || item?.type === "local_image") parts.push("");
   }
@@ -70,7 +70,7 @@ const briefText = (input: Record<string, unknown> | undefined): string | undefin
 };
 
 const hasPart = (payload: Record<string, unknown>, test: (type: unknown) => boolean): boolean =>
-  Array.isArray(payload.content) && payload.content.some((part) => test(record(part)?.type));
+  Array.isArray(payload.content) && payload.content.some((part) => test(recordOf(part)?.type));
 
 /**
  * Who wrote a user message. Each text part is read with the usage reader's `requestOf`, which
@@ -222,14 +222,9 @@ export const codexMessages: MessageFormat<CodexMessagesState> = {
   initial: () => ({ started: false, copying: false }),
   parse(line, state, { place, source }) {
     if (COMPACTED.test(line.slice(0, 256))) return [];
-    let value: Record<string, unknown> | undefined;
-    try {
-      value = record(JSON.parse(line));
-    } catch {
-      // A line cut off mid-write holds no message.
-      return [];
-    }
-    const payload = record(value?.payload);
+    // A line cut off mid-write holds no message.
+    const value = jsonRecord(line);
+    const payload = recordOf(value?.payload);
     if (!value || !payload) return [];
 
     if (value.type === "session_meta") {
@@ -241,7 +236,7 @@ export const codexMessages: MessageFormat<CodexMessagesState> = {
       state.via = session.via;
       state.project = session.project;
       state.child = session.thread === "subagent";
-      state.copying = session.copying && record(payload.history_base) === undefined;
+      state.copying = session.copying && recordOf(payload.history_base) === undefined;
       state.since = session.since;
       if (session.threadId !== undefined) state.thread = session.threadId;
       if (session.agent !== undefined) state.agent = session.agent;
@@ -281,7 +276,7 @@ export const codexMessages: MessageFormat<CodexMessagesState> = {
         delete state.task;
         return mark(ended === "aborted" || ended === "unknown" ? "open" : ended);
       }
-      const item = payload.type === "item_completed" ? record(payload.item) : undefined;
+      const item = payload.type === "item_completed" ? recordOf(payload.item) : undefined;
       if (item?.type === ACTIVITY && !state.copying) activity(item, state);
       return [];
     }
@@ -309,7 +304,7 @@ export const codexMessages: MessageFormat<CodexMessagesState> = {
     const id = threadHash(key);
     const said = (written: Written): MessageLine => messageLine(where, id, at, written);
 
-    const copied = state.copying || record(value.metadata)?.inherited_user_message === true;
+    const copied = state.copying || recordOf(value.metadata)?.inherited_user_message === true;
     if (copied) return user ? [said({ by: "harness", reason: "other" })] : [];
     if (user) return [said(userMessage(payload, child, viaT3(state.via)))];
     if (reply) {
@@ -317,14 +312,10 @@ export const codexMessages: MessageFormat<CodexMessagesState> = {
       return text ? [{ ...where, reply: { id, at, text } }] : [];
     }
     if (kind === "agent_message") return [said(agentMessage(payload, state))];
-    let input: Record<string, unknown> | undefined;
-    try {
-      input = record(JSON.parse(typeof payload.arguments === "string" ? payload.arguments : ""));
-    } catch {
-      // Arguments that are not JSON hold no brief.
-      return [];
-    }
-    const text = briefText(input);
+    // Arguments that are not JSON hold no brief.
+    const text = briefText(
+      jsonRecord(typeof payload.arguments === "string" ? payload.arguments : ""),
+    );
     if (text === undefined) return [];
     const call =
       typeof payload.call_id === "string" && payload.call_id

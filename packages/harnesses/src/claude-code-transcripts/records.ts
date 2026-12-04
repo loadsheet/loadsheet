@@ -1,7 +1,7 @@
 // What a line's record says: built-in agents and tools, prompts, errors, instructions, skills.
 import type { TranscriptParent } from "@loadsheet/kit";
-import { MCP_NAME, mcpToolName, strings } from "../claude-code-machine.ts";
-import { isRecord } from "../managed.ts";
+import { MCP_NAME, mcpToolName } from "../claude-code-machine.ts";
+import { isRecord, jsonRecord, stringList } from "../json.ts";
 import type { ClaudeState } from "../claude-code-transcripts.ts";
 
 /**
@@ -145,17 +145,12 @@ export const parent: TranscriptParent = {
   },
   markers: ['"mcp_instructions_delta"', '"deferred_tools_delta"'],
   collect(line, names) {
-    let record: unknown;
-    try {
-      record = JSON.parse(line);
-    } catch {
-      // A line cut off mid-write lists nothing.
-      return;
-    }
-    if (!isRecord(record) || record.type !== "attachment" || !isRecord(record.attachment)) return;
+    // A line cut off mid-write lists nothing.
+    const record = jsonRecord(line);
+    if (record?.type !== "attachment" || !isRecord(record.attachment)) return;
     const { type, addedNames } = record.attachment;
     if (type === "mcp_instructions_delta" || type === "deferred_tools_delta") {
-      for (const name of strings(addedNames)) {
+      for (const name of stringList(addedNames)) {
         const server =
           type === "mcp_instructions_delta"
             ? instructionServer(name)

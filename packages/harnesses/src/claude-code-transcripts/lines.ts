@@ -9,8 +9,8 @@ import {
   type Fact,
 } from "@loadsheet/kit";
 import type { Day, Id, Thread } from "@loadsheet/schema";
-import { NAME, strings } from "../claude-code-machine.ts";
-import { isRecord } from "../managed.ts";
+import { NAME } from "../claude-code-machine.ts";
+import { isRecord, stringList } from "../json.ts";
 import { SKILL_NAME } from "../skill-md.ts";
 import { toneCounts } from "../transcript-usage.ts";
 import type { ClaudeState, OpenTurn } from "../claude-code-transcripts.ts";
@@ -127,20 +127,20 @@ export const readAttachment = (read: LineRead) => {
   switch (attachment.type) {
     case "skill_listing": {
       const content = typeof attachment.content === "string" ? attachment.content : "";
-      for (const { name, chars, bare } of skillEntries(strings(attachment.names), content)) {
+      for (const { name, chars, bare } of skillEntries(stringList(attachment.names), content)) {
         if (SKILL_NAME.test(name)) listed(read, `skill:${name}`, chars, bare);
       }
       break;
     }
     case "agent_listing_delta": {
       for (const name of [
-        ...strings(attachment.builtInTypes),
-        ...strings(attachment.builtInPluginTypes),
+        ...stringList(attachment.builtInTypes),
+        ...stringList(attachment.builtInPluginTypes),
       ]) {
         if (NAME.test(name)) state.builtIn[name] = true;
       }
-      const lines = strings(attachment.addedLines);
-      for (const name of strings(attachment.addedTypes)) {
+      const lines = stringList(attachment.addedLines);
+      for (const name of stringList(attachment.addedTypes)) {
         if (!NAME.test(name) || state.builtIn[name]) continue;
         const entry = lines.find(
           (text) =>
@@ -154,7 +154,7 @@ export const readAttachment = (read: LineRead) => {
     }
     case "mcp_instructions_delta": {
       const blocks = Array.isArray(attachment.addedBlocks) ? attachment.addedBlocks : [];
-      strings(attachment.addedNames).forEach((name, index) => {
+      stringList(attachment.addedNames).forEach((name, index) => {
         const server = instructionServer(name);
         if (server === undefined) return;
         (state.knownMcp ??= {})[`mcp:${server}`] = true;
@@ -167,7 +167,7 @@ export const readAttachment = (read: LineRead) => {
     }
     case "deferred_tools_delta": {
       const lines = Array.isArray(attachment.addedLines) ? attachment.addedLines : [];
-      strings(attachment.addedNames).forEach((tool, index) => {
+      stringList(attachment.addedNames).forEach((tool, index) => {
         const server = knownServer(tool, state.knownMcp, parentNames) ?? mcpServer(tool);
         if (server === undefined) return;
         (state.knownMcp ??= {})[`mcp:${server}`] = true;

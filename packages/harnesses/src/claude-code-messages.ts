@@ -6,7 +6,7 @@ import { threadHash, viaT3, writtenBy } from "@loadsheet/kit";
 import type { MessageFormat, MessageLine, TurnMark } from "@loadsheet/kit/messages";
 import { claudeRoots, NAME } from "./claude-code-machine.ts";
 import { notPrompt, stopsTurn, userText } from "./claude-code-transcripts.ts";
-import { isRecord } from "./json.ts";
+import { isRecord, jsonRecord } from "./json.ts";
 import { isAuthored, messageLine, type Authored, type Written } from "./written-messages.ts";
 import { projectOfCwd } from "./path.ts";
 
@@ -321,14 +321,9 @@ export const claudeMessages: MessageFormat<ClaudeMessagesState> = {
     // Whatever this line is, it is the line after the last one.
     const last = state.command?.lineIndex === lineIndex - 1 ? state.command.hash : undefined;
     delete state.command;
-    let record: unknown;
-    try {
-      record = JSON.parse(line);
-    } catch {
-      // A line cut off mid-write holds no message.
-      return [];
-    }
-    if (!isRecord(record) || typeof record.type !== "string") return [];
+    // A line cut off mid-write holds no message.
+    const record = jsonRecord(line);
+    if (!record || typeof record.type !== "string") return [];
     const queue = record.type === QUEUE;
     if (!queue && !READ.includes(record.type)) return [];
     const stamp = typeof record.timestamp === "string" ? record.timestamp : "";

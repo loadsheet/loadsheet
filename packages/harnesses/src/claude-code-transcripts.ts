@@ -5,7 +5,7 @@
 import { threadHash, threadTitle, type Fact, type TranscriptFormat } from "@loadsheet/kit";
 import type { Day, Id, Thread } from "@loadsheet/schema";
 import { NAME } from "./claude-code-machine.ts";
-import { isRecord } from "./managed.ts";
+import { isRecord, jsonRecord, parseJson } from "./json.ts";
 import { projectOfCwd } from "./path.ts";
 import { AGENT_ID, AGENT_SIDECAR } from "./claude-code-transcripts/agents.ts";
 import {
@@ -118,13 +118,8 @@ export const claudeTranscripts: TranscriptFormat<ClaudeState> = {
     fact(path, text) {
       const identity = AGENT_SIDECAR.exec(path);
       if (!identity) return undefined;
-      let meta: unknown;
-      try {
-        meta = JSON.parse(text);
-      } catch {
-        // A meta file that is not JSON names no parent.
-        return undefined;
-      }
+      // A meta file that is not JSON names no parent.
+      const meta = parseJson(text);
       const parent = isRecord(meta) ? meta.parentAgentId : undefined;
       if (typeof parent !== "string" || !AGENT_ID.test(parent) || parent === identity[2])
         return undefined;
@@ -138,14 +133,9 @@ export const claudeTranscripts: TranscriptFormat<ClaudeState> = {
   },
   skip,
   parse(line, state, place, parentNames) {
-    let record: unknown;
-    try {
-      record = JSON.parse(line);
-    } catch {
-      // A line cut off mid-write counts nothing.
-      return [];
-    }
-    if (!isRecord(record)) return [];
+    // A line cut off mid-write counts nothing.
+    const record = jsonRecord(line);
+    if (!record) return [];
     const { type } = record;
     // A subagent's transcript has its session's id, so its requests count in its parent's thread.
     const threadId =

@@ -18,7 +18,6 @@ import {
   expandBraces,
   instructionsFromFragment,
   readSkillListing,
-  record,
   section,
   serverOf,
   skillAt,
@@ -37,6 +36,7 @@ import {
   stepOf,
   taskEnd,
 } from "./usage.ts";
+import { recordOf } from "../json.ts";
 
 /** What one dated line's readers share: the rollout's state, its session's day and via, and the Facts so far. */
 export interface LineRead {
@@ -146,14 +146,14 @@ export const sessionMeta = (
 /** A `world_state` line: what newer versions list, skills, instructions and MCP tools in one. */
 export const worldState = (read: LineRead, payload: Record<string, unknown>): Fact[] => {
   const { facts } = read;
-  const world = record(payload.state);
-  const body = record(world?.host_skills)?.body;
+  const world = recordOf(payload.state);
+  const body = recordOf(world?.host_skills)?.body;
   if (typeof body === "string") readSkills(read, body);
-  const agents = record(world?.agents_md);
+  const agents = recordOf(world?.agents_md);
   if (typeof agents?.text === "string") {
     readInstructions(read, splitInstructions(agents.text, !!agents.directory));
   }
-  const tools = record(world?.tools);
+  const tools = recordOf(world?.tools);
   if (tools) {
     readServers(
       read,
@@ -214,11 +214,11 @@ const tokenCount = (
   timestamp: unknown,
 ): Fact[] => {
   const { state, facts, day, via } = read;
-  const info = record(payload.info);
+  const info = recordOf(payload.info);
   // A copy's totals are the parent's: the fork's own steps start from them.
   const step = info === undefined ? undefined : stepOf(info, state);
   const moment = momentOf(timestamp);
-  const limits = record(payload.rate_limits);
+  const limits = recordOf(payload.rate_limits);
   if (limits && moment && !state.copying) facts.push(...limitFacts(limits, moment, state));
   if (step !== undefined && !state.copying && moment !== undefined) {
     const [input = 0, cached = 0, write = 0, output = 0, reasoning = 0] = step;
@@ -266,7 +266,7 @@ const tokenCount = (
     }
   }
   if (state.tokens || state.copying) return facts;
-  const tokens = record(info?.last_token_usage)?.input_tokens;
+  const tokens = recordOf(info?.last_token_usage)?.input_tokens;
   if (typeof tokens === "number" && tokens > 0) {
     state.tokens = true;
     facts.push({ type: "tokens", day, via, tokens });
@@ -316,7 +316,7 @@ export const responseMessage = (
     payload.role === "user" &&
     awaitsPrompt(state) &&
     Array.isArray(payload.content) &&
-    payload.content.some((part) => record(part)?.type === "input_image")
+    payload.content.some((part) => recordOf(part)?.type === "input_image")
   ) {
     facts.push(...promptFacts(undefined, state, Date.parse(String(timestamp))));
   }

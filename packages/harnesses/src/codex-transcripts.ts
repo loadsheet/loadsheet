@@ -8,15 +8,15 @@ import {
   toolCall,
   worldState,
 } from "./codex-transcripts/lines.ts";
-import { MODEL, isCall, record } from "./codex-transcripts/listing.ts";
+import { MODEL, isCall } from "./codex-transcripts/listing.ts";
 import { HEAD_BYTES, readHead, skip } from "./codex-transcripts/skip.ts";
 import { compaction } from "./codex-transcripts/usage.ts";
+import { jsonRecord, recordOf } from "./json.ts";
 export {
   CODEX_INSTRUCTIONS,
   SPAWN_AGENT,
   codexVia,
   isSpawnAgent,
-  record,
   texts,
 } from "./codex-transcripts/listing.ts";
 export { requestOf } from "./codex-transcripts/skip.ts";
@@ -161,15 +161,10 @@ export const codexTranscripts: TranscriptFormat<CodexState> = {
   parse(line, state, place) {
     // A compaction's line holds the whole history it replaced, megabytes of it: only its type is read.
     if (readHead(line.slice(0, HEAD_BYTES)).type === "compacted") return compaction(state);
-    let value: Record<string, unknown> | undefined;
-    try {
-      value = record(JSON.parse(line));
-    } catch {
-      // A line cut off mid-write counts nothing.
-      return [];
-    }
+    // A line cut off mid-write counts nothing.
+    const value = jsonRecord(line);
     if (value?.type === "compacted") return compaction(state);
-    const payload = record(value?.payload);
+    const payload = recordOf(value?.payload);
     if (!value || !payload) return [];
     if (value.type === "session_meta") return sessionMeta(payload, value.timestamp, state, place);
     if (state.day === undefined || state.via === undefined) return [];
