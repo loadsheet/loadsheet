@@ -36,7 +36,7 @@ loadsheet's library has one function that returns what you and your agents wrote
 
 No loadsheet command calls it. A Report, a Scan, the cache, `--json`, `--fleet` and a share link hold none of that text, exactly as before. Three tests check it. One scans an invented session whose prompts, replies, briefs and results carry a marker, on each of the two paths a scan reads by, and finds the marker in no output of the CLI, no Scan and no cache file. One checks that no file of the built CLI names the function or its readers. One checks that the built files the CLI's library entries load do not hold it. The CLI still reads your transcripts, to count what is in them. The tests cover that one session and those names, and they do not prove that no other code could return a transcript's text.
 
-One program in loadsheet's repository does call it: `@loadsheet/history`, a separate CLI you run with `npx @loadsheet/history`. It writes your prompts and each session's last reply to `history.jsonl` in the folder you run it from, to the file you name, or to stdout, and nowhere else. `loadsheet` does not install or run it.
+One program in loadsheet's repository does call it: `@loadsheet/history`, a separate CLI not yet published on npm. It writes your prompts and each session's last reply to a new `history.jsonl` in the folder you run it from, to a new file you name, or to stdout, and nowhere else. `loadsheet` does not install or run it.
 
 Once the text is handed over, what happens to it is the calling program's responsibility: loadsheet's promise covers what loadsheet keeps and sends, not what a program you run does with what it asked for.
 

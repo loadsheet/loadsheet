@@ -45,8 +45,9 @@ const FORMATS: readonly MessageFormat[] = [claudeMessages, codexMessages, piMess
  * a harness wrote itself (compactions, tool output) are left out.
  */
 export const readHistory = async (options: HistoryOptions): Promise<HistoryRow[]> => {
-  const titles = await t3Threads(options.place);
+  const t3 = await t3Threads(options.place);
   const rows: HistoryRow[] = [];
+  const replies = new Map<string, HistoryRow>();
   const seen = new Set<string>();
   const add = (row: HistoryRow) => {
     if (seen.has(row.id)) return;
@@ -59,8 +60,9 @@ export const readHistory = async (options: HistoryOptions): Promise<HistoryRow[]
     since: options.since,
     ...(options.until === undefined ? {} : { until: options.until }),
   })) {
-    if (session.child) continue;
-    const title = titles.get(session.thread)?.title;
+    const metadata = t3.get(session.thread);
+    if (session.child || metadata?.relation === "subagent") continue;
+    const title = metadata?.title;
     const where = {
       harness: session.harness,
       project: session.project,
@@ -78,14 +80,19 @@ export const readHistory = async (options: HistoryOptions): Promise<HistoryRow[]
       });
     }
     const reply = session.lastReply;
-    if (reply)
-      add({
+    if (reply) {
+      const key = JSON.stringify([session.harness, session.thread]);
+      const previous = replies.get(key);
+      if (previous && Date.parse(previous.at) >= reply.at) continue;
+      replies.set(key, {
         at: new Date(reply.at).toISOString(),
         ...where,
         kind: "reply",
         text: reply.text,
         id: reply.id,
       });
+    }
   }
+  for (const reply of replies.values()) add(reply);
   return rows.sort((a, b) => a.at.localeCompare(b.at));
 };

@@ -204,7 +204,7 @@ loadsheet reaches other machines through [fleethosts](https://github.com/words-w
 
 ### `@loadsheet/history` (`packages/history`)
 
-The one package that calls `readMessages`, and a bin of its own, `loadsheet-history`, that `loadsheet` never imports. `readHistory` walks Claude Code, Codex and Pi with their readers and joins `t3Threads` for titles. It skips `child` sessions, keeps the delivered messages `by: "user"` (prompts, commands, queued) and each session's `lastReply`, dedupes by `id` and sorts by time. The CLI takes `--since`, `--until` and `--out`, and writes the rows as JSONL to the file named, to `history.jsonl` in a terminal, or to stdout when piped. It keeps no cache and sends nothing.
+The one package that calls `readMessages`, and a bin of its own, `loadsheet-history`, that `loadsheet` never imports. `readHistory` walks Claude Code, Codex and Pi with their readers and joins `t3Threads` for titles and delegation. It skips native children and T3-delegated sessions, keeps the delivered messages `by: "user"` (prompts, commands, queued) and the newest in-window reply per harness and session, dedupes by `id` and sorts by time. The CLI takes `--since`, `--until` and `--out`, and writes the rows as JSONL to a new named file, to a new `history.jsonl` in a terminal, or to stdout when piped. It creates files with owner-only permissions on POSIX and refuses to overwrite any existing destination. It keeps no cache and sends nothing.
 
 ### `@loadsheet/resolve` (`packages/resolve`)
 

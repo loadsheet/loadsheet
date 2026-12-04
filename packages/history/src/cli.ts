@@ -12,7 +12,7 @@ one row per line, oldest first. Piped, it writes to stdout; in a terminal, to hi
   --since  How far back: 7d, 12h, or a date such as 2026-11-01. Default 7d: it reads every
            transcript written since, so a long span can take minutes.
   --until  Where to stop, the same way. Default now.
-  --out    The file to write; - for stdout.`;
+  --out    A new file to write (existing paths are refused); - for stdout.`;
 
 const DAY = 24 * 60 * 60_000;
 
@@ -51,7 +51,7 @@ const main = async () => {
     if (error.code !== "EPIPE") throw error;
   });
   if (out === "-") process.stdout.write(jsonl);
-  else NodeFS.writeFileSync(out, jsonl);
+  else NodeFS.writeFileSync(out, jsonl, { flag: "wx", mode: 0o600 });
 
   const prompts = rows.filter((row) => row.kind !== "reply").length;
   const where = out === "-" ? "" : ` to ${out}`;
