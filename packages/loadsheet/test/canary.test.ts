@@ -927,6 +927,19 @@ describe("no canary leaves the machine", () => {
     );
   });
 
+  it("usage query --sql explains when SQLite is disabled", () => {
+    const result = spawnSync(
+      process.execPath,
+      ["--no-experimental-sqlite", cli, "usage", "query", ...since, "--sql", "select 1"],
+      { encoding: "utf8", cwd: home, env },
+    );
+    expect(result.status).toBe(2);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toBe(
+      "--sql: needs node:sqlite; remove --no-experimental-sqlite if set\n",
+    );
+  });
+
   it.runIf(hasSqlAuthorizer)("usage query --sql, every row of every table", () => {
     for (const table of [
       "tokens",

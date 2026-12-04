@@ -10,7 +10,7 @@ export interface SqlResult {
   rows: (string | number | null)[][];
 }
 
-/** A statement the authorizer or the one-statement check refused, or SQLite could not compile. */
+/** An unavailable SQLite runtime or a refused statement. */
 export class SqlError extends Error {}
 
 const SQL_TYPES = { text: "TEXT", integer: "INTEGER", real: "REAL" } as const;
@@ -25,8 +25,9 @@ const cell = (value: unknown): string | number | null =>
 
 /** Runs one read-only SELECT over the tables. Throws SqlError when it is anything else. */
 export const runSql = async (tables: QueryTables, sql: string): Promise<SqlResult> => {
-  // Every Node loadsheet runs on (22.20+) has node:sqlite; older ones lack setAuthorizer.
-  const { DatabaseSync, constants } = await import("node:sqlite");
+  const { DatabaseSync, constants } = await import("node:sqlite").catch(() => {
+    throw new SqlError("needs node:sqlite; remove --no-experimental-sqlite if set");
+  });
   if (typeof DatabaseSync.prototype.setAuthorizer !== "function")
     throw new SqlError("node:sqlite with setAuthorizer is required (for example, Node 24.10+)");
   if (!withoutComments(sql).trim()) throw new SqlError("--sql takes one SELECT statement");

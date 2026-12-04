@@ -248,6 +248,14 @@ describe("--github", () => {
     expect((await readCache(path)).pulls).toEqual({});
   });
 
+  it("skips malformed entries without discarding valid cached answers", async () => {
+    const kept = { gone: true, checkedAt: NOW.toISOString() };
+    const pulls = { "acme/app#1": null, "acme/app#2": kept, "acme/app#3": false };
+    await NodeFSP.mkdir(NodePath.dirname(path), { recursive: true });
+    await NodeFSP.writeFile(path, JSON.stringify({ version: 1, pulls }));
+    expect((await readCache(path)).pulls).toEqual({ "acme/app#2": kept });
+  });
+
   it("asks again about pull requests an older file kept from only some of their commits", async () => {
     const merged = { state: "merged", createdAt: "x", checkedAt: NOW.toISOString() };
     const pulls = {

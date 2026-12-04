@@ -76,15 +76,20 @@ export const readCache = async (path: string): Promise<Cache> => {
     const doc = fieldsOf(JSON.parse(await readFile(path, "utf8")));
     const listed = fieldsOf(doc?.pulls);
     if (doc?.version === 1 && listed) {
-      // A version 1 file is one loadsheet wrote, so its pulls are what it kept.
-      const pulls = listed as Record<string, Kept>;
       const read = doc.complete === 2 ? Infinity : doc.complete === true ? LISTED : COMMITS;
-      for (const [key, kept] of Object.entries(pulls)) {
+      for (const [key, value] of Object.entries(listed)) {
+        const kept = fieldsOf(value);
+        if (!kept) {
+          delete listed[key];
+          continue;
+        }
         // Counted from only some of its commits: it counts more than the file's writer read.
-        if (!("commits" in kept) || (kept.commits ?? 0) <= read) continue;
+        if (typeof kept.commits !== "number" || kept.commits <= read) continue;
         const { commits: _commits, after: _after, ...undated } = kept;
-        pulls[key] = { ...undated, recount: true };
+        listed[key] = { ...undated, recount: true };
       }
+      // The remaining objects in a version 1 file are the answers loadsheet kept.
+      const pulls = listed as Record<string, Kept>;
       return { version: 1, complete: 2, pulls };
     }
   } catch {
