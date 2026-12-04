@@ -13,7 +13,7 @@ import type { Day, Id, Thread } from "@loadsheet/schema";
 import { NAME } from "./claude-code-machine.ts";
 import { jsonRecord, parseJson } from "./json.ts";
 import { projectOfCwd } from "./path.ts";
-import { AGENT_ID, AGENT_SIDECAR } from "./claude-code-transcripts/agents.ts";
+import { AGENT_ID, AGENT_SIDECAR, forkState } from "./claude-code-transcripts/agents.ts";
 import {
   type LineRead,
   listed,
@@ -97,7 +97,7 @@ export interface ClaudeState {
     Pick<
       Extract<Fact, { type: "usage-tool" }>,
       "day" | "thread" | "agent" | "tool" | "threadTool"
-    > & { threadId: string }
+    > & { threadId: string; needsReplay?: true }
   >;
   /** When the user last prompted the main conversation, in whole seconds since the epoch. */
   since?: number;
@@ -127,6 +127,8 @@ export const claudeTranscripts: TranscriptFormat<ClaudeState> = {
   // Every line loadsheet reads carries its entrypoint, but titles; request logs do not.
   markers: ['"entrypoint"', `"${CUSTOM_TITLE}"`, `"${AI_TITLE}"`],
   initial: () => ({ started: false, tokens: false, listed: {}, builtIn: {}, mcp: {}, project: {} }),
+  forkState,
+  canResume: (state) => !Object.values(state.calls ?? {}).some((call) => call.needsReplay),
   parent,
   sidecar: {
     path: (path) =>

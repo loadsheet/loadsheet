@@ -2,7 +2,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { findCanary } from "@loadsheet/fixtures";
-import type { Fact, Place, UsageTokensFact } from "@loadsheet/kit";
+import type { Fact, Place, Tally, UsageTokensFact } from "@loadsheet/kit";
 import { foldFacts, memoryFiles, threadHash } from "@loadsheet/kit";
 import { readTranscript, scanMachine, type ReadPosition } from "@loadsheet/kit/node";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
@@ -1000,6 +1000,69 @@ describe("Claude Code turns, hours, tools and limits", () => {
     ]);
     const saved = JSON.parse(JSON.stringify(state));
     expect(findCanary({ facts, saved }, ["failed_canary", "pending_canary"])).toEqual([]);
+  });
+
+  it.each(["\n", ""])("names a tool after appending its result (ending %j)", async (ending) => {
+    const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "claude-mcp-resume-"));
+    try {
+      const projects = NodePath.join(home, ".claude", "projects", "project");
+      const path = NodePath.join(projects, "session-one.jsonl");
+      const cacheDir = NodePath.join(home, "cache");
+      const scan = async (cache: string | false) => {
+        let rows: Tally["threadTools"];
+        await scanMachine({
+          harnesses: [claudeCode],
+          place: { home, env: {} },
+          now: new Date("2026-03-02T12:00:00Z"),
+          days: 2,
+          tool: "test",
+          cacheDir: cache,
+          onTallies: ([part]) => {
+            rows = part?.tally.threadTools;
+          },
+        });
+        return rows?.map(({ tool, calls, errors }) => [tool, calls, errors]);
+      };
+      await NodeFSP.mkdir(projects, { recursive: true });
+      await NodeFSP.writeFile(
+        path,
+        [
+          prompt("2026-03-02T10:00:00Z", "Run it", { sessionId: "session-one" }),
+          line({
+            type: "attachment",
+            attachment: { type: "mcp_instructions_delta", addedNames: ["srv"] },
+          }),
+          reply(
+            "a",
+            "2026-03-02T10:00:02Z",
+            [
+              { ...use("mcp__srv__pending_canary"), id: "toolu_pending" },
+              { ...use("mcp__srv__failed_canary"), id: "toolu_failed" },
+            ],
+            { sessionId: "session-one" },
+          ),
+          toolAnswer("2026-03-02T10:00:03Z", "toolu_failed", true),
+          "",
+        ].join("\n"),
+      );
+      expect(await scan(cacheDir)).toEqual([["mcp:srv", 2, 1]]);
+      const cached = await NodeFSP.readdir(cacheDir);
+      expect(cached.length).toBeGreaterThan(0);
+      for (const file of cached) {
+        const text = await NodeFSP.readFile(NodePath.join(cacheDir, file), "utf8");
+        expect(findCanary(text, ["pending_canary", "failed_canary"])).toEqual([]);
+      }
+      await NodeFSP.appendFile(path, toolAnswer("2026-03-02T10:00:04Z", "toolu_pending") + ending);
+      const expected = [
+        ["mcp:srv", 1, 1],
+        ["mcp:srv/pending_canary", 1, 0],
+      ];
+      expect(await scan(false)).toEqual(expected);
+      expect(await scan(cacheDir)).toEqual(expected);
+      expect(await scan(cacheDir)).toEqual(expected);
+    } finally {
+      await NodeFSP.rm(home, { recursive: true, force: true });
+    }
   });
 
   it("starts a fresh turn for a prompt that begins with markup", () => {

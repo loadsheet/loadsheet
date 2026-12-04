@@ -412,8 +412,13 @@ export const readAssistant = (read: LineRead, message: Json) => {
     });
     if (typeof block.id === "string" && threadId !== undefined) {
       const id = idHash(block.id);
-      (state.calls ??= {})[id] = { ...call, threadId };
-      if (label !== undefined && threadTool === undefined) unlistedCall(state, id, label);
+      const needsReplay = label !== undefined && threadTool === undefined;
+      (state.calls ??= {})[id] = {
+        ...call,
+        threadId,
+        ...(needsReplay ? { needsReplay: true } : {}),
+      };
+      if (needsReplay) unlistedCall(state, id, label);
     }
     if (open) {
       const spawns = (block.name === "Agent" || block.name === "Task") && !open.subagents;

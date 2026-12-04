@@ -413,6 +413,10 @@ export interface TranscriptFormat<State> {
    * holds nothing a Scan may not hold.
    */
   initial(): State;
+  /** Copies state for a provisional tail, including any metadata held only in memory. */
+  forkState?(state: State): State;
+  /** False if reading more lines requires replaying the transcript. */
+  canResume?(state: State): boolean;
   /**
    * True only when `parse` would return no Facts and leave `state` unchanged. Called before the
    * marker test and before the line is decoded, so it saves both on lines that cannot matter.

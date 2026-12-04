@@ -134,8 +134,8 @@ export const callTool = (
 };
 
 /**
- * The name a thread's tool cell keeps for a listed server's tool, `mcp:<server>/<tool>`, as the
- * call names it: Codex calls only the tools it declared.
+ * The candidate name for a listed server's tool, `mcp:<server>/<tool>`, as the call names it.
+ * A model can emit a call before Codex checks that the tool is available.
  */
 export const callThreadTool = (
   payload: Record<string, unknown>,
@@ -155,6 +155,35 @@ export const callThreadTool = (
   if (server === undefined || tool === "" || toolName(tool) !== tool) return undefined;
   const label = `mcp:${server}`;
   return toolName(label) === label ? `${label}/${tool}` : undefined;
+};
+
+/** A successful MCP execution event, not a model's unverified function call or generic output. */
+export const executedMcpTool = (payload: Record<string, unknown>, state: CodexState): Fact[] => {
+  if (state.copying || !state.threadId || !state.mcpCalls || typeof payload.call_id !== "string")
+    return [];
+  const id = threadHash(payload.call_id);
+  const call = state.mcpCalls[id];
+  if (!call) return [];
+  delete state.mcpCalls[id];
+  const invocation = recordOf(payload.invocation);
+  const result = recordOf(recordOf(payload.result)?.Ok);
+  if (!result || typeof invocation?.server !== "string" || typeof invocation.tool !== "string")
+    return [];
+  const named = `mcp:${invocation.server}/${invocation.tool}`;
+  if (toolName(invocation.tool) !== invocation.tool || threadHash(named) !== call.labelHash)
+    return [];
+  return [
+    {
+      type: "usage-tool",
+      day: call.day,
+      tool: call.tool,
+      thread: state.thread ?? "main",
+      threadId: state.threadId,
+      ...(state.agent ? { agent: state.agent } : {}),
+      calls: 0,
+      named,
+    },
+  ];
 };
 
 /** A count Codex wrote: a whole number of 0 or more. */
