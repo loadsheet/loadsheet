@@ -34,6 +34,7 @@ export interface SunNode extends Arc {
   children: SunNode[];
 }
 
+/** @internal */
 export const TAU = Math.PI * 2;
 
 /** Every skill call in the usage, summed by harness, project and skill. */
@@ -50,7 +51,10 @@ export function skillLinks(usage: Usage | undefined): SkillLink[] {
   return [...by.values()];
 }
 
-/** A node's key from the ids of its path. */
+/**
+ * A node's key from the ids of its path.
+ * @internal
+ */
 export const keyOf = (ids: readonly string[]) => ids.join("\u0000");
 
 /**

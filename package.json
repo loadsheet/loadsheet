@@ -17,13 +17,15 @@
     "test": "vp test",
     "check": "vp check && pnpm typecheck && pnpm lint:words",
     "check:tarballs": "node test/tarballs.ts",
-    "ready": "vp fmt && pnpm build && pnpm check && pnpm test",
+    "ready": "vp fmt && pnpm build && pnpm check && pnpm knip && pnpm test",
     "prepare": "vp config",
+    "knip": "knip --production",
     "lint:words": "glosslint check README.md apps/site/content"
   },
   "devDependencies": {
     "@types/node": "catalog:",
     "glosslint": "catalog:",
+    "knip": "catalog:",
     "publint": "catalog:",
     "tsdown": "catalog:",
     "tsrs": "catalog:",

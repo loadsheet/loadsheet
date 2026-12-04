@@ -1,3 +1,4 @@
+// Stays whole: a table of declarations, one schema per type, that reads and is checked as a unit.
 // Valibot schemas for the types in types.ts. Each description repeats a doc comment there, and the
 // assertions at the bottom fail to compile when a schema and its type disagree.
 // Scan and Report use loose objects so a reader keeps keys a newer writer added; Config uses strict
@@ -1652,7 +1653,7 @@ type Same<A, B> =
   (<G>() => G extends Strip<A> ? 1 : 2) extends <G>() => G extends Strip<B> ? 1 : 2 ? true : false;
 type Assert<T extends true> = T;
 
-export type SchemasMatchTypes = [
+type SchemasMatchTypes = [
   Assert<Same<v.InferOutput<typeof scanSchema>, Scan>>,
   Assert<Same<v.InferOutput<typeof ItemSchema>, Item>>,
   Assert<Same<v.InferOutput<typeof CellSchema>, Cell>>,

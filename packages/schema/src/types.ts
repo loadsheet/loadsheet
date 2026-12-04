@@ -1,3 +1,4 @@
+// Stays whole: a table of declarations, one type per entry, that reads and is checked as a unit.
 // The public contract. schemas.ts mirrors every type here and is compile-time-checked against it;
 // each doc comment is repeated there as the JSON Schema description.
 

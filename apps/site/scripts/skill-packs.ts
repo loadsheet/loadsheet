@@ -110,8 +110,8 @@ for (const { source, title, by, jobs, ref } of PACKS) {
       name: l.ref.name,
       path: l.path!,
       tokens: l.tokens.value,
-      listed: l.chars?.listed ?? 0,
-      body: l.chars?.body ?? 0,
+      listed: l.chars.listed,
+      body: l.chars.body,
       description: l.description ?? "",
     }))
     .sort((a, b) => b.tokens - a.tokens || a.name.localeCompare(b.name));

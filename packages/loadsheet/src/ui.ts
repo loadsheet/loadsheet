@@ -14,7 +14,10 @@ import { answer, exit, fieldsOf, messageOf, reader, usageError } from "./common.
 import { tildify } from "./page.ts";
 import { localSkills, readSkillFolder, readSkillMains, type LocalSkills } from "./skill-files.ts";
 
-/** The file `build` leaves in its folder: the files it wrote, so a later build replaces only those. */
+/**
+ * The file `build` leaves in its folder: the files it wrote, so a later build replaces only those.
+ * @internal
+ */
 export const MARKER = ".loadsheet-build";
 
 const usage = `Usage: loadsheet build [--out <dir>] [options]  Write the report as a web page to <dir>
@@ -155,7 +158,10 @@ const buildReport = (forward: string[]): Report => {
   }
 };
 
-/** Writes the page into `out`, which must be missing, empty, or a folder this command wrote. */
+/**
+ * Writes the page into `out`, which must be missing, empty, or a folder this command wrote.
+ * @internal
+ */
 export const writeBuild = async (out: string, web: string, html: string) => {
   // The page's files are read before `out` is looked at, so one that cannot be read changes nothing.
   let bodies: (readonly [string, string | Buffer])[];

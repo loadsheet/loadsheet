@@ -1,3 +1,4 @@
+import { pad } from "@loadsheet/core";
 import { ACTIVITY_SECONDS, joinRuns, type Report } from "@loadsheet/schema";
 import { projectOf } from "./report";
 
@@ -90,7 +91,10 @@ function laneTaker(max: number) {
     return i;
   };
 }
-/** The lane of each subagent, sorted by start. */
+/**
+ * The lane of each subagent, sorted by start.
+ * @internal
+ */
 export const packLanes = (subs: readonly { start: number; end: number }[], max = LANES): number[] =>
   subs.map(laneTaker(max));
 
@@ -286,7 +290,6 @@ export function rowsOf(groups: readonly Group[], closed: Set<string>, open: Set<
 }
 
 // ─── formatting
-const pad = (n: number) => String(n).padStart(2, "0");
 /** A time of day as `14:05`. */
 export const hm = (t: number) => {
   const d = new Date(t);

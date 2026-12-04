@@ -101,7 +101,6 @@ function ticks(f: Frame) {
 /** The axis, `h` pixels high: days, hour ticks, how many agents worked at once, and "now". */
 export function drawAxis(c: CanvasRenderingContext2D, f: Frame, conc: Concurrency) {
   const { C, w, h } = f;
-  const X = (t: number) => xOf(f, t);
   const { since, now } = f.act;
   const { main, sub, peak } = conc;
   c.setTransform(f.dpr, 0, 0, f.dpr, 0, 0);
@@ -114,21 +113,21 @@ export function drawAxis(c: CanvasRenderingContext2D, f: Frame, conc: Concurrenc
   d0.setHours(0, 0, 0, 0);
   for (let t = d0.getTime(); t < f.t1; t += DAY) {
     c.fillStyle = C.fg;
-    c.fillText(dayName(t), Math.max(0, X(t)) + 6, 10);
-    if (X(t) > 0) {
+    c.fillText(dayName(t), Math.max(0, xOf(f, t)) + 6, 10);
+    if (xOf(f, t) > 0) {
       c.fillStyle = C.line2;
-      c.fillRect(Math.round(X(t)), 0, 1, h);
+      c.fillRect(Math.round(xOf(f, t)), 0, 1, h);
     }
   }
   c.font = `11px ${C.mono}`;
   for (const t of ticks(f)) {
     c.fillStyle = C.dim;
-    c.fillText(hm(t), X(t) + 4, 23);
+    c.fillText(hm(t), xOf(f, t) + 4, 23);
     c.fillStyle = C.line;
-    c.fillRect(Math.round(X(t)), 16, 1, 14);
+    c.fillRect(Math.round(xOf(f, t)), 16, 1, 14);
   }
   c.fillStyle = C.sunk;
-  if (X(since) > 0) c.fillRect(0, stripTop, X(since), stripH);
+  if (xOf(f, since) > 0) c.fillRect(0, stripTop, xOf(f, since), stripH);
   if (peak) {
     const sy = (v: number) => stripTop + stripH - (v / peak) * stripH;
     const cols = Math.ceil(w);
@@ -162,7 +161,7 @@ export function drawAxis(c: CanvasRenderingContext2D, f: Frame, conc: Concurrenc
     area(all, C.accSoft);
     area(chats, C.acc);
   }
-  const nx = X(now);
+  const nx = xOf(f, now);
   if (nx >= 0 && nx <= w) {
     c.fillStyle = C.acc;
     c.fillRect(Math.round(nx), stripTop - 4, 1.5, h);
@@ -187,21 +186,20 @@ export function drawRows(
   hover: { c: Chat; s?: Sub } | undefined,
 ) {
   const { C, w, h } = f;
-  const X = (t: number) => xOf(f, t);
   const { since, now } = f.act;
   c.setTransform(f.dpr, 0, 0, f.dpr, 0, 0);
   c.clearRect(0, 0, w, h);
   const lo = f.t1 - f.span;
   const hi = f.t1;
   c.fillStyle = C.line;
-  for (const t of ticks(f)) c.fillRect(Math.round(X(t)), 0, 1, h);
+  for (const t of ticks(f)) c.fillRect(Math.round(xOf(f, t)), 0, 1, h);
   const d0 = new Date(lo);
   d0.setHours(0, 0, 0, 0);
   c.fillStyle = C.line2;
-  for (let t = d0.getTime() + DAY; t < hi; t += DAY) c.fillRect(Math.round(X(t)), 0, 1, h);
-  if (X(since) > 0) {
+  for (let t = d0.getTime() + DAY; t < hi; t += DAY) c.fillRect(Math.round(xOf(f, t)), 0, 1, h);
+  if (xOf(f, since) > 0) {
     c.fillStyle = C.sunk;
-    c.fillRect(0, 0, X(since), h);
+    c.fillRect(0, 0, xOf(f, since), h);
   }
   for (const r of rows) {
     if (r.y + r.h <= scroll || r.y >= scroll + h) continue;
@@ -217,7 +215,7 @@ export function drawRows(
       for (const ch of r.chats)
         for (const b of ch.bursts)
           if (b.b > lo && b.a < hi)
-            c.fillRect(X(b.a), y + r.h / 2 - 1, Math.max(1, X(b.b) - X(b.a)), 2);
+            c.fillRect(xOf(f, b.a), y + r.h / 2 - 1, Math.max(1, xOf(f, b.b) - xOf(f, b.a)), 2);
       continue;
     }
     if (hover && hover.c === r.c && (r.kind === "r" ? !hover.s : hover.s === r.s)) {
@@ -227,7 +225,7 @@ export function drawRows(
     if (r.kind === "r") drawChat(c, f, r.c, y);
     else drawSub(c, f, r.s, y);
   }
-  const nx = X(now);
+  const nx = xOf(f, now);
   if (nx >= 0 && nx <= w) {
     c.fillStyle = C.acc;
     c.fillRect(Math.round(nx), 0, 1.5, h);
@@ -238,7 +236,6 @@ const inView = (f: Frame, b: Burst) => b.b >= f.t1 - f.span && b.a <= f.t1;
 
 function drawChat(c: CanvasRenderingContext2D, f: Frame, ch: Chat, y: number) {
   const { C, w } = f;
-  const X = (t: number) => xOf(f, t);
   const now = f.act.now;
   c.font = `11px ${C.mono}`;
   c.textBaseline = "middle";
@@ -254,23 +251,23 @@ function drawChat(c: CanvasRenderingContext2D, f: Frame, ch: Chat, y: number) {
   const by = y + 8;
   const bh = 14;
   c.fillStyle = C.idle;
-  const sa = Math.max(X(ch.start), -5);
-  const sb = Math.min(X(ch.end), w + 5);
+  const sa = Math.max(xOf(f, ch.start), -5);
+  const sb = Math.min(xOf(f, ch.end), w + 5);
   c.fillRect(sa, by + bh / 2 - 0.5, sb - sa, 1);
   c.fillStyle = C.harness[ch.harness] ?? C.other;
   for (const b of ch.bursts) {
     if (!inView(f, b)) continue;
     c.beginPath();
-    c.roundRect(X(b.a), by, Math.max(2, X(b.b) - X(b.a)), bh, 3);
+    c.roundRect(xOf(f, b.a), by, Math.max(2, xOf(f, b.b) - xOf(f, b.a)), bh, 3);
     c.fill();
   }
   c.fillStyle = C.sub;
   for (const s of ch.subs) {
     const ly = by + bh + 4 + s.lane * 4;
     for (const b of s.bursts)
-      if (inView(f, b)) c.fillRect(X(b.a), ly, Math.max(2, X(b.b) - X(b.a)), 2.5);
+      if (inView(f, b)) c.fillRect(xOf(f, b.a), ly, Math.max(2, xOf(f, b.b) - xOf(f, b.a)), 2.5);
   }
-  const lx = Math.max(X(ch.end), ch.live ? X(now) + 4 : 0);
+  const lx = Math.max(xOf(f, ch.end), ch.live ? xOf(f, now) + 4 : 0);
   const txt = `${dur(ch.active)} active · ${plural(ch.requests, "request")}`;
   if (lx + 8 + c.measureText(txt).width < w - 4) {
     c.fillStyle = ch.live ? C.acc : C.muted;
@@ -279,30 +276,29 @@ function drawChat(c: CanvasRenderingContext2D, f: Frame, ch: Chat, y: number) {
   if (ch.live) {
     c.fillStyle = C.acc;
     c.beginPath();
-    c.arc(X(now), by + bh / 2, 4, 0, 7);
+    c.arc(xOf(f, now), by + bh / 2, 4, 0, 7);
     c.fill();
   }
 }
 
 function drawSub(c: CanvasRenderingContext2D, f: Frame, s: Sub, y: number) {
   const { C, w } = f;
-  const X = (t: number) => xOf(f, t);
   c.fillStyle = C.idle;
-  const a = Math.max(X(s.start), -5);
-  const b = Math.min(X(s.end), w + 5);
+  const a = Math.max(xOf(f, s.start), -5);
+  const b = Math.min(xOf(f, s.end), w + 5);
   if (b > a) c.fillRect(a, y + 13, b - a, 1);
   c.fillStyle = C.sub;
   for (const r of s.bursts) {
     if (!inView(f, r)) continue;
     c.beginPath();
-    c.roundRect(X(r.a), y + 9, Math.max(2, X(r.b) - X(r.a)), 8, 2);
+    c.roundRect(xOf(f, r.a), y + 9, Math.max(2, xOf(f, r.b) - xOf(f, r.a)), 8, 2);
     c.fill();
   }
-  if (X(s.end) < w - 40 && X(s.end) > 0) {
+  if (xOf(f, s.end) < w - 40 && xOf(f, s.end) > 0) {
     c.font = `10.5px ${C.mono}`;
     c.textBaseline = "middle";
     c.fillStyle = C.dim;
-    c.fillText(dur(s.end - s.start), X(s.end) + 6, y + 13.5);
+    c.fillText(dur(s.end - s.start), xOf(f, s.end) + 6, y + 13.5);
   }
 }
 

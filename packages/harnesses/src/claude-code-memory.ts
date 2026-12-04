@@ -42,7 +42,10 @@ const loadedChars = (text: string) => {
   return loaded.length;
 };
 
-/** Whether a note looks like dated state rather than durable guidance. */
+/**
+ * Whether a note looks like dated state rather than durable guidance.
+ * @internal
+ */
 export const looksDated = (text: string) => {
   const frontmatter = FRONTMATTER.exec(text);
   if (!frontmatter) return !FRONTMATTER_START.test(text) && DATED.test(text);

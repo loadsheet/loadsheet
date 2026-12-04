@@ -26,6 +26,7 @@ catalog:
   vite-plus: ^1.4.0
   vite-doctor: ^0.3.3
   happy-dom: ^21.0.4
+  knip: ^6.51.0
 
 allowBuilds:
   esbuild: false

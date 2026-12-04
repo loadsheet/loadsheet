@@ -43,7 +43,7 @@ import {
 } from "./store-facts.ts";
 
 /** What the reader keeps of one request: numbers and hashes. */
-export interface ChatRequest {
+interface ChatRequest {
   day: Day;
   hour: number;
   ms: number;

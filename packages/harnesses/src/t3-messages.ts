@@ -12,7 +12,14 @@
 import { threadHash, threadTitle, type Place, type StoreRow } from "@loadsheet/kit";
 import { readDatabase } from "@loadsheet/kit/messages";
 import { piSessionId } from "./pi-transcripts.ts";
-import { harnessOf, NATIVE_THREADS, PI_REFS, RESUMED_SESSIONS, t3StatePath } from "./t3-code.ts";
+import {
+  harnessOf,
+  LINEAGE,
+  NATIVE_THREADS,
+  PI_REFS,
+  RESUMED_SESSIONS,
+  t3StatePath,
+} from "./t3-code.ts";
 
 /**
  * The T3 Code thread a session belongs to.
@@ -38,7 +45,6 @@ export interface T3Thread {
   readonly relation?: "subagent" | "fork" | "other";
 }
 
-const LINEAGE = (field: string) => `json_extract(t.payload_json, '$.lineage.${field}')`;
 const THREAD = `t.thread_id AS thread, t.title AS title, t.updated_at AS at,
   ${LINEAGE("parentThreadId")} AS opener, ${LINEAGE("relationshipToParent")} AS relation`;
 

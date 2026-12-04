@@ -46,7 +46,7 @@
 | Lint and format        | `vp check --fix <files>`                                                                                    |
 | Lint, format and types | `pnpm check`                                                                                                |
 | The docs and site app  | `pnpm build`, then `pnpm --filter @loadsheet/site build`, then `pnpm --filter @loadsheet/site check:doctor` |
-| Everything before a PR | `pnpm ready`                                                                                                |
+| Everything before a PR | `pnpm ready` (format, build, check, `knip --production`, test)                                              |
 
 ## Conventions
 

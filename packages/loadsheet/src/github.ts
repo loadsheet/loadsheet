@@ -51,7 +51,7 @@ interface Cache {
   pulls: Record<string, Kept>;
 }
 
-export interface PullKey {
+interface PullKey {
   readonly repo: string;
   readonly number: number;
   /** T3's last state of it, and when T3 saw that, to tell when GitHub's kept answer is older. */
@@ -59,7 +59,7 @@ export interface PullKey {
 }
 
 /** What one refresh did, for its line on stderr. */
-export interface Refreshed {
+interface Refreshed {
   readonly asked: number;
   readonly answered: number;
   /** Pull requests GitHub gave no usable answer for, such as for an error of its own: asked again next time. */
@@ -70,7 +70,10 @@ export interface Refreshed {
 
 const keyOf = (pull: PullKey) => `${pull.repo}#${pull.number}`;
 
-/** The cache file's contents, or an empty cache when it is missing or not one loadsheet wrote. */
+/**
+ * The cache file's contents, or an empty cache when it is missing or not one loadsheet wrote.
+ * @internal
+ */
 export const readCache = async (path: string): Promise<Cache> => {
   try {
     const doc = fieldsOf(JSON.parse(await readFile(path, "utf8")));
@@ -109,6 +112,7 @@ const writeCache = async (path: string, cache: Cache) => {
 /**
  * Whether a pull request needs asking about at `now`: never asked, open an hour ago, gone a week
  * ago, counted from only some of its commits, or seen by T3 in another state since GitHub was asked.
+ * @internal
  */
 export const stale = (kept: Kept | undefined, now: number, t3?: PullKey["t3"]): boolean => {
   if (!kept) return true;
@@ -134,14 +138,20 @@ const aliased = (pulls: readonly PullKey[], fields: (index: number) => string) =
   return `query { ${each.join("\n")} }`;
 };
 
-/** One GraphQL query for `pulls`, each under the alias `p<index>`. */
+/**
+ * One GraphQL query for `pulls`, each under the alias `p<index>`.
+ * @internal
+ */
 export const batchQuery = (pulls: readonly PullKey[]): string =>
   aliased(
     pulls,
     () => `state createdAt mergedAt closedAt commits(last: ${COMMITS}) { ${COMMIT_FIELDS} }`,
   );
 
-/** One GraphQL query for the commits before `before` in each pull request, under the same aliases. */
+/**
+ * One GraphQL query for the commits before `before` in each pull request, under the same aliases.
+ * @internal
+ */
 export const pageQuery = (pages: readonly { pull: PullKey; before: string }[]): string =>
   aliased(
     pages.map((page) => page.pull),
@@ -167,6 +177,7 @@ interface PullNode {
  * A pull request as GitHub answered for it, as the cache keeps it; undefined when the answer is not
  * one, or GitHub has commits before those read. When the commits read fall short of `totalCount`,
  * as GitHub lists no more than 250, or one has no date, it keeps no commit counts.
+ * @internal
  */
 export const keptOf = (node: PullNode | null | undefined, checkedAt: string): Kept | undefined => {
   const state = node?.state?.toLowerCase();
@@ -236,12 +247,12 @@ const RATE_LIMIT = /rate limit/iu;
 const isRateLimit = (reply: Reply) =>
   RATE_LIMIT.test(String(reply.message)) ||
   (reply.errors ?? []).some(
-    (each) => each?.type === "RATE_LIMITED" || RATE_LIMIT.test(String(each?.message)),
+    (each) => each.type === "RATE_LIMITED" || RATE_LIMIT.test(String(each.message)),
   );
 
 /** The errors `reply` names under `alias`. */
 const errorsOf = (reply: Reply, alias: string) =>
-  (reply.errors ?? []).filter((error) => error?.path?.[0] === alias);
+  (reply.errors ?? []).filter((error) => error.path?.[0] === alias);
 
 /** Whether part of `reply` under `alias` failed other than as not found, so it may be missing. */
 const failed = (reply: Reply, alias: string) =>
@@ -262,7 +273,7 @@ const answerOf = (
   if (repository?.pullRequest) return repository.pullRequest;
   const errors = reply.errors ?? [];
   if (errorsOf(reply, alias).length) return "gone";
-  const unexplained = errors.some((error) => !aliases.has(String(error?.path?.[0])));
+  const unexplained = errors.some((error) => !aliases.has(String(error.path?.[0])));
   const missing = repository === null || repository?.pullRequest === null;
   return missing && !unexplained ? "gone" : undefined;
 };
@@ -277,6 +288,7 @@ interface Found {
  * at `path`. A pull request with more commits than the first query read is asked about again for
  * the rest. One GitHub failed to answer for is left to ask about next time. It stops at a query
  * that fails as a whole, or at GitHub's rate limit, and keeps what it was told before.
+ * @internal
  */
 export const refreshPulls = async (
   pulls: readonly PullKey[],
@@ -332,9 +344,10 @@ export const refreshPulls = async (
       for (let index = 0; index < pages.length && !stopped; index += BATCH) {
         const chunk = pages.slice(index, index + BATCH);
         const reply = await send(pageQuery(chunk));
+        if (!reply) continue;
         chunk.forEach((each, at) => {
-          const commits = reply?.data?.[`p${at}`]?.pullRequest?.commits;
-          if (!commits || !reply || failed(reply, `p${at}`)) return;
+          const commits = reply.data?.[`p${at}`]?.pullRequest?.commits;
+          if (!commits || failed(reply, `p${at}`)) return;
           const nodes = [...(commits.nodes ?? []), ...(each.node.commits?.nodes ?? [])];
           const totalCount = each.node.commits?.totalCount;
           left.push({

@@ -29,7 +29,10 @@ import { lstatSync, readdirSync, readlinkSync } from "node:fs";
 import type { Item } from "@loadsheet/schema";
 import { isMissing } from "./missing.ts";
 
-/** Entries walked per Item before its needs count as unknown. */
+/**
+ * Entries walked per Item before its needs count as unknown.
+ * @internal
+ */
 export const MAX_REACH_ENTRIES = 4000;
 
 /** Links followed on one path before it counts as a loop, as Linux's `ELOOP`. */
