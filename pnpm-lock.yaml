@@ -382,6 +382,15 @@ importers:
         specifier: workspace:*
         version: link:../fixtures
 
+  packages/history:
+    dependencies:
+      '@loadsheet/harnesses':
+        specifier: workspace:*
+        version: link:../harnesses
+      '@loadsheet/kit':
+        specifier: workspace:*
+        version: link:../kit
+
   packages/kit:
     dependencies:
       '@loadsheet/schema':

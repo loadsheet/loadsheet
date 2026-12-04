@@ -89,6 +89,7 @@ graph TD
   cli["loadsheet (CLI)"]
   resolve["@loadsheet/resolve"]
   ui["@loadsheet/ui"]
+  history["@loadsheet/history"]
   page["apps/page"]
   site["apps/site"]
   fleetrc["fleetrc (own repository)"]
@@ -107,6 +108,8 @@ graph TD
   resolve --> harnesses
   resolve --> kit
   resolve --> schema
+  history --> harnesses
+  history --> kit
   ui --> core
   ui --> schema
   page --> ui
@@ -198,6 +201,10 @@ The npm bin. `cli.ts` routes to one of five places:
 ### Hosts
 
 loadsheet reaches other machines through [fleethosts](https://github.com/words-with-agents/fleethosts), its own repository and npm package: it checks fleet entries, resolves hosts and Tailscale tags, runs a command on each over ssh, and reads the fleet fleetrc recorded. loadsheet imports only its root entry; a lint rule refuses `fleethosts/*` in `packages/loadsheet/src`. Syncing skills, hooks and MCP servers is [skillrc](https://github.com/words-with-agents/skillrc)'s, and fleetrc is the CLI built on both.
+
+### `@loadsheet/history` (`packages/history`)
+
+The one package that calls `readMessages`, and a bin of its own, `loadsheet-history`, that `loadsheet` never imports. `readHistory` walks Claude Code, Codex and Pi with their readers and joins `t3Threads` for titles. It skips `child` sessions, keeps the delivered messages `by: "user"` (prompts, commands, queued) and each session's `lastReply`, dedupes by `id` and sorts by time. The CLI takes `--since`, `--until` and `--out`, and writes the rows as JSONL to the file named, to `history.jsonl` in a terminal, or to stdout when piped. It keeps no cache and sends nothing.
 
 ### `@loadsheet/resolve` (`packages/resolve`)
 
