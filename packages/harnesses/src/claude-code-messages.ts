@@ -325,6 +325,7 @@ export const claudeMessages: MessageFormat<ClaudeMessagesState> = {
     try {
       record = JSON.parse(line);
     } catch {
+      // A line cut off mid-write holds no message.
       return [];
     }
     if (!isRecord(record) || typeof record.type !== "string") return [];

@@ -53,8 +53,9 @@ const keyParts = (key: string): string[] => {
     const part = match[1]!;
     if (part.startsWith('"')) {
       try {
-        parts.push(JSON.parse(part) as string);
+        parts.push(JSON.parse(part) as string); // a quoted key parses to a string
       } catch {
+        // An escape JSON does not know is kept as written, quotes off.
         parts.push(part.slice(1, -1));
       }
     } else if (part.startsWith("'")) parts.push(part.slice(1, -1));
@@ -125,8 +126,9 @@ const ARRAY_TOKEN = /"((?:[^"\\]|\\.)*)"|'([^']*)'|(#)[^\n]*|(\])/gu;
 const unquote = (match: RegExpMatchArray) => {
   if (match[2] !== undefined) return match[2];
   try {
-    return JSON.parse(`"${match[1]}"`) as string;
+    return JSON.parse(`"${match[1]}"`) as string; // a quoted string parses to a string
   } catch {
+    // An escape JSON does not know is kept as written.
     return match[1]!;
   }
 };
@@ -232,6 +234,7 @@ export const readCodexConfig = (source: string): CodexConfig => {
       else {
         const selector = SELECTOR.exec(line);
         const enabled = ENABLED.exec(line);
+        // SELECTOR captures only `name` or `path`.
         if (selector) rule[selector[1] as "name" | "path"] = keyParts(selector[2]!)[0];
         else if (enabled) rule.enabled = enabled[1] === "true";
         continue;

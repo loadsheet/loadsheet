@@ -19,7 +19,8 @@ import {
   type UsageTokensFact,
 } from "@loadsheet/kit";
 import type { Day, Id, Thread } from "@loadsheet/schema";
-import { MCP_NAME, mcpToolName, NAME } from "./claude-code-machine.ts";
+import { MCP_NAME, mcpToolName, NAME, strings } from "./claude-code-machine.ts";
+import { isRecord } from "./managed.ts";
 import { projectOfCwd } from "./path.ts";
 import { SKILL_NAME } from "./skill-md.ts";
 
@@ -115,10 +116,6 @@ const COMMAND =
   /^\s*<command-message>[^<]*<\/command-message>\s*<command-name>\/?([^<]+)<\/command-name>/u;
 
 type Json = Record<string, unknown>;
-const isRecord = (value: unknown): value is Json =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-const strings = (value: unknown): string[] =>
-  Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 const count = (value: unknown) =>
   typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
 
@@ -245,6 +242,7 @@ const parent: TranscriptParent = {
     try {
       record = JSON.parse(line);
     } catch {
+      // A line cut off mid-write lists nothing.
       return;
     }
     if (!isRecord(record) || record.type !== "attachment" || !isRecord(record.attachment)) return;
@@ -331,7 +329,7 @@ export const stopsTurn = (record: Record<string, unknown>): boolean => {
 const momentOf = (time: number) => {
   if (Number.isNaN(time)) return undefined;
   const date = new Date(time);
-  return { day: date.toISOString().slice(0, 10) as Day, hour: date.getUTCHours() };
+  return { day: date.toISOString().slice(0, 10), hour: date.getUTCHours() };
 };
 
 /** Where an instruction id names a project's file. */
@@ -777,12 +775,14 @@ const usageTokens = (
 const agentType = (
   message: unknown,
   result: Json,
+  agentId: string,
   threadId: string,
   state: ClaudeState,
 ): Fact[] => {
   const content = isRecord(message) && Array.isArray(message.content) ? message.content : [];
   const block = content.find((each) => isRecord(each) && typeof each.tool_use_id === "string");
-  const call = isRecord(block) ? idHash(block.tool_use_id as string) : undefined;
+  const call =
+    isRecord(block) && typeof block.tool_use_id === "string" ? idHash(block.tool_use_id) : undefined;
   const asked = call === undefined ? undefined : state.agents?.[call];
   if (call !== undefined && state.agents?.[call] !== undefined) {
     const { [call]: _answered, ...rest } = state.agents;
@@ -795,7 +795,7 @@ const agentType = (
     {
       type: "usage-agent",
       threadId,
-      agent: threadHash(result.agentId as string),
+      agent: threadHash(agentId),
       agentType: named,
     },
   ];
@@ -909,6 +909,7 @@ export const claudeTranscripts: TranscriptFormat<ClaudeState> = {
       try {
         meta = JSON.parse(text);
       } catch {
+        // A meta file that is not JSON names no parent.
         return undefined;
       }
       const parent = isRecord(meta) ? meta.parentAgentId : undefined;
@@ -928,6 +929,7 @@ export const claudeTranscripts: TranscriptFormat<ClaudeState> = {
     try {
       record = JSON.parse(line);
     } catch {
+      // A line cut off mid-write counts nothing.
       return [];
     }
     if (!isRecord(record)) return [];
@@ -1145,8 +1147,9 @@ export const claudeTranscripts: TranscriptFormat<ClaudeState> = {
           kind: wake,
           threadId,
         });
-      if (!side && threadId && typeof result?.agentId === "string" && result.agentId) {
-        facts.push(...agentType(record.message, result, threadId, state));
+      const agentId = result?.agentId;
+      if (!side && threadId && typeof agentId === "string" && agentId) {
+        facts.push(...agentType(record.message, result, agentId, threadId, state));
       }
       if (side && threadId && agent !== undefined && state.agents) {
         facts.push(...openedAgents(record.message, threadId, agent, state));

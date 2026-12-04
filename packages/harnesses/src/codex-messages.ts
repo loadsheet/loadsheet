@@ -226,6 +226,7 @@ export const codexMessages: MessageFormat<CodexMessagesState> = {
     try {
       value = record(JSON.parse(line));
     } catch {
+      // A line cut off mid-write holds no message.
       return [];
     }
     const payload = record(value?.payload);
@@ -320,6 +321,7 @@ export const codexMessages: MessageFormat<CodexMessagesState> = {
     try {
       input = record(JSON.parse(typeof payload.arguments === "string" ? payload.arguments : ""));
     } catch {
+      // Arguments that are not JSON hold no brief.
       return [];
     }
     const text = briefText(input);

@@ -24,6 +24,7 @@ const yaml = (source: string): Record<string, unknown> => {
   try {
     return record(parse(source)) ?? {};
   } catch {
+    // YAML that does not parse sets no policy.
     return {};
   }
 };
@@ -61,6 +62,7 @@ const readManifest = (manifest: string | undefined): Record<string, unknown> | u
   try {
     return record(JSON.parse(manifest));
   } catch {
+    // A plugin manifest that is not JSON names nothing.
     return undefined;
   }
 };

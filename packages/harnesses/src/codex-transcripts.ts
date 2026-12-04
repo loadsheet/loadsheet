@@ -15,6 +15,7 @@ import {
   type TranscriptFormat,
 } from "@loadsheet/kit";
 import { agentLocations } from "./locations.ts";
+import { isRecord } from "./managed.ts";
 import { projectOfCwd } from "./path.ts";
 
 /** The folders Codex keeps its rollouts under: its sessions, and the ones it archived. */
@@ -157,9 +158,7 @@ const isoDay = (value: unknown): string | undefined => {
 };
 
 export const record = (value: unknown): Record<string, unknown> | undefined =>
-  typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
+  isRecord(value) ? value : undefined;
 
 /** The texts of a `response_item` message's content parts. */
 export const texts = (payload: Record<string, unknown>): string[] =>
@@ -945,6 +944,7 @@ export const codexTranscripts: TranscriptFormat<CodexState> = {
     try {
       value = record(JSON.parse(line));
     } catch {
+      // A line cut off mid-write counts nothing.
       return [];
     }
     if (value?.type === "compacted") return compaction(state);

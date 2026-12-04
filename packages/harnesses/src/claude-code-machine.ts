@@ -116,9 +116,10 @@ const readJson = async (files: Files, path: string): Promise<Record<string, unkn
   const text = await files.text(path);
   if (text === undefined) return {};
   try {
-    const parsed = JSON.parse(text) as unknown;
+    const parsed = JSON.parse(text) as unknown; // JSON.parse returns any
     return isRecord(parsed) ? parsed : {};
   } catch {
+    // A settings file that is not JSON sets nothing.
     return {};
   }
 };

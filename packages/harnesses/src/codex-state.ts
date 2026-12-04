@@ -170,6 +170,7 @@ export const codexStateDb = (home: (place: Place) => string): SqliteStore => ({
       path: (place) => t3ScanCachePath(trimSlash(place.home)),
       open: openScanCache,
       read: (document, native) =>
+        // kit hands back what `open` returned, untyped.
         reduceScanCache(document as OpenedScanCache, {
           provider: "codex",
           file: codexCacheFile,
