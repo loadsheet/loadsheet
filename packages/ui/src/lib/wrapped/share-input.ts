@@ -20,18 +20,26 @@ export function fmtSpan(hours: number, words: SpanWords): string {
   return u(y, "year", "years") + (m ? " " + u(m, "month", "months") : "");
 }
 
+const cap = (w: string) => w.charAt(0).toUpperCase() + w.slice(1);
+const CLAUDE_ID = /^claude-([a-z]+)-(\d+)-(\d+)$/;
+const GPT_ID = /^gpt-([\d.]+)-([a-z]+)$/;
+
 /** A model id as a display name: claude-opus-5-5 is "Opus 5.5", gpt-5.5-codex is "GPT-5.5 Codex". */
 export function modelName(id: string): string {
-  let m = /^claude-([a-z]+)-(\d+)-(\d+)$/.exec(id);
-  if (m) return m[1]![0]!.toUpperCase() + m[1]!.slice(1) + " " + m[2] + "." + m[3];
-  m = /^gpt-([\d.]+)-([a-z]+)$/.exec(id);
-  if (m) return "GPT-" + m[1] + " " + m[2]![0]!.toUpperCase() + m[2]!.slice(1);
+  if (CLAUDE_ID.test(id))
+    return id.replace(
+      CLAUDE_ID,
+      (_, family: string, major: string, minor: string) => `${cap(family)} ${major}.${minor}`,
+    );
+  if (GPT_ID.test(id))
+    return id.replace(GPT_ID, (_, version: string, tier: string) => `GPT-${version} ${cap(tier)}`);
   return id
     .split("-")
-    .map((w) => (/^[a-z]/.test(w) ? w[0]!.toUpperCase() + w.slice(1) : w))
+    .map((w) => (/^[a-z]/.test(w) ? cap(w) : w))
     .join(" ");
 }
 
+// Not report.ts's harnessName: the card says "Windsurf", where the report adds "(legacy Cascade)".
 export const HARNESS_NAMES: Record<string, string> = {
   "claude-code": "Claude Code",
   codex: "Codex",
@@ -73,8 +81,8 @@ export interface ShareInputOptions {
  * The plain object mountShareModal takes, with optional figures for Setup and Rhythm.
  */
 export function shareInputFromWrapped(d: WrappedData, opt: ShareInputOptions = {}): ShareInput {
-  const name = opt.modelName || modelName;
-  const logo = opt.logo || ((k: string | null) => (k && d.icons && d.icons[k]) || null);
+  const name = opt.modelName ?? modelName;
+  const logo = opt.logo ?? ((k: string | null) => (k && d.icons?.[k]) || null);
   const harness = d.derived.headlineHarness;
   const setup = harness ? d.derived.perHarness[harness] : undefined;
   const top = [...d.models].sort((a, b) => b.share - a.share)[0];
@@ -83,12 +91,12 @@ export function shareInputFromWrapped(d: WrappedData, opt: ShareInputOptions = {
   return {
     days: d.window.days,
     tokens: d.totals.tokens,
-    usd: d.dollars?.unpricedTokens === 0 && d.dollars.usd > 0 ? d.dollars.usd : null,
+    usd: d.dollars.unpricedTokens === 0 && d.dollars.usd > 0 ? d.dollars.usd : null,
     topModel: top
       ? { name: name(top.model), share: top.share, logo: logo(provider(top.model)) }
       : null,
     setup:
-      harness && setup?.usesMeasured && setup.contextBack
+      harness && setup?.usesMeasured
         ? {
             harness: opt.harness || HARNESS_NAMES[harness] || harness,
             unusedSkills: setup.neverUsed.count,

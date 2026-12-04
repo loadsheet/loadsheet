@@ -226,25 +226,32 @@ export const COPY = {
 };
 
 export type WrappedCopy = typeof COPY;
+/** The share dialog's words. */
+export type ShareCopy = WrappedCopy["share"];
 
 /** Fills `{name}` slots from `v`; a slot with no value stays as written. */
-export const fill = (tpl: unknown, v: Record<string, unknown> = {}): string =>
-  String(tpl)
+export const fill = (tpl: string, v: Record<string, unknown>): string =>
+  tpl
     .replace(/\{(\w+)\|([^|{}]*)\|([^|{}]*)\}/g, (m, k: string, one: string, many: string) =>
       k in v ? (Number(String(v[k]).replace(/,/g, "")) === 1 ? one : many) : m,
     )
     .replace(/\{(\w+)\}/g, (m, k: string) => (k in v ? String(v[k]) : m));
 
+type Tree = Record<string, unknown>;
+const isTree = (v: unknown): v is Tree => !!v && typeof v === "object" && !Array.isArray(v);
+
+/** Lays `b`'s leaves over `a`, going deeper where both sides are objects; a list or a string replaces whole. */
+function merge(a: Tree, b: Tree) {
+  for (const [k, v] of Object.entries(b)) {
+    const here = a[k];
+    if (isTree(v)) merge(isTree(here) ? here : (a[k] = {}), v);
+    else a[k] = v;
+  }
+}
+
 /** COPY with `override`'s strings in place of its own, as the layout checks swap in the longest the slots allow. */
 export const mergeCopy = (override: unknown): WrappedCopy => {
-  const out = structuredClone(COPY) as any;
-  const merge = (a: any, b: any) => {
-    for (const k in b) {
-      if (b[k] && typeof b[k] === "object" && !Array.isArray(b[k]))
-        merge((a[k] = a[k] || {}), b[k]);
-      else a[k] = b[k];
-    }
-  };
-  if (override && typeof override === "object") merge(out, override);
+  const out = structuredClone(COPY);
+  if (isTree(override)) merge(out, override);
   return out;
 };
