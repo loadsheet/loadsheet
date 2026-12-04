@@ -33,6 +33,7 @@ import {
   buildReport,
   fixPrompt,
   harnessTokens,
+  renderSummary,
   renderText,
   renderUsage,
   setupTokens,
@@ -166,6 +167,27 @@ const report = (scans: Scan[], config: Config = {}, usageWindow?: number) => {
 const only = (rule: string): Config => ({
   rules: Object.fromEntries(RULES.filter((id) => id !== rule).map((id) => [id, false])),
 });
+
+it.each([{ include: ["cli"] }, { exclude: ["paseo"] }])(
+  "does not advise disabling a plugin when entrypoint filter %j hides sibling usage",
+  (via) => {
+    const plugin = (name: string) =>
+      skill(name, { managedBy: "plugin", scope: "plugin", pack: "kit" });
+    const built = report(
+      [
+        scan("laptop", {
+          items: [plugin("idle"), plugin("used")],
+          sessions: [...sessions(30), ...sessions(5, { via: "paseo" })],
+          cells: [cell("idle", 25), cell("used", 5, { via: "paseo", byModel: 2 })],
+        }),
+      ],
+      { via },
+    );
+    const summary = renderSummary(built, { harness: "claude-code" });
+    expect(summary).toContain("kit plugin: 1 skill never used");
+    expect(summary).not.toContain("turn it off in /plugin");
+  },
+);
 
 it("keeps unread attribution sources in Paseo reports even with a harness filter", () => {
   const machine = "test-machine";
@@ -1918,6 +1940,23 @@ describe("fixes", () => {
       cells: [cell("idle", 25), cell("old-name", 25, { byModel: 2 })],
     }).find((f) => f.id === "dead-skill:skill:idle")!.fixes;
     expect(fixes).toEqual([]);
+  });
+
+  it("turns off a skill Codex ships in `.system` in its config, never removing the folder", () => {
+    const path = "~/.codex/skills/.system/imagegen";
+    const [finding] = dead([skill("idle", { harnesses: ["codex"], path })], {
+      coverage: [coverage("laptop", "codex")],
+      sessions: sessions(30, {}, "codex"),
+      cells: [cell("idle", 25, { harness: "codex" })],
+    });
+    expect(finding!.fixes).toEqual([
+      {
+        machine: "laptop",
+        action: "set",
+        path: "~/.codex/config.toml",
+        set: { key: `skills.config[path="${path}/SKILL.md"].enabled`, value: false },
+      },
+    ]);
   });
 
   it("writes `rm -r` without a trailing slash, which would empty a link's folder", () => {
