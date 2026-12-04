@@ -19,11 +19,7 @@ export function useHarness() {
       if (!sessions.has(s.harness)) sessions.set(s.harness, s.sessions);
     const withFixes = new Set(
       report.value.findings
-        .filter(
-          (finding) =>
-            (finding.rule === "heavy-memory" || finding.rule === "stale-memory") &&
-            finding.fixes.length,
-        )
+        .filter((finding) => finding.level !== "info" && finding.fixes.length)
         .flatMap((finding) => finding.where.map(({ harness }) => harness)),
     );
     for (const harness of withFixes) if (!sessions.has(harness)) sessions.set(harness, 0);
@@ -31,7 +27,12 @@ export function useHarness() {
       .sort((a, b) => b[1] - a[1])
       .map(([id, n]) => {
         const hasSetupOrSessions = n > 0 || populated.value.has(id);
-        return { id, hasSetupOrSessions, hasReport: hasSetupOrSessions || withFixes.has(id) };
+        return {
+          id,
+          sessions: n,
+          hasSetupOrSessions,
+          hasReport: hasSetupOrSessions || withFixes.has(id),
+        };
       });
   });
   const current = computed(() => {

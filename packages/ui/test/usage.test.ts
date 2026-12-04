@@ -111,7 +111,6 @@ describe("the usage page", () => {
     expect(html).toContain("22 sessions, 69.1M tokens");
     expect(html).toContain("By org and project, 2026-11-20 to 2026-11-22, on 2 of 3 machines.");
     expect(names(html)).toEqual(["acme", "no repository", "All harnesses"]);
-    expect(html).toContain("plus 22 subagent sessions");
     // acme: 14 + 5 sessions, 3 + 1 compacted, 68.6M of 69.1M tokens; no share column.
     expect(cells(html, "acme").slice(0, 4)).toEqual(["acme", "19", "21%", "68.6M"]);
     expect(html).not.toContain(">Share<");
@@ -189,11 +188,11 @@ describe("the usage page", () => {
     const projects = await render("/report/usage", withSkills);
     expect(projects).toContain(">Skill calls<");
     expect(projects).not.toContain('class="sb"');
-    const html = await render("/report/usage?tab=skills", withSkills);
+    const html = (await render("/report/usage?tab=skills", withSkills)).replace(/<!--.*?-->/g, "");
     expect(html).toContain("42 skill calls");
     expect(html).toContain("By harness, project and skill,");
     expect(html).toContain('class="sb-chart"');
-    expect(html).toMatch(/aria-sort="descending"><button[^>]*class="on sh"[^>]*><!--\[-->Calls/);
+    expect(html).toMatch(/aria-sort="descending"><button[^>]*class="on sh"[^>]*>Calls/);
     expect(html).toContain('class="tcell"');
     // A skill unused in two harnesses reads as two rows: each names its harness, not just a dot.
     expect(html).toMatch(/class="sb-dh-n">(Claude Code|Codex)</);

@@ -4,7 +4,8 @@
 import { sha256, type Files, type Place } from "@loadsheet/kit";
 import type { Grade, Item, Scope, Signal } from "@loadsheet/schema";
 import { mcpToolName } from "./claude-code-machine.ts";
-import { envDir, normalPath, trimSlash } from "./dirs.ts";
+import { baseOf, dirOf, envDir, normalPath, trimSlash } from "./dirs.ts";
+import { isRecord, jsonObject } from "./json.ts";
 import { readManagers, type Manager } from "./managed.ts";
 import { readSkillMd, SKILL_NAME, type SkillMd } from "./skill-md.ts";
 
@@ -24,10 +25,9 @@ export const NO_USAGE: Record<Signal, Grade> = {
   limits: "none",
 };
 
-export { envDir, trimSlash };
-export const baseOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
-const dirOf = (path: string) => path.slice(0, Math.max(path.lastIndexOf("/"), 0));
-const singleLine = (text: string) => text.split(/\s+/u).filter(Boolean).join(" ");
+export { baseOf, dirOf, envDir, trimSlash };
+/** Text on one line, its runs of whitespace as single spaces. */
+export const singleLine = (text: string) => text.split(/\s+/u).filter(Boolean).join(" ");
 
 /**
  * The Place an adapter's `inventory` works from. Without one, home is `~`, so the directories it
@@ -43,6 +43,26 @@ export const keyOf = (path: string, place: Place) => {
   return at.startsWith(`${home}/`) ? `~/${at.slice(home.length + 1)}` : at;
 };
 
+/** A path below the user's home, as kit keys it. */
+export const userKey = (place: Place, path: string) =>
+  keyOf(`${trimSlash(place.home)}/${path}`, place);
+
+/**
+ * The files directly in `dir` whose name `pattern` matches, hidden ones aside, each with its name:
+ * the `.md` files of a folder a harness reads flat.
+ */
+export const filesDirectlyIn = (
+  files: Files,
+  dir: string,
+  pattern = /\.md$/u,
+): { path: string; name: string }[] =>
+  files.paths.flatMap((path) => {
+    const name = path.startsWith(`${dir}/`) ? path.slice(dir.length + 1) : "";
+    return pattern.test(name) && !name.includes("/") && !name.startsWith(".")
+      ? [{ path, name }]
+      : [];
+  });
+
 /** A Files key as the absolute path the harness itself sees; the key itself when home is `~`. */
 export const absoluteOf = (key: string, place: Place) =>
   key === "~" || key.startsWith("~/") ? `${normalPath(place.home)}${key.slice(1)}` : key;
@@ -57,11 +77,11 @@ export const envFlag = (place: Place, name: string): boolean | undefined => {
       : undefined;
 };
 
-export const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-/** JSON with `//` and `/* *\/` comments and trailing commas, as several harnesses accept it in config files. */
-export const parseJsonc = (text: string): unknown => {
+/**
+ * JSON with `//` and `/* *\/` comments and trailing commas, as several harnesses accept it in
+ * config files, as plain JSON.
+ */
+const stripJsonc = (text: string): string => {
   let out = "";
   // Where in `out` the last comma outside a string sits, until a value or a closing bracket follows.
   let comma: number | undefined;
@@ -92,19 +112,13 @@ export const parseJsonc = (text: string): unknown => {
       out += text.slice(start, at + 1);
     } else out += char;
   }
-  return JSON.parse(out) as unknown;
+  return out;
 };
 
 /** A JSON or JSONC file's top object; empty when it is missing or unreadable. */
 export const readJsonc = async (files: Files, path: string): Promise<Record<string, unknown>> => {
   const text = await files.text(path);
-  if (text === undefined) return {};
-  try {
-    const parsed = parseJsonc(text);
-    return isRecord(parsed) ? parsed : {};
-  } catch {
-    return {};
-  }
+  return jsonObject(text === undefined ? undefined : stripJsonc(text));
 };
 
 /**
@@ -333,7 +347,12 @@ export const mcpItem = (
   };
 };
 
+/** Whether an MCP server's JSON config leaves it on: off only with `disabled: true`. */
+export const mcpEnabled = (_name: string, config: unknown) =>
+  !isRecord(config) || config.disabled !== true;
+
 /** The servers of a JSON `mcpServers` object, each with its config's digest; `keep` filters them. */
+
 export const jsonMcpItems = async (
   harness: string,
   servers: unknown,

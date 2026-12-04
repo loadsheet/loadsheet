@@ -137,11 +137,10 @@ async function render(url: string, report: ReportData) {
 }
 
 describe("the Activity page", () => {
-  it("is a header page, with how many are running, when the report holds activity", async () => {
+  it("is a header page when the report holds activity", async () => {
     const html = await render("/report", withActivity);
     expect(html).toContain('href="/report/activity"');
-    expect(html).toContain("act-run");
-    expect(html).toContain("Activity, 1 running");
+    expect(html).not.toContain("act-run");
     expect(await render("/report", exampleReport)).not.toContain("/report/activity");
   });
 

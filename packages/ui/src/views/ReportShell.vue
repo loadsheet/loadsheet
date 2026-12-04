@@ -13,7 +13,6 @@ import ShareDialog from "../components/ShareDialog.vue";
 import StateBox from "../components/StateBox.vue";
 import ThemeToggle from "../components/ThemeToggle.vue";
 import CopyButton from "../components/CopyButton.vue";
-import { activityOf } from "../lib/activity";
 import { useHarness } from "../lib/harness";
 import { usePickReport } from "../lib/open";
 import { harnessName, shareLink, sharePath } from "../lib/report";
@@ -23,28 +22,22 @@ const h = useHarness();
 const route = useRoute();
 const router = useRouter();
 // The switch changes Setup, its fixes and Skills; Usage and Activity count every harness at once.
-const shown = computed(() =>
-  route.name !== "report" && route.name !== "fixes" && route.name !== "my-skills"
-    ? []
-    : h.all.value.filter((x) => x.hasReport || x.id === h.current.value),
-);
+const shown = computed(() => {
+  if (route.name !== "report" && route.name !== "fixes" && route.name !== "my-skills") return [];
+  return h.all.value.filter((entry) => entry.id === h.current.value || entry.hasReport);
+});
 const pickReport = usePickReport();
 
 const { report, shared, isExample, linkError, shareBase, shareForm } = useLoadsheet();
 // The usage and activity pages count every harness at once, so an empty harness shows them anyway.
 const everyHarness = computed(() => route.name === "usage" || route.name === "activity");
-/** Chats and subagents that made a request in the 5 minutes before the report. */
-const running = computed(() => {
-  const a = activityOf(report.value);
-  return a.liveChats + a.liveSubs;
-});
 /** Whether any harness lists an installed skill, which the Skills page needs. */
 const hasSkills = computed(() =>
   report.value.sheet.some((sheet) => sheet.lines.some((l) => l.ref.kind === "skill" && l.scope)),
 );
 /**
-  The report's pages. Setup is the report and its fixes; Usage needs usage, Activity needs recent activity
-  and shows the running count, and Skills needs installed skills.
+  The report's pages. Setup is the report and its fixes; Usage needs usage, Activity needs recent activity,
+  and Skills needs installed skills.
 */
 const pages = computed(() => {
   const keep = { query: { h: route.query.h, r: route.query.r }, hash: route.hash };
@@ -53,30 +46,15 @@ const pages = computed(() => {
       label: "Setup",
       to: { name: "report", ...keep },
       on: !everyHarness.value && route.name !== "my-skills",
-      running: 0,
     },
     ...(report.value.usage
-      ? [{ label: "Usage", to: { name: "usage", ...keep }, on: route.name === "usage", running: 0 }]
+      ? [{ label: "Usage", to: { name: "usage", ...keep }, on: route.name === "usage" }]
       : []),
     ...(report.value.usage?.activity?.length
-      ? [
-          {
-            label: "Activity",
-            to: { name: "activity", ...keep },
-            on: route.name === "activity",
-            running: running.value,
-          },
-        ]
+      ? [{ label: "Activity", to: { name: "activity", ...keep }, on: route.name === "activity" }]
       : []),
     ...(hasSkills.value
-      ? [
-          {
-            label: "Skills",
-            to: { name: "my-skills", ...keep },
-            on: route.name === "my-skills",
-            running: 0,
-          },
-        ]
+      ? [{ label: "Skills", to: { name: "my-skills", ...keep }, on: route.name === "my-skills" }]
       : []),
   ];
 });
@@ -134,7 +112,7 @@ useResizeObserver(bar, ([entry]) => {
   }
 });
 watch(
-  () => [shown.value.map((x) => x.id).join(), pages.value.length, wrapped.value, running.value],
+  () => [shown.value.map((x) => x.id).join(), pages.value.length, wrapped.value],
   () => void nextTick(fit),
 );
 /** The link to the page on screen, the report compressed into its fragment. */
@@ -160,11 +138,7 @@ const link = () =>
           :key="p.label"
           :to="p.to"
           :aria-current="p.on ? 'page' : undefined"
-          :aria-label="p.running ? `${p.label}, ${p.running} running` : undefined"
-          >{{ p.label
-          }}<span v-if="p.running" class="act-run" aria-hidden="true"
-            ><span class="act-pulse" /><b>{{ p.running }}</b></span
-          ></RouterLink
+          >{{ p.label }}</RouterLink
         >
       </nav>
     </div>

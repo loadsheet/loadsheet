@@ -1,4 +1,4 @@
-/* The Activity page (views/Activity.vue) and the running pill in the header. Every class is act- so nothing in app.css changes meaning. */
+/* The Activity page (views/Activity.vue). Every class is act- so nothing in app.css changes meaning. */
 :where(.loadsheet) .act-page {
   --act-lw: 300px;
   width: 100%;
@@ -34,28 +34,6 @@
 :where(.loadsheet) .act-zoom {
   min-width: 32px;
 }
-:where(.loadsheet) .act-pulse {
-  flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--acc);
-  animation: act-pulse 1.6s infinite;
-}
-@keyframes act-pulse {
-  0% {
-    box-shadow: 0 0 0 0 var(--acc-tint);
-  }
-  100% {
-    box-shadow: 0 0 0 6px transparent;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  :where(.loadsheet) .act-pulse {
-    animation: none;
-  }
-}
-
 :where(.loadsheet) .act-card {
   overflow: hidden;
   height: max(440px, calc(100dvh - 300px));
@@ -256,20 +234,6 @@
   :where(.loadsheet) .act-r:hover {
     background: color-mix(in srgb, var(--foreground) 3%, transparent);
   }
-}
-
-/* The header's Activity entry: how many agents are running, with a pulse. */
-:where(.loadsheet) .bar .pages a:has(.act-run) {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-:where(.loadsheet) .act-run {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  color: var(--acc);
-  font: 600 12.5px var(--font-mono);
 }
 
 @media (max-width: 720px) {

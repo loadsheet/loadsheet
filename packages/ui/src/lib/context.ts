@@ -237,8 +237,9 @@ export interface ViewState {
   desc: Set<string>;
   all: boolean;
   q: string;
-  /** The row the map just sent you to: a group key or `item:<segment>:<item>`. */
+  /** The row pinned by the map: a group key or `item:<segment>:<item>`. */
   flash: string | null;
+  revealPending: boolean;
 }
 export const freshView = (): ViewState => ({
   sel: null,
@@ -249,6 +250,7 @@ export const freshView = (): ViewState => ({
   all: false,
   q: "",
   flash: null,
+  revealPending: false,
 });
 export interface ContextView {
   st: ViewState;

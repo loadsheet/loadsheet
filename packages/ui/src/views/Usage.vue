@@ -144,12 +144,6 @@ const more = reactive(new Set<string>());
 const rows = computed(() =>
   usageRows(totals.value, open, more, (a, b) => compareBy(value, sort.dir)(a, b)),
 );
-/** Every row but the total, which the bars and tints measure against. */
-const parts = computed(() =>
-  rows.value.flatMap((r) => (r.t !== "more" && r.key !== "all" ? [r.row] : [])),
-);
-const maxOf = (pick: (row: UsageRow) => number) =>
-  parts.value.reduce((max, row) => Math.max(max, pick(row)), 0);
 const daily = computed(() => usageDaily(report.value.usage));
 
 function toggle(key: string) {
@@ -271,10 +265,13 @@ const pullNote = computed(() => {
   return terms;
 });
 const pullHelpId = useId();
-function pullHelpFocus(e: FocusEvent) {
+function helpFocus(e: FocusEvent, note: string) {
   const r = (e.target as HTMLElement).getBoundingClientRect();
-  showTip({ clientX: r.right, clientY: r.bottom } as MouseEvent, esc(pullNote.value));
+  showTip({ clientX: r.right, clientY: r.bottom } as MouseEvent, esc(note));
 }
+const compactNote =
+  "The share of sessions that filled the context window, so the harness replaced the chat's history with a summary (auto-compact or /compact).";
+const compactHelpId = useId();
 </script>
 
 <template>
@@ -297,7 +294,7 @@ function pullHelpFocus(e: FocusEvent) {
                 @mouseenter="showTip($event, esc(pullNote))"
                 @mousemove="showTip($event, esc(pullNote))"
                 @mouseleave="hideTip"
-                @focus="pullHelpFocus"
+                @focus="helpFocus($event, pullNote)"
                 @blur="hideTip"
                 @keydown.esc="hideTip"
               >
@@ -321,7 +318,22 @@ function pullHelpFocus(e: FocusEvent) {
                     >Sessions</SortHeader
                   >
                   <SortHeader col="compacted" :sort="sort" right @sort="by('compacted')"
-                    >Compacted</SortHeader
+                    >Compacted<template #help
+                      ><button
+                        type="button"
+                        class="dhelp"
+                        aria-label="What does compacted mean?"
+                        :aria-describedby="compactHelpId"
+                        @mouseenter="showTip($event, esc(compactNote))"
+                        @mousemove="showTip($event, esc(compactNote))"
+                        @mouseleave="hideTip"
+                        @focus="helpFocus($event, compactNote)"
+                        @blur="hideTip"
+                        @keydown.esc="hideTip"
+                      >
+                        ?</button
+                      ><span :id="compactHelpId" hidden>{{ compactNote }}</span></template
+                    ></SortHeader
                   >
                   <SortHeader col="tokens" :sort="sort" right @sort="by('tokens')"
                     >Tokens</SortHeader
@@ -392,34 +404,12 @@ function pullHelpFocus(e: FocusEvent) {
                             stroke-linecap="round"
                             stroke-linejoin="round"
                           /></svg></span
-                      ><span class="nm">{{ r.label }}</span
-                      ><span v-if="r.key === 'all' && totals.subagentSessions" class="note"
-                        >plus {{ plural(totals.subagentSessions, "subagent session") }}</span
-                      >
+                      ><span class="nm">{{ r.label }}</span>
                     </td>
-                    <template v-if="r.key === 'all'">
-                      <td class="r num">{{ fmt(r.row.sessions) }}</td>
-                      <td class="r num">{{ rate(r.row) }}%</td>
-                      <td class="r num">{{ usageTokens(r.row.tokens) }}</td>
-                    </template>
-                    <template v-else>
-                      <td class="r">
-                        <TableBar
-                          :value="r.row.sessions"
-                          :max="maxOf((x) => x.sessions)"
-                          :label="fmt(r.row.sessions)"
-                        />
-                      </td>
-                      <!-- No tint: a session read only from Codex's state shows no compactions, observed or not. -->
-                      <td class="r num">{{ rate(r.row) }}%</td>
-                      <td class="r">
-                        <TableBar
-                          :value="r.row.tokens"
-                          :max="maxOf((x) => x.tokens)"
-                          :label="usageTokens(r.row.tokens)"
-                        />
-                      </td>
-                    </template>
+                    <td class="r num">{{ fmt(r.row.sessions) }}</td>
+                    <!-- No tint: a session read only from Codex's state shows no compactions, observed or not. -->
+                    <td class="r num">{{ rate(r.row) }}%</td>
+                    <td class="r num">{{ usageTokens(r.row.tokens) }}</td>
                     <td v-if="daily.size" class="sp">
                       <TableSpark v-if="daily.get(r.key)" :values="daily.get(r.key)!" />
                     </td>

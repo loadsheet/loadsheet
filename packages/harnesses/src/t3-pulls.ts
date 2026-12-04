@@ -101,7 +101,7 @@ interface GithubRow {
  * state and dates but binds no commits.
  */
 export const githubRows = (document: unknown): GithubRow[] => {
-  const doc = document as (Partial<GithubPulls> & { complete?: unknown }) | null;
+  const doc = document as (Partial<GithubPulls> & { complete?: unknown }) | null; // Checked below.
   if (doc?.version !== 1 || typeof doc.pulls !== "object" || doc.pulls === null) {
     throw new Error("unknown github-pulls.json");
   }

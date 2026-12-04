@@ -91,7 +91,7 @@ const stringEnd = (bytes: Uint8Array, at: number) => {
 const stringAt = (bytes: Uint8Array, at: number, close: number): string => {
   for (let index = at + 1; index < close; index += 1) {
     if (bytes[index] === BACKSLASH) {
-      return JSON.parse(decoder.decode(bytes.subarray(at, close + 1))) as string;
+      return JSON.parse(decoder.decode(bytes.subarray(at, close + 1))) as string; // A quoted string.
     }
   }
   return decoder.decode(bytes.subarray(at + 1, close));
@@ -374,7 +374,7 @@ export const indexScanCache = (bytes: Uint8Array): CacheIndex => {
 
 /** The records, parsed. */
 export const parseRecords = (bytes: Uint8Array, { start, end }: Records): unknown[] =>
-  parseAt(bytes, start, end) as unknown[];
+  parseAt(bytes, start, end) as unknown[]; // The index found an array there.
 
 /**
  * Calls `found` with each of the records' keys whose hash `wanted` holds, so that the others are

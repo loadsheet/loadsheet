@@ -95,7 +95,7 @@ const messagesImports = {
   patterns: [
     // A relative path to the readers, the walk or its types gets past the names above.
     {
-      regex: "^\\.{1,2}/(.*/)?((claude-code|codex|pi|t3)-)?messages(\\.ts|\\.mjs)?$",
+      regex: "^\\.{1,2}/(.*/)?((claude-code|codex|pi|t3|written)-)?messages(\\.ts|\\.mjs)?$",
       message: messagesMessage,
     },
   ],
@@ -196,6 +196,7 @@ export default defineConfig({
           "packages/harnesses/src/codex-messages.ts",
           "packages/harnesses/src/pi-messages.ts",
           "packages/harnesses/src/t3-messages.ts",
+          "packages/harnesses/src/written-messages.ts",
         ],
         rules: { "no-restricted-imports": ["error", nodeFreeImports] },
       },
@@ -228,6 +229,7 @@ export default defineConfig({
           "apps/site/app/**",
           "apps/site/server/**",
           "apps/site/scripts/**",
+          "packages/harnesses/src/**",
         ],
         rules: {
           "typescript/no-explicit-any": "error",

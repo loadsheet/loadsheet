@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { usePreferredReducedMotion } from "@vueuse/core";
-import { computed, inject, nextTick, watch } from "vue";
+import { useEventListener } from "@vueuse/core";
+import { computed, inject, nextTick, ref, watch } from "vue";
 import {
   type CItem,
   type Segment,
@@ -161,24 +161,31 @@ function helpFocus(e: FocusEvent, html: string) {
   showTip({ clientX: r.right, clientY: r.bottom } as MouseEvent, html);
 }
 
-/** The map sent you to a row: bring it into view. */
-const motion = usePreferredReducedMotion();
+/** The map sent you to a row: bring it to the centre and keep it lit until the next press or key. */
+const lit = ref(false);
+/** Kept once a row was sent to, so the page is tall enough to centre a row near its end. */
+const room = ref(false);
+const unlight = () => (lit.value = false);
+useEventListener(["pointerdown", "keydown"], unlight, { capture: true });
 watch(
-  () => st.flash,
-  async (f) => {
-    if (!f) return;
+  () => st.revealPending,
+  async (pending) => {
+    if (!pending) return;
+    st.revealPending = false;
+    if (!st.flash) return;
+    lit.value = true;
+    room.value = true;
+    // The router scrolls to the top once the switch to the table has rendered; wait it out.
     await nextTick();
-    document.querySelector(".ctable tr.flash")?.scrollIntoView({
-      block: "center",
-      behavior: motion.value === "reduce" ? "auto" : "smooth",
-    });
+    await new Promise((done) => requestAnimationFrame(done));
+    document.querySelector(".ctable tr.flash")?.scrollIntoView({ block: "center" });
   },
   { immediate: true, flush: "post" },
 );
 </script>
 
 <template>
-  <div class="ccard">
+  <div class="ccard" :class="{ room }">
     <table class="ctable">
       <thead>
         <tr>
@@ -243,7 +250,7 @@ watch(
           <tr
             v-else-if="r.t === 'src'"
             class="src"
-            :class="{ open: r.open, off: r.off, flash: st.flash === r.key.slice(4) }"
+            :class="{ open: r.open, off: r.off, flash: lit && st.flash === r.key.slice(4) }"
             tabindex="0"
             :aria-expanded="r.open"
             @click="toggle(st.src, r.key.slice(4))"
@@ -280,7 +287,7 @@ watch(
                 off: r.i.tokens === 0,
                 'has-d': r.desc,
                 'd-open': r.open,
-                flash: st.flash === `item:${r.s.id}:${r.i.id}`,
+                flash: lit && st.flash === `item:${r.s.id}:${r.i.id}`,
               },
             ]"
             :tabindex="r.desc ? 0 : undefined"

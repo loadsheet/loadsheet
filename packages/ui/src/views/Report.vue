@@ -52,6 +52,7 @@ provide(VIEW, {
     if (more) st.more.add(seg);
     if (item) st.desc.add(`${seg}:${item}`);
     st.flash = item ? `item:${seg}:${item}` : seg === "skill" && group ? `skill:${group}` : null;
+    st.revealPending = !!st.flash;
     show("table");
     if (!st.flash) scrollTo({ top: 0 });
   },

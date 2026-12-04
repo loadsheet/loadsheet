@@ -1411,6 +1411,9 @@
   border-radius: var(--r-lg);
   background: var(--card);
 }
+:where(.loadsheet) .ccard.room {
+  margin-bottom: 45vh;
+}
 :where(.loadsheet) .ctable {
   width: 100%;
   border-collapse: collapse;
@@ -1550,6 +1553,16 @@
     color 0.12s,
     box-shadow 0.12s;
 }
+:where(.loadsheet) .ctable th > .dhelp {
+  /* Hangs after the label without taking width, so a right-aligned header keeps its edge over the numbers. */
+  position: absolute;
+  margin-left: 4px;
+}
+:where(.loadsheet) .ctable th > .dhelp:first-child {
+  /* Before a sort button, whose hidden arrow would push a hanging ? over the next column. */
+  position: static;
+  margin: 0 4px 0 0;
+}
 :where(.loadsheet) .note {
   margin-left: 10px;
   color: var(--ui-text-dimmed);
@@ -1617,16 +1630,7 @@
   padding: 18px 12px;
 }
 :where(.loadsheet) .ctable tr.flash td {
-  animation: ls-flash 1.6s var(--ease);
-}
-@keyframes ls-flash {
-  0%,
-  35% {
-    background: color-mix(in oklch, var(--k-skill) 16%, var(--card));
-  }
-  100% {
-    background: transparent;
-  }
+  background: color-mix(in oklch, var(--k-skill) 16%, var(--card));
 }
 :where(.loadsheet) .tip .dim {
   opacity: 0.7;
