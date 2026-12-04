@@ -3,15 +3,11 @@
 // user line with the usage reader's own `notPrompt` and `writtenBy`, so both agree on who wrote it.
 // Nothing here makes a Fact, and nothing the scan, the CLI or the web imports reaches this file.
 import { threadHash, viaT3, writtenBy } from "@loadsheet/kit";
-import type {
-  Message,
-  MessageBy,
-  MessageFormat,
-  MessageLine,
-  TurnMark,
-} from "@loadsheet/kit/messages";
+import type { MessageFormat, MessageLine, TurnMark } from "@loadsheet/kit/messages";
 import { claudeRoots, NAME } from "./claude-code-machine.ts";
 import { notPrompt, stopsTurn, userText } from "./claude-code-transcripts.ts";
+import { isRecord } from "./json.ts";
+import { isAuthored, messageLine, type Authored, type Written } from "./written-messages.ts";
 import { projectOfCwd } from "./path.ts";
 
 /**
@@ -31,8 +27,6 @@ export interface ClaudeMessagesState {
 }
 
 type Json = Record<string, unknown>;
-const isRecord = (value: unknown): value is Json =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** Claude Code's placeholder model for messages that never reached the API. */
 const SYNTHETIC_MODEL = "<synthetic>";
@@ -131,10 +125,6 @@ const typed = (text: string, slashOnly = false): string | undefined => {
   const shell = SHELL_INPUT.exec(start)?.[1]?.trim();
   return shell ? `!${shell}` : undefined;
 };
-
-/** Who wrote a line, and the text that goes with it; a harness's line has none. */
-type Authored = readonly [by: Exclude<MessageBy, { by: "harness" }>, text: string];
-type Written = Authored | Extract<MessageBy, { by: "harness" }>;
 
 /**
  * The result of a subagent, when the line's tool result names one, says it finished, and one of
@@ -255,7 +245,7 @@ const dropped = (record: Json, driven: boolean): Authored | undefined => {
   if (record.operation !== "remove" || typeof record.content !== "string") return undefined;
   if (typeof record.reason === "string" && DELIVERED.includes(record.reason)) return undefined;
   const written = queued(record.content, {}, false, driven);
-  return Array.isArray(written) && written[0].by !== "wake" ? (written as Authored) : undefined;
+  return isAuthored(written) && written[0].by !== "wake" ? written : undefined;
 };
 
 /**
@@ -368,12 +358,8 @@ export const claudeMessages: MessageFormat<ClaudeMessagesState> = {
       ...(agent === undefined ? {} : { agent }),
     };
     const driven = viaT3(state.via);
-    const said = (written: Written, id: string, undelivered?: true): MessageLine => {
-      const message: Message = Array.isArray(written)
-        ? { ...written[0], id, at, text: written[1], ...(undelivered && { undelivered }) }
-        : { ...(written as Extract<MessageBy, { by: "harness" }>), id, at };
-      return { ...where, message };
-    };
+    const said = (written: Written, id: string, undelivered?: true): MessageLine =>
+      messageLine(where, id, at, written, undelivered);
     const marked = (line: MessageLine, turn: TurnMark["state"] | undefined): MessageLine[] =>
       turn === undefined ? [line] : [line, { ...where, turn: { at, state: turn } }];
     const attachment =

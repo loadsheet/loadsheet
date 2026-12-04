@@ -4,13 +4,7 @@
 // so both agree on whose a line is. Nothing here makes a Fact, and nothing the scan, the CLI or the
 // web imports reaches this file.
 import { byAgent, threadHash, viaT3, wakeKind } from "@loadsheet/kit";
-import type {
-  Message,
-  MessageBy,
-  MessageFormat,
-  MessageLine,
-  TurnMark,
-} from "@loadsheet/kit/messages";
+import type { MessageFormat, MessageLine, TurnMark } from "@loadsheet/kit/messages";
 import {
   codexRoots,
   codexSession,
@@ -24,6 +18,7 @@ import {
   taskEnded,
   texts,
 } from "./codex-transcripts.ts";
+import { messageLine, type Written } from "./written-messages.ts";
 
 /**
  * What one rollout remembers between lines: what its first `session_meta` said of the session, as
@@ -61,10 +56,6 @@ export interface CodexMessagesState {
 const COMPACTED = /^\s*\{\s*(?:"timestamp"\s*:\s*"[^"]*"\s*,\s*)?"type"\s*:\s*"compacted"/u;
 /** The event Codex writes when a subagent starts, is written to, or finishes. */
 const ACTIVITY = "SubAgentActivity";
-
-/** Who wrote a line, and the text that goes with it; a harness's line has none. */
-type Authored = readonly [by: Exclude<MessageBy, { by: "harness" }>, text: string];
-type Written = Authored | Extract<MessageBy, { by: "harness" }>;
 
 const briefText = (input: Record<string, unknown> | undefined): string | undefined => {
   if (typeof input?.message === "string") return input.message;
@@ -315,12 +306,7 @@ export const codexMessages: MessageFormat<CodexMessagesState> = {
       key = `${own}|${stamp}|${kind}|${state.bare}`;
     }
     const id = threadHash(key);
-    const said = (written: Written): MessageLine => {
-      const message: Message = Array.isArray(written)
-        ? { ...written[0], id, at, text: written[1] }
-        : { ...(written as Extract<MessageBy, { by: "harness" }>), id, at };
-      return { ...where, message };
-    };
+    const said = (written: Written): MessageLine => messageLine(where, id, at, written);
 
     const copied = state.copying || record(value.metadata)?.inherited_user_message === true;
     if (copied) return user ? [said({ by: "harness", reason: "other" })] : [];
