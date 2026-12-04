@@ -20,13 +20,7 @@ export {
   texts,
 } from "./codex-transcripts/listing.ts";
 export { requestOf } from "./codex-transcripts/skip.ts";
-export {
-  type CodexSession,
-  codexSession,
-  endsCopy,
-  recordsTurnErrors,
-  taskEnded,
-} from "./codex-transcripts/usage.ts";
+export { codexSession, endsCopy, recordsTurnErrors, taskEnded } from "./codex-transcripts/usage.ts";
 
 /** The folders Codex keeps its rollouts under: its sessions, and the ones it archived. */
 export const codexRoots = (place: Place): string[] => {

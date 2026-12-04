@@ -6,7 +6,7 @@ import { fieldsOf } from "./common.ts";
  * Why a host gave no Scan. Only these phrases reach the Report: what a host prints, other than a
  * Scan that validates, can carry text or paths.
  */
-export type Unread = "offline" | "timed out" | "loadsheet failed there" | "sent no Scan";
+type Unread = "offline" | "timed out" | "loadsheet failed there" | "sent no Scan";
 
 /**
  * `value`, which validated against the valibot `schema`, with only the keys the schema names.
@@ -35,7 +35,10 @@ const known = (schema: unknown, value: unknown): unknown => {
   throw new Error(`known: no rule for a ${String(type)} schema`);
 };
 
-/** A host's Scan, or why there is none; nothing else of what it printed. */
+/**
+ * A host's Scan, or why there is none; nothing else of what it printed.
+ * @internal
+ */
 export const scanOf = (result: RunResult): Scan | Unread => {
   if (!result.reachable) return "offline";
   if (result.exitCode === undefined)

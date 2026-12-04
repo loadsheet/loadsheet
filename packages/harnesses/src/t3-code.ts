@@ -537,7 +537,7 @@ WHERE t.default_provider NOT IN (${NATIVE_LIST}) AND t.title IS NOT NULL AND NOT
   AND ${SUBAGENT_PARENT_ID} IS NULL
 ORDER BY at, id`;
 
-const LINEAGE = (field: string) => `json_extract(t.payload_json, '$.lineage.${field}')`;
+export const LINEAGE = (field: string) => `json_extract(t.payload_json, '$.lineage.${field}')`;
 const LINEAGE_COLUMNS = `t.thread_id AS thread, t.title AS title, t.updated_at AS at,
   ${LINEAGE("parentThreadId")} AS opener, ${LINEAGE("relationshipToParent")} AS relation`;
 

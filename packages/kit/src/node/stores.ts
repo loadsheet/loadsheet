@@ -93,6 +93,8 @@ const parse = async (path: string, open: StoreInput["open"]): Promise<Parsed> =>
  * An input's reduced value, or `[]` when the file is not there. Undefined when the file
  * cannot be read or parsed, or `read` throws.
  */
+const stringify = (value: unknown): string | undefined => JSON.stringify(value);
+
 const inputValue = async (
   input: Pick<StoreInput, "path" | "open" | "read">,
   place: Place,
@@ -190,7 +192,8 @@ const readSqlite = async (
   let unread = false;
   for (const [index, input] of inputs.entries()) {
     try {
-      const value = JSON.stringify(values[index]);
+      // JSON.stringify gives undefined for a value with no JSON form, which its signature leaves out.
+      const value = stringify(values[index]);
       if (value === undefined) unread = true;
       params[input.param] = value ?? "[]";
     } catch {

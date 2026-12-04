@@ -206,47 +206,52 @@
     {
       "ruleId": "vite/imports/no-barrel-files",
       "file": "src/components/SkillCoverage.vue",
-      "fingerprint": "d65741e01e119917c09ac4757efd499284faa00ec7202fa78b5c216822f5bdc1"
+      "fingerprint": "cabee2eb055678823d023985d5e6d9325e23f36cc4f5a4f107175598571c7b5c"
+    },
+    {
+      "ruleId": "vite/imports/no-barrel-files",
+      "file": "src/lib/activity.ts",
+      "fingerprint": "ed75216038ae49c6b2bb1ef89e103f3cce75ae63ac605292d449ea63fadf031f"
     },
     {
       "ruleId": "vite/imports/no-barrel-files",
       "file": "src/lib/context.ts",
-      "fingerprint": "7ee8f4d270c1baec12fea91f152d812dfdea35648be1072f92c3c80b20c9b4f2"
+      "fingerprint": "2803f7baedbddc917b01d92d82616f8f81fd2dc41b788551cdc38fe5f7f7181e"
     },
     {
       "ruleId": "vite/imports/no-barrel-files",
       "file": "src/lib/coverage.ts",
-      "fingerprint": "0120a25a8146593c1f9de8bbe9cd217dcdaceec60d5dd334eb2abd361dc4a159"
+      "fingerprint": "566ed623381d40cf87923d9a3789f463d639906061a4af472dca9cf47708f735"
     },
     {
       "ruleId": "vite/imports/no-barrel-files",
       "file": "src/lib/report.ts",
-      "fingerprint": "ca49025c6bd30d13189bf2da9a42830b01b1ec1dfc3ed99d1fe6af7a50bc795e"
+      "fingerprint": "1503fc16acae650cea0b7001e9050a482d93c208ac13d9995e832ca8092a1cc9"
     },
     {
       "ruleId": "vite/imports/no-barrel-files",
       "file": "src/lib/skills.ts",
-      "fingerprint": "a721b3e5683de830241c887cc9c9fbe7bf91d6f18fe1cf7ef1edbb74b6a8a56f"
+      "fingerprint": "5a62c7a8d7c6fef49f02f9bb16e4e6b8892b861e2ca21516f7cfc68d9b791b44"
     },
     {
       "ruleId": "vite/imports/no-barrel-files",
       "file": "src/lib/usage.ts",
-      "fingerprint": "bd1c991f489067cb977154bf178fa163c592ccdfa544115cf97bd6afba833d9f"
+      "fingerprint": "1195a318bca8202201fcafc23025b8cdbca47b9d881f0c57cad925a3b1300636"
     },
     {
       "ruleId": "vite/imports/no-barrel-files",
       "file": "src/lib/wrapped/story/state.ts",
-      "fingerprint": "68b0805c6e124c9653f47f908130737ea58dc8269269983e525b4ede489028da"
+      "fingerprint": "99d92bb8892e06f3488c03a01601768a2acb90aacfac976065ee27c92b6b6b12"
     },
     {
       "ruleId": "vite/imports/no-barrel-files",
       "file": "src/views/MySkills.vue",
-      "fingerprint": "18f9a3ee0a4d5760a348a693705b7832121dc56bde639f81682d08d70ddc30b6"
+      "fingerprint": "24aed9b146e6ff3e2fe76c941dad221f54716c244f28cf2932b2821c03213b90"
     },
     {
       "ruleId": "vite/imports/no-barrel-files",
       "file": "src/views/Usage.vue",
-      "fingerprint": "07e5b09df13a2ef3eaa37a2eacaba5fa4e0858ea47d4a58877d2a1ccd5af9872"
+      "fingerprint": "d70ffcd32f8700e42a68166f7122abdcd07db0fb5d5018ba696656e1e5e22623"
     },
     {
       "ruleId": "vue/security/restrict-v-html",

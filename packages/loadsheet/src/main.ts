@@ -48,7 +48,6 @@ import {
 } from "./common.ts";
 import { fleetScans } from "./fleet.ts";
 import { githubRefresh } from "./github.ts";
-import { legacyFleetHosts } from "./legacy-fleet.ts";
 import { pageBox, tildify, writePage } from "./page.ts";
 
 const ids = harnesses.map((h) => h.id).join(", ");
@@ -387,9 +386,7 @@ const askFleet = async (): Promise<RunResult[] | undefined> => {
   try {
     const places = standardPlaces("fleetrc");
     // An empty entry names no host: ssh could not try it, and a Report has no name to list it under.
-    const hosts = (fleetList.list ?? recordedHosts(places) ?? legacyFleetHosts(places))?.filter(
-      (entry) => entry.trim() !== "",
-    );
+    const hosts = (fleetList.list ?? recordedHosts(places))?.filter((entry) => entry.trim() !== "");
     if (hosts === undefined) {
       warn(
         "No fleet to ask, so only this machine is read: run `npx fleetrc sync` once, or pass --fleet a,b",

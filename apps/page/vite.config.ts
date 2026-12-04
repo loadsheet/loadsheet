@@ -11,8 +11,9 @@ function singleFile(): Plugin {
     name: "loadsheet:single-file",
     enforce: "post",
     generateBundle(_, bundle) {
+      if (!("index.html" in bundle)) return;
       const page = bundle["index.html"];
-      if (page?.type !== "asset") return;
+      if (page.type !== "asset") return;
       let html = String(page.source);
       for (const [name, file] of Object.entries(bundle)) {
         const tag = new RegExp(

@@ -1,6 +1,6 @@
 // `loadsheet usage thread`: one thread's tokens, cost, subagents and tool calls, read from the
 // query tables. Not a named query: it takes a thread, not a question.
-import { compare, fit } from "../common.ts";
+import { compare, fit, pad } from "../common.ts";
 import { tokens as tokenText } from "../usage-view.ts";
 import type { QueryAnswer, QueryRow } from "./query.ts";
 import type { QueryTables, ThreadTokenRow } from "./tables.ts";
@@ -123,7 +123,7 @@ const span = (rows: readonly ThreadTokenRow[]) => ({
 });
 
 /** A T3 Code thread another one opened, with what its sessions spent in the range. */
-export interface Delegate extends Sums {
+interface Delegate extends Sums {
   /** Its representative session's harness and key. */
   harness: string;
   id: string;
@@ -337,14 +337,12 @@ export const threadStats = (
   };
 };
 
-const pad = (n: number) => String(n).padStart(2, "0");
-
 /** `2026-12-03 10:04Z`. */
-export const utc = (seconds: number) =>
+const utc = (seconds: number) =>
   `${new Date(seconds * 1000).toISOString().slice(0, 16).replace("T", " ")}Z`;
 
 /** `1d 2h`, `3h 5m`, `4m 12s`. */
-export const duration = (seconds: number) => {
+const duration = (seconds: number) => {
   const total = Math.round(seconds);
   const [d, h, m, s] = [
     Math.floor(total / 86_400),

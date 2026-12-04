@@ -80,7 +80,7 @@ export function useOpenFolder(path: Ref<string | undefined>, ready: Ref<boolean>
   watch(
     [path, ready],
     ([p, on], before) => {
-      const opened = p !== before?.[0];
+      const opened = p !== before[0];
       if (!p || !on) at.value = undefined;
       else if (opened || !at.value) at.value = fetchFolder(p);
     },

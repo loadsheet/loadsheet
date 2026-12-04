@@ -39,7 +39,10 @@ export type SkillMains = Record<string, string>;
 
 /** A file larger than this is listed without its text. */
 const MAX_FILE = 256 * 1024;
-/** Files listed per skill; past them the walk stops, and `more` says some are left. */
+/**
+ * Files listed per skill; past them the walk stops, and `more` says some are left.
+ * @internal
+ */
 export const MAX_FILES = 200;
 /** Text read for one answer, so a huge folder cannot hold the page up. */
 const MAX_TOTAL = 32 * 1024 * 1024;

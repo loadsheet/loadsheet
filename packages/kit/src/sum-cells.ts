@@ -40,8 +40,6 @@ export const usageWakeKey = (cell: UsageWakeCell) =>
   [cell.day, cell.harness, cell.via, cell.id, cell.kind].join(SEP);
 export const usageThreadKey = (cell: UsageThreadCell) =>
   [cell.day, cell.harness, cell.via, cell.project, cell.id].join(SEP);
-export const titleKey = (title: { harness: string; id: string }) =>
-  [title.harness, title.id].join(SEP);
 export const activityKey = (cell: Omit<UsageActivityCell, "runs">) =>
   [cell.harness, cell.id, cell.via, cell.agent ?? "", cell.project, cell.model].join(SEP);
 export const threadTokenKey = (cell: {
