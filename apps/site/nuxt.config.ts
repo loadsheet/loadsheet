@@ -24,6 +24,7 @@ export default defineNuxtConfig({
     "@vite-hub/kit/nuxt",
     viteHubNuxt,
     "vite-hub/docs/nuxt",
+    "vite-doctor/nuxt",
   ],
   vitehub: {
     name: "loadsheet",

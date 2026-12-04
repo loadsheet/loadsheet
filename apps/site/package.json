@@ -9,7 +9,7 @@
     "build": "nuxt build",
     "preview": "wrangler dev --config .output/server/wrangler.json",
     "release": "wrangler deploy --config .output/server/wrangler.json",
-    "check:doctor": "vite-doctor . --max-warnings 0"
+    "check:doctor": "nuxt prepare && vite-doctor . --strict --max-warnings 0 --baseline doctor-baseline.json --new-only"
   },
   "dependencies": {
     "@comark/html": "^0.9.2",

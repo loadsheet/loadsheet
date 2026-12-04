@@ -1,4 +1,5 @@
 {
+  "extends": "strict",
   "rules": {
     "vue/lifecycle/prefer-use-event-listener": "warn"
   },

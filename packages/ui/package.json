@@ -10,7 +10,7 @@
     "./styles.css": "./src/styles/index.css"
   },
   "scripts": {
-    "check:doctor": "vite-doctor . --max-warnings 0",
+    "check:doctor": "vite-doctor . --strict --max-warnings 0 --baseline doctor-baseline.json --new-only",
     "typecheck": "vue-tsc --noEmit"
   },
   "dependencies": {

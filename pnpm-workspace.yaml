@@ -24,7 +24,7 @@ catalog:
   typescript: ^7.0.2
   valibot: ^1.5.0
   vite-plus: ^1.4.0
-  vite-doctor: ^0.3.2
+  vite-doctor: ^0.3.3
   happy-dom: ^21.0.4
 
 allowBuilds:
@@ -65,7 +65,7 @@ minimumReleaseAgeExclude:
   - "@vite-hub/workspace@0.7.0"
   - nuxt-nightly@5.0.0-2611251439-b19192b
   - vite-hub@0.7.0
-  - vite-doctor@0.3.2
+  - vite-doctor@0.3.3
   - fleethosts@0.1.0
   # glosslint checks the words of the docs (lint:words).
   - glosslint@0.2.3
