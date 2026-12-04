@@ -18,6 +18,7 @@ import {
   unionSavings,
 } from "./summary.ts";
 import { NO_REPOSITORY } from "./usage-view.ts";
+import { daysBetween } from "./common.ts";
 
 // The data loadsheet Wrapped tells its story from: the Report's usage, sheets and findings summed
 // into totals, dollars at list prices, days, projects, models, harnesses, skills, the fixes and
@@ -510,9 +511,6 @@ const projectOf = (project: string) =>
     ? project
     : NO_REPOSITORY;
 
-const dayCount = (first: Day, last: Day) =>
-  Math.round((Date.parse(`${last}T00:00:00Z`) - Date.parse(`${first}T00:00:00Z`)) / 86_400_000) + 1;
-
 const median = (values: number[]) => {
   if (!values.length) return 0;
   const sorted = [...values].sort((a, b) => a - b);
@@ -878,7 +876,7 @@ export const wrappedData = (
     perHarness,
     firstDay: allDays[0]!,
     lastDay: allDays.at(-1)!,
-    days: dayCount(allDays[0]!, allDays.at(-1)!),
+    days: daysBetween(allDays[0]!, allDays.at(-1)!),
     activeDays: new Set(allDays).size,
     requestedDays: report.config.window,
     ...(report.config.usageWindow === undefined ? {} : { usageDays: report.config.usageWindow }),

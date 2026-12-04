@@ -1,21 +1,14 @@
 // A query's answer as `loadsheet usage` writes its tables: a bold title, dim column labels
 // right-aligned over their numbers, names indented two columns, notes dim below.
-import type { Style } from "../summary.ts";
 import { visible } from "../text.ts";
 import { tokens } from "../usage-view.ts";
 import type { ColumnFormat, JoinCoverage, NamedQuery, QueryAnswer, QueryValue } from "./query.ts";
+import { at, fit, num, plain, type Style } from "../common.ts";
 
 /** Where the name column ends, as in `loadsheet usage`. */
 const NAME = 30;
 /** Each number column's width. */
 const NUMBER = 12;
-
-const plain: Style = (_format, text) => text;
-const num = (n: number) => n.toLocaleString("en-US");
-const fit = (text: string, width: number) =>
-  text.length <= width ? text : `${text.slice(0, width - 1)}…`;
-const at = (used: number, end: number, text: string) =>
-  " ".repeat(Math.max(1, end - used - text.length)) + text;
 
 const formatted = (value: QueryValue, format: ColumnFormat | undefined): string => {
   if (value === null) return "–";

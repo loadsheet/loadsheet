@@ -16,6 +16,7 @@ import { parseId, SIGNALS } from "@loadsheet/schema";
 import { NO_SIGNALS, runRules } from "./engine.ts";
 import { estimateTokens, type Install, type RuleSheet, type Unfiltered } from "./rules/rule.ts";
 import { heaviestThreads, sumUsage, withoutPullSpend, withoutRuleParts } from "./usage.ts";
+import { byTokens, compare, daysBetween } from "./common.ts";
 
 /** Input for buildReport. */
 export interface BuildReportInput {
@@ -36,11 +37,6 @@ const RANK: Record<Grade, number> = { none: 0, inferred: 1, exact: 2 };
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Days the headline figure, what a session starts with, is averaged over: a setup grows. */
 export const RECENT_DAYS = 7;
-
-const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
-const byTokens = (a: Line, b: Line) => b.tokens.value - a.tokens.value || compare(a.item, b.item);
-const daysBetween = (first: Day, last: Day) =>
-  Math.round((Date.parse(`${last}T00:00:00Z`) - Date.parse(`${first}T00:00:00Z`)) / DAY_MS) + 1;
 
 /** Each signal at the worst grade among these coverages: a rule needs it from every machine. */
 const worstSignals = (coverage: Coverage[]): Record<Signal, Grade> => {

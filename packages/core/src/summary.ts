@@ -3,21 +3,7 @@ import { claudeSettingsPath, skillFile } from "./fixes.ts";
 import { estimateTokens } from "./rules/rule.ts";
 import { harnessTokens, setupTokens } from "./setup.ts";
 import { PROMPT_DOC, visible } from "./text.ts";
-
-/** Colours and weights the summary asks for; the caller maps them to its terminal, or ignores them. */
-export type Format =
-  | "gray"
-  | "dim"
-  | "bold"
-  | "red"
-  | "green"
-  | "yellow"
-  | "blue"
-  | "magenta"
-  | "cyan";
-
-/** Wraps text in formats. The summary measures text before styling, so it may add escape codes. */
-export type Style = (format: Format | Format[], text: string) => string;
+import { cell, fit, num, plain, plural, type Format, type Style } from "./common.ts";
 
 export interface SummaryOptions {
   /** Colours the output; plain text when absent. */
@@ -118,17 +104,7 @@ const NEVER_ROWS = 4;
 const k = (n: number) => (n < 100 ? String(Math.round(n)) : `${(n / 1000).toFixed(1)}k`);
 /** Tokens in thousands, with anything under 100 as `<0.1k`. */
 const thousands = (n: number) => (n < 100 ? "<0.1k" : k(n));
-const num = (n: number) => n.toLocaleString("en-US");
-const plural = (n: number, one: string, many = `${one}s`) => `${num(n)} ${n === 1 ? one : many}`;
 const minus = (n: number) => `−${k(n)}`;
-
-/** Fits text in `width` columns, cutting its middle for a path and its end for a name. */
-const fit = (text: string, width: number, path = false) =>
-  text.length <= width
-    ? text
-    : path
-      ? `…${text.slice(text.length - width + 1)}`
-      : `${text.slice(0, width - 1)}…`;
 
 // What the context holds
 
@@ -482,15 +458,6 @@ const bySaves = <T extends { saves: number }>(rows: T[]) =>
   [...rows].sort((a, b) => b.saves - a.saves);
 
 // Rendering
-
-const plain: Style = (_format, text) => text;
-
-/** Text padded to `width` visible columns, then styled. */
-const cell = (style: Style, format: Format | Format[] | undefined, text: string, width = 0) => {
-  const padded = text.padEnd(width);
-  if (!format) return padded;
-  return style(format, text) + padded.slice(text.length);
-};
 
 /** The version, the machines it could not read, and the chat line for `harnesses` when given. */
 const header = (report: Report, harnesses?: string[]) => {

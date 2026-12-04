@@ -3,6 +3,7 @@ import { SIGNALS } from "@loadsheet/schema";
 import { oversizedSubagentModel } from "./rules/oversized-subagent.ts";
 import { harnessTokens, setupTokens } from "./setup.ts";
 import { tokens as short } from "./usage-view.ts";
+import { compare, daysBetween, num, plural } from "./common.ts";
 
 /** Where the prompt a person pastes into their agent lives. */
 export const PROMPT_DOC = "https://loadsheet.dev/docs/guide/fixes";
@@ -25,10 +26,6 @@ export const visible = (text: string) =>
     /[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu,
     (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
   );
-
-const num = (n: number) => n.toLocaleString("en-US");
-const plural = (n: number, one: string, many = `${one}s`) => `${num(n)} ${n === 1 ? one : many}`;
-const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 /**
  * Rows as columns two spaces apart; `right` columns align right, the last column is never padded.
@@ -86,9 +83,6 @@ const tokens = (value: number) => `~${num(value)}`;
 
 // Header
 
-const dayCount = ([first, last]: [string, string]) =>
-  Math.round((Date.parse(`${last}T00:00:00Z`) - Date.parse(`${first}T00:00:00Z`)) / 86_400_000) + 1;
-
 /**
  * What a session starts with, of its context window, then the setup's share and the harness's own
  * on a line of their own.
@@ -114,7 +108,7 @@ const header = (report: Report): string[] => {
     ];
   }
   const out = [
-    `${report.tool}: ${report.mode} report, ${report.window[0]} to ${report.window[1]} (${plural(dayCount(report.window), "day")})`,
+    `${report.tool}: ${report.mode} report, ${report.window[0]} to ${report.window[1]} (${plural(daysBetween(...report.window), "day")})`,
   ];
   const read = report.machines.filter((machine) => machine.reachable).map((m) => m.name);
   const unread = report.machines.filter((machine) => !machine.reachable);
