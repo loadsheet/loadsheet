@@ -11,6 +11,7 @@ import {
   type Item,
   type Scan,
   type Signal,
+  type UsageTitle,
 } from "@loadsheet/schema";
 import {
   buildScan,
@@ -98,9 +99,10 @@ export interface ScanMachineOptions {
   readonly onTallies?: (parts: readonly HarnessScan[], stores: StoresQueried) => void;
 }
 
-/** What the session stores add to `onTallies`: each pull request with the thread that linked it. */
+/** Local store data for queries, separate from the transcript tallies. */
 export interface StoresQueried {
   readonly pulls: readonly PullLink[];
+  readonly titles: readonly UsageTitle[];
 }
 
 /** A session store and the id its Coverage row takes when it cannot be read. */
@@ -404,7 +406,7 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
     await state.pool?.close();
   }
 
-  options.onTallies?.(parts, { pulls: stored.pulls ?? [] });
+  options.onTallies?.(parts, { pulls: stored.pulls ?? [], titles: stored.usage?.titles ?? [] });
   const built = buildScan({
     tool: options.tool,
     machine: options.machine ?? hostname(),

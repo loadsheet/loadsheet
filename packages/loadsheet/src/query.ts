@@ -17,11 +17,10 @@ import {
   type QuerySection,
   type QueryTables,
   type Style,
-  type StorePull,
   type TallyPart,
 } from "@loadsheet/core";
 import { harnesses, sessionDrivers, t3Pulls } from "@loadsheet/harnesses";
-import { scanMachine } from "@loadsheet/kit/node";
+import { scanMachine, type StoresQueried } from "@loadsheet/kit/node";
 import pkg from "../package.json" with { type: "json" };
 import {
   answer as print,
@@ -128,14 +127,14 @@ const parse = (argv: string[]) => {
 type Values = ReturnType<typeof parse>["values"];
 const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
 
-/** Every harness's Tally and the pull requests T3 Code stored, as the typed tables for `range`. */
+/** The transcript tallies, stored titles and linked pull requests as typed tables for `range`. */
 async function scanTables(
   values: Values,
   range: { since: string; until: string },
   days: number,
 ): Promise<QueryTables> {
   let parts: TallyPart[] = [];
-  let stores: { pulls: readonly StorePull[] } = { pulls: [] };
+  let stores: StoresQueried = { pulls: [], titles: [] };
   const progress = reader.progress(PROGRESS);
   try {
     // The cache is shared with every other command: the same tool, so the same cached tallies.

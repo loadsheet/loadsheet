@@ -596,6 +596,17 @@ describe("one thread's stats", () => {
     expect(ids("nothing")).toEqual([]);
   });
 
+  it("prefers store titles without replacing a title from a different harness", () => {
+    const id = "aaaaaaaaaaaaaaaa";
+    const title = { harness: "claude-code", id, title: "Renamed Brewery Tests" };
+    const other = { harness: "codex", id, title: "Codex thread" };
+    const stores = { pulls: [], titles: [title, other] };
+    const all = queryTables([part], range, stores);
+    expect(all.titles.filter((row) => row.id === id)).toEqual([title, other]);
+    const filtered = queryTables([part], { ...range, harnesses: ["claude-code"] }, stores);
+    expect(filtered.titles.filter((row) => row.id === id)).toEqual([title]);
+  });
+
   it("totals the thread and splits its subagents, tools and links", () => {
     const stats = threadStats(threads, { harness: "claude-code", id: "aaaaaaaaaaaaaaaa" });
     expect(stats.title).toBe("Improve Brewery Tests");
