@@ -1,8 +1,7 @@
 {
   "name": "@loadsheet/history",
   "version": "0.3.0",
-  "private": true,
-  "description": "Writes your prompts and your agents' last replies from Claude Code, Codex and Pi as JSONL, read on your machine in seconds.",
+  "description": "Writes your prompts and your agents' last replies from Claude Code, Codex and Pi as JSONL, read on your machine.",
   "homepage": "https://loadsheet.dev",
   "license": "MIT",
   "author": "onmax",
