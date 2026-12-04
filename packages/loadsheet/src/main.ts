@@ -35,6 +35,7 @@ import pkg from "../package.json" with { type: "json" };
 import { codeOf, exit, messageOf, SCAN_WORKER, terminalStyle, TOOL, usageError } from "./common.ts";
 import { fleetScans } from "./fleet.ts";
 import { githubRefresh } from "./github.ts";
+import { legacyFleetHosts } from "./legacy-fleet.ts";
 import { pageBox, tildify, writePage } from "./page.ts";
 import { scanProgress } from "./progress.ts";
 
@@ -372,7 +373,9 @@ const askFleet = async (): Promise<RunResult[] | undefined> => {
   try {
     const places = standardPlaces("fleetrc");
     // An empty entry names no host: ssh could not try it, and a Report has no name to list it under.
-    const hosts = (fleetList.list ?? recordedHosts(places))?.filter((entry) => entry.trim() !== "");
+    const hosts = (fleetList.list ?? recordedHosts(places) ?? legacyFleetHosts(places))?.filter(
+      (entry) => entry.trim() !== "",
+    );
     if (hosts === undefined) {
       process.stderr.write(
         "No fleet to ask, so only this machine is read: run `npx fleetrc sync` once, or pass --fleet a,b\n",
