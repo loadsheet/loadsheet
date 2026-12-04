@@ -481,15 +481,13 @@ describe("loadsheet with a fleet", () => {
     expect(sshCalls()).toBe(false);
   });
 
-  it("reports this machine alone without --fleet, with the old --local, and with no hosts.json", () => {
+  it("reports this machine alone without --fleet and with no hosts.json", () => {
     rmSync(log, { force: true });
     recorded(["box"]);
-    for (const args of [["--json"], ["--json", "--local"]]) {
-      const local = loadsheet(args);
-      expect(local.status).toBe(0);
-      expect(local.stderr).toBe("");
-      expect(parseReport(JSON.parse(local.stdout)).mode).toBe("local");
-    }
+    const local = loadsheet(["--json"]);
+    expect(local.status).toBe(0);
+    expect(local.stderr).toBe("");
+    expect(parseReport(JSON.parse(local.stdout)).mode).toBe("local");
     const none = loadsheet(["--fleet", "--json"], { XDG_STATE_HOME: join(root, "no-state") });
     expect(none.status).toBe(0);
     expect(none.stderr).toBe(noFleet);
