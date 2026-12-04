@@ -1,6 +1,7 @@
 import { NO_REPOSITORY, type UsageRow, type UsageTotals } from "@loadsheet/core";
 import { orgOf, type Usage } from "@loadsheet/schema";
-import { harnessName } from "./report";
+import { harnessName, projectOf } from "./report";
+import { folds } from "./table";
 
 /** Rows a list shows before the rest fold behind "Show more". */
 const TOP = 5;
@@ -24,12 +25,6 @@ export type UsageTableRow =
 
 const orgOfProject = (name: string) => (name === NO_REPOSITORY ? NO_REPOSITORY : orgOf(name));
 
-/** As `usageTotals` names projects: a repository by `owner/repo`, every other folder as "no repository". */
-const projectOf = (project: string) =>
-  project !== "unknown" && !project.startsWith("~") && !project.startsWith("/")
-    ? project
-    : NO_REPOSITORY;
-
 /**
   The usage table from `usageTotals`: one row per org, opening onto its projects, then every harness summed, last,
   opening onto each harness when there are several. `order` sorts each list (orgs, an org's projects, harnesses);
@@ -52,7 +47,7 @@ export function usageRows(
     items: T[],
     each: (item: T) => void,
   ) => {
-    if (items.length <= TOP + 1) {
+    if (!folds(items.length, TOP)) {
       items.forEach(each);
       return;
     }

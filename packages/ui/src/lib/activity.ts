@@ -1,11 +1,11 @@
-import { NO_REPOSITORY } from "@loadsheet/core";
 import { ACTIVITY_SECONDS, joinRuns, type Report } from "@loadsheet/schema";
+import { projectOf } from "./report";
 
 export const MIN = 60_000;
 export const HOUR = 60 * MIN;
 export const DAY = 24 * HOUR;
 /** A lane whose last request is this close to the report's time is running. */
-export const LIVE_MS = 5 * MIN;
+const LIVE_MS = 5 * MIN;
 /** A run of one request is drawn this long, so it can be seen and hovered. */
 const SHORTEST_MS = 30_000;
 /** A chat draws at most this many subagent lanes under its bursts. */
@@ -62,11 +62,6 @@ export interface Activity {
   liveSubs: number;
   subs: number;
 }
-
-const projectName = (project: string) =>
-  project !== "unknown" && !project.startsWith("~") && !project.startsWith("/")
-    ? project
-    : NO_REPOSITORY;
 
 function lane(runs: number[], models: Map<string, number>, now: number): Lane {
   const bursts: Burst[] = [];
@@ -163,7 +158,7 @@ export function activityOf(report: Report): Activity {
     const start = Math.min(main.bursts.length ? main.start : Infinity, ...subs.map((s) => s.start));
     const end = Math.max(main.bursts.length ? main.end : -Infinity, ...subs.map((s) => s.end));
     const title = titles.get(key);
-    const project = projectName([...t.projects].sort((x, y) => y[1] - x[1])[0]?.[0] ?? "unknown");
+    const project = projectOf([...t.projects].sort((x, y) => y[1] - x[1])[0]?.[0] ?? "unknown");
     chats.push({
       ...main,
       start,
