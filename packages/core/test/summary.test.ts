@@ -591,20 +591,35 @@ describe("renderSummary with the web page linked", () => {
       },
     ];
 
-    expect(renderSummary(report, { pagePath })).toContain(
-      "Exact fixes are available, with no estimated token savings here.",
+    // A fleet chat keeps the listing on desk, but the laptop's own chats drop it.
+    expect(renderSummary(report, { pagePath })).toContain("You can save 6.0k a month.");
+    const breakdown = renderSummary(report)
+      .split("\n")
+      .find((row) => row.startsWith("  Codex"));
+    expect(breakdown).toBe(
+      "  Codex        hide 1 skill only you invoke                        −6.0k",
     );
 
     const finding = report.findings[0]!;
     finding.fixes = [laptop, hideOn("desk", "~/.agents/skills/shared")];
-    expect(renderSummary(report, { pagePath })).toContain(
-      "Exact fixes are available, with no estimated token savings here.",
-    );
+    expect(renderSummary(report, { pagePath })).toContain("You can save 6.0k a month.");
 
     finding.fixes = [laptop, hideOn("desk")];
     expect(renderSummary(report, { pagePath })).toContain(
       "You can save 0.2k tokens per chat, 8.0k a month.",
     );
+
+    // The same skill at another path on desk, hidden where each machine has it.
+    listing.listings[0]!.path = "~/.agents/skills/shared";
+    finding.fixes = [laptop, hideOn("desk", "~/.agents/skills/shared")];
+    expect(renderSummary(report, { pagePath })).toContain(
+      "You can save 0.2k tokens per chat, 8.0k a month.",
+    );
+    expect(renderSummary(report)).toMatch(/hide 1 skill only you invoke {2,}−0\.2k {2,}−8\.0k\n/u);
+    expect(renderSummary(report, { harness: "codex" })).toContain(
+      "−0.2k  hide 1 skill only you invoke",
+    );
+    listing.listings[0]!.path = listing.path;
 
     finding.fixes = [laptop];
     listing.machines = ["laptop"];

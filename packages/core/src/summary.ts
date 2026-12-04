@@ -271,6 +271,7 @@ const setupMonth = (report: Report, sheet: Sheet, findings: Finding[], exact: bo
           {
             ...line,
             machines: [name],
+            listings: local,
             path,
             pack,
             scope,
@@ -319,7 +320,9 @@ const fixRows = (report: Report, sheet: Sheet, project = false): Row[] => {
     groups.set(key, [...(groups.get(key) ?? []), finding]);
   }
   return [...groups].map(([rule, findings]) => {
-    const { count, saves } = tally(findings, sheet);
+    const { count } = tally(findings, sheet);
+    // The same per-chat figure the linked summary prints: a fix on one machine saves nothing in a fleet chat.
+    const saves = exactSavings(findings, sheet);
     const noun = NOUN[rule]?.(count, report) ?? `${plural(count, "item")} (${rule})`;
     const fixes = findings.flatMap((finding) =>
       fixesFor(finding, sheet.harness).map((fix) => ({ fix, finding })),
@@ -492,15 +495,20 @@ const overview = (report: Report, sheets: Sheet[], style: Style, command: Follow
   const groups = sheets.map((sheet) => ({
     name: harnessName(sheet.harness),
     rows: fixRows(report, sheet, true)
-      .filter((row) => row.saves > 0)
+      .filter((row) => row.saves > 0 || row.month > 0)
       .sort((a, b) => b.month - a.month || b.saves - a.saves)
-      .map((row) => ({ text: row.text, chat: row.saves, month: row.month })),
+      .map((row) => ({ text: row.text, chat: row.saves, month: row.month, saving: true })),
   }));
   const levers = leverRows(report);
   if (levers.length)
     groups.push({
       name: "Behaviour",
-      rows: levers.map((lever) => ({ text: lever.text, chat: 0, month: lever.month })),
+      rows: levers.map((lever) => ({
+        text: lever.text,
+        chat: 0,
+        month: lever.month,
+        saving: false,
+      })),
     });
   const shown = groups
     .filter(({ rows }) => rows.length)
@@ -531,7 +539,8 @@ const overview = (report: Report, sheets: Sheet[], style: Style, command: Follow
             undefined,
             row.text,
             row.chat ? minus(row.chat) : "",
-            row.month ? `${row.chat ? "−" : ""}${big(row.month)}` : "",
+            // A behaviour lever's tokens are spend to cut, not a sum the setup gets back.
+            row.month ? `${row.saving ? "−" : ""}${big(row.month)}` : "",
           ),
         ),
       );
@@ -592,13 +601,14 @@ const brief = (
     };
   });
   const saves = byHarness.filter(({ saves }) => saves > 0);
-  const month = saves.reduce((total, row) => total + row.month, 0);
+  const month = byHarness.reduce((total, row) => total + row.month, 0);
   const monthlyText = month ? `${style("bold", big(month))} a month` : "";
   const hasEdits = byHarness.some((harness) => harness.hasEdits);
   const decisions = byHarness.filter((harness) => harness.needsDecision);
   out.push("");
   if (!saves.length) {
-    if (hasEdits) out.push("Exact fixes are available, with no estimated token savings here.");
+    if (month) out.push(`You can save ${monthlyText}.`);
+    else if (hasEdits) out.push("Exact fixes are available, with no estimated token savings here.");
     else if (!decisions.length) out.push(nothingToCut(sheets));
   } else if (saves.length === 1 && sheets.length === 1) {
     out.push(

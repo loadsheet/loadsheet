@@ -136,10 +136,16 @@ const removesListing = (
 };
 
 const removesMeasuredListing = (line: Line, edits: Fix[]) => {
-  if (line.path === undefined || line.machines.length === 0) return false;
-  const path = line.ref.kind === "skill" ? skillFile(line.path) : line.path;
-  return line.machines.every((machine) =>
-    edits.some((edit) => removesListing(edit, { machine, path }, line.item)),
+  const file = (path: string) => (line.ref.kind === "skill" ? skillFile(path) : path);
+  // Each machine's own install path; a report without listings has only the line's one path.
+  const targets =
+    line.listings?.map(({ machine, path }) => ({ machine, path: file(path) })) ??
+    (line.path === undefined
+      ? []
+      : line.machines.map((machine) => ({ machine, path: file(line.path!) })));
+  return (
+    targets.length > 0 &&
+    targets.every((target) => edits.some((edit) => removesListing(edit, target, line.item)))
   );
 };
 

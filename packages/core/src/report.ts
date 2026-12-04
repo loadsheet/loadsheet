@@ -302,7 +302,9 @@ const sheetLines = (
       if (install.pack !== undefined) line.pack = install.pack;
       line.managedBy = install.managedBy;
       line.path = install.path;
-      line.listings = copies.map(({ machine, item }) => {
+      // A skill copy the model cannot invoke lists nothing, as with `listed` above.
+      const loaded = copies.filter(({ item }) => item.ref.kind !== "skill" || item.modelInvocable);
+      line.listings = loaded.map(({ machine, item }) => {
         const local = listingUsage.get(machine)?.get(id);
         const listed =
           item.chars.listed || (local?.sessions ? Math.round(local.chars / local.sessions) : 0);

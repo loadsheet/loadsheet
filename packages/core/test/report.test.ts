@@ -203,6 +203,20 @@ it.each([
   },
 );
 
+it("lists no listing for a skill copy the model cannot invoke", () => {
+  const built = report([
+    scan("desk", {
+      items: [skill("long", { chars: { listed: 700, body: 2_000 } })],
+      sessions: sessions(10),
+    }),
+    scan("laptop", {
+      items: [skill("long", { modelInvocable: false, chars: { listed: 0, body: 2_000 } })],
+      sessions: sessions(100),
+    }),
+  ]);
+  expect(built.sheet[0]!.lines[0]!.listings?.map(({ machine }) => machine)).toEqual(["desk"]);
+});
+
 it.each([{ include: ["cli"] }, { exclude: ["paseo"] }])(
   "does not advise disabling a plugin when entrypoint filter %j hides sibling usage",
   (via) => {
