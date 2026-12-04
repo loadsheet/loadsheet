@@ -33,6 +33,7 @@ import {
   buildReport,
   fixPrompt,
   harnessTokens,
+  renderSummary,
   renderText,
   renderUsage,
   setupTokens,
@@ -166,6 +167,27 @@ const report = (scans: Scan[], config: Config = {}, usageWindow?: number) => {
 const only = (rule: string): Config => ({
   rules: Object.fromEntries(RULES.filter((id) => id !== rule).map((id) => [id, false])),
 });
+
+it.each([{ include: ["cli"] }, { exclude: ["paseo"] }])(
+  "does not advise disabling a plugin when entrypoint filter %j hides sibling usage",
+  (via) => {
+    const plugin = (name: string) =>
+      skill(name, { managedBy: "plugin", scope: "plugin", pack: "kit" });
+    const built = report(
+      [
+        scan("laptop", {
+          items: [plugin("idle"), plugin("used")],
+          sessions: [...sessions(30), ...sessions(5, { via: "paseo" })],
+          cells: [cell("idle", 25), cell("used", 5, { via: "paseo", byModel: 2 })],
+        }),
+      ],
+      { via },
+    );
+    const summary = renderSummary(built, { harness: "claude-code" });
+    expect(summary).toContain("kit plugin: 1 skill never used");
+    expect(summary).not.toContain("turn it off in /plugin");
+  },
+);
 
 it("keeps unread attribution sources in Paseo reports even with a harness filter", () => {
   const machine = "test-machine";
