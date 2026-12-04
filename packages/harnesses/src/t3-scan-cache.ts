@@ -66,6 +66,10 @@ export interface ScanCacheRow {
   readonly a?: number;
 }
 
+/** SQL that selects `fields` of a JSON cache row `value` as columns of the same names. */
+export const cachedColumns = (fields: readonly (keyof ScanCacheRow)[]) =>
+  fields.map((field) => `json_extract(value, '$.${field}') AS ${field}`).join(", ");
+
 /** The cache rows without any enrichment from a companion database. */
 export const standaloneCacheRows = (value: unknown, sinceMs: number): StoreRow[] => {
   if (!Array.isArray(value)) return [];
