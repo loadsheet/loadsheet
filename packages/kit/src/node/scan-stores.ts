@@ -1,0 +1,199 @@
+// What the session stores and the drivers' records add to a scan.
+import type { Backfill, Day, Scan } from "@loadsheet/schema";
+import type {
+  DrivenSession,
+  Harness,
+  MachineReader,
+  Place,
+  PullLink,
+  SessionDriver,
+} from "../index.ts";
+import { Accumulator } from "../sum.ts";
+import type { MachineStore } from "./scan.ts";
+import { readDriver, readStore, type DrivenId, type InputDocuments } from "./stores.ts";
+
+export interface MachineHarness {
+  readonly harness: Harness;
+  readonly machine: MachineReader<unknown>;
+}
+
+type Usage = NonNullable<Scan["usage"]>;
+
+/**
+ * What the drivers' records said: by harness, the via of each session id they name; the Facts of
+ * each record, by the harness it ran; and the drivers whose records could not be listed, by the
+ * id their Coverage row takes.
+ */
+export interface DriversRead {
+  readonly ids: Map<string, Map<string, string>>;
+  readonly sessions: DrivenSession[];
+  readonly unread: Map<string, string[]>;
+}
+
+export const readDrivers = async (
+  drivers: readonly SessionDriver[],
+  place: Place,
+  sinceMs: number,
+): Promise<DriversRead> => {
+  const reads = await Promise.all(
+    drivers.map((driver) =>
+      readDriver(driver, place, sinceMs).catch(() => ({ unread: true }) as const),
+    ),
+  );
+  const read: DriversRead = { ids: new Map(), sessions: [], unread: new Map() };
+  reads.forEach((each, index) => {
+    const driver = drivers[index]!;
+    if (!each) return;
+    if (!("sessions" in each)) {
+      read.unread.set(driver.harness, [...(read.unread.get(driver.harness) ?? []), driver.name]);
+      return;
+    }
+    for (const session of each.sessions) {
+      let ids = read.ids.get(session.harness);
+      if (!ids) {
+        ids = new Map();
+        read.ids.set(session.harness, ids);
+      }
+      for (const id of session.ids) ids.set(id, session.via);
+      read.sessions.push(session);
+    }
+  });
+  return read;
+};
+
+/** What the stores said: their usage, the stores not read, and what each backfilled, by harness. */
+export interface StoresRead {
+  readonly usage?: Usage;
+  readonly pulls?: PullLink[];
+  readonly unread: Map<string, string[]>;
+  readonly backfill: Map<string, Backfill[]>;
+}
+
+/**
+ * Reads every harness's stores and the unowned ones. A store's Facts count as usage only: its
+ * sessions never become SessionCells, which the rules read as sessions that loaded a listing.
+ * `listed` holds the native session ids of each harness whose transcripts this scan listed: a
+ * store is given its `native` harness's, and its Facts about a harness it `supplies` count only
+ * when that harness is there, so no session is counted from both its transcript and a store.
+ * What a store adds to a harness it supplies is that harness's backfill; a supplying store that
+ * cannot be read leaves that harness's usage incomplete, so it is unread there too. A store with a
+ * `driven` harness is given the sessions the drivers recorded for it. A driver's Facts count only
+ * for a harness none of `machines` reads the transcripts or stores of, which count it themselves;
+ * a driver that cannot be read is unread on its own row.
+ */
+export const readStores = async (
+  machines: readonly MachineHarness[],
+  extra: readonly MachineStore[],
+  place: Place,
+  usageWindow: { window: readonly [Day, Day]; sinceMs: number },
+  listed: ReadonlyMap<string, ReadonlySet<string>>,
+  withSessions: ReadonlyMap<string, ReadonlySet<string>>,
+  driven: DriversRead,
+): Promise<StoresRead> => {
+  const [firstDay, lastDay] = usageWindow.window;
+  const stores = [
+    ...machines.flatMap(({ harness, machine }) =>
+      (machine.stores?.(place) ?? []).map((store) => ({ harness: harness.id, store })),
+    ),
+    ...extra.map((store) => ({ harness: store.harness, store })),
+  ];
+  // Stores that read one JSON input share its parse.
+  const documents: InputDocuments = new Map();
+  const reads = await Promise.all(
+    stores.map(({ store }) => {
+      const native = store.kind === "sqlite" && store.native ? listed.get(store.native) : undefined;
+      const ids =
+        store.kind === "sqlite" && store.driven ? driven.ids.get(store.driven) : undefined;
+      const drivenIds: DrivenId[] = [...(ids ?? [])].map(([id, via]) => ({ id, via }));
+      return readStore(
+        store,
+        place,
+        usageWindow.sinceMs,
+        [...(native ?? [])],
+        documents,
+        drivenIds,
+      ).catch(() => ({ unread: true }) as const);
+    }),
+  );
+  const counters = new Accumulator();
+  const unread = new Map(driven.unread);
+  const backfill = new Map<string, Backfill[]>();
+  const readHere = new Set(
+    machines
+      .filter(
+        ({ machine }) =>
+          (machine.transcripts !== undefined && machine.roots !== undefined) ||
+          machine.stores !== undefined,
+      )
+      .map(({ harness }) => harness.id),
+  );
+  const accounted = new Map<string, Set<string>>();
+  for (const { harness, ids, facts, fallback } of driven.sessions) {
+    if (fallback === "missing-transcript") {
+      if (!facts.length) continue;
+      let seen = accounted.get(harness);
+      if (!seen) {
+        seen = new Set(withSessions.get(harness));
+        accounted.set(harness, seen);
+      }
+      const already = ids.some((id) => seen.has(id));
+      for (const id of ids) seen.add(id);
+      if (already) continue;
+    } else if (readHere.has(harness)) continue;
+    for (const fact of facts) counters.fact(harness, fact);
+  }
+  reads.forEach((read, index) => {
+    const { harness, store } = stores[index]!;
+    if (!read) return;
+    const supplies = new Set(store.kind === "sqlite" ? (store.supplies ?? []) : []);
+    if (read.unread && !(store.kind === "sqlite" && store.titles)) {
+      for (const about of new Set([harness, ...[...supplies].filter((id) => listed.has(id))]))
+        unread.set(about, [...new Set([...(unread.get(about) ?? []), store.name])]);
+    }
+    if (!("facts" in read)) return;
+    const added = new Map<string, Backfill>();
+    for (const fact of read.facts) {
+      const about = fact.harness ?? harness;
+      if (supplies.has(about)) {
+        if (!listed.has(about)) continue;
+        if (fact.type !== "usage-title" && fact.day >= firstDay && fact.day <= lastDay) {
+          const known = added.get(about);
+          const sessions = fact.type === "usage-session" ? 1 : 0;
+          added.set(
+            about,
+            known
+              ? {
+                  store: store.name,
+                  firstDay: fact.day < known.firstDay ? fact.day : known.firstDay,
+                  lastDay: fact.day > known.lastDay ? fact.day : known.lastDay,
+                  sessions: known.sessions + sessions,
+                }
+              : { store: store.name, firstDay: fact.day, lastDay: fact.day, sessions },
+          );
+        }
+      }
+      counters.fact(about, fact);
+    }
+    for (const [about, each] of added) backfill.set(about, [...(backfill.get(about) ?? []), each]);
+  });
+  const usage = counters.usageResult();
+  const pulls = counters.pullLinks();
+  return {
+    ...(usage ? { usage } : {}),
+    ...(pulls.length ? { pulls } : {}),
+    unread,
+    backfill,
+  };
+};
+
+/** The two Usages summed, keeping the days inside `usageWindow`. */
+export const sumUsage = (
+  first: Usage | undefined,
+  second: Usage,
+  usageWindow: readonly [Day, Day],
+) => {
+  const counters = new Accumulator(undefined, usageWindow);
+  if (first) counters.usage(first);
+  counters.usage(second);
+  return counters.usageResult();
+};

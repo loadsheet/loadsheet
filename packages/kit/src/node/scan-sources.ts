@@ -1,0 +1,130 @@
+// The files a harness names as its sources, as one Files, and whether the harness is installed.
+import { lstat, readdir, readFile, stat } from "node:fs/promises";
+import { posix } from "node:path";
+import type { Files, MachineReader, Place } from "../index.ts";
+import { dirFiles } from "./files.ts";
+
+/** `path` by its spelling alone, without a trailing `/`, as the adapters' `normalPath` spells it. */
+const normal = (path: string) => posix.normalize(path).replace(/(?<=.)\/+$/u, "");
+
+/** `path` keyed `~/...` under `home`, and absolute elsewhere. */
+const homeKey = (path: string, home: string) => {
+  const windows = /^[A-Za-z]:[\\/]/u.test(home);
+  const root = normal(windows ? home.replaceAll("\\", "/") : home);
+  const at = normal(windows ? path.replaceAll("\\", "/") : path);
+  const base = windows ? root.toLowerCase() : root;
+  const key = windows ? at.toLowerCase() : at;
+  if (key === base) return "~";
+  return key.startsWith(`${base}/`) ? `~/${at.slice(base.length + 1)}` : at;
+};
+
+/** A source file a harness names, such as `~/.claude.json`, which grows with use past MAX_FILE_BYTES. */
+const MAX_SOURCE_FILE_BYTES = 64 * 1024 * 1024;
+
+interface SourceFile {
+  text: () => Promise<string | undefined>;
+  size: () => Promise<number | undefined>;
+  modified: () => Promise<number | undefined>;
+  isDirect?: () => Promise<boolean>;
+}
+
+/**
+ * The paths a source names: itself, or with a `*` segment, such as Claude Code's
+ * `projects/*` + `/memory`, every folder at that level that holds the rest of the path.
+ */
+const expandSource = async (source: string): Promise<{ source: string; globRoot?: string }[]> => {
+  const star = source.indexOf("/*/");
+  if (star === -1) return [{ source }];
+  const parent = source.slice(0, star);
+  const rest = source.slice(star + 2);
+  const names = await readdir(parent).catch(() => [] as string[]);
+  return names.sort().map((name) => ({ source: `${parent}/${name}${rest}`, globRoot: parent }));
+};
+
+const directFrom = async (root: string, file: string): Promise<boolean> => {
+  const segments = file.slice(root.length + 1).split("/");
+  let at = root;
+  for (const [index, segment] of segments.entries()) {
+    at += `/${segment}`;
+    const info = await lstat(at).catch(() => undefined);
+    if (!(index === segments.length - 1 ? info?.isFile() : info?.isDirectory())) return false;
+  }
+  return true;
+};
+
+/**
+ * A harness's sources as one Files; a source that is missing or unreadable is left out. A source
+ * may hold one `*` folder segment, which matches every folder at that level.
+ */
+const sourceFiles = async (sources: readonly string[], home: string): Promise<Files> => {
+  // Every source is looked at once, and their files are keyed in the sources' order.
+  const expanded = (await Promise.all(sources.map(expandSource))).flat();
+  const found = await Promise.all(
+    expanded.map(async ({ source, globRoot }): Promise<[string, SourceFile][]> => {
+      const info = await stat(source).catch(() => undefined);
+      const key = homeKey(source, home);
+      if (info?.isDirectory()) {
+        const files = await dirFiles(source).catch(() => undefined);
+        return (files?.paths ?? []).map((path) => [
+          `${key}/${path}`,
+          {
+            text: () => files!.text(path).catch(() => undefined),
+            size: () => files!.size!(path).catch(() => undefined),
+            modified: () => files!.modified!(path).catch(() => undefined),
+            ...(globRoot === undefined
+              ? {}
+              : { isDirect: () => directFrom(globRoot, `${source}/${path}`) }),
+          },
+        ]);
+      }
+      if (info?.isFile()) {
+        return [
+          [
+            key,
+            {
+              text: async () =>
+                info.size > MAX_SOURCE_FILE_BYTES
+                  ? undefined
+                  : readFile(source, "utf8").catch(() => undefined),
+              modified: async () => info.mtimeMs,
+              size: async () => info.size,
+              ...(globRoot === undefined ? {} : { isDirect: () => directFrom(globRoot, source) }),
+            },
+          ],
+        ];
+      }
+      return [];
+    }),
+  );
+  const readers = new Map(found.flat());
+  return {
+    paths: [...readers.keys()].sort(),
+    text: async (path) => readers.get(path)?.text(),
+    size: async (path) => readers.get(path)?.size(),
+    modified: async (path) => readers.get(path)?.modified(),
+    isDirect: async (path) => readers.get(path)?.isDirect?.(),
+  };
+};
+
+const exists = (path: string) =>
+  stat(path).then(
+    () => true,
+    () => false,
+  );
+
+/**
+ * Whether a harness is installed here, and the files of its sources. A harness with explicit
+ * install roots must have one before it can claim shared files. Without explicit roots, only
+ * transcript-capable harnesses may inventory files when the default home is missing.
+ */
+export const harnessFiles = async (machine: MachineReader<unknown>, place: Place) => {
+  const roots = machine.installRoots?.(place);
+  const installed = roots
+    ? (await Promise.all(roots.map(exists))).some(Boolean)
+    : await exists(machine.home(place));
+  const files =
+    installed || (roots === undefined && machine.transcripts)
+      ? await sourceFiles(machine.sources(place), place.home)
+      : undefined;
+  return { installed, files };
+};
