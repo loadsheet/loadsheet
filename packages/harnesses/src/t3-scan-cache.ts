@@ -26,6 +26,7 @@ import { activeGap, type StoreRow } from "@loadsheet/kit";
 import type { Day } from "@loadsheet/schema";
 import { claudeSessionId } from "./claude-code-machine.ts";
 import { codexSessionId } from "./codex-transcripts.ts";
+import { count } from "./store-facts.ts";
 import {
   eachKey,
   indexScanCache,
@@ -149,9 +150,6 @@ const MINUTE_MS = 60_000;
 /** Claude Code's model for local placeholders that never reached the API; T3 drops them. */
 const SYNTHETIC = "<synthetic>";
 
-const tokens = (value: unknown): number =>
-  typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
-
 /** A record as T3 decodes it, or undefined for one it would reject. */
 const decode = (
   row: unknown,
@@ -169,13 +167,13 @@ const decode = (
     at,
     model,
     key: typeof key === "string" ? key : undefined,
-    u: tokens(u),
-    c: tokens(c),
-    w: tokens(w),
-    w1h: tokens(w1h),
-    o: tokens(o),
-    r: tokens(r),
-    n: calls === undefined ? 1 : Math.trunc(tokens(calls)),
+    u: count(u),
+    c: count(c),
+    w: count(w),
+    w1h: count(w1h),
+    o: count(o),
+    r: count(r),
+    n: calls === undefined ? 1 : count(calls),
     rw: 0,
     a: 0,
     file,
@@ -277,10 +275,10 @@ const countOnce = (gone: Usage[][], options: ScanCacheOptions) => {
       if (record.key === undefined) {
         if (maxOccurrences && occurrences) {
           const signature = usageSignature(record);
-          const count = (occurrences.get(signature) ?? 0) + 1;
-          occurrences.set(signature, count);
-          if (count <= (maxOccurrences.get(signature) ?? 0)) continue;
-          maxOccurrences.set(signature, count);
+          const times = (occurrences.get(signature) ?? 0) + 1;
+          occurrences.set(signature, times);
+          if (times <= (maxOccurrences.get(signature) ?? 0)) continue;
+          maxOccurrences.set(signature, times);
         }
         kept.push(record);
         continue;
