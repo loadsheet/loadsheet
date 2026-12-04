@@ -8,6 +8,7 @@ interface Member {
   installs: Install[];
   /** Whether its listings are the pack's: every install of it is, and every machine of its line holds one. */
   own: boolean;
+  listed: boolean;
 }
 
 interface Hit {
@@ -17,7 +18,7 @@ interface Hit {
 
 /**
  * A pack none of whose skills on a harness's sheet is invoked, with at least minSkills of them dead
- * skills: listed in at least dead-skill's minSessions sessions over its minDays days. A line's
+ * skills: still listed now and listed in at least dead-skill's minSessions sessions over its minDays days. A line's
  * listings are summed over its machines, so a skill counts as listed, and toward the sessions, only
  * when they are all the pack's. One finding per pack, for all its skills; the engine drops their
  * own findings. Each skill is removed through the dead skill's guard, which offers nothing for a
@@ -47,14 +48,19 @@ export const deadPack = defineRule({
           const mine =
             own.length === all.length &&
             line.machines.every((machine) => own.some((install) => install.machine === machine));
-          const member = { line, installs: own, own: mine };
+          const member = {
+            line,
+            installs: own,
+            own: mine,
+            listed: own.some(({ item }) => item.modelInvocable),
+          };
           byPack.set(pack, [...(byPack.get(pack) ?? []), member]);
         }
       }
       for (const [pack, members] of byPack) {
         if (members.some(({ line }) => line.use.byModel + line.use.byUser > 0)) continue;
         const listed = members.filter(
-          ({ line, own }) => own && line.exposure.sessions >= minSessions,
+          ({ line, own, listed }) => own && listed && line.exposure.sessions >= minSessions,
         );
         if (listed.length < Math.max(1, options.minSkills)) continue;
         hits.set(pack, [...(hits.get(pack) ?? []), { sheet, members }]);
@@ -63,9 +69,14 @@ export const deadPack = defineRule({
     const findings: Finding[] = [];
     for (const [pack, group] of hits) {
       const sessions = (members: Member[]) =>
-        Math.max(0, ...members.filter(({ own }) => own).map(({ line }) => line.exposure.sessions));
+        Math.max(
+          0,
+          ...members
+            .filter(({ own, listed }) => own && listed)
+            .map(({ line }) => line.exposure.sessions),
+        );
       const tokens = (members: Member[]) =>
-        members.reduce((total, { line }) => total + line.tokens.value, 0);
+        members.reduce((total, { line, listed }) => total + (listed ? line.tokens.value : 0), 0);
       findings.push({
         id: `dead-pack:${pack}`,
         rule: "dead-pack",
@@ -92,7 +103,7 @@ export const deadPack = defineRule({
         fixes: uniqueFixes(
           group.flatMap(({ sheet, members }) =>
             members.flatMap(({ line, installs }) =>
-              removeFixes({ ...sheet, installs: () => installs }, line, unfiltered),
+              removeFixes({ ...sheet, installs: () => installs }, line, unfiltered, "listed"),
             ),
           ),
         ),
