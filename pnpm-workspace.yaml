@@ -65,3 +65,4 @@ minimumReleaseAgeExclude:
   - nuxt-nightly@5.0.0-2611251439-b19192b
   - vite-hub@0.7.0
   - vite-doctor@0.3.2
+  - fleethosts@0.1.0

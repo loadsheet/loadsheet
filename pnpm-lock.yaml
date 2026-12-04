@@ -407,8 +407,8 @@ importers:
         specifier: workspace:*
         version: link:../schema
       fleethosts:
-        specifier: https://pkg.pr.new/words-with-agents/fleethosts@73b9e77
-        version: https://pkg.pr.new/words-with-agents/fleethosts@73b9e77
+        specifier: ^0.1.0
+        version: 0.1.0
     devDependencies:
       '@loadsheet/fixtures':
         specifier: workspace:*
@@ -6148,9 +6148,8 @@ packages:
   flatted@3.4.4:
     resolution: {integrity: sha512-5+ybhBZANEJxaH3X5evAFatUxLfEHSr7n6kYJ+1Qd0mUqr4eu9gIf6GDbWHf8RJijHrjjO8G+la14SlL2SeS1Q==}
 
-  fleethosts@https://pkg.pr.new/words-with-agents/fleethosts@73b9e77:
-    resolution: {integrity: sha512-9P6rbjblsYOJSVOn+yqVXd1r02qq3AHbnhGq5Wz2wmrzTU9/5jG3/1w7+md47Q5jRGVwhb87DGUwfN+iYV698w==, tarball: https://pkg.pr.new/words-with-agents/fleethosts@73b9e77}
-    version: 0.0.0
+  fleethosts@0.1.0:
+    resolution: {integrity: sha512-spjlCBm4Ac2gRm1tVrIrU/cAB0KbNxkfddOUyPEPwEnlnSJz6krWKnMnR1heJxq4OOc7LElz6IFYIg1dKku9fA==}
     engines: {node: '>=22.20.0'}
 
   flint-chart@0.5.1:
@@ -14052,7 +14051,7 @@ snapshots:
 
   flatted@3.4.4: {}
 
-  fleethosts@https://pkg.pr.new/words-with-agents/fleethosts@73b9e77: {}
+  fleethosts@0.1.0: {}
 
   flint-chart@0.5.1(vega-lite@6.5.0(vega@6.4.0))(vega@6.4.0):
     optionalDependencies:
