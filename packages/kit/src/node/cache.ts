@@ -25,7 +25,7 @@ import {
 import type { ParentContext, ReadPosition } from "./reader.ts";
 
 /** The layout of a cache file; a change here starts every cache cold. */
-const CACHE_LAYOUT = 20;
+const CACHE_LAYOUT = 21;
 
 /** What the cache keeps for one transcript file. */
 export interface CachedFile {

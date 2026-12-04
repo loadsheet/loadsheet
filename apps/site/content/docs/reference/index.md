@@ -60,6 +60,8 @@ npx loadsheet usage query --sql "select model, sum(output) from tokens group by 
 
 `loadsheet usage thread <match>` shows one thread: its first and last request, wall and active time, tokens and list-price dollars in total and by model, each subagent with its type, model, requests, tokens, span and cost, the calls per tool for the main conversation and the subagents, and the wakes and pull requests linked to it. `<match>` is a session id as its harness writes it (hashed on your machine, never stored or printed), the start of the thread's id as `thread_tokens.id` shows it (6 characters or more), or part of its title in any case. No match, or more than one, lists what was found and exits 1.
 
+Claude Code, Codex and Pi show compactions per thread. Other harnesses show “Not tracked” (`null` in JSON). For a T3 Code thread, Delegates lists direct and nested subagent threads, not forks. `--harness` filters the usage shown, not the lineage used to reach matching delegates. The combined cost counts native subagent usage only once.
+
 | Option                 | What it does                                                               |
 | ---------------------- | -------------------------------------------------------------------------- |
 | `--since <YYYY-MM-DD>` | First day to read, UTC. Default 30 days ago. Earlier days are not counted. |

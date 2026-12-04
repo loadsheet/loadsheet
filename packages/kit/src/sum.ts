@@ -410,11 +410,12 @@ export class Accumulator {
     from: Omit<ThreadCompactionCell, "compactions" | "manual">,
     counts: Pick<ThreadCompactionCell, "compactions" | "manual">,
   ): void {
-    const { day, harness, id, agent } = from;
+    const { day, harness, id, thread, agent } = from;
     const blank: ThreadCompactionCell = {
       day,
       harness,
       id,
+      thread,
       ...(agent === undefined ? {} : { agent }),
       compactions: 0,
       manual: 0,

@@ -132,7 +132,14 @@ describe("Pi sessions", () => {
       { type: "tokens", day: "2026-11-29", via: "cli", tokens: 11_200 },
     ]);
     expect(ofType(facts, "compaction")).toEqual([
-      { type: "compaction", day: "2026-11-29", ...base, manual: false, first: true },
+      {
+        type: "compaction",
+        day: "2026-11-29",
+        ...base,
+        threadId: thread,
+        manual: false,
+        first: true,
+      },
     ]);
     expect(ofType(facts, "usage-title")).toEqual([
       { type: "usage-title", threadId: thread, title: "Fix the login form" },

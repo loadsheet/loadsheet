@@ -140,9 +140,9 @@ export const addFact = (sum: Accumulator, harness: string, fact: Fact): void => 
       if (fact.first) cell.compacted += 1;
       if (fact.manual) cell.manualCompactions += 1;
       if (fact.threadId !== undefined && sum.keepUsage(fact.day)) {
-        const { day, threadId: id, agent } = fact;
+        const { day, threadId: id, thread, agent } = fact;
         sum.addThreadCompactions(
-          { day, harness, id, ...(agent === undefined ? {} : { agent }) },
+          { day, harness, id, thread, ...(agent === undefined ? {} : { agent }) },
           { compactions: 1, manual: fact.manual ? 1 : 0 },
         );
       }

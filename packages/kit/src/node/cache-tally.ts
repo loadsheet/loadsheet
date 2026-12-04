@@ -38,8 +38,8 @@
 //                  requests, input, output, reasoning, cacheRead, cacheWrite, cacheWrite5m,
 //                  cacheWrite1h, unsplit, activeSeconds, first, last, ...
 //   threadTools:   day, harness, id, agent ("" for the main conversation), tool, calls, errors, ...
-//   threadCompactions: day, harness, id, agent ("" for the main conversation), compactions,
-//                  manual, ...
+//   threadCompactions: day, harness, id, agent ("" if unknown or main), compactions,
+//                  manual, subagent (0 or 1), ...
 //                  an entry written before `openers`, `threadTokens`, `threadTools` or
 //                  `threadCompactions` has no such part, and reads as none
 // Within each tuple the strings come first. `SECTIONS` holds every part but `cells`, in order.
@@ -670,19 +670,26 @@ const threadTools: Section = {
 };
 
 const threadCompactions: Section = {
-  fields: tupleFields(["day", "text", "text", "text"], 2),
+  fields: tupleFields(["day", "text", "text", "text"], 3),
   encode: (tally, ref) =>
     (tally.threadCompactions ?? []).flatMap((cell) => [
       ...[cell.day, cell.harness, cell.id, cell.agent ?? ""].map(ref),
       cell.compactions,
       cell.manual,
+      Number(cell.thread === "subagent"),
     ]),
   add(sum, tuple) {
     const day = tuple.text(0);
     if (!sum.keepUsage(day)) return;
     const agent = tuple.text(3);
     sum.addThreadCompactions(
-      { day, harness: tuple.text(1), id: tuple.text(2), ...(agent ? { agent } : {}) },
+      {
+        day,
+        harness: tuple.text(1),
+        id: tuple.text(2),
+        thread: tuple.at(6) === 1 ? "subagent" : "main",
+        ...(agent ? { agent } : {}),
+      },
       { compactions: tuple.at(4), manual: tuple.at(5) },
     );
   },

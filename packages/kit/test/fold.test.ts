@@ -648,19 +648,22 @@ describe("foldFacts", () => {
     const facts = [
       compaction(),
       compaction(undefined, true),
+      { ...compaction(), thread: "subagent" } as Fact,
       compaction("worker"),
       { ...compaction(), threadId: undefined } as Fact,
     ];
     const tally = foldFacts("h", facts);
     expect(
-      tally.threadCompactions!.map(({ agent, compactions, manual }) => [
+      tally.threadCompactions!.map(({ thread, agent, compactions, manual }) => [
+        thread,
         agent,
         compactions,
         manual,
       ]),
     ).toEqual([
-      [undefined, 2, 1],
-      ["worker", 1, 0],
+      ["main", undefined, 2, 1],
+      ["subagent", undefined, 1, 0],
+      ["subagent", "worker", 1, 0],
     ]);
     const [a, b] = [facts.slice(0, 1), facts.slice(1)].map((part) => foldFacts("h", part)) as [
       Tally,

@@ -291,6 +291,7 @@ export const piTranscripts: TranscriptFormat<PiState> = {
           via: VIA,
           project,
           thread: "main",
+          ...(state.threadId ? { threadId: state.threadId } : {}),
           manual: false,
           first: !state.compacted,
         });

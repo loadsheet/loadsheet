@@ -65,8 +65,9 @@ export const threadCompactionKey = (cell: {
   day: Day;
   harness: string;
   id: string;
+  thread: "main" | "subagent";
   agent?: string;
-}) => [cell.day, cell.harness, cell.id, cell.agent ?? ""].join(SEP);
+}) => [cell.day, cell.harness, cell.id, cell.thread, cell.agent ?? ""].join(SEP);
 export const agentKey = (agent: { harness: string; id: string; agent: string }) =>
   [agent.harness, agent.id, agent.agent].join(SEP);
 /** The UTC day of a time in seconds since the epoch. */

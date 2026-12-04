@@ -282,7 +282,8 @@ export interface ThreadCompactionRow {
   day: Day;
   harness: string;
   id: string;
-  /** A subagent's own key; null for the main conversation. */
+  thread: "main" | "subagent";
+  /** A subagent's own key, when known. */
   agent: string | null;
   compactions: number;
   manual: number;
@@ -529,6 +530,7 @@ const THREAD_COMPACTION_COLUMNS = {
   day: "text",
   harness: "text",
   id: "text",
+  thread: "text",
   agent: "text",
   compactions: "integer",
   manual: "integer",
@@ -576,6 +578,7 @@ export interface TableRange {
   since: Day;
   until: Day;
   harnesses?: readonly string[];
+  includeAllThreadLinks?: boolean;
 }
 
 /** Which days and harnesses a TableRange keeps. */
@@ -677,11 +680,12 @@ const addThreads = (tables: QueryTables, tally: TallyPart["tally"], keep: Keep) 
   }
   for (const cell of tally.threadCompactions ?? []) {
     if (!keep.inRange(cell.day) || !keep.wanted(cell.harness)) continue;
-    const { day, harness, id, compactions, manual } = cell;
+    const { day, harness, id, thread, compactions, manual } = cell;
     tables.threadCompactions.push({
       day,
       harness,
       id,
+      thread,
       agent: cell.agent ?? null,
       compactions,
       manual,
@@ -779,7 +783,7 @@ export const queryTables = (
     titles: [],
   };
   for (const link of stores.threadLinks ?? []) {
-    if (!wanted(link.harness)) continue;
+    if (!range.includeAllThreadLinks && !wanted(link.harness)) continue;
     const { harness, id, thread } = link;
     tables.threadLinks.push({
       harness,

@@ -135,18 +135,27 @@ export interface Delegate extends Sums {
 }
 
 /**
- * The T3 Code threads the thread opened, and the ones they opened, each with the tokens of its
+ * The T3 Code subagent threads this thread opened, and the ones they opened, each with the tokens of its
  * sessions and their subagents. A thread is the sessions `thread_links` gives one `thread`.
  */
-const delegatesOf = (tables: QueryTables, thread: { harness: string; id: string }): Delegate[] => {
+const delegatesOf = (
+  tables: QueryTables,
+  thread: { harness: string; id: string },
+  countedRows: Set<ThreadTokenRow>,
+): Delegate[] => {
   const own = tables.threadLinks.find(
     (link) => link.harness === thread.harness && link.id === thread.id,
   );
   if (!own) return [];
   const byThread = groupBy(tables.threadLinks, (link) => link.thread);
   const children = groupBy(
-    tables.threadLinks.filter((link) => link.opener !== null),
+    tables.threadLinks.filter((link) => link.opener !== null && link.relation === "subagent"),
     (link) => link.opener!,
+  );
+  const bySession = groupBy(tables.threadTokens, (row) => keyOf(row.harness, row.id));
+  const byAgent = groupBy(
+    tables.threadTokens.filter((row) => row.agent !== null),
+    (row) => keyOf(row.harness, row.agent!),
   );
   const delegates: Delegate[] = [];
   const seen = new Set([own.thread]);
@@ -159,22 +168,32 @@ const delegatesOf = (tables: QueryTables, thread: { harness: string; id: string 
         if (seen.has(child)) continue;
         seen.add(child);
         next.push(child);
-        const sessions = new Set(
-          (byThread.get(child) ?? []).map((link) => keyOf(link.harness, link.id)),
-        );
-        const rows = tables.threadTokens.filter((row) => sessions.has(keyOf(row.harness, row.id)));
-        if (rows.length === 0) continue;
-        const main = links.find((link) =>
-          rows.some((row) => row.harness === link.harness && row.id === link.id),
-        )!;
+        const sessions = byThread.get(child) ?? [];
+        const matching = sessions.filter((link) => {
+          const key = keyOf(link.harness, link.id);
+          return bySession.has(key) || byAgent.has(key);
+        });
+        const main = matching[0];
+        if (!main) continue;
+        const rows = [
+          ...new Set(
+            matching.flatMap((link) => {
+              const key = keyOf(link.harness, link.id);
+              return [...(bySession.get(key) ?? []), ...(byAgent.get(key) ?? [])];
+            }),
+          ),
+        ];
+        for (const row of rows) countedRows.add(row);
         delegates.push({
           harness: main.harness,
           id: main.id,
           title:
-            tables.titles.find((title) => sessions.has(keyOf(title.harness, title.id)))?.title ??
+            tables.titles.find((title) =>
+              matching.some((link) => link.harness === title.harness && link.id === title.id),
+            )?.title ??
             links.find((link) => link.title !== null)?.title ??
             null,
-          relation: main.relation ?? "other",
+          relation: "subagent",
           depth,
           models: [...new Set(rows.map((row) => row.model))].sort(),
           ...sumRows(rows),
@@ -223,11 +242,11 @@ export interface ThreadStats {
     errorsTracked: boolean;
     rows: { tool: string; main: number; subagent: number; errors: number }[];
   };
-  /** Compactions, automatic and manual, of the main conversation and of subagents. */
-  compactions: { main: number; subagent: number; manual: number };
+  /** Compactions of the main conversation and subagents, or null when not tracked per thread. */
+  compactions: { main: number; subagent: number; manual: number } | null;
   /** T3 Code threads this one opened, and theirs, with what they spent; empty for any other thread. */
   delegates: Delegate[];
-  /** `totals.usd` and the delegates' USD. */
+  /** USD of the thread and delegates, with shared usage counted once. */
   usdWithDelegates: number;
   wakes: Record<string, number>;
   pulls: Record<string, number>;
@@ -258,12 +277,17 @@ export const threadStats = (
   }
   const toolRows = [...calls].map(([tool, entry]) => ({ tool, ...entry }));
   toolRows.sort((a, b) => b.main + b.subagent - a.main - a.subagent || compare(a.tool, b.tool));
-  const delegates = delegatesOf(tables, thread);
-  const compactions = { main: 0, subagent: 0, manual: 0 };
-  for (const row of tables.threadCompactions) {
-    if (row.harness !== harness || row.id !== id) continue;
-    compactions[row.agent === null ? "main" : "subagent"] += row.compactions;
-    compactions.manual += row.manual;
+  const countedRows = new Set(rows);
+  const delegates = delegatesOf(tables, thread, countedRows);
+  const compactions = ["claude-code", "codex", "pi"].includes(harness)
+    ? { main: 0, subagent: 0, manual: 0 }
+    : null;
+  if (compactions) {
+    for (const row of tables.threadCompactions) {
+      if (row.harness !== harness || row.id !== id) continue;
+      compactions[row.thread] += row.compactions;
+      compactions.manual += row.manual;
+    }
   }
   const wakes: Record<string, number> = {};
   for (const row of tables.wakes)
@@ -309,7 +333,7 @@ export const threadStats = (
     },
     compactions,
     delegates,
-    usdWithDelegates: all.usd + delegates.reduce((sum, each) => sum + each.usd, 0),
+    usdWithDelegates: [...countedRows].reduce((sum, row) => sum + (row.usd ?? 0), 0),
     wakes,
     pulls,
   };
@@ -339,7 +363,7 @@ const usdText = (value: number) =>
   value >= 100 ? `$${Math.round(value)}` : `$${value.toFixed(2)}`;
 const shortModel = (model: string) => model.replace(/^claude-/u, "");
 
-const compactionsText = ({ main, subagent, manual }: ThreadStats["compactions"]) =>
+const compactionsText = ({ main, subagent, manual }: NonNullable<ThreadStats["compactions"]>) =>
   `${main} main, ${subagent} in subagents, ${manual} manual`;
 
 const row = (name: string, values: Record<string, string | number | null>): QueryRow => ({
@@ -365,7 +389,9 @@ export const threadAnswer = (stats: ThreadStats, full: boolean): QueryAnswer => 
         row("Last request", { value: utc(stats.last) }),
         row("Wall span", { value: duration(stats.wallSeconds) }),
         row("Active time", { value: duration(stats.activeSeconds) }),
-        row("Compactions", { value: compactionsText(stats.compactions) }),
+        row("Compactions", {
+          value: stats.compactions ? compactionsText(stats.compactions) : "Not tracked",
+        }),
       ],
     },
     {

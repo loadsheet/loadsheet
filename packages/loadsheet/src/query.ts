@@ -131,7 +131,7 @@ const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
 /** The transcript tallies, stored titles and linked pull requests as typed tables for `range`. */
 async function scanTables(
   values: Values,
-  range: { since: string; until: string },
+  range: { since: string; until: string; includeAllThreadLinks?: boolean },
   days: number,
 ): Promise<QueryTables> {
   let parts: TallyPart[] = [];
@@ -310,7 +310,11 @@ export async function runThread(argv: string[]): Promise<void> {
   const since = dayFlag("since", values.since) ?? daysBefore(until, DEFAULT_DAYS - 1);
   if (since > until) failThread(`--since ${since} is after --until ${until}`);
   const range = { since, until };
-  const tables = await scanTables(values, range, Math.max(1, daysFrom(since, today())));
+  const tables = await scanTables(
+    values,
+    { ...range, includeAllThreadLinks: true },
+    Math.max(1, daysFrom(since, today())),
+  );
 
   const found = findThreads(tables, { hash: threadHash(match), text: match });
   const meta = { tool: `loadsheet ${pkg.version}`, range: `${since} to ${until}` };

@@ -110,6 +110,7 @@ export interface ThreadCompactionCell {
   readonly day: Day;
   readonly harness: string;
   readonly id: string;
+  readonly thread: "main" | "subagent";
   readonly agent?: string;
   compactions: number;
   manual: number;
