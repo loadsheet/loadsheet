@@ -881,6 +881,14 @@ const promptFacts = (text: string | undefined, state: CodexState, time: number):
   return facts;
 };
 
+/** What one dated line's readers share: the rollout's state, its session's day and via, and the Facts so far. */
+interface LineRead {
+  state: CodexState;
+  facts: Fact[];
+  day: string;
+  via: string;
+}
+
 /**
  * Codex's rollout JSONL (`~/.codex/sessions/**`). Each session opens with `session_meta`; its
  * listing is a developer message, or a `world_state` line in newer versions; a skill the user
@@ -996,30 +1004,32 @@ export const codexTranscripts: TranscriptFormat<CodexState> = {
     }
     if (state.day === undefined || state.via === undefined) return [];
     const { day, via } = state;
-    const listed = (fact: ListedInput) => facts.push({ type: "listed", day, via, ...fact });
+    const read: LineRead = { state, facts, day, via };
+    const listed = (fact: ListedInput) =>
+      read.facts.push({ type: "listed", day: read.day, via: read.via, ...fact });
     const usedSkill = (name: string, by: "model" | "user") => {
       const item = `skill:${name}`;
-      facts.push(
-        { type: "used", day, via, item, by },
+      read.facts.push(
+        { type: "used", day: read.day, via: read.via, item, by },
         {
           type: "usage-skill",
-          day,
-          via,
-          project: state.project ?? "unknown",
-          thread: state.thread ?? "main",
+          day: read.day,
+          via: read.via,
+          project: read.state.project ?? "unknown",
+          thread: read.state.thread ?? "main",
           item,
         },
       );
     };
 
     const readSkills = (body: string) => {
-      if (state.skills) return;
-      state.skills = true;
-      readSkillListing(body, state, listed);
+      if (read.state.skills) return;
+      read.state.skills = true;
+      readSkillListing(body, read.state, listed);
     };
     const readInstructions = (parts: Instructions | undefined) => {
-      if (state.instructions || parts === undefined) return;
-      state.instructions = true;
+      if (read.state.instructions || parts === undefined) return;
+      read.state.instructions = true;
       if (parts.user.length > 0) {
         listed({
           item: `instructions:${CODEX_INSTRUCTIONS}`,
@@ -1036,11 +1046,11 @@ export const codexTranscripts: TranscriptFormat<CodexState> = {
       }
     };
     const readServers = (servers: [name: string, chars: number][]) => {
-      if (state.mcp) return;
-      state.mcp = true;
+      if (read.state.mcp) return;
+      read.state.mcp = true;
       for (const [name, chars] of servers) {
-        if (state.servers.includes(name)) continue;
-        state.servers.push(name);
+        if (read.state.servers.includes(name)) continue;
+        read.state.servers.push(name);
         listed({ item: `mcp:${name}`, chars, bare: false });
       }
     };
@@ -1211,7 +1221,12 @@ export const codexTranscripts: TranscriptFormat<CodexState> = {
     if (typeof payload.type !== "string" || !isCall(payload.type) || state.copying) return [];
     const thread = state.thread ?? "main";
     const callDay = momentOf(value.timestamp)?.day ?? state.task?.day ?? day;
-    facts.push({ type: "usage-tool", day: callDay, thread, tool: callTool(payload.type, payload, state) });
+    facts.push({
+      type: "usage-tool",
+      day: callDay,
+      thread,
+      tool: callTool(payload.type, payload, state),
+    });
     if (state.task !== undefined) {
       const spawns = payload.name === SPAWN_AGENT && !state.task.subagents;
       if (spawns) state.task.subagents = true;
