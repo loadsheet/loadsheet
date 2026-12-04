@@ -19,7 +19,7 @@ import {
   type Style,
   type TallyPart,
 } from "@loadsheet/core";
-import { harnesses, sessionDrivers, t3Pulls } from "@loadsheet/harnesses";
+import { harnesses, sessionDrivers, t3Pulls, t3Titles } from "@loadsheet/harnesses";
 import { scanMachine, type StoresQueried } from "@loadsheet/kit/node";
 import pkg from "../package.json" with { type: "json" };
 import {
@@ -141,8 +141,7 @@ async function scanTables(
     await scanMachine({
       harnesses,
       drivers: sessionDrivers,
-      // Read for the pull requests alone: the `pulls` table, joined to threads by their hash.
-      stores: [t3Pulls],
+      stores: [t3Titles, t3Pulls],
       days,
       tool: TOOL,
       onProgress: (read) => progress.update(read),
