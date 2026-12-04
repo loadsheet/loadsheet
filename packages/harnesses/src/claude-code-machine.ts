@@ -11,6 +11,7 @@ import {
   claudeCodeListedChars,
 } from "./claude-code-listing.ts";
 import { claudeMemoryItems, claudeProjectFolder } from "./claude-code-memory.ts";
+import { isRecord } from "./json.ts";
 import { readManagers, skillsLockPath, type Manager } from "./managed.ts";
 import { packInventory } from "./pack.ts";
 import { trimSlash } from "./dirs.ts";
@@ -108,9 +109,7 @@ const findConfigDir = (paths: readonly string[]): string | undefined => {
   return shortest(HOME_FILE) ?? shortest(HOME_FOLDER);
 };
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-const strings = (value: unknown): string[] =>
+export const strings = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 
 const readJson = async (files: Files, path: string): Promise<Record<string, unknown>> => {
