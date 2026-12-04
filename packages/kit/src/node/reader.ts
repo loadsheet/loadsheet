@@ -35,6 +35,8 @@ export interface TranscriptFile {
   readonly mtimeMs: number;
   /** When the file or its metadata last changed, which a restored mtime does not hide. */
   readonly ctimeMs: number;
+  /** Set when a `sidecar` was asked for and the listing saw that file beside the transcript. */
+  readonly hasSidecar?: boolean;
 }
 
 /** How to turn a transcript's lines into records. */
@@ -171,14 +173,23 @@ const limiter = (limit: number) => {
 export async function listTranscriptFiles(
   root: string,
   sinceMs: number,
+  sidecar?: (transcript: string) => string | undefined,
 ): Promise<{ files: TranscriptFile[]; failedPaths: number }> {
   let failedPaths = 0;
   const limited = limiter(STAT_CONCURRENCY);
-  const statFile = async (path: string): Promise<TranscriptFile[]> => {
+  const statFile = async (path: string, hasSidecar: boolean): Promise<TranscriptFile[]> => {
     try {
       const stats = await limited(() => NodeFSP.stat(path));
       if (stats.mtimeMs < sinceMs) return [];
-      return [{ path, size: stats.size, mtimeMs: stats.mtimeMs, ctimeMs: stats.ctimeMs }];
+      return [
+        {
+          path,
+          size: stats.size,
+          mtimeMs: stats.mtimeMs,
+          ctimeMs: stats.ctimeMs,
+          ...(hasSidecar ? { hasSidecar } : {}),
+        },
+      ];
     } catch (error) {
       // A file deleted between readdir and stat is gone, not failed.
       if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) {
@@ -195,12 +206,14 @@ export async function listTranscriptFiles(
       failedPaths += 1;
       return [];
     }
+    const names = sidecar ? new Set(entries.map((entry) => entry.name)) : undefined;
     const found = await Promise.all(
       entries.map(async (entry) => {
         const child = NodePath.join(dir, entry.name);
         if (entry.isDirectory()) return walk(child);
         if (entry.name.endsWith(".jsonl") || entry.name.endsWith(".jsonl.zst")) {
-          return statFile(child);
+          const beside = sidecar?.(child);
+          return statFile(child, beside !== undefined && !!names?.has(NodePath.basename(beside)));
         }
         return [];
       }),
@@ -473,8 +486,13 @@ export async function readTranscript<State, Entry>(
 }
 
 /** The parent's ordinary or compressed transcript, including when it is outside the scan window. */
-const parentTranscript = async (source: string): Promise<TranscriptFile | undefined> => {
+const parentTranscript = async (
+  source: string,
+  listed?: ReadonlyMap<string, TranscriptFile>,
+): Promise<TranscriptFile | undefined> => {
   for (const path of [source, `${source}.zst`]) {
+    const known = listed?.get(path);
+    if (known) return known;
     const info = await NodeFSP.lstat(path).catch(() => undefined);
     if (info?.isFile())
       return { path, size: info.size, mtimeMs: info.mtimeMs, ctimeMs: info.ctimeMs };
@@ -487,8 +505,9 @@ export const readParentContext = async (
   parent: TranscriptParent,
   options?: ReadOptions,
   previous?: ParentContext,
+  listed?: ReadonlyMap<string, TranscriptFile>,
 ): Promise<ParentContext> => {
-  const metadata = await parentTranscript(source);
+  const metadata = await parentTranscript(source, listed);
   const stamp =
     metadata &&
     JSON.stringify([metadata.path !== source, metadata.size, metadata.mtimeMs, metadata.ctimeMs]);

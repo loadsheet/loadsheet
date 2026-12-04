@@ -380,8 +380,8 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
     // The cache is saved while the stores are read.
     const saved = reading.then(() =>
       Promise.all(
-        [...plans.values()].flatMap(({ cache, kept, keptParents }) =>
-          cache ? [cache.save(kept, keptParents)] : [],
+        [...plans.values()].flatMap(({ cache, kept, keptParents, keptSidecars }) =>
+          cache ? [cache.save(kept, keptParents, keptSidecars)] : [],
         ),
       ),
     );

@@ -10,7 +10,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Day } from "@loadsheet/schema";
-import type { Tally, TranscriptFormat } from "../index.ts";
+import type { Tally, TranscriptFormat, UsageAgentFact } from "../index.ts";
 import { isRecord } from "../helpers.ts";
 import { Accumulator } from "../sum.ts";
 import { Decoder, Malformed, StringTable } from "./cache-table.ts";
@@ -25,7 +25,7 @@ import {
 import type { ParentContext, ReadPosition } from "./reader.ts";
 
 /** The layout of a cache file; a change here starts every cache cold. */
-const CACHE_LAYOUT = 21;
+const CACHE_LAYOUT = 22;
 
 /** What the cache keeps for one transcript file. */
 export interface CachedFile {
@@ -35,10 +35,18 @@ export interface CachedFile {
   readonly ctimeMs: number;
   /** Whether it has an unterminated line or provisional facts to recompute. */
   readonly hasTail: boolean;
+  /** Whether the tally has sessions, known without decoding it. */
+  readonly hasSessions: boolean;
   /** Where reading stopped, after the last complete line. */
   readonly position: ReadPosition;
   /** The counters of the lines before `position`. */
   readonly tally: Tally;
+}
+
+/** A transcript's sidecar file as last read: its stat stamp and the Fact it gave, if any. */
+export interface SidecarEntry {
+  readonly stamp: string;
+  readonly fact?: UsageAgentFact;
 }
 
 /** One harness's cache: its files by key, valid for one tool version and transcript format. */
@@ -47,6 +55,7 @@ export interface HarnessCache {
   key(path: string): string;
   get(key: string): CachedFile | undefined;
   getParent(key: string): ParentContext | undefined;
+  getSidecar(key: string): SidecarEntry | undefined;
   /**
    * The sum of `files`' tallies, as `sumTallies(tallies, window, usageWindow)` gives it. Those
    * `get` returned are summed as the cache file holds them, without building their Tally.
@@ -63,6 +72,7 @@ export interface HarnessCache {
   save(
     files: ReadonlyMap<string, CachedFile>,
     parents?: ReadonlyMap<string, ParentContext>,
+    sidecars?: ReadonlyMap<string, SidecarEntry>,
   ): Promise<void>;
 }
 
@@ -250,6 +260,7 @@ const decodeFile = (raw: unknown, decoder: Decoder): OpenedFile => {
     mtimeMs,
     ctimeMs,
     hasTail: hasTail === 1,
+    hasSessions: encoded.sessions.flat.length > 0,
     position: {
       offset: decoder.count(offset),
       guardLength: decoder.count(guardLength),
@@ -274,6 +285,7 @@ interface Document {
   readonly strings: string[];
   readonly files: Record<string, unknown>;
   readonly parents?: Record<string, unknown>;
+  readonly sidecars?: Record<string, unknown>;
 }
 
 const readDocument = async (
@@ -284,15 +296,22 @@ const readDocument = async (
   try {
     const stored = storedDocument(await readFile(file));
     if (isRecord(stored) && stored.tool === tool && stored.format === fingerprint) {
-      const { salt, strings, files, parents } = stored;
+      const { salt, strings, files, parents, sidecars } = stored;
       if (
         typeof salt === "string" &&
         Array.isArray(strings) &&
         strings.every((text): text is string => typeof text === "string") &&
         isRecord(files) &&
-        (parents === undefined || isRecord(parents))
+        (parents === undefined || isRecord(parents)) &&
+        (sidecars === undefined || isRecord(sidecars))
       )
-        return { salt, strings, files, ...(parents === undefined ? {} : { parents }) };
+        return {
+          salt,
+          strings,
+          files,
+          ...(parents === undefined ? {} : { parents }),
+          ...(sidecars === undefined ? {} : { sidecars }),
+        };
     }
   } catch {
     // Missing, unreadable, or nested too deep to parse, which nothing loadsheet saved is.
@@ -328,6 +347,24 @@ export const openCache = async (
     )
       parents.set(key, { stamp, hash, names: new Set(names) });
   }
+  // A sidecar encodes as [stamp] or [stamp, threadId, agent, parent].
+  const sidecars = new Map<string, SidecarEntry>();
+  for (const [key, entry] of Object.entries(stored?.sidecars ?? {})) {
+    if (!Array.isArray(entry) || (entry.length !== 1 && entry.length !== 4)) continue;
+    const [stamp, threadId, agent, parent]: unknown[] = entry;
+    if (typeof stamp !== "string") continue;
+    if (entry.length === 1) sidecars.set(key, { stamp });
+    else if ([threadId, agent, parent].every((id) => typeof id === "string"))
+      sidecars.set(key, {
+        stamp,
+        fact: {
+          type: "usage-agent",
+          threadId: threadId as string,
+          agent: agent as string,
+          parent: parent as string,
+        },
+      });
+  }
   const decoder = new Decoder(stored?.strings ?? []);
   const salt = stored?.salt;
   // A fresh salt per cold cache, so keys cannot be matched against a guessed path's hash.
@@ -347,6 +384,7 @@ export const openCache = async (
   return {
     key: (path) => sha256(`${keySalt}\u0000${path}`),
     getParent: (key) => parents.get(key),
+    getSidecar: (key) => sidecars.get(key),
     get(key) {
       let entry = opened.get(key);
       if (entry === undefined && entries.has(key)) {
@@ -371,11 +409,17 @@ export const openCache = async (
       }
       return sum.result();
     },
-    async save(next, nextParents = new Map<string, ParentContext>()) {
+    async save(
+      next,
+      nextParents = new Map<string, ParentContext>(),
+      nextSidecars = new Map<string, SidecarEntry>(),
+    ) {
       if (
         unchanged(next) &&
         nextParents.size === parents.size &&
-        [...nextParents].every(([key, context]) => parents.get(key) === context)
+        [...nextParents].every(([key, context]) => parents.get(key) === context) &&
+        nextSidecars.size === sidecars.size &&
+        [...nextSidecars].every(([key, entry]) => sidecars.get(key) === entry)
       )
         return;
       const temporary = `${file}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
@@ -409,6 +453,16 @@ export const openCache = async (
                   [...nextParents].map(([key, context]) => [
                     key,
                     [context.stamp, context.hash, [...context.names]],
+                  ]),
+                ),
+              }),
+          ...(nextSidecars.size === 0
+            ? {}
+            : {
+                sidecars: Object.fromEntries(
+                  [...nextSidecars].map(([key, { stamp, fact }]) => [
+                    key,
+                    fact ? [stamp, fact.threadId, fact.agent, fact.parent] : [stamp],
                   ]),
                 ),
               }),
