@@ -272,7 +272,7 @@ export const resolvePack = async (
   const { signal, harness = claudeCode, maxBytes = DEFAULT_MAX_BYTES } = options;
   const get = options.fetch ?? fetch;
 
-  const guarded = (async (request: string, init?: RequestInit) => {
+  const guarded: typeof fetch = async (request, init) => {
     const response = await get(request, { ...init, ...(signal ? { signal } : {}) });
     if (response.status === 404) {
       await response.body?.cancel();
@@ -284,7 +284,7 @@ export const resolvePack = async (
       );
     }
     return response;
-  }) as typeof fetch;
+  };
 
   let dir: string | undefined;
   try {

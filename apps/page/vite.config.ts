@@ -1,16 +1,16 @@
 import { fileURLToPath } from "node:url";
 import vue from "@vitejs/plugin-vue";
-import { defineConfig } from "vite-plus";
+import { defineConfig, type Plugin } from "vite-plus";
 
 /**
  * Folds the entry script and the stylesheet into index.html, so the built page is one file that opens by
  * double-click: Chromium won't load a module script from file://, but it runs one written inline.
  */
-function singleFile() {
+function singleFile(): Plugin {
   return {
     name: "loadsheet:single-file",
-    enforce: "post" as const,
-    generateBundle(_: unknown, bundle: Record<string, any>) {
+    enforce: "post",
+    generateBundle(_, bundle) {
       const page = bundle["index.html"];
       if (page?.type !== "asset") return;
       let html = String(page.source);

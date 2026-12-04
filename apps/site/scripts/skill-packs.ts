@@ -71,9 +71,9 @@ async function github<const S extends Shape>(path: string, shape: S): Promise<Pa
   if (!res.ok) throw new Error(`GitHub answered ${res.status} for ${path}`);
   const data: unknown = await res.json();
   for (const [key, type] of Object.entries(shape))
-    if (typeof (data as Record<string, unknown> | null)?.[key] !== type)
+    if (typeof data !== "object" || data === null || typeof Reflect.get(data, key) !== type)
       throw new Error(`GitHub answered ${path} without a ${type} ${key}`);
-  return data as Parsed<S>;
+  return data as Parsed<S>; // Every field of `shape` has the type it names, checked above.
 }
 
 // A file whose first 8 KB hold a NUL byte is shown as binary.
@@ -104,7 +104,7 @@ for (const { source, title, by, jobs, ref } of PACKS) {
   };
   const url = `https://github.com/${repo}/tree/${sha}${dir ? `/${dir}` : ""}`;
   const report = await resolvePack(url, { fetch: keep, maxBytes: MAX_BYTES });
-  const lines = report.sheet[0]!.lines;
+  const lines = report.sheet[0].lines;
   const items = lines
     .map((l) => ({
       name: l.ref.name,

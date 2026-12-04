@@ -9,7 +9,7 @@ import { machineItems } from "@loadsheet/kit/node";
 import type { Report } from "@loadsheet/schema";
 
 /** One file of a skill's folder. */
-export interface SkillFile {
+interface SkillFile {
   /** Its path inside the folder, with `/` separators. */
   path: string;
   /** Its size in bytes. */
@@ -38,11 +38,11 @@ export interface SkillFolder {
 export type SkillMains = Record<string, string>;
 
 /** A file larger than this is listed without its text. */
-export const MAX_FILE = 256 * 1024;
+const MAX_FILE = 256 * 1024;
 /** Files listed per skill; past them the walk stops, and `more` says some are left. */
 export const MAX_FILES = 200;
 /** Text read for one answer, so a huge folder cannot hold the page up. */
-export const MAX_TOTAL = 32 * 1024 * 1024;
+const MAX_TOTAL = 32 * 1024 * 1024;
 
 /** The file with its text, when it is small enough, the budget has room and it is not binary. */
 const withText = (file: SkillFile, real: string, budget: { left: number }): SkillFile => {
@@ -137,7 +137,7 @@ const onDisk = (at: string, place: Place) =>
       : resolve(place.cwd, at);
 
 /** A skill this machine's own scan found: its path on disk, and whether it is a folder there. */
-export interface LocalSkill {
+interface LocalSkill {
   path: string;
   folder: boolean;
 }

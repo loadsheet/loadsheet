@@ -490,6 +490,9 @@ describe("loadsheet with a fleet", () => {
       expect(local.stderr).toBe("");
       expect(parseReport(JSON.parse(local.stdout)).mode).toBe("local");
     }
+    const conflicting = loadsheet(["--fleet", "--local", "--json"]);
+    expect(conflicting.status).toBe(2);
+    expect(conflicting.stderr).toContain("--local and --fleet ask for different reports");
     const none = loadsheet(["--fleet", "--json"], { XDG_STATE_HOME: join(root, "no-state") });
     expect(none.status).toBe(0);
     expect(none.stderr).toBe(noFleet);

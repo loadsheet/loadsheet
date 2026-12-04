@@ -3,16 +3,15 @@
 // lets a statement only select, read columns, call functions and recurse: no write, ATTACH,
 // PRAGMA or schema change gets past `prepare`.
 import { QUERY_TABLES, type QueryTables } from "@loadsheet/core";
+import { messageOf } from "./common.ts";
 
 export interface SqlResult {
   columns: string[];
   rows: (string | number | null)[][];
 }
 
-/** A statement the authorizer or the one-statement check refused, or SQLite could not compile. */
+/** An unavailable SQLite runtime or a refused statement. */
 export class SqlError extends Error {}
-
-type Sqlite = typeof import("node:sqlite");
 
 const SQL_TYPES = { text: "TEXT", integer: "INTEGER", real: "REAL" } as const;
 
@@ -20,15 +19,15 @@ const SQL_TYPES = { text: "TEXT", integer: "INTEGER", real: "REAL" } as const;
 const withoutComments = (sql: string) =>
   sql.replace(/--[^\n]*/gu, " ").replace(/\/\*[\s\S]*?(?:\*\/|$)/gu, " ");
 
+/** A value SQLite stores as it is; anything else, such as a missing column, is NULL. */
+const cell = (value: unknown): string | number | null =>
+  typeof value === "string" || typeof value === "number" ? value : null;
+
 /** Runs one read-only SELECT over the tables. Throws SqlError when it is anything else. */
 export const runSql = async (tables: QueryTables, sql: string): Promise<SqlResult> => {
-  let sqlite: Sqlite;
-  try {
-    sqlite = await import("node:sqlite");
-  } catch {
-    throw new SqlError("--sql needs node:sqlite, unflagged from Node 22.13");
-  }
-  const { DatabaseSync, constants } = sqlite;
+  const { DatabaseSync, constants } = await import("node:sqlite").catch(() => {
+    throw new SqlError("needs node:sqlite; remove --no-experimental-sqlite if set");
+  });
   if (typeof DatabaseSync.prototype.setAuthorizer !== "function")
     throw new SqlError("node:sqlite with setAuthorizer is required (for example, Node 24.10+)");
   if (!withoutComments(sql).trim()) throw new SqlError("--sql takes one SELECT statement");
@@ -43,8 +42,8 @@ export const runSql = async (tables: QueryTables, sql: string): Promise<SqlResul
       const insert = db.prepare(
         `INSERT INTO ${table.name} VALUES (${columns.map(() => "?").join(", ")})`,
       );
-      for (const row of tables[table.key] as unknown as Record<string, string | number | null>[])
-        insert.run(...columns.map(([name]) => row[name] ?? null));
+      for (const row of tables[table.key])
+        insert.run(...columns.map(([name]) => cell(Reflect.get(row, name))));
     }
     db.exec("COMMIT");
     db.exec("PRAGMA temp_store = MEMORY; PRAGMA query_only = ON");
@@ -61,28 +60,25 @@ export const runSql = async (tables: QueryTables, sql: string): Promise<SqlResul
     try {
       statement = db.prepare(sql);
     } catch (error) {
-      throw new SqlError((error as Error).message);
+      throw new SqlError(messageOf(error));
     }
     // prepare compiles the first statement only; anything after it is refused, not dropped.
     if (withoutComments(sql.slice(statement.sourceSQL.length)).trim())
       throw new SqlError("--sql takes one SELECT statement");
     statement.setReturnArrays(true);
     const columns = statement.columns().map((column) => column.name);
-    let all;
+    // setReturnArrays makes every row an array of values, which the typings don't follow.
+    let all: unknown[];
     try {
-      all = statement.all() as unknown as unknown[][];
+      all = statement.all();
     } catch (error) {
       // A table-valued PRAGMA such as pragma_table_info is denied when it runs, not when prepared.
-      throw new SqlError((error as Error).message);
+      throw new SqlError(messageOf(error));
     }
     const rows = all.map((row) =>
-      row.map((value) =>
-        typeof value === "string" || typeof value === "number" || value === null
-          ? value
-          : typeof value === "bigint"
-            ? Number(value)
-            : null,
-      ),
+      Array.isArray(row)
+        ? row.map((value) => (typeof value === "bigint" ? Number(value) : cell(value)))
+        : [],
     );
     return { columns, rows };
   } finally {

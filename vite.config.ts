@@ -218,6 +218,23 @@ export default defineConfig({
         files: ["apps/page/src/**", "apps/site/app/**", "apps/site/server/**"],
         rules: { "no-restricted-imports": ["error", messagesImports] },
       },
+      {
+        // Cleaned of any and of casts the types already prove: keep them so.
+        files: [
+          "packages/schema/src/**",
+          "packages/resolve/src/**",
+          "packages/loadsheet/src/**",
+          "apps/page/src/**",
+          "apps/page/vite.config.ts",
+          "apps/site/app/**",
+          "apps/site/server/**",
+          "apps/site/scripts/**",
+        ],
+        rules: {
+          "typescript/no-explicit-any": "error",
+          "typescript/no-unnecessary-type-assertion": "error",
+        },
+      },
     ],
   },
 });

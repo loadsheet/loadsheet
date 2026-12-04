@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
-import { parseArgs, styleText } from "node:util";
+import { parseArgs } from "node:util";
 import {
   buildReport,
   packReport,
@@ -11,7 +11,6 @@ import {
   renderUsage,
   withRuleUsage,
   type StorePull,
-  type Style,
   type TallyPart,
 } from "@loadsheet/core";
 import {
@@ -34,6 +33,7 @@ import type { Files } from "@loadsheet/kit";
 import { dirFiles, githubFiles, githubUrl, scanMachine } from "@loadsheet/kit/node";
 import { parseConfig, resolveConfig, RULES, type Config, type Report } from "@loadsheet/schema";
 import pkg from "../package.json" with { type: "json" };
+import { codeOf, exit, messageOf, SCAN_WORKER, terminalStyle, TOOL, usageError } from "./common.ts";
 import { fleetScans } from "./fleet.ts";
 import { githubRefresh } from "./github.ts";
 import { pageBox, tildify, writePage } from "./page.ts";
@@ -111,17 +111,7 @@ loadsheet changes none of your files. To have your agent apply the fixes you acc
 paste it the prompt in ${PROMPT_DOC}
 `;
 
-/** A usage error: the reason and the usage, exit 2. */
-function fail(message: string): never {
-  process.stderr.write(`${message}\n\n${usage}`);
-  process.exit(2);
-}
-
-/** A config error: the reason only, exit 2. */
-function failConfig(message: string): never {
-  process.stderr.write(`${message}\n`);
-  process.exit(2);
-}
+const fail: (message: string) => never = usageError(usage);
 
 /** Words after `--fleet` that are a view or a harness, not hosts. */
 const notHosts = new Set([
@@ -195,7 +185,7 @@ try {
     },
   });
 } catch (error) {
-  fail((error as Error).message);
+  fail(messageOf(error));
 }
 const { values, positionals } = args;
 const argv = fleetList.words;
@@ -257,22 +247,20 @@ const readConfigFile = async (): Promise<Config> => {
   try {
     text = await readFile(path, "utf8");
   } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ENOENT" && values.config === undefined) return {};
-    failConfig(
-      `Cannot read config ${path}: ${code === "ENOENT" ? "no such file" : (error as Error).message}`,
-    );
+    const missing = codeOf(error) === "ENOENT";
+    if (missing && values.config === undefined) return {};
+    exit(`Cannot read config ${path}: ${missing ? "no such file" : messageOf(error)}`);
   }
   let json: unknown;
   try {
     json = JSON.parse(text);
   } catch (error) {
-    failConfig(`Config ${path} is not JSON: ${(error as Error).message}`);
+    exit(`Config ${path} is not JSON: ${messageOf(error)}`);
   }
   try {
     return parseConfig(json);
   } catch (error) {
-    failConfig(`Config ${path}: ${(error as Error).message}`);
+    exit(`Config ${path}: ${messageOf(error)}`);
   }
 };
 
@@ -308,29 +296,18 @@ const withFlags = (file: Config): Config => {
       fail(`--rule takes <id>=off, <id>=on or <id>.<option>=<number>, got ${flag}`);
     }
   }
-  if (Object.keys(rules).length) config.rules = rules as Config["rules"];
   try {
-    return parseConfig(config);
+    // parseConfig checks the ids and options the flags named.
+    return parseConfig(Object.keys(rules).length ? { ...config, rules } : config);
   } catch (error) {
-    fail((error as Error).message.replace(/^Invalid config/u, "Invalid flags"));
+    fail(messageOf(error).replace(/^Invalid config/u, "Invalid flags"));
   }
 };
 
 const config = resolveConfig(withFlags(await readConfigFile()));
 // Usage history holds every day the machine has a record of, unless `loadsheet usage --days` bounds it.
 if (usageView && values.days !== undefined) config.usageWindow = config.window;
-const tool = `loadsheet@${pkg.version}`;
-
-/** Colour when stdout is a terminal, unless NO_COLOR says otherwise; FORCE_COLOR asks for it. */
-const colour = (() => {
-  const { FORCE_COLOR, NO_COLOR, TERM } = process.env;
-  if (FORCE_COLOR !== undefined) return FORCE_COLOR !== "0" && FORCE_COLOR !== "false";
-  if (NO_COLOR) return false;
-  return process.stdout.isTTY === true && TERM !== "dumb";
-})();
-const style: Style | undefined = colour
-  ? (format, text) => styleText(format, text, { validateStream: false })
-  : undefined;
+const style = terminalStyle();
 
 /**
  * Prints the Report. The text a person reads also writes the web page to loadsheet's cache and ends
@@ -381,7 +358,7 @@ const print = async (report: Report) => {
  */
 const askFleet = async (): Promise<RunResult[] | undefined> => {
   const custom = process.env.LOADSHEET_FLEET_COMMAND?.trim().split(/\s+/u).filter(Boolean);
-  const [program, ...args] = custom?.length ? custom : ["npx", "-y", tool];
+  const [program, ...args] = custom?.length ? custom : ["npx", "-y", TOOL];
   const argv: [string, ...string[]] = [
     program!,
     ...args,
@@ -399,10 +376,7 @@ const askFleet = async (): Promise<RunResult[] | undefined> => {
     const hosts = (
       fleetList.list ??
       recordedHosts(places) ??
-      (await configuredManifestHosts(places, [
-        ".fleetrc/manifest.json",
-        ".skillfleet/manifest.json",
-      ]))
+      (await configuredManifestHosts(places, [".fleetrc/manifest.json"]))
     )?.filter((entry) => entry.trim() !== "");
     if (hosts === undefined) {
       process.stderr.write(
@@ -425,13 +399,14 @@ const askFleet = async (): Promise<RunResult[] | undefined> => {
     return results?.length ? results : undefined;
   } catch (error) {
     process.stderr.write(
-      `Cannot find the fleet's hosts, so only this machine is read: ${(error as Error).message}\n`,
+      `Cannot find the fleet's hosts, so only this machine is read: ${messageOf(error)}\n`,
     );
     return undefined;
   }
 };
 
-if (positionals.length === 0) {
+const [target] = positionals;
+if (target === undefined) {
   for (const id of config.harnesses ?? []) {
     if (!findHarness(id)) fail(`Unknown harness ${id}`);
   }
@@ -457,13 +432,9 @@ if (positionals.length === 0) {
       drivers: sessionDrivers,
       days: config.window,
       ...(config.usageWindow === undefined ? {} : { usageDays: config.usageWindow }),
-      tool,
+      tool: TOOL,
       onProgress: progress.update,
-      // Built next to this module, or beside its source when run from it.
-      worker: new URL(
-        `./scan-worker.${import.meta.url.endsWith(".ts") ? "ts" : "mjs"}`,
-        import.meta.url,
-      ),
+      worker: SCAN_WORKER,
       ...(values["no-cache"] ? { cacheDir: false as const } : {}),
       onTallies: (read, stored) => {
         parts = read.map(({ harness, items, tally }) => ({ harness, items, tally }));
@@ -475,8 +446,7 @@ if (positionals.length === 0) {
     scan = withRuleUsage(scan, parts, pulls);
   } catch (error) {
     progress.stop();
-    process.stderr.write(`Cannot scan this machine: ${(error as Error).message}\n`);
-    process.exit(1);
+    exit(`Cannot scan this machine: ${messageOf(error)}`, 1);
   }
   progress.stop();
   if (values.scan) {
@@ -493,23 +463,20 @@ if (positionals.length === 0) {
       );
     }
     // Findings never change the exit code, and neither does a machine that could not be read.
-    await print(buildReport({ scans, machines, config, now: new Date(), tool }));
+    await print(buildReport({ scans, machines, config, now: new Date(), tool: TOOL }));
   }
 } else {
-  const target = positionals[0]!;
   if ((values.harness?.length ?? 0) > 1) fail("A pack is weighed for one harness");
-  const harness = values.harness === undefined ? claudeCode : findHarness(values.harness[0]!);
-  if (!harness) fail(`Unknown harness ${values.harness![0]}`);
+  const harnessId = values.harness?.[0] ?? claudeCode.id;
+  const harness = findHarness(harnessId);
+  if (!harness) fail(`Unknown harness ${harnessId}`);
 
   const isUrl = /^[a-z][a-z\d+.-]*:\/\//iu.test(target);
   let files: Files;
   try {
     files = isUrl ? await githubFiles(target) : await dirFiles(target);
   } catch (error) {
-    const reason =
-      (error as NodeJS.ErrnoException).code === "ENOENT"
-        ? "no such directory"
-        : (error as Error).message;
+    const reason = codeOf(error) === "ENOENT" ? "no such directory" : messageOf(error);
     fail(`Cannot read ${target}: ${reason}`);
   }
 
@@ -520,7 +487,7 @@ if (positionals.length === 0) {
       source: isUrl ? githubUrl(target) : basename(resolve(target)),
       config,
       now: new Date(),
-      tool,
+      tool: TOOL,
     }),
   );
 }
