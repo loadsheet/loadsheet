@@ -694,6 +694,13 @@ export const machineItems = async (
   return lists.flat();
 };
 
+/** The worker pool a scan starts once its listings show enough to read, and what they showed. */
+interface PoolState {
+  pool: TranscriptPool | undefined;
+  plannedFiles: number;
+  plannedBytes: number;
+}
+
 /**
  * Scans this machine: for each harness with a `machine` reader, whether it is installed, what is
  * installed for it, the counters of its sessions that started in the last `days` days, and its
@@ -715,16 +722,19 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
   // Started once a listing shows enough to read, and grown by each next one, so threads start
   // while other harnesses are listed. Starting them before any listing costs a small first run
   // more than it saves a large one.
-  let pool: TranscriptPool | undefined;
-  let plannedFiles = 0;
-  let plannedBytes = 0;
+  const state: PoolState = { pool: undefined, plannedFiles: 0, plannedBytes: 0 };
   const growPool = (plan: TranscriptPlan) => {
-    plannedFiles += plan.toRead.length;
-    plannedBytes += plan.toRead.reduce((sum, read) => sum + read.bytes, 0);
-    const size = workersFor(plannedFiles, plannedBytes, maxWorkers, options.minPooledBytes);
+    state.plannedFiles += plan.toRead.length;
+    state.plannedBytes += plan.toRead.reduce((sum, read) => sum + read.bytes, 0);
+    const size = workersFor(
+      state.plannedFiles,
+      state.plannedBytes,
+      maxWorkers,
+      options.minPooledBytes,
+    );
     if (!options.worker || size < 1) return;
-    pool ??= openTranscriptPool(options.worker);
-    pool.grow(size);
+    state.pool ??= openTranscriptPool(options.worker);
+    state.pool.grow(size);
   };
 
   const machines = options.harnesses.flatMap((harness) =>
@@ -780,12 +790,12 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
     // Every harness's transcripts are read at once, while this thread reads what is installed.
     const reading = readPlans([...plans.values()], {
       concurrency,
-      pool,
+      pool: state.pool,
       place,
       ...(options.onProgress ? { onProgress: options.onProgress } : {}),
     });
     const storesRead = reading.then(async () => {
-      await pool?.close();
+      await state.pool?.close();
       const native = new Map([...plans].map(([harness, plan]) => [harness, plan.ids]));
       const withSessions = new Map(
         [...plans].map(([harness, plan]) => [harness, plan.idsWithSessions]),
@@ -877,7 +887,7 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
       });
     }
   } finally {
-    await pool?.close();
+    await state.pool?.close();
   }
 
   options.onTallies?.(parts, { pulls: stored.pulls ?? [] });
