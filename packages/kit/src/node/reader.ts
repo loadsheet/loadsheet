@@ -610,8 +610,8 @@ async function readPlain<State, Entry>(
     const resumed =
       resumeFrom !== undefined &&
       window !== undefined &&
-      (await handle.read(window, 0, window.length, resumeFrom.offset - window.length))
-        .bytesRead === window.length &&
+      (await handle.read(window, 0, window.length, resumeFrom.offset - window.length)).bytesRead ===
+        window.length &&
       fnv1a(window) === resumeFrom.guardHash;
     const start = resumed ? resumeFrom.offset : 0;
     const state = startState(format, resumed ? resumeFrom : undefined);

@@ -480,7 +480,14 @@ const runKey = (tuple: Tuple) => {
 };
 
 const runRefs = (
-  cell: { harness: string; id: string; via: string; agent?: string; project: string; model: string },
+  cell: {
+    harness: string;
+    id: string;
+    via: string;
+    agent?: string;
+    project: string;
+    model: string;
+  },
   ref: (text: string) => number,
 ) => [cell.harness, cell.id, cell.via, cell.agent ?? "", cell.project, cell.model].map(ref);
 
