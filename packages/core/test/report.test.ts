@@ -1920,6 +1920,23 @@ describe("fixes", () => {
     expect(fixes).toEqual([]);
   });
 
+  it("turns off a skill Codex ships in `.system` in its config, never removing the folder", () => {
+    const path = "~/.codex/skills/.system/imagegen";
+    const [finding] = dead([skill("idle", { harnesses: ["codex"], path })], {
+      coverage: [coverage("laptop", "codex")],
+      sessions: sessions(30, {}, "codex"),
+      cells: [cell("idle", 25, { harness: "codex" })],
+    });
+    expect(finding!.fixes).toEqual([
+      {
+        machine: "laptop",
+        action: "set",
+        path: "~/.codex/config.toml",
+        set: { key: `skills.config[path="${path}/SKILL.md"].enabled`, value: false },
+      },
+    ]);
+  });
+
   it("writes `rm -r` without a trailing slash, which would empty a link's folder", () => {
     const [finding] = dead([skill("idle", { path: "~/.claude/skills/idle/" })]);
     expect(finding!.fixes.map((fix) => fix.run)).toEqual(["rm -r ~/.claude/skills/idle"]);
