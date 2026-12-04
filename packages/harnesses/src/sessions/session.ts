@@ -60,7 +60,10 @@ export interface SessionToolCall extends StepPlace {
   id?: string;
   /** The tool as the model called it; an MCP tool as `mcp__<server>__<tool>`. */
   name: string;
-  /** What the model passed, parsed when the harness stored it as JSON text. */
+  /**
+   * What the model passed, as the transcript records it: Codex's `function_call` arguments stay
+   * the JSON text it wrote, and the caller decodes them.
+   */
   input: unknown;
   /** The result as the harness wrote it for the model; absent until the call has one. */
   output?: unknown;
@@ -109,6 +112,11 @@ export interface Session {
   models: string[];
   /** The reasoning effort the first turn that names one ran at. */
   effort?: string;
+  /**
+   * The answer the harness recorded when the last turn completed, such as Codex's
+   * `task_complete.last_agent_message`, which may match no assistant step.
+   */
+  answer?: string;
   error?: SessionError;
   steps: SessionStep[];
   usage: SessionModelUsage[];
