@@ -62,8 +62,43 @@ const READER = /^(?:cat|bat|batcat|head|tail|sed|nl|less|more|awk|Get-Content)$/
 const SHELL_TOKEN =
   /(?<redirect>\d*(?:&>>?|>>?&?|<>|<<<|<<-?|<&?))|(?<boundary>[\n;&|()])|(?<comment>#[^\n]*)|(?<word>(?:'[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\[\s\S]|[^\s'"\\;&|()<>])+)/gu;
 const SHELL_QUOTE = /'([^']*)'|"((?:\\[\s\S]|[^"\\])*)"|\\([\s\S])/gu;
-const CODE_COMMAND =
-  /[{,]\s*(?:cmd|command|"cmd"|"command"|'cmd'|'command')\s*:\s*("(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*')/gu;
+const CODE_SHELL = /\btools\.(?:exec_command|shell_command|shell)\s*\(/u;
+const CODE_TOKEN =
+  /(?<call>\btools\.(?:exec_command|shell_command|shell)\s*\(\s*\{)|(?<comment>\/\/[^\n]*|\/\*[\s\S]*?\*\/)|(?<literal>"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|`(?:\\[\s\S]|[^`\\])*`)|[$\w]+|\S/gu;
+const COMMAND_KEY = /^(?:cmd|command|"cmd"|"command"|'cmd'|'command')$/u;
+
+const codeScripts = (text: string): string[] => {
+  const tokens = [...text.matchAll(CODE_TOKEN)].filter((token) => !token.groups!.comment);
+  const scripts: string[] = [];
+  const calls = new Set<number>();
+  let depth = 0;
+  for (const [index, token] of tokens.entries()) {
+    const word = token[0];
+    const previous = tokens[index - 1];
+    if (token.groups!.call) {
+      depth += 2;
+      calls.add(depth);
+    } else if (word === "{" || word === "[" || word === "(") depth += 1;
+    else if (word === "}" || word === "]" || word === ")") calls.delete(depth--);
+    else if (
+      calls.has(depth) &&
+      (previous?.groups!.call || previous?.[0] === ",") &&
+      COMMAND_KEY.test(word) &&
+      tokens[index + 1]?.[0] === ":"
+    ) {
+      const literal = tokens[index + 2]?.groups!.literal;
+      const after = tokens[index + 3]?.[0];
+      if (!literal || (after !== "," && after !== "}")) continue;
+      const body = literal.slice(1, -1);
+      if (literal.startsWith("`") && body.match(/\\[\s\S]|\$\{/gu)?.includes("${")) continue;
+      const script = literal.startsWith('"')
+        ? parseJson(literal)
+        : body.replace(/\\(['`$\\])/gu, "$1");
+      if (typeof script === "string") scripts.push(script);
+    }
+  }
+  return scripts;
+};
 const fileArguments = (words: string[]) =>
   words.filter((word) => word.endsWith("SKILL.md") && word.match(SKILL_REF)?.[0] === word);
 
@@ -139,16 +174,8 @@ export const skillReadPaths = (text: string): string[] => {
   } else if (typeof command === "string") {
     scripts.push(command);
   } else if (parsed === undefined) {
-    for (const match of /\btools\.(?:exec_command|shell_command|shell)\s*\(/u.test(text)
-      ? text.matchAll(CODE_COMMAND)
-      : []) {
-      const literal = match[1]!;
-      const script = literal.startsWith('"')
-        ? parseJson(literal)
-        : literal.slice(1, -1).replace(/\\(['\\])/gu, "$1");
-      if (typeof script === "string") scripts.push(script);
-    }
-    if (scripts.length === 0) scripts.push(text);
+    if (CODE_SHELL.test(text)) scripts.push(...codeScripts(text));
+    else scripts.push(text);
   }
   for (const script of scripts) paths.push(...shellReads(script, scripts));
   return paths;

@@ -265,6 +265,37 @@ describe("codex listing", () => {
   });
 
   it.each([
+    ["static template", "await tools.exec_command({ cmd: `cat PATH` })", true],
+    [
+      "multiline template after another argument",
+      'await tools.exec_command({ workdir: "/tmp", cmd: `rg -n x PATH\ncat PATH` })',
+      true,
+    ],
+    ["template search", "await tools.exec_command({ cmd: `rg -n x PATH` })", false],
+    ["interpolated template", "await tools.exec_command({ cmd: `${reader} PATH` })", false],
+    [
+      "quoted call text",
+      'const note = "tools.exec_command({ cmd: `cat PATH` })"; await tools.exec_command({ cmd: "ls PATH" })',
+      false,
+    ],
+    [
+      "unrelated command property",
+      'const note = { cmd: `cat PATH` }; await tools.exec_command({ cmd: "ls PATH" })',
+      false,
+    ],
+  ])("attributes code-mode SKILL.md reads correctly for %s", (_label, code, expected) => {
+    const { facts } = parseAll([
+      meta(),
+      developer(skillsSection(lines, roots)),
+      turn,
+      exec(code.replaceAll("PATH", reviewPath)),
+    ]);
+    const count = expected ? 1 : 0;
+    expect(facts.filter((fact) => fact.type === "used")).toHaveLength(count);
+    expect(facts.filter((fact) => fact.type === "usage-skill")).toHaveLength(count);
+  });
+
+  it.each([
     ["quoted awk comparison", { cmd: `awk 'NR <= 120 { print }' ${reviewPath}` }, true],
     ["quoted sed separators", { cmd: `sed -n '1,20p;30,40p' ${reviewPath}` }, true],
     [
