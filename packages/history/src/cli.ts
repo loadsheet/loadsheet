@@ -23,6 +23,7 @@ const reader = createOut({ tool: "loadsheet-history", argv, stderrOnly: true });
 const READER_OPTIONS = {
   format: { type: "string" },
   "max-chars": { type: "string" },
+  full: { type: "boolean" },
   json: { type: "boolean" },
   color: { type: "boolean" },
   "no-color": { type: "boolean" },

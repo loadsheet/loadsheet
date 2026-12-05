@@ -16,7 +16,7 @@ beforeEach(async () => {
   out = NodePath.join(home, "history.jsonl");
 });
 
-const run = (env = process.env) =>
+const run = (env = process.env, output = out, flags: string[] = []) =>
   spawnSync(
     process.execPath,
     [
@@ -28,7 +28,8 @@ const run = (env = process.env) =>
       "--until",
       "2026-01-11",
       "--out",
-      out,
+      output,
+      ...flags,
     ],
     {
       encoding: "utf8",
@@ -53,6 +54,40 @@ it.skipIf(process.platform === "win32")(
     expect(await NodeFS.readFile(out, "utf8")).toContain("CANARY-LS-prompt");
   },
 );
+
+it("keeps JSON diagnostics separate from the JSONL export", () => {
+  const baseline = run(process.env, "-", ["--format=text"]);
+  const json = run(process.env, "-", ["--json"]);
+  expect(baseline.status, baseline.stderr).toBe(0);
+  expect(json.status, json.stderr).toBe(0);
+  expect(json.stdout).toBe(baseline.stdout);
+  const rows = json.stdout
+    .trimEnd()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  expect(rows).toHaveLength(15);
+  expect(rows[0]).toMatchObject({
+    kind: "prompt",
+    text: "CANARY-LS-prompt rename the helper in the sidebar",
+  });
+  expect(JSON.parse(json.stderr)).toMatchObject({
+    status: "ok",
+    result: { prompts: 12, replies: 3 },
+  });
+});
+
+it("accepts readerly's --full rerun without truncating the note", () => {
+  const flags = ["--format=agent", "--max-chars=1"];
+  const limited = run(process.env, "-", flags);
+  expect(limited.status, limited.stderr).toBe(0);
+  expect(limited.stderr).toContain("--full");
+  expect(limited.stderr).not.toContain("Wrote 12 prompts and 3 replies.");
+
+  const full = run(process.env, "-", [...flags, "--full"]);
+  expect(full.status, full.stderr).toBe(0);
+  expect(full.stderr).toContain("Wrote 12 prompts and 3 replies.");
+  expect(full.stdout).toBe(limited.stdout);
+});
 
 it("refuses to overwrite a file", async () => {
   await NodeFS.writeFile(out, "keep this\n");
