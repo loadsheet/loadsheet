@@ -898,6 +898,42 @@ describe("expensive-description", () => {
     ]);
   });
 
+  it.each([
+    ["skills", "acme/skills", { managedBy: "skills", pack: "acme/skills" }],
+    ["fleetrc", "mine", { managedBy: "fleetrc", pack: "mine" }],
+    ["plugin", "tools", { managedBy: "plugin", pack: "tools" }],
+    ["skills", undefined, { managedBy: "skills" }],
+    ["hand", undefined, {}],
+  ] as const)(
+    "names the installer and source of a %s skill (%s), whose update would undo a local edit",
+    (managedBy, pack, expected) => {
+      const { findings } = findingsOf(
+        [
+          scan("laptop", {
+            items: [
+              skill("long", {
+                managedBy,
+                ...(pack ? { pack } : {}),
+                chars: { listed: 400, body: 0 },
+              }),
+            ],
+            cells: [cell("long", 30)],
+          }),
+        ],
+        "expensive-description",
+      );
+      expect(findings[0]!.fixes).toEqual([
+        {
+          machine: "laptop",
+          action: "shorten",
+          path: "~/.claude/skills/long/SKILL.md",
+          harnesses: ["claude-code"],
+          ...expected,
+        },
+      ]);
+    },
+  );
+
   it("keeps one edit for a skill file shared by two harnesses", () => {
     const { findings } = findingsOf(
       [

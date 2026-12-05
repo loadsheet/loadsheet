@@ -1,4 +1,4 @@
-import { parseReport } from "@loadsheet/schema";
+import { parseReport, type Fix } from "@loadsheet/schema";
 import { describe, expect, it } from "vite-plus/test";
 import example from "../../../examples/report.example.json";
 import { agentPrompt, evidence, fixView } from "../src/lib/report";
@@ -106,4 +106,37 @@ it("copies each memory command with its own machine, including the stale index e
     ]);
     expect(labeled[2]).toContain("Shorten");
   }
+});
+
+describe("the fix for a long skill description", () => {
+  const report = parseReport(example);
+  const finding = report.findings.find((f) => f.rule === "expensive-description")!;
+  const limit = report.config.rules["expensive-description"].maxChars.toLocaleString("en-US");
+  const view = (extra: Partial<Fix>) =>
+    fixView({ ...finding, fixes: [{ ...finding.fixes[0]!, ...extra }] }, report)?.text;
+
+  it("asks to shorten a hand-made skill where it is", () => {
+    expect(view({ managedBy: undefined, pack: undefined })).toBe(
+      `Shorten the description of the api-designer skill to ${limit} characters`,
+    );
+  });
+
+  it.each([
+    [
+      { managedBy: "skills", pack: "acme/skills" },
+      "in acme/skills (or ask its author): `npx skills update` replaces the installed copy",
+    ],
+    [
+      { managedBy: "fleetrc", pack: "mine" },
+      "in fleetrc's mine source: an edit of the installed copy blocks fleetrc's later syncs",
+    ],
+    [
+      { managedBy: "plugin", pack: "tools" },
+      "in the tools plugin's source (or ask its author): a plugin update replaces the installed copy",
+    ],
+  ] as const)("sends the change to the source of a managed skill (%o)", (managed, where) => {
+    expect(view(managed)).toBe(
+      `Shorten the description of the api-designer skill to ${limit} characters ${where}`,
+    );
+  });
 });

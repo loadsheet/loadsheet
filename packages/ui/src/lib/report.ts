@@ -1,4 +1,4 @@
-import { NO_REPOSITORY, oversizedSubagentModel } from "@loadsheet/core";
+import { managedSource, NO_REPOSITORY, oversizedSubagentModel } from "@loadsheet/core";
 import {
   parseReport,
   type Finding,
@@ -330,11 +330,16 @@ export function fixView(
         : `Shorten ${x.path} to under ${limits}`,
     };
   }
-  if (f.rule === "expensive-description")
+  if (f.rule === "expensive-description") {
+    const text = `Shorten the description of the ${name} skill to ${limit(r, "expensive-description")} characters`;
+    const managed = managedSource(x);
     return {
       type: "ask",
-      text: `Shorten the description of the ${name} skill to ${limit(r, "expensive-description")} characters`,
+      text: managed
+        ? `${text} in ${managed.source}${managed.upstream ? " (or ask its author)" : ""}: ${managed.reason}`
+        : text,
     };
+  }
   const verb: Partial<Record<Fix["action"], string>> = {
     remove: "Remove",
     dedupe: "Keep one copy of",

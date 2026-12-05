@@ -1611,12 +1611,16 @@
         {
           "machine": "laptop",
           "action": "shorten",
-          "path": "~/.claude/skills/api-designer/SKILL.md"
+          "path": "~/.claude/skills/api-designer/SKILL.md",
+          "managedBy": "skills",
+          "pack": "acme-labs/agent-skills"
         },
         {
           "machine": "server",
           "action": "shorten",
-          "path": "~/.claude/skills/api-designer/SKILL.md"
+          "path": "~/.claude/skills/api-designer/SKILL.md",
+          "managedBy": "skills",
+          "pack": "acme-labs/agent-skills"
         }
       ]
     },

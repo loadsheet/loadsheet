@@ -1,5 +1,6 @@
 import type { Finding, Fix, Grade, Line, Report, Sheet, Skipped } from "@loadsheet/schema";
 import { SIGNALS } from "@loadsheet/schema";
+import { managedSource } from "./fixes.ts";
 import { oversizedSubagentModel } from "./rules/oversized-subagent.ts";
 import { harnessTokens, setupTokens } from "./setup.ts";
 import { tokens as short } from "./usage-view.ts";
@@ -353,7 +354,15 @@ interface FixEntry {
 
 /** What a fix changes, whatever the machine. */
 const bodyKey = (fix: Omit<Fix, "machine">) =>
-  JSON.stringify([fix.action, fix.path, fix.run, fix.set?.key, fix.set?.value]);
+  JSON.stringify([
+    fix.action,
+    fix.path,
+    fix.run,
+    fix.set?.key,
+    fix.set?.value,
+    fix.managedBy,
+    fix.pack,
+  ]);
 
 /** Fixes, those that differ only by machine merged into one. */
 const entriesOf = (fixes: Fix[]): FixEntry[] => {
@@ -377,12 +386,24 @@ const fixLines = (entry: FixEntry, showMachine: boolean, indent: string): string
     : fix.set
       ? `${fix.set.key} = ${visible(JSON.stringify(fix.set.value))}`
       : undefined;
+  const managed = fix.action === "shorten" ? managedSource(fix) : undefined;
+  if (managed) {
+    const ask = managed.upstream ? ", or ask its author" : "";
+    return [head, `${indent}  in ${visible(managed.source)}${ask}: ${managed.reason}`];
+  }
   if (!detail) return [head];
   const oneLine = `${head}  ${detail}`;
   return oneLine.length <= WIDTH ? [oneLine] : [head, `${indent}  ${detail}`];
 };
 
 const INSTALLER: Record<string, string> = { skills: "the skills CLI", fleetrc: "fleetrc" };
+
+/** A finding's line on a harness it was found on, else on any. */
+const lineOf = (report: Report, finding: Finding, harnesses: Set<string>) =>
+  [...report.sheet]
+    .sort((a, b) => Number(harnesses.has(b.harness)) - Number(harnesses.has(a.harness)))
+    .flatMap((sheet) => sheet.lines)
+    .find((candidate) => candidate.item === finding.item);
 
 /** Why a finding has no fix, from what the Report holds about its line. */
 const noFixReason = (report: Report, finding: Finding): string => {
@@ -434,8 +455,13 @@ const noFixReason = (report: Report, finding: Finding): string => {
       return "this is the index on disk, not a confirmed session load. Keep one line per memory there and move details into each memory's own file.";
     case "stale-memory":
       return "the command moves eligible memories into archive/ without overwriting existing files. Drop only the lines for notes the command reports as archived.";
-    case "heavy-skill":
-      return "a successful load puts the whole body in context; move what the agent rarely needs into files the skill points to.";
+    case "heavy-skill": {
+      const managed = managedSource(lineOf(report, finding, harnesses) ?? {});
+      const where = managed
+        ? ` Do it in ${managed.source}${managed.upstream ? ", or ask its author" : ""}: ${managed.reason}.`
+        : "";
+      return `a successful load puts the whole body in context; move what the agent rarely needs into files the skill points to.${where}`;
+    }
     case "oversized-subagent":
       return "check which agent definition and model setting the runs use; give the agent a shorter brief, or choose a smaller model where you start it.";
     case "pull-waiting":
@@ -453,11 +479,7 @@ const noFixReason = (report: Report, finding: Finding): string => {
   }
   if (finding.level === "info") return "this is for you to know; there is nothing to change.";
   if (finding.item === undefined) return "loadsheet has no safe change to offer.";
-  // Its line on a harness it was found on, else on any.
-  const line = [...report.sheet]
-    .sort((a, b) => Number(harnesses.has(b.harness)) - Number(harnesses.has(a.harness)))
-    .flatMap((sheet) => sheet.lines)
-    .find((candidate) => candidate.item === finding.item);
+  const line = lineOf(report, finding, harnesses);
   if (!line) return "loadsheet has no safe change to offer.";
   if (line.path === undefined)
     return "it is installed nowhere loadsheet reads, so there is no file to change.";
