@@ -1,7 +1,9 @@
 // The project a session belongs to, from the cwd its transcript names. A key is a Files-style key:
 // `~/…` under the home, an absolute path elsewhere, or already `owner/repo`. In order:
 // 1. the git remote of the folder or its nearest ancestor below the home (`origin`, else the first
-//    remote), as lowercase `owner/repo`: the last two segments of the remote's path, on any host;
+//    remote), as lowercase `owner/repo`: the last two segments of the remote's path, on any host.
+//    A `recordedProject` key (`owner/repo@<folder>`, as Codex records a session's remote) takes its
+//    folder's current remote, else the repository recorded, so a remote that moved names one project;
 // 2. the longest hint whose prefix holds the key, for folders that no longer exist;
 // 3. for a T3 worktree that no longer exists, the remote of a live worktree of the same repository:
 //    one beside it in its repository's folder, or one whose name starts with the repository's name,
@@ -14,7 +16,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import type { ProjectHint } from "../index.ts";
-import { repoOfRemote } from "../project.ts";
+import { repoOfRemote, splitRecordedProject } from "../project.ts";
 
 export { repoOfRemote };
 // The view of a project by its owner lives in the schema, where core and the web can reach it.
@@ -247,7 +249,11 @@ export const createProjectResolver = ({
     const known = memo.get(key);
     if (known !== undefined) return known;
     let project: string;
-    if (isPathKey(key)) {
+    const recorded = splitRecordedProject(key);
+    if (recorded) {
+      project =
+        repoOfDir(toPath(recorded.folder), root, fs, repoOfConfig) ?? recorded.repo.toLowerCase();
+    } else if (isPathKey(key)) {
       const path = toPath(key);
       const normal = toKey(path);
       const folded = fold(normal);

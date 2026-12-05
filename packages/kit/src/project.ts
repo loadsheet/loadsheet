@@ -27,3 +27,21 @@ export const repoOfRemote = (url: string): string | undefined => {
   const key = segments.slice(-2).join("/");
   return isRepositoryKey(key) ? key.toLowerCase() : undefined;
 };
+
+/**
+ * The project key of a session whose harness recorded its repository: `owner/repo@<folder key>`.
+ * The resolver names it by the folder's current remote while the folder has one, so a session
+ * recorded before the remote moved counts under the same project as one after; else by the
+ * recorded repository. A folder that is `unknown` leaves the recorded repository alone.
+ */
+export const recordedProject = (repo: string, folder: string): string =>
+  folder === "unknown" ? repo : `${repo}@${folder}`;
+
+/** The repository and folder key of a `recordedProject` key, or undefined for any other key. */
+export const splitRecordedProject = (key: string): { repo: string; folder: string } | undefined => {
+  const at = key.indexOf("@");
+  if (at === -1) return undefined;
+  const repo = key.slice(0, at);
+  const folder = key.slice(at + 1);
+  return isRepositoryKey(repo) && /^[~/]/u.test(folder) ? { repo, folder } : undefined;
+};

@@ -109,7 +109,7 @@ const SESSION = [
   compacted("00:10:00", "2026-11-11"),
 ];
 
-const base = { via: "codex_cli_rs", project: "owner/repo", thread: "main" };
+const base = { via: "codex_cli_rs", project: "owner/repo@~/work/app", thread: "main" };
 const zero = { cacheWrite5m: 0, cacheWrite1h: 0, cacheRewrite: 0 };
 
 const call = (time: string, payload: Record<string, unknown>) => ({
@@ -894,17 +894,20 @@ describe("codex usage", () => {
     });
   });
 
-  it("names the project by its remote, else by its folder keyed as Files keys it", () => {
+  it("names the project by its folder keyed as Files keys it, with the remote Codex recorded", () => {
     const project = (payload: Record<string, unknown>) =>
       parseAll([meta(payload)]).facts.find((fact) => fact.type === "usage-session");
     expect(project({ git: { repository_url: "git@github.com:Owner/Repo.git" } })).toMatchObject({
-      project: "owner/repo",
+      project: "owner/repo@~/work/app",
     });
+    expect(
+      project({ git: { repository_url: "git@github.com:Owner/Repo.git" }, cwd: "relative" }),
+    ).toMatchObject({ project: "owner/repo" });
     expect(project({ git: { repository_url: "/srv/repos/app" } })).toMatchObject({
       project: "~/work/app",
     });
     expect(project({ git: { repository_url: "https://x/a/b?token=t" } })).toMatchObject({
-      project: "a/b",
+      project: "a/b@~/work/app",
     });
     expect(project({ cwd: "/home/u" })).toMatchObject({ project: "~" });
     expect(project({ cwd: "/home/u/../u/work/./site/" })).toMatchObject({

@@ -10,6 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import { recordedProject } from "../src/index.ts";
 import { createProjectResolver, orgOf, repoOfRemote, type ProjectFs } from "../src/node/index.ts";
 
 const remotes = (entries: Record<string, string>) =>
@@ -232,6 +233,17 @@ describe("createProjectResolver", () => {
     const resolve = resolver();
     expect(resolve("~/.t3/scratch/2026-11-25-a-task-title-1234/src")).toBe("~/.t3/scratch");
     expect(resolve("/tmp/probe")).toBe("/tmp");
+  });
+
+  it("names a recorded repository by its folder's current remote, so a moved remote is one project", () => {
+    const resolve = resolver();
+    // Codex recorded the GitLab remote before it moved; the folder's remote is now on GitHub.
+    expect(resolve(recordedProject("pay/payup", "~/code/plain"))).toBe("acme/plain");
+    expect(resolve(recordedProject("Acme/Plain", "~/code/plain/packages/kit"))).toBe("acme/plain");
+    expect(resolve("~/code/plain")).toBe("acme/plain");
+    // A folder that is gone, or no longer has a remote, keeps the repository recorded.
+    expect(resolve(recordedProject("Pay/Payup", "~/code/gone"))).toBe("pay/payup");
+    expect(resolve(recordedProject("pay/payup", join(outside, "plain")))).toBe("pay/payup");
   });
 
   it("passes an owner/repo key through", () => {
