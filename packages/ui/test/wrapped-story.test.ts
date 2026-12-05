@@ -286,7 +286,7 @@ describe("the Wrapped story", () => {
         "back 14": "7ee524aa 9d584a9f",
         "back 2": "3cdf9359 2b84c3f1",
         "back 3": "0dfac738 3df0fff0",
-        "back 4": "2e70e8dc 8b927c29",
+        "back 4": "02c06650 7c4bba29",
         "back 5": "5062b67d 374d4c50",
         "back 6": "ae1d904a d3232d55",
         "back 7": "fea4e1f0 5e9ab918",
@@ -377,6 +377,34 @@ describe("the Wrapped story", () => {
     expect(story.api.slide).toBe(2);
     await tap(120);
     expect(story.api.slide).toBe(1);
+    story.destroy();
+  });
+
+  it("leaves the dollars background to the wipe when coming back from limits", async () => {
+    const animate = vi.spyOn(Element.prototype, "animate");
+    const { host, story } = await start(rich);
+    for (const n of [3, 4, 5]) {
+      story.api.go(n);
+      await vi.advanceTimersByTimeAsync(4000);
+      // fake animations never finish on their own; let the stage settle between slides, as a browser does
+      animate.mock.results.forEach((r) => r.type === "return" && r.value.finish());
+    }
+    log = [];
+    animate.mockClear();
+    story.api.go(4);
+    await vi.advanceTimersByTimeAsync(4000);
+    // the flood's block was absorbed into the background on the way in; it must not regrow as a box from the centre
+    expect(log.filter((l) => l.startsWith("div.blk[d]"))).toEqual([]);
+    expect(host.querySelector<HTMLElement>('.blk[data-id="d"]')!.style.opacity).toBe("0");
+    const endOf = (el: Element | undefined) => {
+      const i = animate.mock.contexts.findIndex((c) => c === el),
+        o = animate.mock.calls[i]?.[1] as KeyframeAnimationOptions;
+      return Number(o.delay ?? 0) + Number(o.duration);
+    };
+    const wipe = animate.mock.contexts.find((el) => el.parentElement?.id === "bg");
+    // the limits slide's orange bar becomes the paper column; its orange is gone by the time the wipe lands
+    const fill = host.querySelector('.blk[data-id="e"] .fill:last-child')!;
+    expect(endOf(fill)).toBeLessThanOrEqual(endOf(wipe));
     story.destroy();
   });
 
