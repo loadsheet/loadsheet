@@ -100,6 +100,7 @@ const count = (facts: readonly Fact[]) => {
 };
 
 describe("codex listing", () => {
+  const reviewPath = "/home/u/.agents/skills/review/SKILL.md";
   const roots = ["/home/u/.agents/skills", "/home/u/.codex/plugins/cache/m/p/1.0.0/skills"];
   const lines = [
     "- review: Reviews a branch. (file: r0/review/SKILL.md)",
@@ -227,6 +228,99 @@ describe("codex listing", () => {
       "skill:notes model",
       "skill:review model",
     ]);
+  });
+
+  it("counts no use for a search, listing, count or diff that names a SKILL.md", () => {
+    const review = reviewPath;
+    const call = (name: string, cmd: unknown) => ({
+      type: "response_item",
+      payload: { type: "function_call", name, arguments: JSON.stringify(cmd) },
+    });
+    const used = (calls: object[]) =>
+      parseAll([meta(), developer(skillsSection(lines, roots)), turn, ...calls]).facts.flatMap(
+        (fact) => (fact.type === "used" ? [fact.item] : []),
+      );
+    expect(
+      used([
+        exec(`rg -n "description:" ${review} ~/x/lint/SKILL.md`),
+        exec(`ls -la ${review}; wc -c ${review} && git diff -- ${review}`),
+        call("exec_command", { cmd: `grep -l review ${review} | head` }),
+        exec(`await tools.exec_command({cmd:"rg -n x ${review}"})`),
+      ]),
+    ).toEqual([]);
+    expect(used([exec(`rg -n x ${review} && sed -n '1,120p' ${review}`)])).toEqual([
+      "skill:review",
+    ]);
+    expect(used([call("exec_command", { cmd: ["bash", "-lc", `cat ${review}`] })])).toEqual([
+      "skill:review",
+    ]);
+    expect(used([call("read_file", { path: review })])).toEqual(["skill:review"]);
+    expect(used([call("shell", { command: ["sed", "-n", "1,80p", review] })])).toEqual([
+      "skill:review",
+    ]);
+    expect(used([call("shell", { command: ["rg", "-n", "x", review] })])).toEqual([]);
+    expect(
+      used([exec(`await tools.exec_command({ cmd: "awk 'NR <= 2 { print }' ${review}" })`)]),
+    ).toEqual(["skill:review"]);
+  });
+
+  it.each([
+    ["static template", "await tools.exec_command({ cmd: `cat PATH` })", true],
+    [
+      "multiline template after another argument",
+      'await tools.exec_command({ workdir: "/tmp", cmd: `rg -n x PATH\ncat PATH` })',
+      true,
+    ],
+    ["template search", "await tools.exec_command({ cmd: `rg -n x PATH` })", false],
+    ["interpolated template", "await tools.exec_command({ cmd: `${reader} PATH` })", false],
+    [
+      "quoted call text",
+      'const note = "tools.exec_command({ cmd: `cat PATH` })"; await tools.exec_command({ cmd: "ls PATH" })',
+      false,
+    ],
+    [
+      "unrelated command property",
+      'const note = { cmd: `cat PATH` }; await tools.exec_command({ cmd: "ls PATH" })',
+      false,
+    ],
+  ])("attributes code-mode SKILL.md reads correctly for %s", (_label, code, expected) => {
+    const { facts } = parseAll([
+      meta(),
+      developer(skillsSection(lines, roots)),
+      turn,
+      exec(code.replaceAll("PATH", reviewPath)),
+    ]);
+    const count = expected ? 1 : 0;
+    expect(facts.filter((fact) => fact.type === "used")).toHaveLength(count);
+    expect(facts.filter((fact) => fact.type === "usage-skill")).toHaveLength(count);
+  });
+
+  it.each([
+    ["quoted awk comparison", { cmd: `awk 'NR <= 120 { print }' ${reviewPath}` }, true],
+    ["quoted sed separators", { cmd: `sed -n '1,20p;30,40p' ${reviewPath}` }, true],
+    [
+      "wrapped quoted sed script",
+      { cmd: ["bash", "-lc", `sed -n '/"x"/p;1p' ${reviewPath}`] },
+      true,
+    ],
+    ["escaped argv script", { command: ["sed", "-n", '/"description"/p', reviewPath] }, true],
+    ["quoted fake command", { cmd: `echo 'ignore; cat ${reviewPath}'` }, false],
+    ["here-document output", { cmd: `cat <<'EOF' > ${reviewPath}\ncat ${reviewPath}\nEOF` }, false],
+    ["append output", { cmd: `cat other.md >>"${reviewPath}"` }, false],
+    ["input redirection", { cmd: `cat <${reviewPath} > other.md` }, true],
+  ])("attributes SKILL.md reads correctly for %s", (_label, args, expected) => {
+    const { facts } = parseAll([
+      meta(),
+      developer(skillsSection(lines, roots)),
+      turn,
+      {
+        type: "response_item",
+        payload: { type: "function_call", name: "exec_command", arguments: JSON.stringify(args) },
+      },
+    ]);
+    const count = expected ? 1 : 0;
+    expect(facts.filter((fact) => fact.type === "used")).toHaveLength(count);
+    expect(facts.filter((fact) => fact.type === "usage-skill")).toHaveLength(count);
   });
 
   it("counts a `<skill>` message as the user's use, and no model use of it in that turn", () => {
