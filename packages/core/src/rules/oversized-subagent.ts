@@ -14,13 +14,11 @@ const findingPrefix = (item: string) =>
     ? `oversized-subagent:pair:${JSON.stringify(item)}@`
     : `oversized-subagent:${item}@`;
 
-/** Read the full model from a finding, including from reports using the original raw prefix. */
+/** Read the full model from a finding. */
 export const oversizedSubagentModel = ({ id, item }: Finding): string | undefined => {
   if (!item) return undefined;
   const prefix = findingPrefix(item);
-  if (id.startsWith(prefix)) return id.slice(prefix.length);
-  const legacy = `oversized-subagent:${item}@`;
-  return id.startsWith(legacy) ? id.slice(legacy.length) : undefined;
+  return id.startsWith(prefix) ? id.slice(prefix.length) : undefined;
 };
 
 /**
