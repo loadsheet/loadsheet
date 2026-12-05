@@ -13,14 +13,22 @@ import {
   type UsageAgentFact,
 } from "../index.ts";
 import { openCache, type CachedFile, type HarnessCache, type SidecarEntry } from "./cache.ts";
+import { limiter } from "./limit.ts";
 import {
   listTranscriptFiles,
-  readParentContext,
+  parentContextOf,
+  parentFile,
   type ParentContext,
+  type ParentFile,
   type TranscriptFile,
 } from "./reader.ts";
 import type { ScanProgress } from "./scan.ts";
-import { readTranscriptTally, type TranscriptJob, type TranscriptPool } from "./workers.ts";
+import {
+  readParentNames,
+  readTranscriptTally,
+  type TranscriptJob,
+  type TranscriptPool,
+} from "./workers.ts";
 
 /** Runs `task` on every item, at most `limit` at a time. */
 const eachLimited = async <T>(
@@ -28,11 +36,8 @@ const eachLimited = async <T>(
   limit: number,
   task: (item: T) => Promise<void>,
 ): Promise<void> => {
-  const queue = items.values();
-  const worker = async () => {
-    for (const item of queue) await task(item);
-  };
-  await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, worker));
+  const limited = limiter(limit);
+  await Promise.all(items.map((item) => limited(() => task(item))));
 };
 
 /** Every transcript file under `roots` changed since `sinceMs`, each once. */
@@ -63,6 +68,22 @@ interface ToRead {
   readonly old: boolean;
   /** The via of the driver that drove its session, which its tallies count under. */
   readonly via?: string;
+  /** Set for a parent transcript: called with the names its read gives its subagents. */
+  readonly asParent?: (context: ParentContext) => void;
+}
+
+/** A subagent's transcript, sorted once the parent it waits on has been read. */
+interface Waiting {
+  readonly file: TranscriptFile;
+  readonly context: Promise<ParentContext>;
+  /** The bytes it reads if its cache entry still holds, to size the pool by. */
+  readonly bytes: number;
+}
+
+/** A parent transcript not among the files to sort, read for its names alone. */
+interface ParentRead {
+  readonly found: ParentFile;
+  readonly done: (context: ParentContext) => void;
 }
 
 /** A transcript file the cache holds unchanged whose session a driver drove. */
@@ -104,6 +125,14 @@ export interface TranscriptPlan {
   /** Files the cache holds unchanged whose session a driver drove, summed apart to be relabeled. */
   readonly fromCacheDriven: DrivenCached[];
   readonly toRead: ToRead[];
+  /** Subagents' transcripts whose parent is read in this scan, sorted once it has been. */
+  readonly waiting: Waiting[];
+  readonly parentReads: ParentRead[];
+  /** Sorts `file` once its parent's context is known: kept from the cache, or returned to read. */
+  readonly sort: (
+    file: TranscriptFile,
+    parentContext: ParentContext | undefined,
+  ) => ToRead | undefined;
   /**
    * The native session ids of successfully read files, for the stores that skip them. They stay in
    * memory: never in a Scan or the cache.
@@ -185,50 +214,74 @@ export const planTranscripts = async (
       if (id !== undefined) listed.add(threadHash(id));
     }
   }
-  // Every parent transcript's context, read at once: on a warm run most are a stat that matches
-  // the cache's.
-  const parents = new Map<string, ParentContext>();
-  if (format.parent) {
-    const parent = format.parent;
-    const sources = new Set<string>();
+  // Each parent's context. A parent among the files gives it from its cache entry or its read;
+  // another is read alone when its stat stamp is not the one the cache keeps.
+  const parent = format.parent;
+  const contexts = new Map<string, ParentContext | Promise<ParentContext>>();
+  /** Called with a parent's context, by the path of a parent among the files. */
+  const parentDone = new Map<string, (context: ParentContext) => void>();
+  const parentReads: ParentRead[] = [];
+  if (parent) {
+    const paths = new Set(files.map((file) => file.path));
+    const alone = new Set<string>();
     for (const file of files) {
       const source = parent.path(file.path);
-      if (source) sources.add(source);
+      if (source === undefined || contexts.has(source) || alone.has(source)) continue;
+      if (!paths.has(source)) {
+        alone.add(source);
+        continue;
+      }
+      const { promise, resolve } = Promise.withResolvers<ParentContext>();
+      contexts.set(source, promise);
+      parentDone.set(source, (context) => {
+        contexts.set(source, context);
+        resolve(context);
+      });
     }
     const byPath = new Map(allFiles.map((file) => [file.path, file]));
-    const contexts = new Map<string, { key?: string; context: ParentContext }>();
-    await eachLimited([...sources], options.concurrency, async (source) => {
+    await eachLimited([...alone], options.concurrency, async (source) => {
       const key = cache?.key(source);
       const prior = key === undefined ? undefined : cache?.getParent(key);
-      const context = await readParentContext(source, parent, undefined, prior, byPath);
-      contexts.set(source, { ...(key === undefined ? {} : { key }), context });
+      const found = await parentFile(source, byPath);
+      if (!found) contexts.set(source, parentContextOf(new Set()));
+      else if (prior && found.stamp === prior.stamp) {
+        contexts.set(source, prior);
+        keptParents.set(key!, prior);
+      } else {
+        const { promise, resolve } = Promise.withResolvers<ParentContext>();
+        contexts.set(source, promise);
+        parentReads.push({
+          found,
+          done: (context) => {
+            if (key !== undefined && context.stamp !== undefined) keptParents.set(key, context);
+            resolve(context);
+          },
+        });
+      }
     });
-    // In the order the files name them, so the cache is written the same way every run.
-    for (const source of sources) {
-      const { key, context } = contexts.get(source)!;
-      parents.set(source, context);
-      if (key !== undefined && context.stamp !== undefined) keptParents.set(key, context);
-    }
   }
   const fromCache: CachedFile[] = [];
   const fromCacheOld: CachedFile[] = [];
   const fromCacheDriven: DrivenCached[] = [];
   const toRead: ToRead[] = [];
+  const waiting: Waiting[] = [];
   const ids = new Set<string>();
   const idsWithSessions = new Set<string>();
   const driven = await drivenIds;
   const drivenByThread = new Map([...(driven ?? [])].map(([id, via]) => [threadHash(id), via]));
-  let cachedBytes = 0;
-  for (const file of files) {
+  const sort = (file: TranscriptFile, parentContext: ParentContext | undefined) => {
     const id = machine.sessionId?.(file.path);
     const via = id === undefined ? undefined : drivenVia(driven, id);
     const old = file.mtimeMs < since.windowMs;
     const key = cache?.key(file.path);
-    const source = format.parent?.path(file.path);
-    const parentContext = source ? parents.get(source) : undefined;
+    const asParent = parentDone.get(file.path);
     const previous = key === undefined ? undefined : cache?.get(key);
+    // A parent's entry holds when it keeps the names its lines gave.
     const cached =
-      previous?.position.parentNamesHash === parentContext?.hash ? previous : undefined;
+      previous?.position.parentNamesHash === parentContext?.hash &&
+      (!asParent || previous?.position.names !== undefined)
+        ? previous
+        : undefined;
     const unchanged =
       cached?.size === file.size &&
       cached.mtimeMs === file.mtimeMs &&
@@ -245,8 +298,8 @@ export const planTranscripts = async (
         : cached;
       if (via !== undefined) fromCacheDriven.push({ file: counted, old, via });
       else (old ? fromCacheOld : fromCache).push(counted);
-      cachedBytes += file.size;
-      continue;
+      asParent?.(parentContextOf(new Set(cached.position.names)));
+      return undefined;
     }
     // A file that changed without growing may have been rewritten before the cached position.
     const resume =
@@ -256,8 +309,7 @@ export const planTranscripts = async (
         ? cached
         : undefined;
     const from = resume ? Math.min(resume.position.offset, file.size) : 0;
-    cachedBytes += from;
-    toRead.push({
+    return {
       file,
       ...(parentContext ? { parentContext } : {}),
       ...(id === undefined ? {} : { id }),
@@ -266,7 +318,30 @@ export const planTranscripts = async (
       ...(via === undefined ? {} : { via }),
       ...(key === undefined ? {} : { key }),
       ...(resume ? { resume } : {}),
-    });
+      ...(asParent ? { asParent } : {}),
+    };
+  };
+  let cachedBytes = 0;
+  const sortNow = (file: TranscriptFile, parentContext?: ParentContext) => {
+    const read = sort(file, parentContext);
+    if (read) toRead.push(read);
+    cachedBytes += file.size - (read?.bytes ?? 0);
+  };
+  // Parents first, so a subagent whose parent the cache holds is sorted now.
+  const subagents: [TranscriptFile, string][] = [];
+  for (const file of files) {
+    const source = parent?.path(file.path);
+    if (source === undefined) sortNow(file);
+    else subagents.push([file, source]);
+  }
+  for (const [file, source] of subagents) {
+    const context = contexts.get(source)!;
+    if (!(context instanceof Promise)) sortNow(file, context);
+    else {
+      const previous = cache?.get(cache.key(file.path));
+      const bytes = previous ? Math.max(0, file.size - previous.position.offset) : file.size;
+      waiting.push({ file, context, bytes });
+    }
   }
   return {
     harness,
@@ -281,6 +356,9 @@ export const planTranscripts = async (
     fromCacheOld,
     fromCacheDriven,
     toRead,
+    waiting,
+    parentReads,
+    sort,
     ids,
     idsWithSessions,
     cachedBytes,
@@ -344,7 +422,8 @@ const inheritActivityVia = (tally: Tally, drivenByThread: ReadonlyMap<string, st
 
 /**
  * Reads every plan's files that the cache does not hold, largest first across harnesses, so the
- * last reads of a run are small ones. Each plan's tallies and kept entries are filled in.
+ * last reads of a run are small ones. A subagent waiting on its parent is sorted once that parent
+ * has been read, and read then if it must be. Each plan's tallies and kept entries are filled in.
  */
 export const readPlans = async (
   plans: readonly TranscriptPlan[],
@@ -356,39 +435,45 @@ export const readPlans = async (
   },
 ): Promise<void> => {
   const reads = plans
-    .flatMap((plan) => plan.toRead.map((read) => ({ plan, ...read })))
-    .sort((a, b) => b.bytes - a.bytes);
-  const toReadBytes = reads.reduce((sum, read) => sum + read.bytes, 0);
+    .flatMap((plan) => plan.toRead.map((read) => ({ plan, read })))
+    .sort((a, b) => b.read.bytes - a.read.bytes);
+  const toReadBytes = reads.reduce((sum, { read }) => sum + read.bytes, 0);
+  const waitingBytes = plans.reduce(
+    (sum, plan) => plan.waiting.reduce((bytes, { file }) => bytes + file.size, sum),
+    0,
+  );
   const progress = {
     done: plans.reduce((sum, plan) => sum + cachedCount(plan), 0),
-    total: plans.reduce((sum, plan) => sum + cachedCount(plan) + plan.toRead.length, 0),
+    total: plans.reduce(
+      (sum, plan) => sum + cachedCount(plan) + plan.toRead.length + plan.waiting.length,
+      0,
+    ),
     doneBytes: plans.reduce((sum, plan) => sum + plan.cachedBytes, 0),
     totalBytes: 0,
   };
-  progress.totalBytes = progress.doneBytes + toReadBytes;
+  progress.totalBytes = progress.doneBytes + toReadBytes + waitingBytes;
   options.onProgress?.({ ...progress });
 
   const { pool } = options;
-  const readOne = async ({
-    plan,
-    file,
-    id,
-    key,
-    resume,
-    bytes,
-    old,
-    via,
-    parentContext,
-  }: (typeof reads)[number]) => {
+  const limited = limiter(options.concurrency);
+  const readOne = async (
+    plan: TranscriptPlan,
+    { file, id, key, resume, bytes, old, via, parentContext, asParent }: ToRead,
+  ) => {
     try {
       const job: TranscriptJob = {
         harness: plan.harness,
         path: file.path,
         ...(resume ? { position: resume.position } : {}),
         ...(parentContext ? { parentContext } : {}),
+        ...(asParent ? { asParent: true } : {}),
         place: options.place,
       };
-      const result = await (pool ? pool.read(job, bytes) : readTranscriptTally(plan.format, job));
+      const result = await (pool
+        ? pool.read(job, bytes)
+        : limited(() => readTranscriptTally(plan.format, job)));
+      // An unreadable parent names nothing, as `readParentContext` says of one.
+      asParent?.(parentContextOf(new Set(result?.names)));
       if (result === null) return;
       if (id !== undefined) plan.ids.add(id);
       const committed =
@@ -424,9 +509,29 @@ export const readPlans = async (
       options.onProgress?.({ ...progress });
     }
   };
+  const readAlone = async (plan: TranscriptPlan, { found, done }: ParentRead) => {
+    const job = { harness: plan.harness, found };
+    done(
+      await (pool
+        ? pool.parent(job, found.file.size)
+        : limited(() => readParentNames(plan.format, job))),
+    );
+  };
+  const sortWaiting = async (plan: TranscriptPlan, { file, context }: Waiting) => {
+    const read = plan.sort(file, await context);
+    progress.doneBytes += file.size - (read?.bytes ?? 0);
+    if (read) return readOne(plan, read);
+    progress.done += 1;
+    options.onProgress?.({ ...progress });
+  };
   // The pool queues every read and starts each when a thread is free; this thread reads a few at once.
-  if (pool) await Promise.all(reads.map(readOne));
-  else await eachLimited(reads, options.concurrency, readOne);
+  await Promise.all([
+    ...reads.map(({ plan, read }) => readOne(plan, read)),
+    ...plans.flatMap((plan) => [
+      ...plan.parentReads.map((read) => readAlone(plan, read)),
+      ...plan.waiting.map((waiting) => sortWaiting(plan, waiting)),
+    ]),
+  ]);
 };
 
 /** The tallies of the files a plan's cache holds unchanged, summed within the windows. */

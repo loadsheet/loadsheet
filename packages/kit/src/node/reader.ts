@@ -27,6 +27,7 @@ import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import type { LineBytes, Place, TranscriptParent } from "../index.ts";
+import { limiter } from "./limit.ts";
 import { createZstdDecompress, zstdFrames } from "./zstd.ts";
 
 export interface TranscriptFile {
@@ -77,6 +78,8 @@ export interface ReadPosition {
   readonly guardHash: number;
   readonly state: unknown;
   readonly parentNamesHash?: string;
+  /** For a file read `asParent`: the names its lines before `offset` give its subagents. */
+  readonly names?: readonly string[];
 }
 
 export interface ReadResult<Entry> {
@@ -93,6 +96,11 @@ export interface ReadResult<Entry> {
    * is not in `skippedLines`: a read resumed from `position` meets it again.
    */
   readonly skippedTail: boolean;
+  /**
+   * For a read `asParent`: the names the file gives its subagents, its unterminated last line's
+   * included, which `position.names` leaves out.
+   */
+  readonly names?: string[];
 }
 
 export interface ReadOptions {
@@ -108,6 +116,11 @@ export interface ReadOptions {
   /** The machine the transcript is on, passed to every `parse`. */
   readonly place?: Place;
   readonly parentContext?: ParentContext;
+  /**
+   * Also collect, with `format.parent`, the names this file gives its subagents, from
+   * `position.names` when the read resumes. A position without them is not resumed from.
+   */
+  readonly asParent?: boolean;
   /**
    * Zero the read's buffer before it goes back to this thread's spare ones, so no byte of the file
    * stays in memory the read owned. For a read whose lines hold text the caller must not keep.
@@ -137,38 +150,6 @@ function fnv1a(buffer: Buffer): number {
   }
   return hash >>> 0;
 }
-
-/** Runs tasks given to it at most `limit` at a time, in the order they are given. */
-const limiter = (limit: number) => {
-  interface Waiter {
-    resolve: () => void;
-    next?: Waiter;
-  }
-  let active = 0;
-  let first: Waiter | undefined;
-  let last: Waiter | undefined;
-  return async <T>(task: () => Promise<T>): Promise<T> => {
-    if (active < limit) active += 1;
-    else {
-      await new Promise<void>((resolve) => {
-        const waiter: Waiter = { resolve };
-        if (last) last.next = waiter;
-        else first = waiter;
-        last = waiter;
-      });
-    }
-    try {
-      return await task();
-    } finally {
-      if (first) {
-        const waiter = first;
-        first = waiter.next;
-        if (!first) last = undefined;
-        waiter.resolve();
-      } else active -= 1;
-    }
-  };
-};
 
 /**
  * Walks `root` for `.jsonl` and `.jsonl.zst` files modified at or after `sinceMs`, in readdir
@@ -265,6 +246,33 @@ const gateOf = (format: LineFormat<unknown, unknown>): ((line: Buffer) => boolea
   return gate;
 };
 
+/** A test for any of a parent's markers in a line's bytes, which copies nothing. */
+const parentGates = new WeakMap<TranscriptParent, (line: Buffer) => boolean>();
+const parentGateOf = (parent: TranscriptParent): ((line: Buffer) => boolean) => {
+  let gate = parentGates.get(parent);
+  if (gate === undefined) {
+    const markers = parent.markers.map((marker) => Buffer.from(marker));
+    parentGates.set(parent, (gate = (line) => markers.some((marker) => line.includes(marker))));
+  }
+  return gate;
+};
+
+/** What a read `asParent` collects with: the format's parent reader and the names so far. */
+interface Collecting {
+  readonly parent: TranscriptParent;
+  readonly gate: (line: Buffer) => boolean;
+  readonly names: Set<string>;
+}
+
+const collecting = (
+  parent: TranscriptParent | undefined,
+  names: readonly string[] | undefined,
+): Collecting | undefined =>
+  parent && { parent, gate: parentGateOf(parent), names: new Set(names) };
+
+const withoutReturn = (line: Buffer): Buffer =>
+  line.length > 0 && line[line.length - 1] === CARRIAGE_RETURN ? line.subarray(0, -1) : line;
+
 /** `includes` needles as bytes, so a search does not encode its string each time. */
 const needles = new Map<string, Buffer>();
 const MAX_NEEDLES = 256;
@@ -330,6 +338,7 @@ class LineSplitter<State, Entry> {
   #oversized = false;
   #lineIndex = 0;
   readonly #wipe: boolean;
+  readonly #collecting: Collecting | undefined;
 
   constructor(
     format: LineFormat<State, Entry>,
@@ -338,8 +347,10 @@ class LineSplitter<State, Entry> {
     maxLineBytes: number,
     chunkBytes: number,
     wipe = false,
+    collecting?: Collecting,
   ) {
     this.#wipe = wipe;
+    this.#collecting = collecting;
     this.#format = format;
     this.#state = state;
     this.#gate = gateOf(format);
@@ -347,6 +358,11 @@ class LineSplitter<State, Entry> {
     this.#window = takeWindow(WINDOW_CHUNKS * chunkBytes);
     this.offset = start;
     this.#base = start;
+  }
+
+  /** The names the complete lines gave, for a read `asParent`. */
+  get names(): string[] | undefined {
+    return this.#collecting && [...this.#collecting.names];
   }
 
   /** Gives the window back for the next read on this thread. */
@@ -415,12 +431,19 @@ class LineSplitter<State, Entry> {
    * Parses an unterminated last line into `tail`, against a copy of the state so the state
    * returned covers complete lines only. Adds provisional records from the resulting end state.
    */
-  finish(): { tail: Entry[]; state: State; skippedTail: boolean } {
+  finish(): { tail: Entry[]; state: State; skippedTail: boolean; names?: string[] } {
     const tail: Entry[] = [];
-    const kept =
+    const line =
       this.#oversized || this.#end === this.#start
         ? undefined
-        : this.#kept(this.#window.subarray(this.#start, this.#end));
+        : withoutReturn(this.#window.subarray(this.#start, this.#end));
+    // The unterminated line's names count for the subagents now, but are not committed.
+    let names = this.#collecting?.names;
+    if (line && this.#collecting?.gate(line)) {
+      names = new Set(names);
+      this.#collecting.parent.collect(line.toString("utf8"), names);
+    }
+    const kept = line && this.#kept(line);
     const text = kept?.toString("utf8");
     const state =
       text === undefined
@@ -434,20 +457,28 @@ class LineSplitter<State, Entry> {
       }
     }
     for (const record of this.#format.provisional?.(state) ?? []) tail.push(record);
-    return { tail, state: this.#state, skippedTail: this.#oversized };
+    return {
+      tail,
+      state: this.#state,
+      skippedTail: this.#oversized,
+      ...(names ? { names: [...names] } : {}),
+    };
   }
 
-  /** The line without its carriage return, or undefined when `skip` or the gate drops it. */
-  #kept(line: Buffer): Buffer | undefined {
-    const content =
-      line.length > 0 && line[line.length - 1] === CARRIAGE_RETURN ? line.subarray(0, -1) : line;
+  /** The line, unless `skip` or the gate drops it. */
+  #kept(content: Buffer): Buffer | undefined {
     this.#view.bytes = content;
     if (this.#format.skip?.(this.#view, this.#state)) return undefined;
     return this.#gate(content) ? content : undefined;
   }
 
   #parse(line: Buffer): void {
-    const content = this.#kept(line);
+    const collecting = this.#collecting;
+    const bytes = withoutReturn(line);
+    // Before `skip`, which reads the line for the format's own records only.
+    if (collecting?.gate(bytes))
+      collecting.parent.collect(bytes.toString("utf8"), collecting.names);
+    const content = this.#kept(bytes);
     if (content === undefined) return;
     const quick = this.#format.quick?.(this.#view, this.#state);
     if (quick !== undefined) {
@@ -486,17 +517,19 @@ export async function readTranscript<State, Entry>(
     (source && parent ? await readParentContext(source, parent, options) : undefined);
   const names = context?.names;
   const parentNamesHash = context?.hash;
+  const asParent = options?.asParent ? parent : undefined;
   const resume =
     resumeFrom?.parentNamesHash === parentNamesHash &&
-    (!resumeFrom || format.canResume?.(resumeFrom.state as State) !== false)
+    (!resumeFrom || format.canResume?.(resumeFrom.state as State) !== false) &&
+    (!asParent || resumeFrom?.names !== undefined)
       ? resumeFrom
       : undefined;
   const lines = options?.place || names ? placed(format, options?.place, names) : format;
   const result = path.endsWith(".jsonl.zst")
-    ? await readCompressed(path, lines, maxLineBytes, chunkBytes, wipe)
+    ? await readCompressed(path, lines, maxLineBytes, chunkBytes, wipe, asParent)
     : options?.sync
-      ? readPlainSync(path, lines, resume, maxLineBytes, chunkBytes, wipe)
-      : await readPlain(path, lines, resume, maxLineBytes, chunkBytes, wipe);
+      ? readPlainSync(path, lines, resume, maxLineBytes, chunkBytes, wipe, asParent)
+      : await readPlain(path, lines, resume, maxLineBytes, chunkBytes, wipe, asParent);
   if (!result || parentNamesHash === undefined) return result;
   return { ...result, position: { ...result.position, parentNamesHash } };
 }
@@ -516,18 +549,39 @@ const parentTranscript = async (
   return undefined;
 };
 
-export const readParentContext = async (
+/** A parent's context from its names: the same names give the same hash, whatever their order. */
+export const parentContextOf = (names: ReadonlySet<string>): ParentContext => ({
+  names,
+  hash: createHash("sha256")
+    .update(JSON.stringify([...names].sort()))
+    .digest("hex"),
+});
+
+/** A parent transcript found on disk, and the stat stamp that says whether it changed. */
+export interface ParentFile {
+  readonly file: TranscriptFile;
+  readonly stamp: string;
+}
+
+export const parentFile = async (
   source: string,
+  listed?: ReadonlyMap<string, TranscriptFile>,
+): Promise<ParentFile | undefined> => {
+  const file = await parentTranscript(source, listed);
+  return (
+    file && {
+      file,
+      stamp: JSON.stringify([file.path !== source, file.size, file.mtimeMs, file.ctimeMs]),
+    }
+  );
+};
+
+/** Reads the names a parent transcript gives its subagents; none when it is missing or unreadable. */
+export const collectParent = async (
+  found: ParentFile | undefined,
   parent: TranscriptParent,
   options?: ReadOptions,
-  previous?: ParentContext,
-  listed?: ReadonlyMap<string, TranscriptFile>,
 ): Promise<ParentContext> => {
-  const metadata = await parentTranscript(source, listed);
-  const stamp =
-    metadata &&
-    JSON.stringify([metadata.path !== source, metadata.size, metadata.mtimeMs, metadata.ctimeMs]);
-  if (stamp !== undefined && stamp === previous?.stamp) return previous;
   const names = new Set<string>();
   const collector: LineFormat<null, never> = {
     markers: parent.markers,
@@ -537,13 +591,16 @@ export const readParentContext = async (
       return [];
     },
   };
-  const read = metadata && (await readTranscript(metadata.path, collector, undefined, options));
-  if (!read) names.clear();
-  const hash = createHash("sha256")
-    .update(JSON.stringify([...names].sort()))
-    .digest("hex");
-  return { names, hash, ...(read && stamp !== undefined ? { stamp } : {}) };
+  if (!found) return parentContextOf(names);
+  const read = await readTranscript(found.file.path, collector, undefined, options);
+  return read ? { ...parentContextOf(names), stamp: found.stamp } : parentContextOf(new Set());
 };
+
+export const readParentContext = async (
+  source: string,
+  parent: TranscriptParent,
+  options?: ReadOptions,
+): Promise<ParentContext> => collectParent(await parentFile(source), parent, options);
 
 const placed = <State, Entry>(
   format: LineFormat<State, Entry>,
@@ -570,15 +627,23 @@ const plainResult = <State, Entry>(
   resumed: boolean,
   guardHash: number,
 ): ReadResult<Entry> => {
-  const { tail, state, skippedTail } = lines.finish();
+  const { tail, state, skippedTail, names } = lines.finish();
   const { offset } = lines;
+  const committed = lines.names;
   return {
     records: lines.records,
     tail,
-    position: { offset, guardLength: Math.min(GUARD_LENGTH, offset), guardHash, state },
+    position: {
+      offset,
+      guardLength: Math.min(GUARD_LENGTH, offset),
+      guardHash,
+      state,
+      ...(committed ? { names: committed } : {}),
+    },
     resumed,
     skippedLines: lines.skippedLines,
     skippedTail,
+    ...(names ? { names } : {}),
   };
 };
 
@@ -590,6 +655,7 @@ function readPlainSync<State, Entry>(
   maxLineBytes: number,
   chunkBytes: number,
   wipe: boolean,
+  asParent: TranscriptParent | undefined,
 ): ReadResult<Entry> | null {
   let fd: number;
   try {
@@ -608,7 +674,15 @@ function readPlainSync<State, Entry>(
       fnv1a(window) === resumeFrom.guardHash;
     const start = resumed ? resumeFrom.offset : 0;
     const state = startState(format, resumed ? resumeFrom : undefined);
-    lines = new LineSplitter(format, state, start, maxLineBytes, chunkBytes, wipe);
+    lines = new LineSplitter(
+      format,
+      state,
+      start,
+      maxLineBytes,
+      chunkBytes,
+      wipe,
+      collecting(asParent, resumed ? resumeFrom.names : undefined),
+    );
     for (let at = start; ;) {
       const [buffer, offset, length] = lines.room(chunkBytes);
       const bytesRead = NodeFS.readSync(fd, buffer, offset, length, at);
@@ -634,6 +708,7 @@ async function readPlain<State, Entry>(
   maxLineBytes: number,
   chunkBytes: number,
   wipe: boolean,
+  asParent: TranscriptParent | undefined,
 ): Promise<ReadResult<Entry> | null> {
   let handle: NodeFSP.FileHandle;
   try {
@@ -652,7 +727,15 @@ async function readPlain<State, Entry>(
       fnv1a(window) === resumeFrom.guardHash;
     const start = resumed ? resumeFrom.offset : 0;
     const state = startState(format, resumed ? resumeFrom : undefined);
-    lines = new LineSplitter(format, state, start, maxLineBytes, chunkBytes, wipe);
+    lines = new LineSplitter(
+      format,
+      state,
+      start,
+      maxLineBytes,
+      chunkBytes,
+      wipe,
+      collecting(asParent, resumed ? resumeFrom.names : undefined),
+    );
     for (let at = start; ;) {
       const [buffer, offset, length] = lines.room(chunkBytes);
       const { bytesRead } = await handle.read(buffer, offset, length, at);
@@ -678,6 +761,7 @@ async function readCompressed<State, Entry>(
   maxLineBytes: number,
   chunkBytes: number,
   wipe: boolean,
+  asParent: TranscriptParent | undefined,
 ): Promise<ReadResult<Entry> | null> {
   if (createZstdDecompress === undefined) return null;
   let handle: NodeFSP.FileHandle;
@@ -688,17 +772,33 @@ async function readCompressed<State, Entry>(
   }
   let lines: LineSplitter<State, Entry> | undefined;
   try {
-    lines = new LineSplitter(format, startState(format), 0, maxLineBytes, chunkBytes, wipe);
+    lines = new LineSplitter(
+      format,
+      startState(format),
+      0,
+      maxLineBytes,
+      chunkBytes,
+      wipe,
+      collecting(asParent, undefined),
+    );
     const input = handle.createReadStream({ autoClose: false, highWaterMark: chunkBytes });
     for await (const chunk of zstdFrames(input, createZstdDecompress)) lines.push(chunk);
-    const { tail, state, skippedTail } = lines.finish();
+    const { tail, state, skippedTail, names } = lines.finish();
+    const committed = lines.names;
     return {
       records: lines.records,
       tail,
-      position: { offset: 0, guardLength: 0, guardHash: 0, state },
+      position: {
+        offset: 0,
+        guardLength: 0,
+        guardHash: 0,
+        state,
+        ...(committed ? { names: committed } : {}),
+      },
       resumed: false,
       skippedLines: lines.skippedLines,
       skippedTail,
+      ...(names ? { names } : {}),
     };
   } catch {
     return null;

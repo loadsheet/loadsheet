@@ -25,7 +25,7 @@ import {
 import type { ParentContext, ReadPosition } from "./reader.ts";
 
 /** The layout of a cache file; a change here starts every cache cold. */
-const CACHE_LAYOUT = 25;
+const CACHE_LAYOUT = 26;
 
 /** What the cache keeps for one transcript file. */
 export interface CachedFile {
@@ -203,11 +203,18 @@ const retable = (raw: unknown, from: readonly string[], to: StringTable): unknow
   return raw;
 };
 
-// A CachedFile encodes as
-// [size, mtimeMs, ctimeMs, hasTail (0 or 1), offset, guardLength, guardHash, state, tally, parent hash?].
+// A CachedFile encodes as [size, mtimeMs, ctimeMs, hasTail (0 or 1), offset, guardLength,
+// guardHash, state, tally, parent hash?], and a parent's as the same with its parent hash or null
+// and then its names, as indices.
 
-const encodeFile = (file: CachedFile, state: unknown, tally: unknown): unknown[] => {
+const encodeFile = (
+  file: CachedFile,
+  state: unknown,
+  tally: unknown,
+  table: StringTable,
+): unknown[] => {
   const { position } = file;
+  const { parentNamesHash, names } = position;
   return [
     file.size,
     file.mtimeMs,
@@ -218,7 +225,11 @@ const encodeFile = (file: CachedFile, state: unknown, tally: unknown): unknown[]
     position.guardHash,
     state,
     tally,
-    ...(position.parentNamesHash === undefined ? [] : [position.parentNamesHash]),
+    ...(names !== undefined
+      ? [parentNamesHash ?? null, names.map((name) => table.ref(name))]
+      : parentNamesHash === undefined
+        ? []
+        : [parentNamesHash]),
   ];
 };
 
@@ -230,7 +241,7 @@ interface OpenedFile {
 }
 
 const decodeFile = (raw: unknown, decoder: Decoder): OpenedFile => {
-  if (!Array.isArray(raw) || (raw.length !== 9 && raw.length !== 10)) throw new Malformed();
+  if (!Array.isArray(raw) || raw.length < 9 || raw.length > 11) throw new Malformed();
   const [
     size,
     mtimeMs,
@@ -241,14 +252,18 @@ const decodeFile = (raw: unknown, decoder: Decoder): OpenedFile => {
     guardHash,
     state,
     tally,
-    parentNamesHash,
+    hash = null,
+    rawNames,
   ] = raw;
   if (
-    parentNamesHash !== undefined &&
-    (typeof parentNamesHash !== "string" || !/^[\da-f]{64}$/u.test(parentNamesHash))
+    (hash === null && raw.length === 10) ||
+    (hash !== null && (typeof hash !== "string" || !/^[\da-f]{64}$/u.test(hash)))
   ) {
     throw new Malformed();
   }
+  if (rawNames !== undefined && !Array.isArray(rawNames)) throw new Malformed();
+  const parentNamesHash: string | undefined = hash ?? undefined;
+  const names: string[] | undefined = rawNames?.map((name: unknown) => decoder.text(name));
   if (typeof mtimeMs !== "number" || typeof ctimeMs !== "number") throw new Malformed();
   if (hasTail !== 0 && hasTail !== 1) throw new Malformed();
   checkValue(state, decoder);
@@ -267,6 +282,7 @@ const decodeFile = (raw: unknown, decoder: Decoder): OpenedFile => {
       guardLength: decoder.count(guardLength),
       guardHash: decoder.count(guardHash),
       ...(parentNamesHash === undefined ? {} : { parentNamesHash }),
+      ...(names === undefined ? {} : { names }),
       get state() {
         decoded ??= { value: decodeValue(state, strings) };
         return decoded.value;
@@ -434,11 +450,13 @@ export const openCache = async (
                 entry,
                 retable(opened.state, decoder.strings, table),
                 retableTally(opened.tally, decoder.strings, table),
+                table,
               )
             : encodeFile(
                 entry,
                 encodeValue(entry.position.state, table),
                 encodeTally(entry.tally, table),
+                table,
               );
         }
         const document = JSON.stringify({

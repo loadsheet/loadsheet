@@ -432,6 +432,35 @@ describe("the scan cache file", () => {
     expect(stored.strings.filter((text) => text === "skill:alpha")).toHaveLength(1);
   });
 
+  it("keeps a parent transcript's names in its entry, with or without its own parent hash", async () => {
+    const hash = "a".repeat(64);
+    const withNames = (seed: number, parentNamesHash?: string): CachedFile => {
+      const file = cachedFile(seed);
+      const names = ["files", "mcp:files/read"];
+      return {
+        ...file,
+        position: { ...file.position, ...(parentNamesHash ? { parentNamesHash } : {}), names },
+      };
+    };
+    const files = new Map([
+      ["parent", withNames(1)],
+      ["nested", withNames(2, hash)],
+      ["plain", cachedFile(3)],
+    ]);
+    await (await open()).save(files);
+    const stored = await readStored();
+    expect(stored.files.parent).toHaveLength(11);
+    expect(stored.files.parent?.[9]).toBeNull();
+    expect(stored.files.nested?.[9]).toBe(hash);
+    expect(stored.files.plain).toHaveLength(9);
+    const opened = await open();
+    for (const [key, file] of files) expect(opened.get(key)).toEqual(file);
+
+    // A null hash with no names after it is not one loadsheet saved.
+    await writeStored({ ...stored, files: { one: stored.files.parent!.slice(0, 10) } });
+    expect((await open()).get("one")).toBeUndefined();
+  });
+
   it("does not rewrite the file when every entry is the one it opened", async () => {
     await (
       await open()
@@ -524,7 +553,7 @@ describe("the scan cache file", () => {
   it("opens empty a file saved in another layout", async () => {
     await (await open()).save(new Map([["one", cachedFile(1)]]));
     const file = await readFile();
-    expect(file.layout).toBe(25);
+    expect(file.layout).toBe(26);
     // Layout 2 kept the document's fields beside its sum.
     await NodeFSP.writeFile(cacheFile(), JSON.stringify({ layout: 2, ...file.doc, sum: file.sum }));
     expect((await open()).get("one")).toBeUndefined();
@@ -532,7 +561,7 @@ describe("the scan cache file", () => {
     await NodeFSP.writeFile(cacheFile(), JSON.stringify(file));
     expect((await open()).get("one")).toEqual(cachedFile(1));
     const text = await NodeFSP.readFile(cacheFile(), "utf8");
-    await NodeFSP.writeFile(cacheFile(), text.replace('"layout":25', '"layout":24'));
+    await NodeFSP.writeFile(cacheFile(), text.replace('"layout":26', '"layout":25'));
     expect((await open()).get("one")).toBeUndefined();
   });
 

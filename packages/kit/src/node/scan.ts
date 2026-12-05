@@ -224,8 +224,12 @@ const growPool = (
   options: ScanMachineOptions,
   maxWorkers: number,
 ): void => {
-  state.plannedFiles += plan.toRead.length;
-  state.plannedBytes += plan.toRead.reduce((sum, read) => sum + read.bytes, 0);
+  state.plannedFiles += plan.toRead.length + plan.waiting.length + plan.parentReads.length;
+  state.plannedBytes += [...plan.toRead, ...plan.waiting].reduce(
+    (sum, read) => sum + read.bytes,
+    0,
+  );
+  state.plannedBytes += plan.parentReads.reduce((sum, { found }) => sum + found.file.size, 0);
   const size = workersFor(
     state.plannedFiles,
     state.plannedBytes,

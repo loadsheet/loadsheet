@@ -974,3 +974,176 @@ describe("usage history", () => {
     expect(result.sessions.map((cell) => cell.day)).toEqual(["2026-11-22"]);
   });
 });
+
+describe("a parent transcript's names", () => {
+  // The fake harness, where a subagent's `call` names a tool its parent's `names` lines verify.
+  let collected = 0;
+  const base = fake.machine!.transcripts!;
+  const nested: Harness<FakeState> = defineHarness({
+    ...fake,
+    machine: {
+      ...fake.machine!,
+      transcripts: {
+        ...base,
+        parse(line, state, place, parentNames): readonly Fact[] {
+          const value = JSON.parse(line) as { t?: string; name?: string };
+          if (value.t !== "call") return base.parse(line, state, place, parentNames);
+          parsed += 1;
+          if (state.day === undefined || state.via === undefined) return [];
+          const verified = value.name !== undefined && parentNames?.has(value.name);
+          const item = verified ? `mcp:${value.name}` : "mcp:unverified";
+          // Listed too: a Scan keeps no cell of an item nothing lists.
+          const at = { day: state.day, via: state.via, item };
+          return [
+            { type: "listed", ...at, chars: 0, bare: false },
+            { type: "used", ...at, by: "model" },
+          ];
+        },
+        parent: {
+          path: (child) => {
+            const match = /^(.*)\/subagents\/[^/]+\.jsonl$/u.exec(child);
+            return match ? `${match[1]}.jsonl` : undefined;
+          },
+          markers: ['"names"'],
+          collect(line, names) {
+            collected += 1;
+            for (const name of (JSON.parse(line) as { names: string[] }).names) names.add(name);
+          },
+        },
+      },
+    },
+  });
+  const scanNested = (home: string, cacheDir: string | false) =>
+    scanMachine({
+      harnesses: [nested],
+      days: DAYS,
+      tool: "loadsheet@0.0.0-test",
+      machine: "test-machine",
+      now: NOW,
+      place: { home, env: {} },
+      cacheDir,
+    });
+  const json = (lines: unknown[]) => lines.map((line) => `${JSON.stringify(line)}\n`).join("");
+  const start = { t: "start", day: "2026-11-23", via: "cli" };
+  const sid = "sid-parent-private";
+  const parentPath = (home: string) => transcriptPath(home, sid);
+  const write = async (path: string, text: string, mtime = RECENT) => {
+    await NodeFSP.mkdir(NodePath.dirname(path), { recursive: true });
+    await NodeFSP.writeFile(path, text);
+    await NodeFSP.utimes(path, mtime, mtime);
+  };
+  const append = async (path: string, text: string) => {
+    await NodeFSP.appendFile(path, text);
+    await NodeFSP.utimes(path, LATER, LATER);
+  };
+  /** A parent that verifies `files`, and two subagents that call `files` and `search`. */
+  const makeNested = async (parent = json([start, { t: "names", names: ["files"] }])) => {
+    const home = NodePath.join(tmp, "home-nested-private");
+    const subagents = `${home}/.fake/sessions/project-private/${sid}/subagents`;
+    await write(parentPath(home), parent);
+    for (const [agent, name] of [
+      ["a", "files"],
+      ["b", "search"],
+    ])
+      await write(`${subagents}/agent-${agent}.jsonl`, json([start, { t: "call", name }]));
+    return home;
+  };
+  const items = (result: Scan) =>
+    result.cells.flatMap((cell) => (cell.item.startsWith("mcp:") ? [cell.item] : [])).sort();
+  const cacheDir = () => NodePath.join(tmp, "cache");
+
+  beforeEach(() => {
+    collected = 0;
+  });
+
+  it("reads each parent once on a cold run, and nothing on a warm one", async () => {
+    const home = await makeNested();
+    const first = await scanNested(home, cacheDir());
+    expect(items(first)).toEqual(["mcp:files", "mcp:unverified"]);
+    expect(collected).toBe(1);
+    expect(first).toEqual(await scanNested(home, false));
+    collected = 0;
+    parsed = 0;
+    expect(await scanNested(home, cacheDir())).toEqual(first);
+    expect([collected, parsed]).toEqual([0, 0]);
+  });
+
+  it("resumes a grown parent and keeps its subagents when its names did not change", async () => {
+    const home = await makeNested();
+    await scanNested(home, cacheDir());
+    await append(parentPath(home), json([{ t: "text", text: CANARY }]));
+    collected = 0;
+    parsed = 0;
+    const grown = await scanNested(home, cacheDir());
+    // The new line alone is parsed: the subagents' entries still hold.
+    expect([collected, parsed]).toEqual([0, 1]);
+    expect(grown).toEqual(await scanNested(home, false));
+  });
+
+  it("reads again the subagents of a grown parent whose names changed", async () => {
+    const home = await makeNested();
+    await scanNested(home, cacheDir());
+    await append(parentPath(home), json([{ t: "names", names: ["search"] }]));
+    collected = 0;
+    parsed = 0;
+    const grown = await scanNested(home, cacheDir());
+    expect(items(grown)).toEqual(["mcp:files", "mcp:search"]);
+    // The parent's new line, and each subagent's two lines again.
+    expect([collected, parsed]).toEqual([1, 5]);
+    expect(grown).toEqual(await scanNested(home, false));
+    collected = 0;
+    parsed = 0;
+    expect(await scanNested(home, cacheDir())).toEqual(grown);
+    expect([collected, parsed]).toEqual([0, 0]);
+  });
+
+  it("counts the names of a parent's unterminated last line this run, and once it ends, keeps them", async () => {
+    const tail = JSON.stringify({ t: "names", names: ["search"] });
+    const home = await makeNested(json([start, { t: "names", names: ["files"] }]) + tail);
+    const first = await scanNested(home, cacheDir());
+    expect(items(first)).toEqual(["mcp:files", "mcp:search"]);
+    expect(first).toEqual(await scanNested(home, false));
+
+    await append(parentPath(home), "\n");
+    collected = 0;
+    parsed = 0;
+    const ended = await scanNested(home, cacheDir());
+    expect(ended).toEqual(first);
+    // The parent resumes at its last line, whose names its subagents already had.
+    expect([collected, parsed]).toEqual([1, 1]);
+    collected = 0;
+    parsed = 0;
+    expect(await scanNested(home, cacheDir())).toEqual(first);
+    expect([collected, parsed]).toEqual([0, 0]);
+  });
+
+  it("reads the names of a parent outside the files read, and again only once it changes", async () => {
+    const home = await makeNested();
+    await NodeFSP.utimes(parentPath(home), OLD, OLD);
+    const usageDays = (cache: string | false) =>
+      scanMachine({
+        harnesses: [nested],
+        days: DAYS,
+        usageDays: DAYS,
+        tool: "loadsheet@0.0.0-test",
+        machine: "test-machine",
+        now: NOW,
+        place: { home, env: {} },
+        cacheDir: cache,
+      });
+    const first = await usageDays(cacheDir());
+    expect(items(first)).toEqual(["mcp:files", "mcp:unverified"]);
+    expect(collected).toBe(1);
+    expect(first).toEqual(await usageDays(false));
+    collected = 0;
+    expect(await usageDays(cacheDir())).toEqual(first);
+    expect(collected).toBe(0);
+
+    await NodeFSP.appendFile(parentPath(home), json([{ t: "names", names: ["search"] }]));
+    await NodeFSP.utimes(parentPath(home), OLD, OLD);
+    collected = 0;
+    const changed = await usageDays(cacheDir());
+    expect(items(changed)).toEqual(["mcp:files", "mcp:search"]);
+    expect(collected).toBe(2);
+  });
+});
