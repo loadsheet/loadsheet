@@ -163,7 +163,7 @@ const readContent = (bytes: Uint8Array, at: number, results: Result[]) => {
   if (bytes[at] === CLOSE_BRACKET) return at + 1;
   for (;;) {
     // JSON.parse keeps a key's last value; so does each assignment here.
-    let result = false;
+    let result: true | undefined;
     let id: readonly [number, number] | undefined;
     let error = false;
     at = skipSpace(
@@ -171,8 +171,8 @@ const readContent = (bytes: Uint8Array, at: number, results: Result[]) => {
       members(bytes, at, (key, keyEnd, value) => {
         const end = valueEnd(bytes, value);
         if (isToken(bytes, key, keyEnd, "type")) {
-          result = bytes[value] === QUOTE && isToken(bytes, value, end - 1, "tool_result");
-          if (!result) unproven();
+          if (bytes[value] !== QUOTE || !isToken(bytes, value, end - 1, "tool_result")) unproven();
+          result = true;
         } else if (isToken(bytes, key, keyEnd, "tool_use_id")) {
           if (bytes[value] !== QUOTE) id = undefined;
           else if (asciiEnd(bytes, value) === end - 1) id = [value + 1, end - 1];
@@ -181,7 +181,7 @@ const readContent = (bytes: Uint8Array, at: number, results: Result[]) => {
         return end;
       }),
     );
-    if (!result) unproven();
+    if (result === undefined) unproven();
     if (id !== undefined) results.push([id[0], id[1], error]);
     if (bytes[at] === CLOSE_BRACKET) return at + 1;
     if (bytes[at] !== COMMA) unproven();
@@ -208,8 +208,8 @@ export const results = (line: LineBytes, state: ClaudeState): Fact[] | undefined
   let user = false;
   let message = false;
   let content = false;
-  let side = false;
-  let agentId = false;
+  let side: boolean | undefined;
+  let agentId: true | undefined;
   try {
     const end = members(bytes, skipSpace(bytes, 0), (key, keyEnd, value) => {
       // Claude Code writes a user line's type before its message, and other lines' after their
