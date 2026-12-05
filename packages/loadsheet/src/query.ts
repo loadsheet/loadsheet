@@ -2,7 +2,7 @@
 // scan cache's Tally and the installed Items of this machine; `loadsheet usage audit`: every named
 // query, one after another. Nothing here leaves the machine.
 import { parseArgs } from "node:util";
-import { threadHash } from "@loadsheet/kit";
+import { splitRecordedProject, sumTallies, threadHash, type Tally } from "@loadsheet/kit";
 import {
   candidatesAnswer,
   findQuery,
@@ -128,13 +128,42 @@ const parse = (argv: string[]) => {
 type Values = ReturnType<typeof parse>["values"];
 const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
 
+/** Use the recorded repository in queries, and sum cells that only differed by checkout. */
+const queryTally = (tally: Tally): Tally => {
+  const repositories = new Map<string, string>();
+  const recordedNames = <Cell extends { project: string }>(cells: Cell[]) =>
+    cells.map((cell) => {
+      const repo = repositories.get(cell.project) ?? splitRecordedProject(cell.project)?.repo;
+      if (repo === undefined) return cell;
+      repositories.set(cell.project, repo);
+      return { ...cell, project: repo };
+    });
+  const { usage, spend, threadTokens, firsts, wakes } = tally;
+  const named = {
+    ...tally,
+    ...(usage && {
+      usage: {
+        ...usage,
+        sessions: recordedNames(usage.sessions),
+        tokens: recordedNames(usage.tokens),
+        ...(usage.skills && { skills: recordedNames(usage.skills) }),
+      },
+    }),
+    ...(spend && { spend: recordedNames(spend) }),
+    ...(threadTokens && { threadTokens: recordedNames(threadTokens) }),
+    ...(firsts && { firsts: recordedNames(firsts) }),
+    ...(wakes && { wakes: recordedNames(wakes) }),
+  };
+  return repositories.size ? sumTallies([named]) : tally;
+};
+
 /** The transcript tallies, stored titles and linked pull requests as typed tables for `range`. */
 async function scanTables(
   values: Values,
   range: { since: string; until: string; includeAllThreadLinks?: boolean },
   days: number,
 ): Promise<QueryTables> {
-  let parts: TallyPart[] = [];
+  let parts: (TallyPart & { readonly tally: Tally })[] = [];
   let stores: StoresQueried = { pulls: [], titles: [], threadLinks: [] };
   const progress = reader.progress(PROGRESS);
   try {
@@ -159,7 +188,9 @@ async function scanTables(
   }
   progress.stop();
   return queryTables(
-    parts,
+    parts.map((part) =>
+      part.harness === "codex" ? { ...part, tally: queryTally(part.tally) } : part,
+    ),
     { ...range, ...(values.harness ? { harnesses: values.harness } : {}) },
     stores,
   );

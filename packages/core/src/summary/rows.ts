@@ -1,5 +1,6 @@
 import type { Finding, Fix, Line, Report, Sheet } from "@loadsheet/schema";
 import { plural, num } from "../common.ts";
+import { managedSource } from "../fixes.ts";
 import { estimateTokens } from "../rules/rule.ts";
 import { visible } from "../text.ts";
 import { k, monthly } from "./units.ts";
@@ -87,6 +88,11 @@ const ACTION: Record<Fix["action"], string> = {
 
 /** A fix's file and change with the item's name replaced by `<name>`. */
 const placeOf = (fix: Fix, names: string[]) => {
+  const managed = fix.action === "shorten" ? managedSource(fix) : undefined;
+  if (managed)
+    return visible(
+      `${managed.source}${managed.upstream ? " (or ask its author)" : ""}: ${managed.reason}`,
+    );
   const detail = fix.run
     ? `$ ${fix.run}`
     : fix.set

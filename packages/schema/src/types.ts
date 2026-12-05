@@ -849,6 +849,10 @@ export interface Fix {
   path: string;
   /** The exact command, when one exists. */
   run?: string;
+  /** For shorten: the installer of a file not made by hand, whose next update replaces it, so the change goes to its source. */
+  managedBy?: ManagedBy;
+  /** For shorten, with managedBy: the source the installer copies the file from, a plugin name, `owner/repo`, or a fleetrc source. */
+  pack?: string;
   /** The key and value to set, for set and hide-from-model. */
   set?: {
     /** The key to set. */

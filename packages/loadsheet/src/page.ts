@@ -1,5 +1,6 @@
 // After a text report, the same Report as the web UI's single HTML file, written to loadsheet's cache,
 // and a box that links to it: the person opens the web view without running anything else.
+import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -74,4 +75,37 @@ export const pageBox = (file: string, style: Style, link: boolean): string => {
     style("dim", `╰${"─".repeat(width)}╯`),
     "",
   ].join("\n");
+};
+
+/** Whether a run opens the report itself: a person at a terminal, on this machine, who did not opt out. */
+export const shouldOpen = (run: {
+  reader: string;
+  format: string;
+  env: NodeJS.ProcessEnv;
+  noOpen?: boolean;
+}): boolean =>
+  !run.noOpen &&
+  run.reader === "terminal" &&
+  run.format === "text" &&
+  !run.env.SSH_CONNECTION &&
+  !run.env.SSH_TTY;
+
+/** The platform's opener for a file, run without a shell. */
+const openerFor = (file: string, platform: NodeJS.Platform): [string, string[]] =>
+  platform === "darwin"
+    ? ["open", [file]]
+    : platform === "win32"
+      ? ["rundll32", ["url.dll,FileProtocolHandler", file]]
+      : ["xdg-open", [file]];
+
+/** Opens the file in the default browser. A missing or failing opener leaves the box's path to click. */
+export const openPage = (
+  file: string,
+  platform: NodeJS.Platform = process.platform,
+  start: typeof spawn = spawn,
+): void => {
+  const [program, args] = openerFor(file, platform);
+  const child = start(program, args, { stdio: "ignore", detached: true });
+  child.on("error", () => undefined);
+  child.unref();
 };

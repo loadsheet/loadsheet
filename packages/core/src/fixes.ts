@@ -348,7 +348,11 @@ export const dedupeFixes = (sheet: RuleSheet, installs: Install[], unfiltered: U
   );
 };
 
-/** Shortens each installed skill file once, retaining the harnesses that need the edit. */
+/**
+ * Shortens each installed skill file once, retaining the harnesses that need the edit. A file an
+ * installer manages names it, and its source when known: the installer's next update or sync
+ * copies the file afresh, so the change goes to the source and the local copy follows.
+ */
 export const shortenFixes = (groups: { sheet: RuleSheet; installs: Install[] }[]): Fix[] => {
   const fixes = new Map<string, Fix & { harnesses: string[] }>();
   for (const { sheet, installs } of groups) {
@@ -356,11 +360,58 @@ export const shortenFixes = (groups: { sheet: RuleSheet; installs: Install[] }[]
       const path = skillFile(item.path);
       const key = JSON.stringify([machine, path]);
       const fix = fixes.get(key);
-      if (!fix) fixes.set(key, { machine, action: "shorten", path, harnesses: [sheet.harness] });
+      const managed =
+        item.managedBy === "hand"
+          ? {}
+          : { managedBy: item.managedBy, ...(item.pack === undefined ? {} : { pack: item.pack }) };
+      if (!fix)
+        fixes.set(key, {
+          machine,
+          action: "shorten",
+          path,
+          harnesses: [sheet.harness],
+          ...managed,
+        });
       else if (!fix.harnesses.includes(sheet.harness)) fix.harnesses.push(sheet.harness);
     }
   }
   return [...fixes.values()];
+};
+
+/**
+ * Where a change to a file an installer manages has to go so that the installer keeps it, and why
+ * an edit of the installed copy would not last; undefined for a file made by hand. `upstream` is
+ * true when the source may be someone else's, so its author can be asked.
+ */
+export const managedSource = ({
+  managedBy,
+  pack,
+}: {
+  managedBy?: Fix["managedBy"];
+  pack?: string;
+}): { source: string; reason: string; upstream: boolean } | undefined => {
+  switch (managedBy) {
+    case "plugin":
+      return {
+        source: pack ? `the ${pack} plugin's source` : "the plugin's source",
+        reason: "a plugin update replaces the installed copy",
+        upstream: true,
+      };
+    case "skills":
+      return {
+        source: pack ?? "the source the skills CLI installed it from",
+        reason: "`npx skills update` replaces the installed copy",
+        upstream: pack !== undefined,
+      };
+    case "fleetrc":
+      return {
+        source: pack ? `fleetrc's ${pack} source` : "its fleetrc source",
+        reason: "an edit of the installed copy blocks fleetrc's later syncs",
+        upstream: false,
+      };
+    default:
+      return undefined;
+  }
 };
 
 /** Whether every install of a line lists it bare by the user's own setting. */

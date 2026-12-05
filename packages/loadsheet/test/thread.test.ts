@@ -48,14 +48,24 @@ const run = (command: string, ...args: string[]) => {
   }
 };
 
-const writeCodexRollout = (id: string) => {
+const writeCodexRollout = (id: string, cwd = home, repositoryUrl?: string) => {
   const timestamp = `${day}T10:00:00.000Z`;
   const rollout = join(home, ".codex", "sessions", "2026", "11", "29", `rollout-${id}.jsonl`);
   mkdirSync(dirname(rollout), { recursive: true });
   writeFileSync(
     rollout,
     [
-      { timestamp, type: "session_meta", payload: { id, timestamp, cwd: home, source: "cli" } },
+      {
+        timestamp,
+        type: "session_meta",
+        payload: {
+          id,
+          timestamp,
+          cwd,
+          source: "cli",
+          ...(repositoryUrl ? { git: { repository_url: repositoryUrl } } : {}),
+        },
+      },
       {
         timestamp,
         type: "event_msg",
@@ -70,6 +80,29 @@ const writeCodexRollout = (id: string) => {
   );
   return timestamp;
 };
+
+it("keeps the recorded repository in usage queries for different Codex checkouts", () => {
+  const ids = ["00000000-0000-4000-8000-000000000005", "00000000-0000-4000-8000-000000000006"];
+  for (const [index, id] of ids.entries()) {
+    const cwd = join(home, `checkout-${index}`);
+    mkdirSync(join(cwd, ".git"), { recursive: true });
+    writeFileSync(
+      join(cwd, ".git", "config"),
+      '[remote "origin"]\nurl = https://github.com/new/app\n',
+    );
+    writeCodexRollout(id, cwd, "https://gitlab.com/acme/app");
+  }
+
+  if (typeof DatabaseSync.prototype.setAuthorizer === "function") {
+    expect(
+      run("query", "--sql", "SELECT project, SUM(input), COUNT(*) FROM tokens GROUP BY project")
+        .rows,
+    ).toEqual([["acme/app", 200, 1]]);
+  }
+  for (const id of ids) {
+    expect(run("thread", id, "--harness", "codex").project).toEqual(["acme/app"]);
+  }
+});
 
 it("finds a Codex rollout by its SQLite title and exposes that title by ID and in SQL", () => {
   const id = "00000000-0000-4000-8000-000000000003";

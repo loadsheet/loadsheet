@@ -80,25 +80,26 @@ npx loadsheet usage thread "Improve Undroid" --since 2026-12-03
 
 ## Options
 
-| Option                     | What it does                                                                                                                            |
-| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `--days <n>`               | Days of history to read. Default 30. Usage keeps every day; with `usage`, it keeps only the last `<n>`.                                 |
-| `--harness <id>`           | Report only this harness. Repeat it for more. A pack is weighed for one harness, `claude-code` by default.                              |
-| `--ignore <kind:name>`     | Leave an item out of the findings, such as `--ignore skill:pdf`. Repeatable.                                                            |
-| `--rule <id>=off`          | Turn a rule off, or `=on` to turn it back on. Repeatable.                                                                               |
-| `--rule <id>.<option>=<n>` | Set a rule's threshold, such as `--rule dead-skill.minSessions=40`. Repeatable.                                                         |
-| `--via <name>`             | Read only sessions started from this entrypoint. Repeatable.                                                                            |
-| `--exclude-via <name>`     | Skip sessions started from this entrypoint. Repeatable.                                                                                 |
-| `--config <path>`          | Read this [config file](/docs/reference/config) instead of the default one.                                                             |
-| `--no-cache`               | Read every transcript in full and write no cache.                                                                                       |
-| `--json`                   | Print the [Report](/docs/reference/schemas) as JSON.                                                                                    |
-| `--fleet[=<hosts>]`        | Also read every other machine of your fleet over ssh, or the comma-separated hosts you name. See [Several machines](/docs/guide/fleet). |
-| `--timeout <seconds>`      | With `--fleet`, how long to wait for each machine. Default 300.                                                                         |
-| `--scan`                   | Print this machine's [Scan](/docs/reference/schemas#scan) as JSON.                                                                      |
-| `--port <n>`               | With `--ui` or `wrapped`, the port to serve on.                                                                                         |
-| `--out <folder>`           | With `build`, the folder to write. Default `./loadsheet-report`.                                                                        |
-| `-v`, `--version`          | Print the version.                                                                                                                      |
-| `-h`, `--help`             | Print the help.                                                                                                                         |
+| Option                     | What it does                                                                                                                                    |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--days <n>`               | Days of history to read. Default 30. Usage keeps every day; with `usage`, it keeps only the last `<n>`.                                         |
+| `--harness <id>`           | Report only this harness. Repeat it for more. A pack is weighed for one harness, `claude-code` by default.                                      |
+| `--ignore <kind:name>`     | Leave an item out of the findings, such as `--ignore skill:pdf`. Repeatable.                                                                    |
+| `--rule <id>=off`          | Turn a rule off, or `=on` to turn it back on. Repeatable.                                                                                       |
+| `--rule <id>.<option>=<n>` | Set a rule's threshold, such as `--rule dead-skill.minSessions=40`. Repeatable.                                                                 |
+| `--via <name>`             | Read only sessions started from this entrypoint. Repeatable.                                                                                    |
+| `--exclude-via <name>`     | Skip sessions started from this entrypoint. Repeatable.                                                                                         |
+| `--config <path>`          | Read this [config file](/docs/reference/config) instead of the default one.                                                                     |
+| `--no-cache`               | Read every transcript in full and write no cache.                                                                                               |
+| `--no-open`                | Do not open the report's web page in your browser. It opens only for a person at a terminal, never over ssh, in CI, in a pipe or with `--json`. |
+| `--json`                   | Print the [Report](/docs/reference/schemas) as JSON.                                                                                            |
+| `--fleet[=<hosts>]`        | Also read every other machine of your fleet over ssh, or the comma-separated hosts you name. See [Several machines](/docs/guide/fleet).         |
+| `--timeout <seconds>`      | With `--fleet`, how long to wait for each machine. Default 300.                                                                                 |
+| `--scan`                   | Print this machine's [Scan](/docs/reference/schemas#scan) as JSON.                                                                              |
+| `--port <n>`               | With `--ui` or `wrapped`, the port to serve on.                                                                                                 |
+| `--out <folder>`           | With `build`, the folder to write. Default `./loadsheet-report`.                                                                                |
+| `-v`, `--version`          | Print the version.                                                                                                                              |
+| `-h`, `--help`             | Print the help.                                                                                                                                 |
 
 The harness ids are `claude-code`, `codex`, `grok`, `copilot` (the Copilot CLI), `copilot-chat` (Copilot Chat in VS Code), `pi`, `opencode`, `cursor`, `gemini`, `kiro` and `windsurf` (legacy Cascade inventory only, not Devin Local).
 

@@ -1938,6 +1938,10 @@
   color: var(--muted-foreground);
   font-size: 13.5px;
 }
+:where(.loadsheet) .fx-cmds {
+  display: grid;
+  gap: 6px;
+}
 :where(.loadsheet) .cov {
   margin-top: 28px;
   color: var(--muted-foreground);
@@ -2000,7 +2004,7 @@
   :where(.loadsheet) .fx {
     grid-template-columns: 10px minmax(0, 1fr) 64px;
   }
-  :where(.loadsheet) .fx .cmd {
+  :where(.loadsheet) .fx-cmds {
     grid-row: 2;
     grid-column: 2 / 4;
   }

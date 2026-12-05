@@ -212,7 +212,7 @@ function fillChrome(st: Story) {
   const { opt, storyEl, doc } = st;
   doc.title = fill(st.N === 1 ? opt.copy.titleOne : opt.copy.title, { days: st.N });
   need(storyEl.querySelector("#markText")).textContent = opt.copy.mark;
-  // the author's credit: the one live link in the chrome, so a tap on it opens X instead of turning the slide
+  // the credit to Words With Agents: the one live link in the chrome, so a tap on it opens the organisation instead of turning the slide
   const byEl = need(storyEl.querySelector<HTMLAnchorElement>("#markBy"));
   byEl.textContent = opt.copy.by;
   byEl.href = opt.copy.byHref;

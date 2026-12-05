@@ -361,6 +361,39 @@ describe("renderText", () => {
     expect(two).toContain("on desk: shorten ~/.claude/skills/a/SKILL.md");
   });
 
+  it("sends a shortening to the source of a skill an installer manages, and not a hand-made one", () => {
+    const fix: Fix = { machine: "desk", action: "shorten", path: "~/.claude/skills/a/SKILL.md" };
+    const text = (extra: Partial<Fix>) =>
+      renderText(
+        report([line("a", 120)], [finding("expensive-description", "a", [{ ...fix, ...extra }])]),
+      );
+    expect(text({ managedBy: "skills", pack: "acme/skills" })).toContain(
+      "    shorten ~/.claude/skills/a/SKILL.md\n      in acme/skills, or ask its author: `npx skills update` replaces the installed copy\n",
+    );
+    expect(text({ managedBy: "fleetrc", pack: "mine" })).toContain(
+      "      in fleetrc's mine source: an edit of the installed copy blocks fleetrc's later syncs\n",
+    );
+    expect(text({ managedBy: "plugin", pack: "tools" })).toContain(
+      "      in the tools plugin's source, or ask its author: a plugin update replaces the installed copy\n",
+    );
+    expect(text({})).toContain("    shorten ~/.claude/skills/a/SKILL.md\n");
+    expect(text({})).not.toContain("installed copy");
+  });
+
+  it("does not infer a heavy skill's source from a representative copy", () => {
+    const heavy = finding("heavy-skill", "a", [], {
+      level: "info",
+      where: [{ machine: "server", harness: "claude-code" }],
+    });
+    const setup = report([line("a", 120, { managedBy: "skills", pack: "acme/skills" })], [heavy]);
+    const note = renderText(setup).replace(/\s+/gu, " ");
+    expect(note).toContain(
+      "If an installer manages that copy, make the change in its source rather than editing the installed copy.",
+    );
+    expect(note).not.toContain("Do it in acme/skills");
+    expect(renderText({ ...setup, mode: "pack" })).not.toContain("installed copy");
+  });
+
   it("never cuts a long path or command, putting it on its own line", () => {
     const path = `~/${"deep/".repeat(20)}skill`;
     const run = `npx skills remove ${"a-very-long-name-".repeat(6)}x --global --agent claude-code --yes`;

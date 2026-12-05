@@ -1046,6 +1046,17 @@
                   "minLength": 1,
                   "description": "The exact command, when one exists."
                 },
+                "managedBy": {
+                  "enum": ["fleetrc", "skills", "plugin", "hand"],
+                  "type": "string",
+                  "description": "For shorten: the installer of a file not made by hand, whose next update replaces it, so the change goes to its source."
+                },
+                "pack": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "^(?!(?:(?:\\/(?:\\.{1,2}(?=\\/))?)+(?:home|Users|var(?:\\/(?:\\.{1,2}(?=\\/))?)+home)(?:\\/(?:\\.{1,2}(?=\\/))?)+|(?:\\/(?:\\.{1,2}(?=\\/))?)+root(?:\\/|$)|[A-Za-z]:[\\\\/]))",
+                  "description": "For shorten, with managedBy: the source the installer copies the file from, a plugin name, `owner/repo`, or a fleetrc source."
+                },
                 "set": {
                   "type": "object",
                   "properties": {

@@ -3,6 +3,7 @@ import {
   lengthsPassed,
   byAgent,
   promptTone,
+  recordedProject,
   repoOfRemote,
   viaT3,
   threadHash,
@@ -25,13 +26,15 @@ import {
 import { recordOf } from "../json.ts";
 
 /**
- * The project a session ran in: the `owner/repo` of the git remote Codex recorded, else its
- * working directory keyed as the Files keys paths (`~/...` under the home, absolute elsewhere).
+ * The project a session ran in: its working directory keyed as the Files keys paths (`~/...` under
+ * the home, absolute elsewhere), with the `owner/repo` of the git remote Codex recorded then as a
+ * `recordedProject`, which the scan names by the folder's current remote while it has one.
  */
 const projectOf = (payload: Record<string, unknown>, place: Place | undefined): string => {
   const url = recordOf(payload.git)?.repository_url;
   const repo = typeof url === "string" ? repoOfRemote(url) : undefined;
-  return repo ?? projectOfCwd(payload.cwd, place);
+  const folder = projectOfCwd(payload.cwd, place);
+  return repo === undefined ? folder : recordedProject(repo, folder);
 };
 
 /** A timestamp's UTC day and hour: an ISO string, or whole seconds since the epoch. */

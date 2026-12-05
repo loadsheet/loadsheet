@@ -1469,6 +1469,17 @@ const FixSchema = v.pipe(
       "The file or folder to change, relative to the home directory or the project.",
     ),
     run: v.optional(nonEmpty("The exact command, when one exists.")),
+    managedBy: v.optional(
+      describe(
+        ManagedBySchema,
+        "For shorten: the installer of a file not made by hand, whose next update replaces it, so the change goes to its source.",
+      ),
+    ),
+    pack: v.optional(
+      name(
+        "For shorten, with managedBy: the source the installer copies the file from, a plugin name, `owner/repo`, or a fleetrc source.",
+      ),
+    ),
     set: v.optional(
       v.pipe(
         v.looseObject({
