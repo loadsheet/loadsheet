@@ -254,6 +254,10 @@ describe("codex listing", () => {
       "skill:review",
     ]);
     expect(used([call("read_file", { path: review })])).toEqual(["skill:review"]);
+    expect(used([call("shell", { command: ["sed", "-n", "1,80p", review] })])).toEqual([
+      "skill:review",
+    ]);
+    expect(used([call("shell", { command: ["rg", "-n", "x", review] })])).toEqual([]);
   });
 
   it("counts a `<skill>` message as the user's use, and no model use of it in that turn", () => {

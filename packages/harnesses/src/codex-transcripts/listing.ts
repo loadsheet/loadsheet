@@ -57,6 +57,9 @@ const baseOf = (name: string) => name.slice(name.lastIndexOf(":") + 1);
 // Where a shell command starts: a line, `;`, `&&`, a pipe, a subshell, a backquote, or a string a
 // tool call's arguments or code open, as `cmd:"`, `"cmd": "` or `["bash", "-lc", "`.
 const COMMAND_START = /[\n;&|(){}`]|[:=,[]\s*["']/gu;
+// A path that is one argument of an argv array, as the shell tool's `["cat", "<path>"]`: the
+// array's earlier arguments, ending at the quote that opens the path.
+const ARGV_BEFORE = /\[\s*"[^"]*"(?:\s*,\s*"[^"]*")*\s*,\s*"$/u;
 // Words before a command: a shell's `-c`, an environment assignment, or a wrapper such as `sudo`.
 const WRAPPER =
   /^(?:bash|sh|zsh|dash|-\w+|\w+=\S*|sudo|env|command|exec|nice|time|timeout|\d+[smh]?)$/u;
@@ -67,9 +70,12 @@ const READER = /^(?:cat|bat|batcat|head|tail|sed|nl|less|more|awk|Get-Content)$/
 /** Whether the shell command around `text[index]` reads the file named there, as `cat` or `sed -n` do. */
 export const readsFileAt = (text: string, index: number): boolean => {
   const before = text.slice(0, index);
+  const argv = ARGV_BEFORE.exec(before.slice(-1000));
   let start = 0;
   for (const match of before.matchAll(COMMAND_START)) start = match.index + match[0].length;
-  const words = before.slice(start).split(/\s+/u);
+  const words = argv
+    ? [...argv[0].matchAll(/"([^"]*)"/gu)].map((word) => word[1]!)
+    : before.slice(start).split(/\s+/u);
   const command = words
     .map((word) => word.replace(/^["']+/u, ""))
     .find((word) => word !== "" && !WRAPPER.test(word));
