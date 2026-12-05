@@ -48,7 +48,7 @@ import {
 } from "./common.ts";
 import { fleetScans } from "./fleet.ts";
 import { githubRefresh } from "./github.ts";
-import { pageBox, tildify, writePage } from "./page.ts";
+import { openPage, pageBox, shouldOpen, tildify, writePage } from "./page.ts";
 
 const ids = harnesses.map((h) => h.id).join(", ");
 
@@ -99,6 +99,7 @@ Options:
   --rule <id>=off|on    Turn a rule off or on, repeatable
   --rule <id>.<option>=<n>
                         Set a rule's threshold, repeatable
+  --no-open             Do not open the report's web page in your browser
   --no-cache            Read every transcript in full and write no cache
   --github              Ask GitHub, through the GitHub CLI (gh), for the state and commits of
                         the pull requests T3 Code's agents opened here, and keep its answers in
@@ -184,6 +185,7 @@ try {
       "exclude-via": { type: "string", multiple: true },
       rule: { type: "string", multiple: true },
       "no-cache": { type: "boolean" },
+      "no-open": { type: "boolean" },
       github: { type: "boolean" },
       json: { type: "boolean" },
       ...READER_OPTIONS,
@@ -325,7 +327,7 @@ const style = terminalStyle();
 /**
  * Prints the Report. The text a person reads also writes the web page to loadsheet's cache and ends
  * with a box that links to it, opened at the view the text showed; --json and --full stay as they
- * are for agents and scripts.
+ * are for agents and scripts. A person at a terminal gets the page opened in their browser.
  */
 const print = async (report: Report) => {
   if (reader.profile.format === "json") {
@@ -362,6 +364,17 @@ const print = async (report: Report) => {
       ? ""
       : `\n${pageBox(page, style ?? ((_, text) => text), reader.profile.detection.stdout.isTTY)}`;
   process.exitCode = answer(text + box);
+  if (
+    page !== undefined &&
+    !values.json &&
+    shouldOpen({
+      reader: reader.profile.detection.reader,
+      format: reader.profile.format,
+      env: process.env,
+      noOpen: values["no-open"],
+    })
+  )
+    openPage(page);
 };
 
 /**

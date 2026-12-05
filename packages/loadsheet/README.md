@@ -5,6 +5,7 @@ Reports which skills, instruction files and MCP servers cost your coding agents 
 ```sh
 npx loadsheet            # this machine's report
 npx loadsheet claude     # Claude Code, item by item
+npx loadsheet --no-open  # do not open the web page; it opens for a person at a terminal
 npx loadsheet --full     # every finding and fix in full
 npx loadsheet --json     # the Report as JSON, schema 1
 npx loadsheet --fleet    # this machine and the fleet fleetrc's last sync recorded, over ssh
