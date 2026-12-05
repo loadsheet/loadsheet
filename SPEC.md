@@ -45,6 +45,8 @@ Sessions, compactions and tokens per project, turns, activity by hour, tool call
 
 Usage has no window of its own. The window (`config.window`, `--days`) bounds the sheets, the rules and `Scan.window`; usage keeps every day the machine still has a record of. `scanMachine` lists transcript files from the epoch for usage, and only those changed in the window feed the Cells. `loadsheet usage --days <n>` sets `config.usageWindow`, which bounds the usage both in the Scan (`ScanMachineOptions.usageDays`) and in the Report. Fleet scans keep their argv, so a remote machine sends every day. The rules read usage through `sheet.usageOn`, inside the window only. A view says the days usage spans from its cells (`usageRange`), not from the window.
 
+Local usage queries and `usage thread` use the recorded repository rather than the folder's current remote: `queryTally` removes the folder from Codex's composite keys and sums cells that now name the same repository before creating query tables.
+
 `unsplit` counts tokens a source keeps as one total, with no input, output or cache split. It is in no other counter and counts no request; totals add it, and the prompt-cache rules and figures leave it out.
 
 Cache layout 21 invalidates older tallies to restore Pi compactions and distinguish subagent compactions without a known agent id (`threadTokens`, `threadTools`, `threadCompactions`). Cache layout 22 invalidates tallies made before Claude Code named the MCP tools a call ran and Codex named its MCP tools per thread (`threadTools`). Cache layout 24 rebuilds tallies for confirmed MCP calls in paginated Codex rollouts.
