@@ -366,6 +366,7 @@ const print = async (report: Report) => {
   process.exitCode = answer(text + box);
   if (
     page !== undefined &&
+    !values.json &&
     shouldOpen({
       reader: reader.profile.detection.reader,
       format: reader.profile.format,

@@ -1,8 +1,9 @@
-import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import { openPage, shouldOpen } from "../src/page.ts";
 
@@ -52,8 +53,7 @@ describe("openPage", () => {
   });
 });
 
-// The built CLI with an opener on PATH that leaves a marker: a piped run is no person at a terminal.
-describe("loadsheet does not open the report", () => {
+describe("loadsheet browser launch", () => {
   const cli = fileURLToPath(new URL("../dist/cli.mjs", import.meta.url));
   const fixtures = fileURLToPath(new URL("fixtures/", import.meta.url));
   const home = join(fixtures, "home");
@@ -63,27 +63,61 @@ describe("loadsheet does not open the report", () => {
   beforeAll(() => {
     root = mkdtempSync(join(tmpdir(), "loadsheet-open-"));
     marker = join(root, "opened");
-    const bin = join(root, "bin");
-    mkdirSync(bin);
-    for (const name of ["xdg-open", "open"]) {
-      writeFileSync(join(bin, name), `#!/bin/sh\necho "$@" >> "${marker}"\n`);
-      chmodSync(join(bin, name), 0o755);
-    }
   });
   afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-  it.each([[[]], [["--no-open"]], [["--json"]]])("with %j piped", (args) => {
-    const result = spawnSync(process.execPath, [cli, ...args], {
-      encoding: "utf8",
-      cwd: home,
-      env: {
-        PATH: `${join(root, "bin")}${delimiter}${process.env.PATH ?? ""}`,
-        HOME: home,
-        XDG_CACHE_HOME: join(root, "cache"),
-        LOADSHEET_WEB_DIR: join(fixtures, "web"),
+  const run = async (isTTY: boolean, args: string[]) => {
+    rmSync(marker, { force: true });
+    const cache = mkdtempSync(join(root, "cache-"));
+    const preload = `
+      import childProcess from "node:child_process";
+      import { writeFileSync } from "node:fs";
+      import { syncBuiltinESMExports } from "node:module";
+      process.stdout.isTTY = ${isTTY};
+      const { spawn } = childProcess;
+      childProcess.spawn = (command, ...args) => {
+        if (!["open", "xdg-open", "rundll32"].includes(command)) return spawn(command, ...args);
+        writeFileSync(${JSON.stringify(marker)}, "opened");
+        return { on() {}, unref() {} };
+      };
+      syncBuiltinESMExports();
+    `;
+    await promisify(execFile)(
+      process.execPath,
+      ["--import", `data:text/javascript,${encodeURIComponent(preload)}`, cli, ...args],
+      {
+        encoding: "utf8",
+        cwd: home,
+        env: {
+          HOME: home,
+          USERPROFILE: home,
+          XDG_CACHE_HOME: cache,
+          LOADSHEET_WEB_DIR: join(fixtures, "web"),
+        },
       },
-    });
-    expect(result.status).toBe(0);
+    );
+    if (isTTY) {
+      expect(readdirSync(join(cache, "loadsheet", "reports"))).toContainEqual(
+        expect.stringMatching(/\.html$/u),
+      );
+    }
+  };
+
+  it.each([[[]], [["--no-open"]], [["--json"]]])("does not open with %j piped", async (args) => {
+    await run(false, args);
     expect(existsSync(marker)).toBe(false);
   });
+
+  it("opens by default at a terminal", async () => {
+    await run(true, []);
+    expect(existsSync(marker)).toBe(true);
+  });
+
+  it.each([[["--no-open"]], [["--json", "--format", "text"]]])(
+    "does not open with %j at a terminal",
+    async (args) => {
+      await run(true, args);
+      expect(existsSync(marker)).toBe(false);
+    },
+  );
 });
