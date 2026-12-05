@@ -31,7 +31,8 @@
   },
   "dependencies": {
     "@loadsheet/harnesses": "workspace:*",
-    "@loadsheet/kit": "workspace:*"
+    "@loadsheet/kit": "workspace:*",
+    "readerly": "^0.1.2"
   },
   "engines": {
     "node": ">=22.12.0"

@@ -70,3 +70,4 @@ minimumReleaseAgeExclude:
   - fleethosts@0.1.0
   # glosslint checks the words of the docs (lint:words).
   - glosslint@0.2.3
+  - readerly@0.1.2
