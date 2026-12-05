@@ -5,9 +5,10 @@ import {
   type Harness,
   type Place,
   type SessionDriver,
-  type Tally,
   type TranscriptFormat,
 } from "../index.ts";
+import { StringTable } from "./cache-table.ts";
+import { encodeTally } from "./cache-tally.ts";
 import {
   collectParent,
   readTranscript,
@@ -44,14 +45,17 @@ export interface ParentJob {
   readonly found: ParentFile;
 }
 
-/** The counters of one transcript file read from disk. */
+/**
+ * The counters of one transcript file read from disk, in the cache's encoding (`encodeTally`):
+ * flat arrays whose strings are indices into `strings`, which a worker sends in place of the
+ * object graphs a Tally is.
+ */
 export interface TranscriptRead {
   /** The counters of the complete lines read, from `position` when `resumed`, else from the start. */
-  readonly fresh: Tally;
-  /** Uncommitted counters, recomputed on the next read. */
-  readonly tail: Tally;
-  /** Whether the reader returned any uncommitted Facts. */
-  readonly tailFacts: boolean;
+  readonly fresh: unknown[];
+  /** Uncommitted counters, recomputed on the next read; absent when the reader returned no uncommitted Facts. */
+  readonly tail?: unknown[];
+  readonly strings: string[];
   readonly position: ReadPosition;
   readonly resumed: boolean;
   /** For a job `asParent`: the names it gives its subagents, its unterminated last line's included. */
@@ -78,10 +82,13 @@ export const readTranscriptTally = async (
     read = await readTranscript<unknown, Fact>(job.path, format, undefined, placed);
   }
   if (read === null) return null;
+  const table = new StringTable();
   return {
-    fresh: foldFacts(job.harness, read.records),
-    tail: foldFacts(job.harness, read.tail),
-    tailFacts: read.tail.length > 0,
+    fresh: encodeTally(foldFacts(job.harness, read.records), table),
+    ...(read.tail.length > 0
+      ? { tail: encodeTally(foldFacts(job.harness, read.tail), table) }
+      : {}),
+    strings: table.strings,
     position: read.position,
     resumed: read.resumed,
     ...(read.names ? { names: read.names } : {}),

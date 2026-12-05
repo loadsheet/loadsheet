@@ -19,6 +19,7 @@ import {
   checkTally,
   decodeTally,
   encodeTally,
+  openTally,
   retableTally,
   type EncodedTally,
 } from "./cache-tally.ts";
@@ -56,6 +57,15 @@ export interface HarnessCache {
   get(key: string): CachedFile | undefined;
   getParent(key: string): ParentContext | undefined;
   getSidecar(key: string): SidecarEntry | undefined;
+  /**
+   * The entry for a file just read, whose counters are encoded as a worker sends them (`openTally`):
+   * `save` writes them as they are, and no Tally is built unless its `tally` is read.
+   */
+  keep(
+    file: Omit<CachedFile, "tally" | "hasSessions">,
+    tally: EncodedTally,
+    strings: readonly string[],
+  ): CachedFile;
   /**
    * The sum of `files`' tallies, as `sumTallies(tallies, window, usageWindow)` gives it. Those
    * `get` returned are summed as the cache file holds them, without building their Tally.
@@ -391,6 +401,10 @@ export const openCache = async (
   const opened = new Map<string, CachedFile | null>();
   /** What the cache file holds for each CachedFile `get` returned, to sum and save it as it is. */
   const held = new WeakMap<CachedFile, OpenedFile>();
+  /** The document's table, which the files read in this run are encoded into as they arrive. */
+  const table = new StringTable();
+  /** The tally `keep` encoded into `table` for each CachedFile it returned. */
+  const kept = new WeakMap<CachedFile, unknown[]>();
 
   const unchanged = (next: ReadonlyMap<string, CachedFile>) => {
     if (salt === undefined || next.size !== entries.size) return false;
@@ -402,6 +416,20 @@ export const openCache = async (
     key: (path) => sha256(`${keySalt}\u0000${path}`),
     getParent: (key) => parents.get(key),
     getSidecar: (key) => sidecars.get(key),
+    keep(file, tally, strings) {
+      const raw = retableTally(tally, strings, table);
+      let decoded: Tally | undefined;
+      const entry: CachedFile = {
+        ...file,
+        hasSessions: tally.sessions.flat.length > 0,
+        get tally() {
+          decoded ??= decodeTally(openTally(raw, table.strings), table.strings);
+          return decoded;
+        },
+      };
+      kept.set(entry, raw);
+      return entry;
+    },
     get(key) {
       let entry = opened.get(key);
       if (entry === undefined && entries.has(key)) {
@@ -441,7 +469,6 @@ export const openCache = async (
         return;
       const temporary = `${file}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
       try {
-        const table = new StringTable();
         const files: Record<string, unknown> = {};
         for (const [key, entry] of next) {
           const opened = held.get(entry);
@@ -455,7 +482,7 @@ export const openCache = async (
             : encodeFile(
                 entry,
                 encodeValue(entry.position.state, table),
-                encodeTally(entry.tally, table),
+                kept.get(entry) ?? encodeTally(entry.tally, table),
                 table,
               );
         }

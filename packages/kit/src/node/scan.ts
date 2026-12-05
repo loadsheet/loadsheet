@@ -30,7 +30,7 @@ import { Accumulator } from "../sum.ts";
 import { defaultCacheDir } from "./cache.ts";
 import { createProjectResolver } from "./projects.ts";
 import { reachesOf, withReach } from "./reach.ts";
-import { cachedTallies, planTranscripts, readPlans, type TranscriptPlan } from "./scan-plans.ts";
+import { summedTallies, planTranscripts, readPlans, type TranscriptPlan } from "./scan-plans.ts";
 import { harnessFiles } from "./scan-sources.ts";
 import {
   readDrivers,
@@ -299,7 +299,7 @@ const transcriptPart = (
   window: readonly [Day, Day],
   usageWindow: readonly [Day, Day],
 ): HarnessScan => {
-  const tallies = plan ? [...plan.tallies, ...cachedTallies(plan, window, usageWindow)] : [];
+  const tallies = plan ? summedTallies(plan, window, usageWindow) : [];
   return {
     harness: harness.id,
     installed,
@@ -401,6 +401,8 @@ export const scanMachine = async (options: ScanMachineOptions): Promise<Scan> =>
       concurrency,
       pool: state.pool,
       place,
+      window,
+      usageWindow: usage.window,
       ...(options.onProgress ? { onProgress: options.onProgress } : {}),
     });
     const storesRead = reading.then(async () => {
