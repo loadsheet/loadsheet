@@ -5,7 +5,7 @@
 // token counts) with every name, path and text replaced: descriptions and instructions by canary
 // text of the same length.
 import { CANARY, canaryText, type Action, type Policy } from "@loadsheet/fixtures";
-import { readsFileAt } from "../../../src/codex-transcripts/listing.ts";
+import { skillReadPaths } from "../../../src/codex-transcripts/listing.ts";
 
 type Pseudonym = (kind: string, input: string) => string;
 
@@ -134,11 +134,12 @@ const messageText: Action = (value, { pseudonym }) => {
  */
 const toolInput: Action = (value, { pseudonym }) => {
   if (typeof value !== "string") return CANARY;
+  const reads = new Set(skillReadPaths(value));
   const kept = [
     ...[...value.matchAll(/[^\s"'`()<>;|&=\\]*SKILL\.md/gu)].flatMap((match) =>
       expandBraces(match[0]).map((path) => {
         const mapped = mapPath(path, pseudonym);
-        return readsFileAt(value, match.index) ? `; cat ${mapped}` : mapped;
+        return reads.has(match[0]) ? `; cat ${mapped}` : mapped;
       }),
     ),
     ...[...value.matchAll(/\bmcp__([A-Za-z0-9_-]+?)__([A-Za-z0-9_]+)/gu)]

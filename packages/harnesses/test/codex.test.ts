@@ -100,6 +100,7 @@ const count = (facts: readonly Fact[]) => {
 };
 
 describe("codex listing", () => {
+  const reviewPath = "/home/u/.agents/skills/review/SKILL.md";
   const roots = ["/home/u/.agents/skills", "/home/u/.codex/plugins/cache/m/p/1.0.0/skills"];
   const lines = [
     "- review: Reviews a branch. (file: r0/review/SKILL.md)",
@@ -230,7 +231,7 @@ describe("codex listing", () => {
   });
 
   it("counts no use for a search, listing, count or diff that names a SKILL.md", () => {
-    const review = "/home/u/.agents/skills/review/SKILL.md";
+    const review = reviewPath;
     const call = (name: string, cmd: unknown) => ({
       type: "response_item",
       payload: { type: "function_call", name, arguments: JSON.stringify(cmd) },
@@ -258,6 +259,37 @@ describe("codex listing", () => {
       "skill:review",
     ]);
     expect(used([call("shell", { command: ["rg", "-n", "x", review] })])).toEqual([]);
+    expect(
+      used([exec(`await tools.exec_command({ cmd: "awk 'NR <= 2 { print }' ${review}" })`)]),
+    ).toEqual(["skill:review"]);
+  });
+
+  it.each([
+    ["quoted awk comparison", { cmd: `awk 'NR <= 120 { print }' ${reviewPath}` }, true],
+    ["quoted sed separators", { cmd: `sed -n '1,20p;30,40p' ${reviewPath}` }, true],
+    [
+      "wrapped quoted sed script",
+      { cmd: ["bash", "-lc", `sed -n '/"x"/p;1p' ${reviewPath}`] },
+      true,
+    ],
+    ["escaped argv script", { command: ["sed", "-n", '/"description"/p', reviewPath] }, true],
+    ["quoted fake command", { cmd: `echo 'ignore; cat ${reviewPath}'` }, false],
+    ["here-document output", { cmd: `cat <<'EOF' > ${reviewPath}\ncat ${reviewPath}\nEOF` }, false],
+    ["append output", { cmd: `cat other.md >>"${reviewPath}"` }, false],
+    ["input redirection", { cmd: `cat <${reviewPath} > other.md` }, true],
+  ])("attributes SKILL.md reads correctly for %s", (_label, args, expected) => {
+    const { facts } = parseAll([
+      meta(),
+      developer(skillsSection(lines, roots)),
+      turn,
+      {
+        type: "response_item",
+        payload: { type: "function_call", name: "exec_command", arguments: JSON.stringify(args) },
+      },
+    ]);
+    const count = expected ? 1 : 0;
+    expect(facts.filter((fact) => fact.type === "used")).toHaveLength(count);
+    expect(facts.filter((fact) => fact.type === "usage-skill")).toHaveLength(count);
   });
 
   it("counts a `<skill>` message as the user's use, and no model use of it in that turn", () => {

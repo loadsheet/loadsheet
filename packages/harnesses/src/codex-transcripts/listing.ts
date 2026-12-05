@@ -1,5 +1,5 @@
 // What a rollout names: its client, skills, instructions, MCP servers and tools.
-import { recordOf } from "../json.ts";
+import { parseJson, recordOf } from "../json.ts";
 import type { CodexState } from "../codex-transcripts.ts";
 
 /** The user instruction file's item name: Codex loads `AGENTS.md` (or `AGENTS.override.md`) from its home. */
@@ -54,32 +54,104 @@ const rootHash = (root: string): string => {
 const trimSlash = (path: string) => path.replace(/\/+$/u, "");
 const baseOf = (name: string) => name.slice(name.lastIndexOf(":") + 1);
 
-// Where a shell command starts: a line, `;`, `&&`, a pipe, a subshell, a backquote, or a string a
-// tool call's arguments or code open, as `cmd:"`, `"cmd": "` or `["bash", "-lc", "`.
-const COMMAND_START = /[\n;&|(){}`]|[:=,[]\s*["']/gu;
-// A path that is one argument of an argv array, as the shell tool's `["cat", "<path>"]`: the
-// array's earlier arguments, ending at the quote that opens the path.
-const ARGV_BEFORE = /\[\s*"[^"]*"(?:\s*,\s*"[^"]*")*\s*,\s*"$/u;
-// Words before a command: a shell's `-c`, an environment assignment, or a wrapper such as `sudo`.
-const WRAPPER =
-  /^(?:bash|sh|zsh|dash|-\w+|\w+=\S*|sudo|env|command|exec|nice|time|timeout|\d+[smh]?)$/u;
+const SHELL = /^(?:bash|sh|zsh|dash)$/u;
+const WRAPPER = /^(?:-\w+|\w+=\S*|sudo|env|command|exec|nice|time|timeout|\d+[smh]?)$/u;
 // Commands that print a file for the model to read. A search, listing, count, diff or copy names a
 // SKILL.md without opening the skill.
 const READER = /^(?:cat|bat|batcat|head|tail|sed|nl|less|more|awk|Get-Content)$/u;
+const SHELL_TOKEN =
+  /(?<redirect>\d*(?:&>>?|>>?&?|<>|<<<|<<-?|<&?))|(?<boundary>[\n;&|()])|(?<comment>#[^\n]*)|(?<word>(?:'[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\[\s\S]|[^\s'"\\;&|()<>])+)/gu;
+const SHELL_QUOTE = /'([^']*)'|"((?:\\[\s\S]|[^"\\])*)"|\\([\s\S])/gu;
+const CODE_COMMAND =
+  /[{,]\s*(?:cmd|command|"cmd"|"command"|'cmd'|'command')\s*:\s*("(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*')/gu;
+const fileArguments = (words: string[]) =>
+  words.filter((word) => word.endsWith("SKILL.md") && word.match(SKILL_REF)?.[0] === word);
 
-/** Whether the shell command around `text[index]` reads the file named there, as `cat` or `sed -n` do. */
-export const readsFileAt = (text: string, index: number): boolean => {
-  const before = text.slice(0, index);
-  const argv = ARGV_BEFORE.exec(before.slice(-1000));
-  let start = 0;
-  for (const match of before.matchAll(COMMAND_START)) start = match.index + match[0].length;
-  const words = argv
-    ? [...argv[0].matchAll(/"([^"]*)"/gu)].map((word) => word[1]!)
-    : before.slice(start).split(/\s+/u);
-  const command = words
-    .map((word) => word.replace(/^["']+/u, ""))
-    .find((word) => word !== "" && !WRAPPER.test(word));
-  return command !== undefined && READER.test(command.slice(command.lastIndexOf("/") + 1));
+const argvReads = (words: string[], inputs: string[], scripts: string[]): string[] => {
+  const index = words.findIndex((word) => word !== "" && !WRAPPER.test(word));
+  if (index === -1) return [];
+  const program = words[index]!.split("/").at(-1)!;
+  if (SHELL.test(program)) {
+    for (let option = index + 1; words[option]?.startsWith("-"); option += 1) {
+      if (!/^-[a-z]*c[a-z]*$/iu.test(words[option]!)) continue;
+      const script = words[option + 1];
+      if (script?.includes("SKILL.md")) scripts.push(script);
+      break;
+    }
+  }
+  return READER.test(program) ? fileArguments([...words.slice(index + 1), ...inputs]) : [];
+};
+
+const shellReads = (script: string, scripts: string[]): string[] => {
+  const paths: string[] = [];
+  let words: string[] = [];
+  let inputs: string[] = [];
+  const heredocs: { delimiter: string; stripTabs: boolean }[] = [];
+  let redirect: string | undefined;
+  const tokens = new RegExp(SHELL_TOKEN);
+  for (let token = tokens.exec(script); token; token = tokens.exec(script)) {
+    const { boundary, redirect: operator, word } = token.groups!;
+    if (boundary !== undefined) {
+      paths.push(...argvReads(words, inputs, scripts));
+      words = [];
+      inputs = [];
+      redirect = undefined;
+      if (boundary === "\n") {
+        for (const { delimiter, stripTabs } of heredocs.splice(0)) {
+          while (tokens.lastIndex < script.length) {
+            const newline = script.indexOf("\n", tokens.lastIndex);
+            const line = script.slice(tokens.lastIndex, newline === -1 ? undefined : newline);
+            tokens.lastIndex = newline === -1 ? script.length : newline + 1;
+            if ((stripTabs ? line.replace(/^\t+/u, "") : line) === delimiter) break;
+          }
+        }
+      }
+    } else if (operator !== undefined) {
+      redirect = operator;
+    } else if (word !== undefined) {
+      const value = word.replace(
+        SHELL_QUOTE,
+        (_quote, single, double, escaped) =>
+          single ?? double?.replace(/\\(["\\$`])/gu, "$1") ?? escaped,
+      );
+      if (redirect === undefined) words.push(value);
+      else if (/^\d*<$/u.test(redirect)) inputs.push(value);
+      else if (/^\d*<<-?$/u.test(redirect)) {
+        heredocs.push({ delimiter: value, stripTabs: redirect.endsWith("-") });
+      }
+      redirect = undefined;
+    }
+  }
+  paths.push(...argvReads(words, inputs, scripts));
+  return paths;
+};
+
+/** The SKILL.md inputs of recognized readers, not search arguments or redirect destinations. */
+export const skillReadPaths = (text: string): string[] => {
+  if (!text.includes("SKILL.md")) return [];
+  const scripts: string[] = [];
+  const parsed = parseJson(text);
+  const args = recordOf(parsed);
+  const command = args ? (args.cmd ?? args.command) : parsed;
+  let paths: string[] = [];
+  if (Array.isArray(command) && command.every((arg) => typeof arg === "string")) {
+    paths = argvReads(command, [], scripts);
+  } else if (typeof command === "string") {
+    scripts.push(command);
+  } else if (parsed === undefined) {
+    for (const match of /\btools\.(?:exec_command|shell_command|shell)\s*\(/u.test(text)
+      ? text.matchAll(CODE_COMMAND)
+      : []) {
+      const literal = match[1]!;
+      const script = literal.startsWith('"')
+        ? parseJson(literal)
+        : literal.slice(1, -1).replace(/\\(['\\])/gu, "$1");
+      if (typeof script === "string") scripts.push(script);
+    }
+    if (scripts.length === 0) scripts.push(text);
+  }
+  for (const script of scripts) paths.push(...shellReads(script, scripts));
+  return paths;
 };
 
 /** Expands the first `{a,b}` group of a path, recursively; a path without one is itself. */
