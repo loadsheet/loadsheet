@@ -49,6 +49,19 @@ describe("readSkillMd", () => {
     expect(readSkillMd(lf)).toMatchObject({ disableModelInvocation: true, bodyChars: 14 });
   });
 
+  it("reads an unquoted description that holds ': ' whole, as Claude Code and Codex do", () => {
+    const description =
+      "Use when a page needs review: it checks links, images and headings in every docs page.";
+    const skill = readSkillMd(
+      `---\nname: review\ndescription: ${description}\nwhen_to_use: Before a release: always.\n---\n# Review the docs\n`,
+    );
+    expect(skill).toMatchObject({
+      name: "review",
+      description,
+      whenToUse: "Before a release: always.",
+    });
+  });
+
   it("ignores frontmatter that is not valid YAML", () => {
     expect(readSkillMd("---\nname: [unclosed\n---\nbody")).toEqual({
       firstLine: "body",

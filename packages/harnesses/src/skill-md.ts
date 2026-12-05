@@ -47,22 +47,37 @@ const list = (value: unknown) => {
   return items.length > 0 ? items : undefined;
 };
 
-/** A Markdown file's frontmatter fields and the text after it. Frontmatter that is missing or not valid YAML counts as empty. */
+// A top-level `key: value` line whose plain value holds `: `, which YAML refuses.
+const COLON_VALUE = /^([A-Za-z0-9_-]+):[ \t]+([^\s"'|>[{].*?: .*?)[ \t]*$/gmu;
+
+/**
+ * The frontmatter with each top-level plain value that holds `: ` quoted. Claude Code and Codex both
+ * retry a frontmatter that is not valid YAML this way, so `description: Use for X: Y` reads whole.
+ */
+const quoteColonValues = (yaml: string) =>
+  yaml.replace(COLON_VALUE, (_, key: string, value: string) => `${key}: ${JSON.stringify(value)}`);
+
+const parseRecord = (yaml: string): Record<string, unknown> | undefined => {
+  try {
+    const parsed: unknown = parse(yaml);
+    return isRecord(parsed) ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * A Markdown file's frontmatter fields and the text after it. Frontmatter that is missing or not
+ * valid YAML, even after quoting the values that hold `: `, counts as empty.
+ */
 export const splitFrontmatter = (
   source: string,
 ): { data: Record<string, unknown>; body: string } => {
   const normalized = source.replace(/^﻿/u, "").replace(/\r\n?/gu, "\n");
   const match = FRONTMATTER.exec(normalized);
   const body = match ? normalized.slice(match[0].length) : normalized;
-  let data: Record<string, unknown> = {};
-  if (match?.[1]) {
-    try {
-      const parsed: unknown = parse(match[1]);
-      if (isRecord(parsed)) data = parsed;
-    } catch {
-      // Unreadable frontmatter: the harness would not see its fields either.
-    }
-  }
+  const yaml = match?.[1];
+  const data = yaml ? (parseRecord(yaml) ?? parseRecord(quoteColonValues(yaml)) ?? {}) : {};
   return { data, body };
 };
 
