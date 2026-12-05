@@ -380,6 +380,22 @@ describe("the Wrapped story", () => {
     story.destroy();
   });
 
+  it("leaves the dollars background to the wipe when coming back from limits", async () => {
+    const { host, story } = await start(rich);
+    for (const n of [3, 4, 5]) {
+      story.api.go(n);
+      await vi.advanceTimersByTimeAsync(4000);
+    }
+    log = [];
+    story.api.go(4);
+    await vi.advanceTimersByTimeAsync(4000);
+    // the flood's block was absorbed into the background on the way in; it must not regrow as a box from the centre
+    expect(log.filter((l) => l.startsWith("div.blk[d]"))).toEqual([]);
+    expect(host.querySelector<HTMLElement>('.blk[data-id="d"]')!.style.opacity).toBe("0");
+    expect(log.some((l) => l.startsWith("div.[] ") && l.includes("circle("))).toBe(true);
+    story.destroy();
+  });
+
   it("starts on the slide asked for, and answers keys and wheel", async () => {
     const { host, story } = await start(data, { slide: 3 });
     expect(story.api.slide).toBe(3);
