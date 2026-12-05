@@ -1,7 +1,14 @@
 import { parseReport, type Fix } from "@loadsheet/schema";
 import { describe, expect, it } from "vite-plus/test";
 import example from "../../../examples/report.example.json";
-import { agentPrompt, evidence, fixesOn, fixView, fixViews } from "../src/lib/report";
+import {
+  agentPrompt,
+  evidence,
+  findingPrompt,
+  fixesOn,
+  fixView,
+  fixViews,
+} from "../src/lib/report";
 
 describe("the fix for a heavy memory index", () => {
   const report = parseReport(example);
@@ -63,7 +70,7 @@ describe("the fix for a heavy memory index", () => {
       report,
     );
     expect(prompt).toContain(
-      "(on server): Shorten the memory index to under 30 lines and 4,000 characters. To locate it, run: locate-server",
+      "On server: Shorten the memory index to under 30 lines and 4,000 characters. To locate it, run: locate-server",
     );
   });
 });
@@ -96,9 +103,9 @@ it("copies each memory command with its own machine, including the stale index e
     report,
   );
   const lines = prompt.split("\n");
-  expect(lines).toHaveLength(7);
+  expect(lines).toHaveLength(9);
   for (const machine of machines) {
-    const labeled = lines.filter((line) => line.includes(`(on ${machine})`));
+    const labeled = lines.filter((line) => line.includes(`On ${machine}:`));
     expect(labeled).toEqual([
       expect.stringContaining(`run: heavy-${machine}`),
       expect.stringContaining(`archive-${machine}`),
@@ -141,9 +148,8 @@ describe("the fix for a long skill description", () => {
     expect(local).not.toContain("acme/skills");
     expect(shared).toMatch(/On server and desktop: .* in acme\/skills .*npx skills update/u);
     expect(other).toMatch(/On other: .* in other\/skills/u);
-    expect(lines).toEqual(
-      [local, shared, other].map((text, index) => `${index + 1}. api-designer: ${text}`),
-    );
+    expect(lines[0]).toMatch(/^1\. Long description: api-designer\. /u);
+    expect(lines.slice(1)).toEqual([local, shared, other].map((text) => `   Fix: ${text}`));
   });
 
   it.each([
@@ -200,6 +206,43 @@ describe("the fix for a long skill description", () => {
   ] as const)("sends the change to the source of a managed skill (%o)", (managed, where) => {
     expect(view(managed)).toBe(
       `Shorten the description of the api-designer skill to ${limit} characters ${where}`,
+    );
+  });
+});
+
+describe("the prompt each finding copies", () => {
+  const report = parseReport(example);
+  const unused = report.findings.find((f) => f.rule === "dead-skill" && f.fixes.length)!;
+
+  it("says what was found, why it matters, and the fix, ready to paste", () => {
+    const prompt = findingPrompt(unused, report);
+    const [head, found, , fixHead, ...rest] = prompt.split("\n");
+    expect(head).toMatch(/^loadsheet found this in my .+ setup:$/u);
+    expect(found).toContain(`Never used: ${unused.item!.replace(/^skill:/u, "")}.`);
+    expect(found).toContain(evidence(unused, report));
+    expect(found).toContain("a skill nobody uses costs tokens in every chat");
+    expect(found).toContain(
+      `saves about ${unused.savesTokens!.value.toLocaleString("en-US")} tokens`,
+    );
+    expect(fixHead).toMatch(/^The fix(es)?:$/u);
+    const view = fixView(unused, report)!;
+    expect(rest.join("\n")).toContain(view.text);
+    expect(prompt.endsWith("tell me what changed.")).toBe(true);
+  });
+
+  it("leads each fix with its machine when the finding holds on several", () => {
+    const fixes = ["laptop", "server"].map((machine) => ({
+      ...unused.fixes[0]!,
+      machine,
+      run: `fix-${machine}`,
+    }));
+    const prompt = findingPrompt({ ...unused, fixes }, report);
+    expect(prompt).toContain("- On laptop and server: fix-laptop");
+  });
+
+  it("names the pack when the finding has no machine", () => {
+    expect(findingPrompt({ ...unused, where: [] }, report)).toMatch(
+      /^loadsheet found this in this skill pack:/u,
     );
   });
 });
