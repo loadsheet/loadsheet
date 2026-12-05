@@ -61,9 +61,10 @@ Change nothing until I accept a fix.
    - `shorten`: say when to use the skill in fewer characters in its SKILL.md `description`, or
      keep one short line per memory outside `archive/` in a `MEMORY.md` (limits: `evidence` or
      `config.rules`). After `stale-memory`, remove links only to notes reported as archived,
-     even if other moves failed. A fix with `managedBy` is a copy its installer replaces on
-     update: never edit it; tell me to make the change in its source (`pack`, if present) or to
-     ask its author. Show me the new text and wait for approval.
+     even if other moves failed. For an installer-managed skill (`managedBy`), don't edit the
+     installed copy; tell me to make the change in its source (`pack`, if present) or to ask
+     its author. If `managedBy` is missing for a skill outside pack mode, check how the copy
+     at `path` was installed before editing it. Show me the new text and wait for approval.
    - `remove` with a `run`: before running it, look for links into `path` and for work in it
      that exists nowhere else (`git status`, unpushed commits); if any, stop and ask me.
    - `remove` with no `run`: ask me how to remove it; never guess a command.

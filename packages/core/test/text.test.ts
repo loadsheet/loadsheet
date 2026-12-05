@@ -380,15 +380,18 @@ describe("renderText", () => {
     expect(text({})).not.toContain("installed copy");
   });
 
-  it("points a heavy skill's trim at its source when an installer manages it", () => {
-    const heavy = finding("heavy-skill", "a", [], { level: "info" });
-    const flat = (lines: Line[]) => renderText(report(lines, [heavy])).replace(/\s+/gu, " ");
-    expect(flat([line("a", 120, { managedBy: "skills", pack: "acme/skills" })])).toContain(
-      "files the skill points to. Do it in acme/skills, or ask its author: `npx skills update` replaces the installed copy.",
+  it("does not infer a heavy skill's source from a representative copy", () => {
+    const heavy = finding("heavy-skill", "a", [], {
+      level: "info",
+      where: [{ machine: "server", harness: "claude-code" }],
+    });
+    const setup = report([line("a", 120, { managedBy: "skills", pack: "acme/skills" })], [heavy]);
+    const note = renderText(setup).replace(/\s+/gu, " ");
+    expect(note).toContain(
+      "If an installer manages that copy, make the change in its source rather than editing the installed copy.",
     );
-    const own = flat([line("a", 120)]);
-    expect(own).toContain("move what the agent rarely needs into files the skill points to.");
-    expect(own).not.toContain("installed copy");
+    expect(note).not.toContain("Do it in acme/skills");
+    expect(renderText({ ...setup, mode: "pack" })).not.toContain("installed copy");
   });
 
   it("never cuts a long path or command, putting it on its own line", () => {

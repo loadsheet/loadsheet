@@ -1,7 +1,7 @@
 import { parseReport, type Fix } from "@loadsheet/schema";
 import { describe, expect, it } from "vite-plus/test";
 import example from "../../../examples/report.example.json";
-import { agentPrompt, evidence, fixView } from "../src/lib/report";
+import { agentPrompt, evidence, fixView, fixViews } from "../src/lib/report";
 
 describe("the fix for a heavy memory index", () => {
   const report = parseReport(example);
@@ -117,7 +117,32 @@ describe("the fix for a long skill description", () => {
 
   it("asks to shorten a hand-made skill where it is", () => {
     expect(view({ managedBy: undefined, pack: undefined })).toBe(
-      `Shorten the description of the api-designer skill to ${limit} characters`,
+      `Shorten the description of the api-designer skill in ${finding.fixes[0]!.path} to ${limit} characters`,
+    );
+  });
+
+  it("copies separate shortening targets and groups only identical advice", () => {
+    const installed = { ...finding.fixes[0]!, managedBy: "skills", pack: "acme/skills" } as const;
+    const fleet = {
+      ...finding,
+      fixes: [
+        { ...installed, machine: "laptop", managedBy: undefined, pack: undefined },
+        { ...installed, machine: "server" },
+        { ...installed, machine: "desktop" },
+        { ...installed, machine: "other", pack: "other/skills" },
+      ],
+    };
+    const [header, ...lines] = agentPrompt([fleet], report).split("\n");
+    const [local, shared, other] = fixViews(fleet, report).map((view) => view.text);
+    expect(header).toContain("3 fixes");
+    expect(local).toContain(
+      `On laptop: Shorten the description of the api-designer skill in ${installed.path}`,
+    );
+    expect(local).not.toContain("acme/skills");
+    expect(shared).toMatch(/On server and desktop: .* in acme\/skills .*npx skills update/u);
+    expect(other).toMatch(/On other: .* in other\/skills/u);
+    expect(lines).toEqual(
+      [local, shared, other].map((text, index) => `${index + 1}. api-designer: ${text}`),
     );
   });
 

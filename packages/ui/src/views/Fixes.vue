@@ -8,7 +8,7 @@ import {
   coverage,
   evidence,
   findingName,
-  fixView,
+  fixViews,
   fmt,
   plural,
   saved,
@@ -85,7 +85,9 @@ const notes = computed(() => coverage(report.value));
               </div>
               <p>{{ evidence(f, report) }}</p>
             </div>
-            <Cmd v-if="fixView(f, report)" :fix="fixView(f, report)!" />
+            <div class="fx-cmds">
+              <Cmd v-for="(view, index) in fixViews(f, report)" :key="index" :fix="view" />
+            </div>
             <b class="save num">{{ saved(f) ? `−${fmt(saved(f))}` : "" }}</b>
           </li>
         </ul>

@@ -456,10 +456,10 @@ const noFixReason = (report: Report, finding: Finding): string => {
     case "stale-memory":
       return "the command moves eligible memories into archive/ without overwriting existing files. Drop only the lines for notes the command reports as archived.";
     case "heavy-skill": {
-      const managed = managedSource(lineOf(report, finding, harnesses) ?? {});
-      const where = managed
-        ? ` Do it in ${managed.source}${managed.upstream ? ", or ask its author" : ""}: ${managed.reason}.`
-        : "";
+      const where =
+        report.mode === "pack"
+          ? ""
+          : " If an installer manages that copy, make the change in its source rather than editing the installed copy.";
       return `a successful load puts the whole body in context; move what the agent rarely needs into files the skill points to.${where}`;
     }
     case "oversized-subagent":

@@ -331,8 +331,9 @@ export function fixView(
     };
   }
   if (f.rule === "expensive-description") {
-    const text = `Shorten the description of the ${name} skill to ${limit(r, "expensive-description")} characters`;
     const managed = managedSource(x);
+    const path = !managed && r.mode !== "pack" ? ` in ${x.path}` : "";
+    const text = `Shorten the description of the ${name} skill${path} to ${limit(r, "expensive-description")} characters`;
     return {
       type: "ask",
       text: managed
@@ -347,6 +348,28 @@ export function fixView(
   };
   return { type: "ask", text: `${verb[x.action] ?? "Change"} ${x.path}` };
 }
+
+export function fixViews(finding: Finding, report: Report): FixView[] {
+  if (finding.rule !== "expensive-description") {
+    const view = fixView(finding, report);
+    return view ? [view] : [];
+  }
+  const groups = new Map<string, { view: FixView; machines: Set<string> }>();
+  for (const fix of finding.fixes) {
+    const view = fixView(finding, report, fix);
+    if (!view) continue;
+    const key = JSON.stringify(view);
+    const group = groups.get(key) ?? { view, machines: new Set<string>() };
+    if (fix.machine) group.machines.add(fix.machine);
+    groups.set(key, group);
+  }
+  return [...groups.values()].map(({ view, machines }) =>
+    view.type === "ask" && machines.size
+      ? { ...view, text: `On ${list([...machines])}: ${view.text}` }
+      : view,
+  );
+}
+
 /** The fix as one line for a person or an agent. */
 function fixLine(f: Finding, r: Report, fix: Fix | undefined = f.fixes[0]) {
   const view = fixView(f, r, fix);
@@ -359,6 +382,8 @@ export function agentPrompt(fs: Finding[], r: Report): string {
     .filter((finding) => finding.fixes.length)
     .flatMap((finding) => {
       const name = findingName(finding);
+      if (finding.rule === "expensive-description")
+        return fixViews(finding, r).map((view) => `${name}: ${view.text}`);
       if (finding.rule === "heavy-memory" || finding.rule === "stale-memory")
         return finding.fixes.map(
           (fix) =>
