@@ -1,7 +1,7 @@
 import { parseReport, type Fix } from "@loadsheet/schema";
 import { describe, expect, it } from "vite-plus/test";
 import example from "../../../examples/report.example.json";
-import { agentPrompt, evidence, fixView, fixViews } from "../src/lib/report";
+import { agentPrompt, evidence, fixesOn, fixView, fixViews } from "../src/lib/report";
 
 describe("the fix for a heavy memory index", () => {
   const report = parseReport(example);
@@ -144,6 +144,44 @@ describe("the fix for a long skill description", () => {
     expect(lines).toEqual(
       [local, shared, other].map((text, index) => `${index + 1}. api-designer: ${text}`),
     );
+  });
+
+  it.each([
+    ["claude-code", "~/.claude/skills/api-designer/SKILL.md", "acme/skills"],
+    ["codex", "acme/skills", "~/.claude/skills/api-designer/SKILL.md"],
+  ])("only shows and copies shortening targets for %s", (harness, included, excluded) => {
+    const installed = { ...finding.fixes[0]!, machine: "laptop" };
+    const scopedReport = {
+      ...report,
+      findings: [
+        {
+          ...finding,
+          where: ["claude-code", "codex"].map((harness) => ({ machine: "laptop", harness })),
+          fixes: [
+            {
+              ...installed,
+              harnesses: ["claude-code"],
+              path: "~/.claude/skills/api-designer/SKILL.md",
+              managedBy: undefined,
+              pack: undefined,
+            },
+            { ...installed, harnesses: ["codex"], managedBy: "skills", pack: "acme/skills" },
+            { ...installed, harnesses: ["claude-code", "codex"], pack: "shared/skills" },
+            { ...installed, harnesses: undefined, pack: "unscoped/skills" },
+          ] satisfies Fix[],
+        },
+      ],
+    };
+    const findings = fixesOn(scopedReport, harness);
+    const views = findings.flatMap((f) => fixViews(f, scopedReport));
+    expect(views).toHaveLength(3);
+    const prompt = agentPrompt(findings, scopedReport);
+    for (const text of [views.map((view) => view.text).join("\n"), prompt]) {
+      expect(text).toContain(included);
+      expect(text).toContain("shared/skills");
+      expect(text).toContain("unscoped/skills");
+      expect(text).not.toContain(excluded);
+    }
   });
 
   it.each([

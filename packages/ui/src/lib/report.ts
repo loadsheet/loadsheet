@@ -406,6 +406,16 @@ const findingsOn = (r: Report, harness: string) =>
 /** What a person can act on in one harness, biggest saving first. */
 export const fixesOn = (r: Report, harness: string) =>
   findingsOn(r, harness)
+    .map((finding) =>
+      finding.rule === "expensive-description"
+        ? {
+            ...finding,
+            fixes: finding.fixes.filter(
+              (fix) => fix.harnesses === undefined || fix.harnesses.includes(harness),
+            ),
+          }
+        : finding,
+    )
     .filter((f) => f.level !== "info" && f.fixes.length)
     .sort((a, b) => saved(b) - saved(a));
 export const saved = (f: Finding) => f.savesTokens?.value ?? 0;
