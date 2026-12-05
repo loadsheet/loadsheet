@@ -229,6 +229,33 @@ describe("codex listing", () => {
     ]);
   });
 
+  it("counts no use for a search, listing, count or diff that names a SKILL.md", () => {
+    const review = "/home/u/.agents/skills/review/SKILL.md";
+    const call = (name: string, cmd: unknown) => ({
+      type: "response_item",
+      payload: { type: "function_call", name, arguments: JSON.stringify(cmd) },
+    });
+    const used = (calls: object[]) =>
+      parseAll([meta(), developer(skillsSection(lines, roots)), turn, ...calls]).facts.flatMap(
+        (fact) => (fact.type === "used" ? [fact.item] : []),
+      );
+    expect(
+      used([
+        exec(`rg -n "description:" ${review} ~/x/lint/SKILL.md`),
+        exec(`ls -la ${review}; wc -c ${review} && git diff -- ${review}`),
+        call("exec_command", { cmd: `grep -l review ${review} | head` }),
+        exec(`await tools.exec_command({cmd:"rg -n x ${review}"})`),
+      ]),
+    ).toEqual([]);
+    expect(used([exec(`rg -n x ${review} && sed -n '1,120p' ${review}`)])).toEqual([
+      "skill:review",
+    ]);
+    expect(used([call("exec_command", { cmd: ["bash", "-lc", `cat ${review}`] })])).toEqual([
+      "skill:review",
+    ]);
+    expect(used([call("read_file", { path: review })])).toEqual(["skill:review"]);
+  });
+
   it("counts a `<skill>` message as the user's use, and no model use of it in that turn", () => {
     const { facts } = parseAll([
       meta(),

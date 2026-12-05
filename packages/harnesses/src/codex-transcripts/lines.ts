@@ -16,6 +16,7 @@ import {
   USER_SKILL,
   VERSION,
   expandBraces,
+  readsFileAt,
   instructionsFromFragment,
   readSkillListing,
   section,
@@ -377,8 +378,11 @@ export const toolCall = (
   if (payload.type !== "custom_tool_call" && payload.type !== "function_call") return facts;
   if (payload.name === "apply_patch") return facts;
   const text = toolText(payload) ?? "";
-  for (const reference of text.includes("SKILL.md") ? (text.match(SKILL_REF) ?? []) : []) {
-    for (const path of expandBraces(reference)) {
+  // The model opens a skill by reading its SKILL.md; a search or listing that names one does not.
+  const opens = payload.name === "read_file";
+  for (const reference of text.includes("SKILL.md") ? text.matchAll(SKILL_REF) : []) {
+    if (!opens && !readsFileAt(text, reference.index)) continue;
+    for (const path of expandBraces(reference[0])) {
       const name = skillAt(path, state);
       if (name === undefined || state.turn.includes(name)) continue;
       state.turn.push(name);

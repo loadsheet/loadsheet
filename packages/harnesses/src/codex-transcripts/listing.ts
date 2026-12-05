@@ -54,6 +54,28 @@ const rootHash = (root: string): string => {
 const trimSlash = (path: string) => path.replace(/\/+$/u, "");
 const baseOf = (name: string) => name.slice(name.lastIndexOf(":") + 1);
 
+// Where a shell command starts: a line, `;`, `&&`, a pipe, a subshell, a backquote, or a string a
+// tool call's arguments or code open, as `cmd:"`, `"cmd": "` or `["bash", "-lc", "`.
+const COMMAND_START = /[\n;&|(){}`]|[:=,[]\s*["']/gu;
+// Words before a command: a shell's `-c`, an environment assignment, or a wrapper such as `sudo`.
+const WRAPPER =
+  /^(?:bash|sh|zsh|dash|-\w+|\w+=\S*|sudo|env|command|exec|nice|time|timeout|\d+[smh]?)$/u;
+// Commands that print a file for the model to read. A search, listing, count, diff or copy names a
+// SKILL.md without opening the skill.
+const READER = /^(?:cat|bat|batcat|head|tail|sed|nl|less|more|awk|Get-Content)$/u;
+
+/** Whether the shell command around `text[index]` reads the file named there, as `cat` or `sed -n` do. */
+export const readsFileAt = (text: string, index: number): boolean => {
+  const before = text.slice(0, index);
+  let start = 0;
+  for (const match of before.matchAll(COMMAND_START)) start = match.index + match[0].length;
+  const words = before.slice(start).split(/\s+/u);
+  const command = words
+    .map((word) => word.replace(/^["']+/u, ""))
+    .find((word) => word !== "" && !WRAPPER.test(word));
+  return command !== undefined && READER.test(command.slice(command.lastIndexOf("/") + 1));
+};
+
 /** Expands the first `{a,b}` group of a path, recursively; a path without one is itself. */
 export const expandBraces = (path: string): string[] => {
   const match = /\{([^{}]*)\}/u.exec(path);
