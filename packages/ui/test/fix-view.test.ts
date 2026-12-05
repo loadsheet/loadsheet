@@ -1,7 +1,7 @@
-import { parseReport } from "@loadsheet/schema";
+import { parseReport, type Fix } from "@loadsheet/schema";
 import { describe, expect, it } from "vite-plus/test";
 import example from "../../../examples/report.example.json";
-import { agentPrompt, evidence, fixView } from "../src/lib/report";
+import { agentPrompt, evidence, fixesOn, fixView, fixViews } from "../src/lib/report";
 
 describe("the fix for a heavy memory index", () => {
   const report = parseReport(example);
@@ -106,4 +106,100 @@ it("copies each memory command with its own machine, including the stale index e
     ]);
     expect(labeled[2]).toContain("Shorten");
   }
+});
+
+describe("the fix for a long skill description", () => {
+  const report = parseReport(example);
+  const finding = report.findings.find((f) => f.rule === "expensive-description")!;
+  const limit = report.config.rules["expensive-description"].maxChars.toLocaleString("en-US");
+  const view = (extra: Partial<Fix>) =>
+    fixView({ ...finding, fixes: [{ ...finding.fixes[0]!, ...extra }] }, report)?.text;
+
+  it("asks to shorten a hand-made skill where it is", () => {
+    expect(view({ managedBy: undefined, pack: undefined })).toBe(
+      `Shorten the description of the api-designer skill in ${finding.fixes[0]!.path} to ${limit} characters`,
+    );
+  });
+
+  it("copies separate shortening targets and groups only identical advice", () => {
+    const installed = { ...finding.fixes[0]!, managedBy: "skills", pack: "acme/skills" } as const;
+    const fleet = {
+      ...finding,
+      fixes: [
+        { ...installed, machine: "laptop", managedBy: undefined, pack: undefined },
+        { ...installed, machine: "server" },
+        { ...installed, machine: "desktop" },
+        { ...installed, machine: "other", pack: "other/skills" },
+      ],
+    };
+    const [header, ...lines] = agentPrompt([fleet], report).split("\n");
+    const [local, shared, other] = fixViews(fleet, report).map((view) => view.text);
+    expect(header).toContain("3 fixes");
+    expect(local).toContain(
+      `On laptop: Shorten the description of the api-designer skill in ${installed.path}`,
+    );
+    expect(local).not.toContain("acme/skills");
+    expect(shared).toMatch(/On server and desktop: .* in acme\/skills .*npx skills update/u);
+    expect(other).toMatch(/On other: .* in other\/skills/u);
+    expect(lines).toEqual(
+      [local, shared, other].map((text, index) => `${index + 1}. api-designer: ${text}`),
+    );
+  });
+
+  it.each([
+    ["claude-code", "~/.claude/skills/api-designer/SKILL.md", "acme/skills"],
+    ["codex", "acme/skills", "~/.claude/skills/api-designer/SKILL.md"],
+  ])("only shows and copies shortening targets for %s", (harness, included, excluded) => {
+    const installed = { ...finding.fixes[0]!, machine: "laptop" };
+    const scopedReport = {
+      ...report,
+      findings: [
+        {
+          ...finding,
+          where: ["claude-code", "codex"].map((harness) => ({ machine: "laptop", harness })),
+          fixes: [
+            {
+              ...installed,
+              harnesses: ["claude-code"],
+              path: "~/.claude/skills/api-designer/SKILL.md",
+              managedBy: undefined,
+              pack: undefined,
+            },
+            { ...installed, harnesses: ["codex"], managedBy: "skills", pack: "acme/skills" },
+            { ...installed, harnesses: ["claude-code", "codex"], pack: "shared/skills" },
+            { ...installed, harnesses: undefined, pack: "unscoped/skills" },
+          ] satisfies Fix[],
+        },
+      ],
+    };
+    const findings = fixesOn(scopedReport, harness);
+    const views = findings.flatMap((f) => fixViews(f, scopedReport));
+    expect(views).toHaveLength(3);
+    const prompt = agentPrompt(findings, scopedReport);
+    for (const text of [views.map((view) => view.text).join("\n"), prompt]) {
+      expect(text).toContain(included);
+      expect(text).toContain("shared/skills");
+      expect(text).toContain("unscoped/skills");
+      expect(text).not.toContain(excluded);
+    }
+  });
+
+  it.each([
+    [
+      { managedBy: "skills", pack: "acme/skills" },
+      "in acme/skills (or ask its author): `npx skills update` replaces the installed copy",
+    ],
+    [
+      { managedBy: "fleetrc", pack: "mine" },
+      "in fleetrc's mine source: an edit of the installed copy blocks fleetrc's later syncs",
+    ],
+    [
+      { managedBy: "plugin", pack: "tools" },
+      "in the tools plugin's source (or ask its author): a plugin update replaces the installed copy",
+    ],
+  ] as const)("sends the change to the source of a managed skill (%o)", (managed, where) => {
+    expect(view(managed)).toBe(
+      `Shorten the description of the api-designer skill to ${limit} characters ${where}`,
+    );
+  });
 });

@@ -445,6 +445,31 @@ describe("renderSummary for one harness", () => {
     expect(detail).toContain("npx loadsheet --json --fleet;");
   });
 
+  it("points managed shortening at its source in the harness breakdown", () => {
+    const report = local();
+    report.findings = [
+      {
+        ...report.findings[0]!,
+        rule: "expensive-description",
+        level: "fix",
+        fixes: [
+          {
+            machine: "desk",
+            action: "shorten",
+            path: "~/.claude/skills/draft/SKILL.md",
+            managedBy: "skills",
+            pack: "acme/draft",
+          },
+        ],
+      },
+    ];
+    const text = renderSummary(report, { harness: "claude-code" });
+    expect(text).toContain("acme/draft");
+    expect(text).not.toContain("/SKILL.md");
+    delete report.findings[0]!.fixes[0]!.managedBy;
+    expect(renderSummary(report, { harness: "claude-code" })).toContain("/SKILL.md");
+  });
+
   it("offers no fixes when there is nothing to cut", () => {
     const text = renderSummary(stock(), { harness: "claude-code" });
     expect(text).toContain(

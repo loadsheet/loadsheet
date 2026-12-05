@@ -61,10 +61,10 @@ Change nothing until I accept a fix.
    - `shorten`: say when to use the skill in fewer characters in its SKILL.md `description`, or
      keep one short line per memory outside `archive/` in a `MEMORY.md` (limits: `evidence` or
      `config.rules`). After `stale-memory`, remove links only to notes reported as archived,
-     even if other moves failed. Check `managedBy` in `sheet[].lines` for the item, exact file
-     or skill folder, machine, and harness. If unclear, verify locally or ask me. If not
-     managed by `hand`, name its installer (`pack` if present) and suggest asking its author.
-     Skip the installer check in `pack` mode. Show me the new text and wait for approval.
+     even if other moves failed. For an installer-managed skill (`managedBy`), don't edit the
+     installed copy; tell me to make the change in its source (`pack`, if present) or to ask
+     its author. If `managedBy` is missing for a skill outside pack mode, check how the copy
+     at `path` was installed before editing it. Show me the new text and wait for approval.
    - `remove` with a `run`: before running it, look for links into `path` and for work in it
      that exists nowhere else (`git status`, unpushed commits); if any, stop and ask me.
    - `remove` with no `run`: ask me how to remove it; never guess a command.
@@ -81,13 +81,13 @@ Change nothing until I accept a fix.
 
 ## The kinds of fix
 
-| Action            | What the agent does                                                                                                                                      |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `hide-from-model` | Sets a key so the model stops invoking the skill on its own. You can still call it by name, such as `/pdf`.                                              |
-| `set`             | Writes one key and value into a settings file, such as `~/.claude/settings.json` or `~/.codex/config.toml`.                                              |
-| `shorten`         | Rewrites the skill's `description` in fewer characters, and waits for your approval of the new text.                                                     |
-| `remove`          | Runs the command that removes the item. First it looks for links into the folder and for work that exists nowhere else, and asks you if it finds either. |
-| `dedupe`          | Removes a second copy of a skill that the harness does not load.                                                                                         |
+| Action            | What the agent does                                                                                                                                                                                                                                              |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `hide-from-model` | Sets a key so the model stops invoking the skill on its own. You can still call it by name, such as `/pdf`.                                                                                                                                                      |
+| `set`             | Writes one key and value into a settings file, such as `~/.claude/settings.json` or `~/.codex/config.toml`.                                                                                                                                                      |
+| `shorten`         | Rewrites the skill's `description` in fewer characters, and waits for your approval of the new text. For a skill a plugin, the skills CLI or fleetrc installed, it tells you to change the source instead, since the next update would undo an edit of the copy. |
+| `remove`          | Runs the command that removes the item. First it looks for links into the folder and for work that exists nowhere else, and asks you if it finds either.                                                                                                         |
+| `dedupe`          | Removes a second copy of a skill that the harness does not load.                                                                                                                                                                                                 |
 
 A fix names the machine it is for. In a [fleet report](/docs/guide/fleet), the agent applies the fixes for its own machine and lists the others for you to run there.
 
