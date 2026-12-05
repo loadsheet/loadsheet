@@ -381,18 +381,30 @@ describe("the Wrapped story", () => {
   });
 
   it("leaves the dollars background to the wipe when coming back from limits", async () => {
+    const animate = vi.spyOn(Element.prototype, "animate");
     const { host, story } = await start(rich);
     for (const n of [3, 4, 5]) {
       story.api.go(n);
       await vi.advanceTimersByTimeAsync(4000);
+      // fake animations never finish on their own; let the stage settle between slides, as a browser does
+      animate.mock.results.forEach((r) => r.type === "return" && r.value.finish());
     }
     log = [];
+    animate.mockClear();
     story.api.go(4);
     await vi.advanceTimersByTimeAsync(4000);
     // the flood's block was absorbed into the background on the way in; it must not regrow as a box from the centre
     expect(log.filter((l) => l.startsWith("div.blk[d]"))).toEqual([]);
     expect(host.querySelector<HTMLElement>('.blk[data-id="d"]')!.style.opacity).toBe("0");
-    expect(log.some((l) => l.startsWith("div.[] ") && l.includes("circle("))).toBe(true);
+    const endOf = (el: Element | undefined) => {
+      const i = animate.mock.contexts.findIndex((c) => c === el),
+        o = animate.mock.calls[i]?.[1] as KeyframeAnimationOptions;
+      return Number(o.delay ?? 0) + Number(o.duration);
+    };
+    const wipe = animate.mock.contexts.find((el) => el.parentElement?.id === "bg");
+    // the limits slide's orange bar becomes the paper column; its orange is gone by the time the wipe lands
+    const fill = host.querySelector('.blk[data-id="e"] .fill:last-child')!;
+    expect(endOf(fill)).toBeLessThanOrEqual(endOf(wipe));
     story.destroy();
   });
 

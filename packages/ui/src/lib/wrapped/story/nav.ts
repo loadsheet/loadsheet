@@ -180,9 +180,12 @@ function transition(st: Story, S: Slide, T: Record<string, Target>, from: string
       : 0;
   const base = interrupted ? 0 : leavers.length ? 130 : 90;
   let land = base;
-  movers.forEach(({ B, t }, i) => {
+  movers.forEach(({ B, t, on }, i) => {
     const delay = base + i * step;
-    const bd = !interrupted && t.dur ? t.dur : dur,
+    // a block's own pace is for rising onto the stage; one already there moves with the rest, so its colour change
+    // lands with the background's (the limits bar turning back into the dollars column)
+    const rise = !interrupted && !on ? t.dur : undefined,
+      bd = rise ?? dur,
       bdl = delay + (!interrupted && t.delay ? t.delay : 0);
     const hero = pair !== 0 && B.id === "a" && !interrupted;
     moveBlock(
@@ -194,7 +197,7 @@ function transition(st: Story, S: Slide, T: Record<string, Target>, from: string
         : {
             delay: bdl,
             dur: bd,
-            ez: t.dur && !interrupted ? EZ_RISE : ez,
+            ez: rise ? EZ_RISE : ez,
             arc: S.verb === "dots" && t.dot ? (i % 2 ? 1 : -1) : 0,
           },
       V0s,
