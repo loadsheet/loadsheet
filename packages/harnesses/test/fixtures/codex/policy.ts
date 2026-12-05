@@ -1,9 +1,11 @@
 // Sanitize policy for Codex rollout transcripts:
 // pnpm --filter @loadsheet/fixtures sanitize <rollout.jsonl> <out.jsonl> --policy <this file>
 // It keeps what the Codex reader parses (line types, the skills section's shape, the AGENTS.md
-// fragment's shape, MCP namespaces, SKILL.md paths in tool calls, token counts) with every name,
-// path and text replaced: descriptions and instructions by canary text of the same length.
+// fragment's shape, MCP namespaces, SKILL.md paths in tool calls and whether the call reads them,
+// token counts) with every name, path and text replaced: descriptions and instructions by canary
+// text of the same length.
 import { CANARY, canaryText, type Action, type Policy } from "@loadsheet/fixtures";
+import { readsFileAt } from "../../../src/codex-transcripts/listing.ts";
 
 type Pseudonym = (kind: string, input: string) => string;
 
@@ -126,12 +128,18 @@ const messageText: Action = (value, { pseudonym }) => {
   return CANARY;
 };
 
-/** A tool call's code or arguments: only the SKILL.md paths and MCP names it mentions survive. */
+/**
+ * A tool call's code or arguments: only the SKILL.md paths and MCP names it mentions survive, a
+ * path the call reads as `; cat <path>`.
+ */
 const toolInput: Action = (value, { pseudonym }) => {
   if (typeof value !== "string") return CANARY;
   const kept = [
     ...[...value.matchAll(/[^\s"'`()<>;|&=\\]*SKILL\.md/gu)].flatMap((match) =>
-      expandBraces(match[0]).map((path) => mapPath(path, pseudonym)),
+      expandBraces(match[0]).map((path) => {
+        const mapped = mapPath(path, pseudonym);
+        return readsFileAt(value, match.index) ? `; cat ${mapped}` : mapped;
+      }),
     ),
     ...[...value.matchAll(/\bmcp__([A-Za-z0-9_-]+?)__([A-Za-z0-9_]+)/gu)]
       .filter((match) => PUBLIC_SERVERS.has(match[1]!))
