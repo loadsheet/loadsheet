@@ -163,7 +163,7 @@ async function scanTables(
   range: { since: string; until: string; includeAllThreadLinks?: boolean },
   days: number,
 ): Promise<QueryTables> {
-  let parts: TallyPart[] = [];
+  let parts: (TallyPart & { readonly tally: Tally })[] = [];
   let stores: StoresQueried = { pulls: [], titles: [], threadLinks: [] };
   const progress = reader.progress(PROGRESS);
   try {
