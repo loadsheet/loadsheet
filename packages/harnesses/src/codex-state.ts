@@ -13,6 +13,7 @@
 // limit. Its `name` column is the thread's title, which `codexNames` reads for every thread,
 // read from a rollout or not.
 import {
+  recordedProject,
   repoOfRemote,
   threadHash,
   threadTitle,
@@ -94,7 +95,10 @@ const rowFacts = (row: StoreRow, place: Place): StoreFact[] => {
   const base = {
     day,
     via: typeof row.via === "string" ? row.via : codexVia(row.originator, row.source, spawned),
-    project: remote ?? projectOfCwd(row.cwd, place),
+    project:
+      remote === undefined
+        ? projectOfCwd(row.cwd, place)
+        : recordedProject(remote, projectOfCwd(row.cwd, place)),
     thread: spawned || count(row.subagentSource) ? "subagent" : "main",
   } as const;
   if (row.kind === "cached") {
