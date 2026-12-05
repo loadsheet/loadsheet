@@ -286,7 +286,7 @@ describe("the Wrapped story", () => {
         "back 14": "7ee524aa 9d584a9f",
         "back 2": "3cdf9359 2b84c3f1",
         "back 3": "0dfac738 3df0fff0",
-        "back 4": "2e70e8dc 8b927c29",
+        "back 4": "02c06650 7c4bba29",
         "back 5": "5062b67d 374d4c50",
         "back 6": "ae1d904a d3232d55",
         "back 7": "fea4e1f0 5e9ab918",
