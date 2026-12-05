@@ -62,6 +62,27 @@ describe("readSkillMd", () => {
     });
   });
 
+  it("preserves YAML comment boundaries when repairing plain values", () => {
+    expect(
+      readSkillMd(
+        [
+          "---",
+          "name: review # Owner: docs",
+          "description: Check one thing: links. # Local notes",
+          "when_to_use: C# docs: before release.\t# Timing: optional",
+          "disable-model-invocation: true # Scope: manual",
+          "---",
+          "",
+        ].join("\n"),
+      ),
+    ).toMatchObject({
+      name: "review",
+      description: "Check one thing: links.",
+      whenToUse: "C# docs: before release.",
+      disableModelInvocation: true,
+    });
+  });
+
   it("ignores frontmatter that is not valid YAML", () => {
     expect(readSkillMd("---\nname: [unclosed\n---\nbody")).toEqual({
       firstLine: "body",

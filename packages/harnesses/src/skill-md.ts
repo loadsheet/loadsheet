@@ -47,15 +47,21 @@ const list = (value: unknown) => {
   return items.length > 0 ? items : undefined;
 };
 
-// A top-level `key: value` line whose plain value holds `: `, which YAML refuses.
-const COLON_VALUE = /^([A-Za-z0-9_-]+):[ \t]+([^\s"'|>[{].*?: .*?)[ \t]*$/gmu;
+// A top-level `key: value` line that starts with a plain value rather than a comment or quoted value.
+const PLAIN_VALUE_LINE = /^([A-Za-z0-9_-]+:[ \t]+)([^\s#"'|>[{].*)$/gmu;
 
 /**
  * The frontmatter with each top-level plain value that holds `: ` quoted. Claude Code and Codex both
  * retry a frontmatter that is not valid YAML this way, so `description: Use for X: Y` reads whole.
  */
 const quoteColonValues = (yaml: string) =>
-  yaml.replace(COLON_VALUE, (_, key: string, value: string) => `${key}: ${JSON.stringify(value)}`);
+  yaml.replace(PLAIN_VALUE_LINE, (line, prefix: string, rest: string) => {
+    const commentStart = rest.search(/[ \t]+#/u);
+    const value = (commentStart === -1 ? rest : rest.slice(0, commentStart)).trimEnd();
+    if (!value.includes(": ")) return line;
+    const comment = commentStart === -1 ? "" : rest.slice(commentStart);
+    return `${prefix}${JSON.stringify(value)}${comment}`;
+  });
 
 const parseRecord = (yaml: string): Record<string, unknown> | undefined => {
   try {
